@@ -282,7 +282,7 @@ export class HomePageComponent implements OnInit, OnDestroy {
   }
 
   private lastLoadedAt = 0;
-  private refreshTimer: ReturnType<typeof setInterval> | null = null;
+  private refreshTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly onVisibilityChange = () => this.refreshIfOld();
 
   /** Keeps an open Home current: on coming back to it, and every few minutes. */
@@ -291,7 +291,25 @@ export class HomePageComponent implements OnInit, OnDestroy {
       return;
     }
     document.addEventListener('visibilitychange', this.onVisibilityChange);
-    this.refreshTimer = setInterval(() => this.refreshIfOld(), HOME_REFRESH_MS);
+    this.scheduleRefresh();
+  }
+
+  /** The next check, counted from the last load rather than a fixed beat. */
+  private scheduleRefresh(): void {
+    if (this.refreshTimer) {
+      clearTimeout(this.refreshTimer);
+    }
+    if (typeof document === 'undefined') {
+      return;
+    }
+    this.refreshTimer = setTimeout(() => {
+      this.refreshTimer = null;
+      this.refreshIfOld();
+      // Not refreshed (hidden, or a row being edited): look again later.
+      if (!this.refreshTimer) {
+        this.scheduleRefresh();
+      }
+    }, HOME_REFRESH_MS);
   }
 
   private refreshIfOld(): void {
@@ -336,6 +354,10 @@ export class HomePageComponent implements OnInit, OnDestroy {
         if (removed) {
           this.railItemsById.update((items) => {
             const current = [...(items[railId] ?? [])];
+            // A refresh meanwhile may have brought it back already.
+            if (current.some((item) => item.id === removed.id)) {
+              return items;
+            }
             current.splice(Math.min(index, current.length), 0, removed);
             return { ...items, [railId]: current };
           });
@@ -467,7 +489,8 @@ export class HomePageComponent implements OnInit, OnDestroy {
       clearInterval(this.featuredTimer);
     }
     if (this.refreshTimer) {
-      clearInterval(this.refreshTimer);
+      clearTimeout(this.refreshTimer);
+      this.refreshTimer = null;
     }
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.onVisibilityChange);
@@ -480,6 +503,9 @@ export class HomePageComponent implements OnInit, OnDestroy {
 
   protected loadHome(): void {
     this.lastLoadedAt = Date.now();
+    if (this.refreshTimer) {
+      this.scheduleRefresh();
+    }
     this.loadSubscription?.unsubscribe();
     this.configError.set(null);
     // Show Home from the last visit straight away, then refresh it in the background.

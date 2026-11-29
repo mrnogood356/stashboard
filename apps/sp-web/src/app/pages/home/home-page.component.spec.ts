@@ -447,6 +447,35 @@ describe('HomePageComponent', () => {
     ]);
   });
 
+  it('doesn’t put a scene back twice when a refresh already brought it back', async () => {
+    const removal = new Subject<unknown>();
+    TestBed.overrideProvider(LocalLibraryService, {
+      useValue: { clearResume: vi.fn().mockReturnValue(removal), setWatched: vi.fn() },
+    });
+    const { fixture } = await renderPage({
+      homeRailItemsById: {
+        'rail-stash': {
+          items: ['a', 'b'].map((id) => buildRailItem({ id, title: `Scene ${id}` })),
+          message: null,
+        },
+      },
+    });
+    const component = fixture.componentInstance as any;
+
+    component.onContinueWatchingAction('rail-stash', 'a', 'remove');
+    // Home refreshed while Stash was still saving: the scene is back.
+    component.railItemsById.update((items: Record<string, HomeRailItem[]>) => ({
+      ...items,
+      'rail-stash': ['a', 'b'].map((id) => buildRailItem({ id, title: `Scene ${id}` })),
+    }));
+    removal.error(new Error('Stash is down'));
+
+    expect(component.railItemsById()['rail-stash'].map((item: HomeRailItem) => item.id)).toEqual([
+      'a',
+      'b',
+    ]);
+  });
+
   it('shows a library preview on catalog cards for scenes you already have', async () => {
     const { fixture } = await renderPage({
       discoverFeed: buildDiscoverFeed([
@@ -530,6 +559,24 @@ describe('HomePageComponent', () => {
     document.dispatchEvent(new Event('visibilitychange'));
     expect(homeService.getRails).toHaveBeenCalledTimes(2);
     clock.mockRestore();
+  });
+
+  it('checks again five minutes after the last refresh, not on a fixed beat', async () => {
+    const { homeService } = await renderPage();
+    const start = Date.now();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      // Back after six minutes: refreshed then.
+      vi.setSystemTime(start + 6 * 60_000);
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(homeService.getRails).toHaveBeenCalledTimes(2);
+
+      // Five minutes on from that, it checks again by itself.
+      vi.advanceTimersByTime(5 * 60_000);
+      expect(homeService.getRails).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keeps cached Home per user and forgets it on sign-out', async () => {
