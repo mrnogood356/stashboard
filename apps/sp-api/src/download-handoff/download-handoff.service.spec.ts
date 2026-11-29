@@ -224,6 +224,7 @@ describe('DownloadHandoffService', () => {
       activity: activity as unknown as ActivityService,
     });
     service.sleep = () => Promise.resolve();
+    service.later = () => undefined;
   });
 
   afterEach(async () => {
@@ -1536,6 +1537,49 @@ describe('DownloadHandoffService', () => {
       expect(outcome().outcome).toBe('replaced');
       expect(outcome().detail).toContain('Whisparr is down');
       expect(outcome().detail).toContain('In Stash, not in Whisparr');
+    });
+
+    it('asks Whisparr again a few times when it doesn’t take the new file at once', async () => {
+      const queued: Array<{ task: () => void; ms: number }> = [];
+      service.later = (task, ms) => queued.push({ task, ms });
+      organizer.syncReplacedScene
+        .mockResolvedValueOnce({
+          status: 'failed',
+          reason: 'Whisparr still listed the old file.',
+        })
+        .mockResolvedValueOnce({ status: 'failed', reason: 'Still there.' })
+        .mockResolvedValueOnce({ status: 'sent' });
+      await replace();
+      expect(outcome().detail).toContain('asking again');
+
+      // A minute later: still not; it asks again three minutes after that.
+      expect(queued.map((entry) => entry.ms)).toEqual([60_000]);
+      queued.shift()!.task();
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(queued.map((entry) => entry.ms)).toEqual([180_000]);
+      queued.shift()!.task();
+      await new Promise((resolve) => setImmediate(resolve));
+
+      // Whisparr took it: no more asking.
+      expect(organizer.syncReplacedScene).toHaveBeenCalledTimes(3);
+      expect(queued).toHaveLength(0);
+    });
+
+    it('stops asking after a quarter of an hour, leaving it to the daily run', async () => {
+      const queued: Array<() => void> = [];
+      service.later = (task) => queued.push(task);
+      organizer.syncReplacedScene.mockResolvedValue({
+        status: 'failed',
+        reason: 'Whisparr is down.',
+      });
+      await replace();
+      for (let tries = 0; tries < 10 && queued.length > 0; tries += 1) {
+        queued.shift()!();
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      // Once at the swap, then three more.
+      expect(organizer.syncReplacedScene).toHaveBeenCalledTimes(4);
+      expect(queued).toHaveLength(0);
     });
 
     it('doesn’t touch Whisparr when both files stay', async () => {

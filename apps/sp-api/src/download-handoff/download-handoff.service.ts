@@ -69,6 +69,8 @@ import {
 } from './download-handoff.model';
 import { trimTrailingSeparators } from '../path-separators';
 
+/** When to ask Whisparr again to take a replaced scene's new file. */
+const WHISPARR_RETRY_DELAYS_MS = [60_000, 3 * 60_000, 10 * 60_000];
 /** How often SABnzbd is asked about open downloads. */
 const WATCH_INTERVAL_MS = 2 * 60_000;
 /**
@@ -145,6 +147,10 @@ export class DownloadHandoffService {
   /** Used by tests to avoid real waiting. */
   sleep: (ms: number) => Promise<void> = (ms) =>
     new Promise((resolve) => setTimeout(resolve, ms));
+  /** Runs something later without holding up shutdown; swapped in tests. */
+  later: (task: () => void, ms: number) => void = (task, ms) => {
+    setTimeout(task, ms).unref?.();
+  };
 
   constructor(
     private readonly prisma: PrismaService,
@@ -1420,12 +1426,13 @@ export class DownloadHandoffService {
         whisparr.status === 'sent'
           ? ' Whisparr has the new file.'
           : whisparr.status === 'failed'
-            ? ` Whisparr didn’t take it yet (${whisparr.reason}); Organizer → “In Stash, not in Whisparr” sends it.`
+            ? ` Whisparr didn’t take it yet (${whisparr.reason}); asking again over the next few minutes, else Organizer → “In Stash, not in Whisparr” sends it.`
             : '';
       if (whisparr.status === 'failed') {
         this.logger.warn(
-          `Whisparr didn't take the new file for Stash scene ${oldSceneId}: ${whisparr.reason}`,
+          `Whisparr didn't take the new file for Stash scene ${oldSceneId} yet: ${whisparr.reason} Trying again in a minute.`,
         );
+        this.retryWhisparrLater(oldSceneId);
       }
       const leftNote =
         left.length > 0
@@ -1463,6 +1470,39 @@ export class DownloadHandoffService {
         `Couldn’t replace the old file: ${messageOf(error)}. Both are kept.`,
       );
     }
+  }
+
+  /**
+   * Whisparr can take longer than the first wait to notice a replaced file is
+   * gone, and until it takes the new one it shows the scene as missing (and
+   * may download it again). Ask again a few times over the next quarter of
+   * an hour, rather than leaving it to Organizer's daily run.
+   */
+  private retryWhisparrLater(sceneId: string, attempt = 0): void {
+    const delay = WHISPARR_RETRY_DELAYS_MS[attempt];
+    if (delay === undefined) {
+      this.logger.warn(
+        `Whisparr still hasn't taken the new file for Stash scene ${sceneId}; Organizer's daily “In Stash, not in Whisparr” sends it.`,
+      );
+      return;
+    }
+    this.later(() => {
+      void this.organizer
+        .syncReplacedScene(sceneId)
+        .catch((error: unknown) => ({
+          status: 'failed' as const,
+          reason: messageOf(error),
+        }))
+        .then((result) => {
+          if (result.status === 'sent') {
+            this.logger.log(
+              `Whisparr took the new file for Stash scene ${sceneId}.`,
+            );
+          } else if (result.status === 'failed') {
+            this.retryWhisparrLater(sceneId, attempt + 1);
+          }
+        });
+    }, delay);
   }
 
   /**
