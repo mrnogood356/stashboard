@@ -108,6 +108,12 @@ interface FeaturedSlide {
 const FEATURED_LIMIT = 5;
 /** Home from an earlier visit is shown while it reloads, if not older than this. */
 const HOME_CACHE_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
+/**
+ * Home left open (a tab, the phone app) checks for news this often, and when
+ * you come back to it after at least this long away: a scene that was
+ * downloading then is in your library now.
+ */
+const HOME_REFRESH_MS = 5 * 60_000;
 const HOME_CACHE_RAILS_KEY = 'home.rails';
 const homeCacheItemsKey = (railId: string) => `home.rail.${railId}`;
 const FEATURED_INTERVAL_MS = 8000;
@@ -272,6 +278,32 @@ export class HomePageComponent implements OnInit, OnDestroy {
     this.setupTagSearch();
     this.setupStudioSearch();
     this.loadHome();
+    this.refreshWhileOpen();
+  }
+
+  private lastLoadedAt = 0;
+  private refreshTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly onVisibilityChange = () => this.refreshIfOld();
+
+  /** Keeps an open Home current: on coming back to it, and every few minutes. */
+  private refreshWhileOpen(): void {
+    if (typeof document === 'undefined') {
+      return;
+    }
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
+    this.refreshTimer = setInterval(() => this.refreshIfOld(), HOME_REFRESH_MS);
+  }
+
+  private refreshIfOld(): void {
+    if (
+      document.visibilityState !== 'visible' ||
+      // Not while a row is being edited: its form would lose its place.
+      this.railFormOpen() ||
+      Date.now() - this.lastLoadedAt < HOME_REFRESH_MS
+    ) {
+      return;
+    }
+    this.loadHome();
   }
 
   private readonly localLibrary = inject(LocalLibraryService);
@@ -434,6 +466,12 @@ export class HomePageComponent implements OnInit, OnDestroy {
     if (this.featuredTimer) {
       clearInterval(this.featuredTimer);
     }
+    if (this.refreshTimer) {
+      clearInterval(this.refreshTimer);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    }
     this.loadSubscription?.unsubscribe();
     this.tagSearchSubscription?.unsubscribe();
     this.studioSearchSubscription?.unsubscribe();
@@ -441,6 +479,7 @@ export class HomePageComponent implements OnInit, OnDestroy {
   }
 
   protected loadHome(): void {
+    this.lastLoadedAt = Date.now();
     this.loadSubscription?.unsubscribe();
     this.configError.set(null);
     // Show Home from the last visit straight away, then refresh it in the background.

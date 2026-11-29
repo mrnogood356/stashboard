@@ -290,7 +290,7 @@ describe('HomePageComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
 
-    return { fixture, discoverService, runtimeHealthService };
+    return { fixture, discoverService, runtimeHealthService, homeService };
   }
 
   function railSectionByTitle(
@@ -512,6 +512,24 @@ describe('HomePageComponent', () => {
 
     expect(fixture.nativeElement.textContent).toContain('Library Scene');
     expect(fixture.nativeElement.textContent).toContain('Discovery Scene');
+  });
+
+  it('checks for news when you come back to it after a while, not straight away', async () => {
+    const { homeService } = await renderPage();
+    expect(homeService.getRails).toHaveBeenCalledTimes(1);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now');
+
+    // Back after a minute: what's shown is still current.
+    clock.mockReturnValue(now + 60_000);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(homeService.getRails).toHaveBeenCalledTimes(1);
+
+    // Back after ten minutes: a scene downloading then may be in the library now.
+    clock.mockReturnValue(now + 10 * 60_000);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(homeService.getRails).toHaveBeenCalledTimes(2);
+    clock.mockRestore();
   });
 
   it('keeps cached Home per user and forgets it on sign-out', async () => {
