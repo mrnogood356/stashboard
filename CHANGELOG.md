@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.7.8](https://github.com/mrnogood356/stashboard/compare/v1.7.7...v1.7.8) (2026-11-29)
+
+
+### Fixed
+
+* **Smaller copies keeps asking Whisparr to take the new file.** After swapping in a smaller file, Stashboard gave Whisparr 30 seconds to notice the old one was gone, then left it to the next morning's Organizer run. Until then Whisparr showed the scene as missing and could have downloaded it again. It now asks again after 1, 3 and 10 more minutes, and logs why if it stops. ([#136](https://github.com/mrnogood356/stashboard/pull/136))
+* **An open Home keeps itself current.** Home loaded its rows once, when opened. Left open in a tab or the phone app, it kept showing scenes as downloading a day after they were in the library. It now checks again when you come back to it after five minutes or more, and every five minutes while it's on screen. ([#135](https://github.com/mrnogood356/stashboard/pull/135))
+* **Search's "See all" lists every matching scene.** It opened the Scenes page sorted by Trending, and StashDB's Trending only includes scenes with recent activity: a search said "See all 100" and listed 21. A search now opens newest first. You can still pick Trending, and clearing the search keeps an order you chose. ([#134](https://github.com/mrnogood356/stashboard/pull/134))
+
 ## [1.7.7](https://github.com/mrnogood356/stashboard/compare/v1.7.6...v1.7.7) (2026-11-27)
 
 
