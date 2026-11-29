@@ -1499,7 +1499,14 @@ export class DownloadHandoffService {
               `Whisparr took the new file for Stash scene ${sceneId}.`,
             );
           } else if (result.status === 'failed') {
+            this.logger.debug(
+              `Whisparr didn't take the new file for Stash scene ${sceneId} on try ${attempt + 2}: ${result.reason}`,
+            );
             this.retryWhisparrLater(sceneId, attempt + 1);
+          } else {
+            this.logger.log(
+              `Stopped asking Whisparr about Stash scene ${sceneId}: ${result.reason}`,
+            );
           }
         });
     }, delay);

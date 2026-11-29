@@ -1565,6 +1565,27 @@ describe('DownloadHandoffService', () => {
       expect(queued).toHaveLength(0);
     });
 
+    it('stops asking, and says why, when Whisparr no longer has the scene', async () => {
+      const queued: Array<() => void> = [];
+      service.later = (task) => queued.push(task);
+      const log = jest.spyOn(Logger.prototype, 'log');
+      organizer.syncReplacedScene
+        .mockResolvedValueOnce({ status: 'failed', reason: 'Old file listed.' })
+        .mockResolvedValueOnce({
+          status: 'skipped',
+          reason: 'Whisparr doesn’t have this scene.',
+        });
+      await replace();
+      queued.shift()!();
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(queued).toHaveLength(0);
+      expect(log).toHaveBeenCalledWith(
+        expect.stringContaining('Whisparr doesn’t have this scene.'),
+      );
+      log.mockRestore();
+    });
+
     it('stops asking after a quarter of an hour, leaving it to the daily run', async () => {
       const queued: Array<() => void> = [];
       service.later = (task) => queued.push(task);
