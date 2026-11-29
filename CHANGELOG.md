@@ -3,17 +3,11 @@
 ## [1.7.8](https://github.com/mrnogood356/stashboard/compare/v1.7.7...v1.7.8) (2026-11-29)
 
 
-### Bug Fixes
+### Fixed
 
-* **home:** an open Home keeps itself current ([d34cf9f](https://github.com/mrnogood356/stashboard/commit/d34cf9f77595c62f62ff3a5b3b2e79e5bb2ca746))
-* **home:** an open Home keeps itself current ([97283a5](https://github.com/mrnogood356/stashboard/commit/97283a5da6c472357c4a1a172444de734514af49))
-* **home:** check five minutes after the last refresh; no doubled scene ([bd36e88](https://github.com/mrnogood356/stashboard/commit/bd36e883f52a14278911b05f388ed0a934285972))
-* **scenes:** a search's See all lists every match, newest first ([bd68db6](https://github.com/mrnogood356/stashboard/commit/bd68db630586a2dd9c555b540d768c920d867ca4))
-* **scenes:** a search's See all lists every match, newest first ([79b89e1](https://github.com/mrnogood356/stashboard/commit/79b89e1a6ec2154f367743895c66927a4ada7710))
-* **scenes:** clearing a search keeps Oldest first ([55e4294](https://github.com/mrnogood356/stashboard/commit/55e42946b5bc7414719a94191b1fb703b045043b))
-* **smaller-copies:** keep asking Whisparr to take a replaced file ([5279ab1](https://github.com/mrnogood356/stashboard/commit/5279ab142f7629812b1c6ba08379e626ad8a9ef3))
-* **smaller-copies:** keep asking Whisparr to take a replaced file ([6ca1460](https://github.com/mrnogood356/stashboard/commit/6ca146047bc60db888ca6cc2cd07602b0e92b121))
-* **smaller-copies:** say why each try to hand Whisparr a file ended ([eba2d18](https://github.com/mrnogood356/stashboard/commit/eba2d18a80512fb9b54cd0e3ad4aab9f5557d6d0))
+* **Smaller copies keeps asking Whisparr to take the new file.** After swapping in a smaller file, Stashboard gave Whisparr 30 seconds to notice the old one was gone, then left it to the next morning's Organizer run. Until then Whisparr showed the scene as missing and could have downloaded it again. It now asks again after 1, 3 and 10 more minutes, and logs why if it stops. ([#136](https://github.com/mrnogood356/stashboard/pull/136))
+* **An open Home keeps itself current.** Home loaded its rows once, when opened. Left open in a tab or the phone app, it kept showing scenes as downloading a day after they were in the library. It now checks again when you come back to it after five minutes or more, and every five minutes while it's on screen. ([#135](https://github.com/mrnogood356/stashboard/pull/135))
+* **Search's "See all" lists every matching scene.** It opened the Scenes page sorted by Trending, and StashDB's Trending only includes scenes with recent activity: a search said "See all 100" and listed 21. A search now opens newest first. You can still pick Trending, and clearing the search keeps an order you chose. ([#134](https://github.com/mrnogood356/stashboard/pull/134))
 
 ## [1.7.7](https://github.com/mrnogood356/stashboard/compare/v1.7.6...v1.7.7) (2026-11-27)
 
