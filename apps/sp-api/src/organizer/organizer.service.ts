@@ -2029,16 +2029,28 @@ export class OrganizerService
         };
       }
       const prints = fingerprintGroup(scene.files);
+      // The two lookups fail separately: losing the scene's own details must
+      // not throw away what the fingerprints said, and a failed fingerprint
+      // lookup must not pass for "the catalog doesn't know this file".
       const [found, wanted] = await Promise.all([
         prints.length > 0
           ? this.stashdb
               .findScenesByFingerprints(source.api, [prints], source.primary)
               .then((lists) => lists[0] ?? [])
+              .catch((error: unknown) => ({ failed: messageOf(error) }))
           : Promise.resolve([] as StashdbMatchScene[]),
         this.stashdb
           .getMatchScenesById(source.api, [catalog.sceneId])
-          .then((answers) => answers.get(catalog.sceneId) ?? null),
+          .then((answers) => answers.get(catalog.sceneId) ?? null)
+          .catch(() => null),
       ]);
+      if (!Array.isArray(found)) {
+        return {
+          verdict: 'held',
+          detail: `Couldn’t look the file up in ${source.name} (${found.failed}), so it wasn’t linked.`,
+          actual: null,
+        };
+      }
       return judgeDownload(
         scene.files[0]?.duration ?? null,
         catalog.sceneId,

@@ -335,6 +335,43 @@ describe('OrganizerService', () => {
       );
     });
 
+    it('holds a download back when the fingerprint lookup fails', async () => {
+      stashdb.findScenesByFingerprints.mockRejectedValue(
+        new Error('timed out'),
+      );
+      await expect(
+        service.checkDownloadedScene('7', {
+          provider: 'FANSDB',
+          sceneId: 'remote-1',
+        }),
+      ).resolves.toMatchObject({ verdict: 'held', actual: null });
+    });
+
+    it('keeps what the fingerprints said when the wanted scene can’t be looked up', async () => {
+      stashdb.getMatchScenesById.mockRejectedValue(new Error('timed out'));
+      await expect(
+        service.checkDownloadedScene('7', {
+          provider: 'FANSDB',
+          sceneId: 'wanted-9',
+        }),
+      ).resolves.toMatchObject({
+        verdict: 'different',
+        actual: { sceneId: 'remote-1' },
+      });
+    });
+
+    it('confirms a download of a scene that was merged into another', async () => {
+      stashdb.getMatchScenesById.mockResolvedValue(
+        new Map([['old-id', remote]]),
+      );
+      await expect(
+        service.checkDownloadedScene('7', {
+          provider: 'FANSDB',
+          sceneId: 'old-id',
+        }),
+      ).resolves.toMatchObject({ verdict: 'confirmed' });
+    });
+
     it('links the scene to the exact catalog scene it was downloaded for', async () => {
       await expect(
         service.linkDownloadedScene('7', {
