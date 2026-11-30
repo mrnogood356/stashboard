@@ -22,7 +22,8 @@ export function judgeDownload(
   wanted: StashdbMatchScene | null,
   catalogName: string,
 ): DownloadCheck {
-  if (found.some((scene) => scene.id === wantedId)) {
+  // A scene merged into another comes back under the one it was merged into.
+  if (found.some((scene) => scene.id === wantedId || scene.id === wanted?.id)) {
     return {
       verdict: 'confirmed',
       detail: `${catalogName} knows this file as the scene it was grabbed for.`,

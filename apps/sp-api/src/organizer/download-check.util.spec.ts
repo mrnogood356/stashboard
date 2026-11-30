@@ -34,6 +34,17 @@ describe('judgeDownload', () => {
     expect(check).toMatchObject({ verdict: 'confirmed', actual: null });
   });
 
+  it('confirms a scene merged into another, which the catalog returns under its new id', () => {
+    const check = judgeDownload(
+      1800,
+      'old',
+      [scene('new', 1800)],
+      scene('new', 1800),
+      'StashDB',
+    );
+    expect(check.verdict).toBe('confirmed');
+  });
+
   it('confirms the wanted scene even when other scenes share the file', () => {
     const check = judgeDownload(
       1800,
