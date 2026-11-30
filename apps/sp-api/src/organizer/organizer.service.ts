@@ -19,6 +19,7 @@ import {
 import {
   StashAdapter,
   StashAdapterBaseConfig,
+  StashOrganizerFile,
   StashOrganizerScene,
 } from '../providers/stash/stash.adapter';
 import {
@@ -2016,6 +2017,7 @@ export class OrganizerService
   async checkDownloadedScene(
     sceneId: string,
     catalog: { provider: CatalogProviderKey; sceneId: string },
+    filePath?: string | null,
   ): Promise<DownloadCheck> {
     try {
       const context = await this.context();
@@ -2028,7 +2030,18 @@ export class OrganizerService
           actual: null,
         };
       }
-      const prints = fingerprintGroup(scene.files);
+      // Only the downloaded file counts: the Stash scene can hold other
+      // files, and theirs would vouch for a download that isn't the scene.
+      const file = downloadedFile(scene.files, filePath);
+      if (!file) {
+        return {
+          verdict: 'held',
+          detail:
+            'The Stash scene has more than one file and the download couldn’t be told apart, so it wasn’t linked.',
+          actual: null,
+        };
+      }
+      const prints = fingerprintGroup([file]);
       // The two lookups fail separately: losing the scene's own details must
       // not throw away what the fingerprints said, and a failed fingerprint
       // lookup must not pass for "the catalog doesn't know this file".
@@ -2052,7 +2065,7 @@ export class OrganizerService
         };
       }
       return judgeDownload(
-        scene.files[0]?.duration ?? null,
+        file.duration ?? null,
         catalog.sceneId,
         found,
         wanted,
@@ -2309,4 +2322,27 @@ function describeMatch(match: MatchCandidateDto): string {
 function sameFile(left: string, right: string): boolean {
   const normalize = (value: string) => value.replace(/\\/g, '/').toLowerCase();
   return normalize(left) === normalize(right);
+}
+
+/**
+ * The downloaded file among a Stash scene's files: the one at its path (or
+ * with its name, when Stash sees the folder under another path), or the only
+ * file there is. Null when it can't be told apart.
+ */
+export function downloadedFile(
+  files: StashOrganizerFile[],
+  filePath?: string | null,
+): StashOrganizerFile | null {
+  if (filePath) {
+    const exact = files.find((file) => file.path === filePath);
+    if (exact) {
+      return exact;
+    }
+    const name = filePath.split(/[\\/]/).pop();
+    const named = files.filter((file) => file.basename === name);
+    if (named.length === 1) {
+      return named[0];
+    }
+  }
+  return files.length === 1 ? files[0] : null;
 }
