@@ -572,7 +572,12 @@ export class HomeService {
     return this.rowCache.get(
       rail,
       () => this.loadRailContent(rail),
-      (kept) => this.withCurrentStatuses(kept),
+      (kept) =>
+        this.withCurrentStatuses(kept).then((content) =>
+          rail.key === HomeRailKey.COMING_SOON
+            ? withoutArrived(content)
+            : content,
+        ),
       // Hiding a studio or tag changes what every row shows; so does a
       // change to the library (a match, a rename, a sync adding, changing or
       // removing scenes), which builds the rows again instead of waiting out
@@ -901,7 +906,13 @@ export class HomeService {
         };
       }
       const items = calendar.items
-        .filter((item) => (item.releaseDate ?? '') >= from)
+        // What Whisparr is still waiting for: a scene already in the
+        // library (it came out today and was downloaded) has arrived.
+        .filter(
+          (item) =>
+            (item.releaseDate ?? '') >= from &&
+            item.status.state !== 'AVAILABLE',
+        )
         .sort((a, b) =>
           (a.releaseDate ?? '').localeCompare(b.releaseDate ?? ''),
         )
@@ -2195,4 +2206,24 @@ function presetRow(
     default:
       return null;
   }
+}
+
+/**
+ * Coming Soon without the scenes that have since arrived in the library, so
+ * a kept row doesn't go on listing them until it's built again.
+ */
+function withoutArrived(content: HomeRailContentDto): HomeRailContentDto {
+  const items = content.items.filter(
+    (item) => item.status.state !== 'AVAILABLE',
+  );
+  return items.length === content.items.length
+    ? content
+    : {
+        ...content,
+        items,
+        message:
+          items.length === 0
+            ? 'Nothing Whisparr is waiting for comes out soon.'
+            : content.message,
+      };
 }

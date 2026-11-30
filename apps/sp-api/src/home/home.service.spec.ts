@@ -13,6 +13,7 @@ import { StashAdapter } from '../providers/stash/stash.adapter';
 import { StashdbAdapter } from '../providers/stashdb/stashdb.adapter';
 import { HybridScenesService } from '../hybrid-scenes/hybrid-scenes.service';
 import { AcquisitionService } from '../acquisition/acquisition.service';
+import { ScenesService } from '../scenes/scenes.service';
 import { HomeService } from './home.service';
 
 const now = new Date('2026-03-24T00:00:00.000Z');
@@ -891,6 +892,63 @@ describe('HomeService', () => {
         ],
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('leaves scenes already in the library out of Coming Soon, even from a kept row', async () => {
+    upsertMock.mockResolvedValue({});
+    findUniqueMock.mockResolvedValue(
+      buildRail({
+        id: 'coming-soon',
+        key: HomeRailKey.COMING_SOON,
+        kind: HomeRailKind.BUILTIN,
+        title: 'Coming Soon',
+        config: { limit: 12 },
+      }),
+    );
+    const today = new Date().toISOString().slice(0, 10);
+    const scene = (id: string, state: string) => ({
+      id,
+      title: `Scene ${id}`,
+      description: null,
+      imageUrl: null,
+      cardImageUrl: null,
+      studioId: null,
+      studio: 'Studio',
+      studioImageUrl: null,
+      releaseDate: today,
+      duration: null,
+      type: 'SCENE',
+      source: 'STASHDB',
+      status: { state },
+      requestable: false,
+    });
+    const getCalendar = jest.fn().mockResolvedValue({
+      items: [scene('waiting', 'REQUESTED'), scene('arrived', 'AVAILABLE')],
+      complete: true,
+      whisparr: 'ok',
+    });
+    service = new HomeService(
+      prismaService,
+      libraryService,
+      catalogProviderService,
+      sceneStatusService,
+      hybridScenesService,
+      acquisitionService,
+      stashAdapter,
+      undefined,
+      { getCalendar } as unknown as ScenesService,
+    );
+
+    const first = await service.getRailContent('coming-soon');
+    expect(first.items.map((item) => item.id)).toEqual(['waiting']);
+
+    // The one still waiting arrives; the kept row drops it too.
+    sceneStatusResolveForScenesMock.mockResolvedValue(
+      new Map([['waiting', { state: 'AVAILABLE' }]]),
+    );
+    const second = await service.getRailContent('coming-soon');
+    expect(second.items).toEqual([]);
+    expect(second.message).toContain('Nothing Whisparr is waiting for');
   });
 
   it('returns projection-backed rail items for the recently added library built-in', async () => {
