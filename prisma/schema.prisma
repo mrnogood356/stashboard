@@ -562,6 +562,16 @@ model DownloadHandoff {
   matchedBy            String?
   /// When Stash first said it was too busy to scan it; cleared once it does.
   stashWaitSince       DateTime?
+  /// Whether it's the scene it was grabbed for, checked before linking:
+  /// confirmed | different | unconfirmed | held (see DownloadVerdict).
+  verdict              String?
+  /// The check in plain words.
+  verdictDetail        String?
+  /// The catalog scene it really is, when `different`.
+  actualSceneId        String?
+  actualTitle          String?
+  /// When you looked at it and said whether it's right.
+  reviewedAt           DateTime?
   /// Cleared from Downloads by you. Kept, so it's never brought in twice.
   clearedAt            DateTime?
   createdAt            DateTime  @default(now())

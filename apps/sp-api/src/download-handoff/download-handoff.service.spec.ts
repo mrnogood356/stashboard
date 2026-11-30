@@ -61,6 +61,11 @@ describe('DownloadHandoffService', () => {
     placePending: false,
     matchedBy: null,
     stashWaitSince: null,
+    verdict: null,
+    verdictDetail: null,
+    actualSceneId: null,
+    actualTitle: null,
+    reviewedAt: null,
     error: null,
     attempts: 0,
     finishedAt: null,
@@ -209,6 +214,11 @@ describe('DownloadHandoffService', () => {
     };
     organizer = {
       linkDownloadedScene: jest.fn().mockResolvedValue({ title: 'Beach Day' }),
+      checkDownloadedScene: jest.fn().mockResolvedValue({
+        verdict: 'confirmed',
+        detail: 'FansDB knows this file as the scene it was grabbed for.',
+        actual: null,
+      }),
       placeInSceneFolder: jest.fn((_sceneId: string, file: string) =>
         Promise.resolve({ to: file, reason: null }),
       ),
@@ -731,6 +741,66 @@ describe('DownloadHandoffService', () => {
       expect(imported?.detail).toContain(`→ ${finalPath}`);
       expect(imported?.detail).toContain(`Put in its folder: ${inFolder}`);
       expect(imported?.detail).toContain('Linked to FansDB scene fdb-scene-1.');
+    });
+
+    it('links a download that turns out to be another scene as that scene, and remembers it', async () => {
+      rows.push(handoff({ id: 'h1' }));
+      await write(video());
+      sabnzbd.history.mockResolvedValue([historyEntry()]);
+      organizer.checkDownloadedScene.mockResolvedValue({
+        verdict: 'different',
+        detail:
+          'FansDB knows this file as “Pool Day”, not the scene it was grabbed for.',
+        actual: { sceneId: 'fdb-other', title: 'Pool Day' },
+      });
+
+      await service.checkOpen();
+
+      // Filed as what it is, so the scene you wanted isn't shown as yours.
+      expect(organizer.linkDownloadedScene).toHaveBeenCalledWith('77', {
+        provider: 'FANSDB',
+        sceneId: 'fdb-other',
+      });
+      expect(row()).toMatchObject({
+        status: 'imported',
+        verdict: 'different',
+        actualSceneId: 'fdb-other',
+        actualTitle: 'Pool Day',
+      });
+      // The same release is then marked when searching for that scene again.
+      const failed = await service.failedReleases(
+        [row().releaseTitle],
+        'fdb-scene-1',
+      );
+      expect([...failed.values()][0]).toContain('“Pool Day”');
+    });
+
+    it('links nothing when the download’s length is far off and the catalog doesn’t know it', async () => {
+      rows.push(handoff({ id: 'h1' }));
+      await write(video());
+      sabnzbd.history.mockResolvedValue([historyEntry()]);
+      organizer.checkDownloadedScene.mockResolvedValue({
+        verdict: 'held',
+        detail:
+          'FansDB doesn’t know this file yet, and it runs 8 min where the scene runs 34 min.',
+        actual: null,
+      });
+
+      await service.checkOpen();
+
+      expect(organizer.linkDownloadedScene).not.toHaveBeenCalled();
+      expect(organizer.placeInSceneFolder).not.toHaveBeenCalled();
+      expect(row()).toMatchObject({
+        status: 'imported',
+        stashSceneId: '77',
+        verdict: 'held',
+      });
+      expect(activity.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: expect.stringContaining('may be the wrong scene') as unknown,
+          status: 'partial',
+        }),
+      );
     });
 
     it('says why when it couldn’t go into its own folder, leaving it in place', async () => {

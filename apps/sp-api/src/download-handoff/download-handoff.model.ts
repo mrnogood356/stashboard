@@ -1,3 +1,4 @@
+import type { DownloadVerdict } from '../organizer/organizer.model';
 import type { CatalogProviderKey } from '../providers/catalog/catalog-provider.util';
 
 export const HANDOFF_SETTINGS_KEY = 'GLOBAL';
@@ -287,6 +288,15 @@ export interface DownloadHandoffDto {
   stashSceneId: string | null;
   /** How it was matched once in Stash; null before, or when not known. */
   matchedBy: MatchedBy | null;
+  /** Whether it's the scene it was grabbed for (see DownloadVerdict); null before it's checked. */
+  verdict: DownloadVerdict | null;
+  /** The check in plain words. */
+  verdictDetail: string | null;
+  /** The catalog scene it really is, when `different`. */
+  actualSceneId: string | null;
+  actualTitle: string | null;
+  /** When you said whether it's right. */
+  reviewedAt: string | null;
   /** When it was brought in (or gave up); null while still on its way. */
   finishedAt: string | null;
   createdAt: string;

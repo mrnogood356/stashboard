@@ -97,6 +97,8 @@ export class DownloadsService {
   /** Which of these releases failed in SABnzbd before; none when unknown. */
   private async failedBefore(
     releases: Array<{ title: string }>,
+    /** The catalog scene searched for: releases that were another scene count too. */
+    sceneId?: string,
   ): Promise<Map<string, string>> {
     if (!this.handoff) {
       return new Map();
@@ -104,6 +106,7 @@ export class DownloadsService {
     try {
       return await this.handoff.failedReleases(
         releases.map((release) => release.title),
+        sceneId,
       );
     } catch (error) {
       this.logger.debug(
@@ -168,7 +171,7 @@ export class DownloadsService {
     }
 
     byGuid.forEach((release) => this.remember(release));
-    const failed = await this.failedBefore([...byGuid.values()]);
+    const failed = await this.failedBefore([...byGuid.values()], scene.id);
     const releases = sortProwlarrReleases(
       [...byGuid.values()].map(({ downloadUrl: _link, ...release }) => {
         const why = failed.get(releaseKeyOf(release.title));

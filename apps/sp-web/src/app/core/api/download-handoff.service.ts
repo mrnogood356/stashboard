@@ -82,11 +82,23 @@ export interface DownloadHandoff {
   stashSceneId: string | null;
   /** How it was matched once in Stash; null before, or when not known. */
   matchedBy: MatchedBy | null;
+  /**
+   * Whether it's the scene it was grabbed for, checked before linking:
+   * `different` (it's another scene, linked as that one), `held` (likely
+   * wrong, linked to nothing), `unconfirmed` or `confirmed`.
+   */
+  verdict?: DownloadVerdict | null;
+  verdictDetail?: string | null;
+  actualSceneId?: string | null;
+  actualTitle?: string | null;
+  reviewedAt?: string | null;
   /** When it was brought in (or gave up); null while still on its way. */
   finishedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
+
+export type DownloadVerdict = 'confirmed' | 'different' | 'unconfirmed' | 'held';
 
 export type DropInWatchState = 'off' | 'watching' | 'problem';
 

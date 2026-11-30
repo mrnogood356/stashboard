@@ -229,6 +229,34 @@ describe('ProcessingPageComponent', () => {
     expect(api.removeFromWhisparr).toHaveBeenCalledWith(8, true);
   });
 
+  it('says when a download turned out to be another scene, or may be the wrong one', async () => {
+    const { root } = await render(
+      processing({
+        recentHandoffs: [
+          handoff({
+            id: 'h1',
+            status: 'imported',
+            stage: 'done',
+            verdict: 'different',
+            actualTitle: 'Pool Day',
+          }),
+          handoff({
+            id: 'h2',
+            status: 'imported',
+            stage: 'done',
+            verdict: 'held',
+            verdictDetail: 'It runs 8 min where the scene runs 34 min.',
+          }),
+        ],
+      }),
+    );
+    expect(root.querySelector('[data-testid="wrong-scene"]')?.textContent).toContain('“Pool Day”');
+    expect(root.querySelector('[data-testid="wrong-scene"]')?.textContent).toContain(
+      'still wanted',
+    );
+    expect(root.querySelector('[data-testid="held-download"]')?.textContent).toContain('8 min');
+  });
+
   it('offers Clear history while there is any', async () => {
     const { root, api } = await render(
       processing({ recentHandoffs: [handoff({ id: 'h2', status: 'imported', stage: 'done' })] }),

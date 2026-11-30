@@ -50,6 +50,7 @@ import {
   type Context,
   type MatchCandidateDto,
   type MatchProposalDto,
+  type DownloadCheck,
   type MatchSource,
   type OrganizerRunDto,
   type SceneMatchesDto,
@@ -58,6 +59,7 @@ import {
   type WaitingScene,
   type WhisparrSyncResult,
 } from './organizer.model';
+import { judgeDownload } from './download-check.util';
 import {
   cacheKey,
   candidateId,
@@ -2002,6 +2004,55 @@ export class OrganizerService
     await this.forgetProposals([sceneId]);
     this.scheduleRefresh();
     return { title: match.title ?? null };
+  }
+
+  /**
+   * Whether a downloaded file really is the catalog scene it was grabbed
+   * for, before it's linked: a release's name can say one scene and hold
+   * another. The catalog's fingerprints decide when it knows the file;
+   * otherwise the length has to be close. Never throws: a failed lookup
+   * counts as not confirmed.
+   */
+  async checkDownloadedScene(
+    sceneId: string,
+    catalog: { provider: CatalogProviderKey; sceneId: string },
+  ): Promise<DownloadCheck> {
+    try {
+      const context = await this.context();
+      const source = await this.sourceForProvider(context, catalog.provider);
+      const scene = await this.stash.getOrganizerScene(context.config, sceneId);
+      if (!scene) {
+        return {
+          verdict: 'unconfirmed',
+          detail: 'Stash no longer has the file, so it couldn’t be checked.',
+          actual: null,
+        };
+      }
+      const prints = fingerprintGroup(scene.files);
+      const [found, wanted] = await Promise.all([
+        prints.length > 0
+          ? this.stashdb
+              .findScenesByFingerprints(source.api, [prints], source.primary)
+              .then((lists) => lists[0] ?? [])
+          : Promise.resolve([] as StashdbMatchScene[]),
+        this.stashdb
+          .getMatchScenesById(source.api, [catalog.sceneId])
+          .then((answers) => answers.get(catalog.sceneId) ?? null),
+      ]);
+      return judgeDownload(
+        scene.files[0]?.duration ?? null,
+        catalog.sceneId,
+        found,
+        wanted,
+        source.name,
+      );
+    } catch (error) {
+      return {
+        verdict: 'unconfirmed',
+        detail: `Couldn’t check it against the catalog: ${messageOf(error)}`,
+        actual: null,
+      };
+    }
   }
 
   /**
