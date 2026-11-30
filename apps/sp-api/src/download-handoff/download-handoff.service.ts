@@ -1319,10 +1319,11 @@ export class DownloadHandoffService {
     // A release's name can say one scene and hold another: checked against
     // the catalog before it's linked, so a wrong grab isn't filed as the
     // scene you wanted (which then looks like it's in your library).
-    const check = await this.organizer.checkDownloadedScene(sceneId, {
-      provider,
-      sceneId: catalogSceneId,
-    });
+    const check = await this.organizer.checkDownloadedScene(
+      sceneId,
+      { provider, sceneId: catalogSceneId },
+      finalPath,
+    );
     const verdictData = {
       verdict: check.verdict,
       verdictDetail: check.detail.slice(0, 500),

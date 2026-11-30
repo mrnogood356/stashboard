@@ -360,6 +360,45 @@ describe('OrganizerService', () => {
       });
     });
 
+    it('judges only the downloaded file when the Stash scene holds others', async () => {
+      const scene = localScene();
+      stash.getOrganizerScene.mockResolvedValue({
+        ...scene,
+        files: [
+          {
+            ...scene.files[0],
+            id: 'old',
+            path: '/lib/old.mp4',
+            basename: 'old.mp4',
+          },
+          {
+            ...scene.files[0],
+            id: 'new',
+            path: '/dl/new.mp4',
+            basename: 'new.mp4',
+            fingerprints: [{ type: 'phash', value: 'new' }],
+          },
+        ],
+      });
+      await service.checkDownloadedScene(
+        '7',
+        { provider: 'FANSDB', sceneId: 'remote-1' },
+        '/dl/new.mp4',
+      );
+      expect(stashdb.findScenesByFingerprints).toHaveBeenCalledWith(
+        expect.anything(),
+        [[{ hash: 'new', algorithm: 'PHASH' }]],
+        expect.anything(),
+      );
+      await expect(
+        service.checkDownloadedScene(
+          '7',
+          { provider: 'FANSDB', sceneId: 'remote-1' },
+          '/dl/other.mp4',
+        ),
+      ).resolves.toMatchObject({ verdict: 'held' });
+    });
+
     it('confirms a download of a scene that was merged into another', async () => {
       stashdb.getMatchScenesById.mockResolvedValue(
         new Map([['old-id', remote]]),
