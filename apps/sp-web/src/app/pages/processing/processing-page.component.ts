@@ -5,6 +5,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { Observable, Subscription } from 'rxjs';
 import {
   DownloadHandoffApiService,
+  DownloadReviewAnswer,
   DropInWatchStatus,
   Processing,
   ProcessingDropIn,
@@ -13,7 +14,7 @@ import {
   WhisparrImports,
 } from '../../core/api/download-handoff.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
-import { fileSize, matchNote, relativeTime, stageLabel } from './processing.format';
+import { clockTime, fileSize, matchNote, relativeTime, stageLabel } from './processing.format';
 import {
   Stage,
   percentText,
@@ -70,6 +71,18 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
   protected readonly whisparr = signal<WhisparrImports | null>(null);
   /** The queue entry whose Remove is waiting for a second tap. */
   protected readonly confirmRemove = signal<number | null>(null);
+
+  /** The download whose "Wrong scene, delete it" is waiting for a second tap. */
+  protected readonly confirmDelete = signal<string | null>(null);
+
+  /** Downloads that may be the wrong scene: the ones it caught first, then the ones it couldn't check. */
+  protected readonly toReview = computed(() => {
+    const all = (this.data()?.recentHandoffs ?? []).filter((entry) => !!entry.review);
+    return [
+      ...all.filter((entry) => entry.verdict === 'different' || entry.verdict === 'held'),
+      ...all.filter((entry) => entry.verdict !== 'different' && entry.verdict !== 'held'),
+    ];
+  });
 
   protected readonly watch = computed(() => this.data()?.dropIns.watch ?? null);
   /** "47% · 8 min left", in the same words as Requests. */
@@ -179,6 +192,31 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
     });
   }
 
+  /**
+   * Your answer on a download that may be the wrong scene. Deleting asks
+   * first: the first tap arms it, the second deletes the file.
+   */
+  protected reviewHandoff(entry: ProcessingHandoff, answer: DownloadReviewAnswer): void {
+    if (answer === 'wrong-delete' && this.confirmDelete() !== entry.id) {
+      this.confirmDelete.set(entry.id);
+      return;
+    }
+    this.confirmDelete.set(null);
+    this.busy.set(entry.id);
+    const wanted = entry.review?.wanted?.title ?? entry.scene?.title ?? 'the scene';
+    const success =
+      answer === 'right'
+        ? `Linked to “${wanted}”`
+        : answer === 'wrong-delete'
+          ? 'Deleted the wrong download; the scene is still wanted'
+          : `Kept it; “${wanted}” is still wanted`;
+    this.run(this.api.reviewHandoff(entry.id, answer), {
+      done: () => this.busy.set(null),
+      failed: 'Couldn’t save your answer',
+      success,
+    });
+  }
+
   protected clearHandoff(entry: ProcessingHandoff): void {
     this.busy.set(entry.id);
     this.run(this.api.clearHandoff(entry.id), {
@@ -229,6 +267,7 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
   /** Where a file that isn't matched yet is matched by hand. */
   protected readonly findMatchQuery = { edit: 1, returnTo: '/processing' };
   protected fileSize = fileSize;
+  protected clockTime = clockTime;
 
   protected ago(iso: string | null): string | null {
     return relativeTime(iso, this.now());

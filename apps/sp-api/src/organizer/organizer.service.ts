@@ -2056,6 +2056,32 @@ export class OrganizerService
   }
 
   /**
+   * Takes a catalog scene's link off a Stash scene: a download you said
+   * isn't that scene, so the scene shows as still wanted again.
+   */
+  async unlinkDownloadedScene(
+    sceneId: string,
+    catalogSceneId: string,
+  ): Promise<void> {
+    const context = await this.context();
+    const scene = await this.stash.getOrganizerScene(context.config, sceneId);
+    if (!scene) {
+      return;
+    }
+    const kept = scene.stashIds.filter(
+      (link) => link.stashId !== catalogSceneId,
+    );
+    if (kept.length === scene.stashIds.length) {
+      return;
+    }
+    await this.stash.setSceneStashIds(context.config, sceneId, kept);
+    this.logger.log(
+      `Unlinked Stash scene ${sceneId} from catalog scene ${catalogSceneId}.`,
+    );
+    this.scheduleRefresh();
+  }
+
+  /**
    * StashDB or FansDB as a match source: with Stashboard's own address and key,
    * and the endpoint Stash knows it by, so the link lines up with Stash's.
    */

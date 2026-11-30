@@ -1,4 +1,16 @@
-import { Controller, Get, HttpCode, Param, Post } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+} from '@nestjs/common';
+import {
+  DOWNLOAD_REVIEW_ANSWERS,
+  type DownloadReviewAnswer,
+} from './download-handoff.model';
 import { DownloadDropInService } from './download-drop-in.service';
 import { DownloadHandoffService } from './download-handoff.service';
 import { DownloadProcessingService } from './download-processing.service';
@@ -63,6 +75,26 @@ export class DownloadProcessingController {
   @HttpCode(200)
   async retryHandoff(@Param('id') id: string) {
     await this.handoff.retry(id);
+    return this.processing.snapshot();
+  }
+
+  /** Your answer on a download that may be the wrong scene: right, wrong, or wrong and delete it. */
+  @Post('handoffs/:id/review')
+  @HttpCode(200)
+  async reviewHandoff(
+    @Param('id') id: string,
+    @Body() body: { answer?: unknown },
+  ) {
+    const answer = body?.answer;
+    if (
+      typeof answer !== 'string' ||
+      !(DOWNLOAD_REVIEW_ANSWERS as readonly string[]).includes(answer)
+    ) {
+      throw new BadRequestException(
+        'Say whether it’s right, wrong, or wrong and to delete it.',
+      );
+    }
+    await this.handoff.review(id, answer as DownloadReviewAnswer);
     return this.processing.snapshot();
   }
 }

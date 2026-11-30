@@ -211,9 +211,11 @@ describe('DownloadHandoffService', () => {
       waitForJob: jest.fn().mockResolvedValue('FINISHED'),
       sceneIdsForPaths: jest.fn().mockResolvedValue(['77']),
       startLibraryTask: jest.fn().mockResolvedValue('job-2'),
+      deleteScene: jest.fn().mockResolvedValue(undefined),
     };
     organizer = {
       linkDownloadedScene: jest.fn().mockResolvedValue({ title: 'Beach Day' }),
+      unlinkDownloadedScene: jest.fn().mockResolvedValue(undefined),
       checkDownloadedScene: jest.fn().mockResolvedValue({
         verdict: 'confirmed',
         detail: 'FansDB knows this file as the scene it was grabbed for.',
@@ -1835,6 +1837,97 @@ describe('DownloadHandoffService', () => {
       status: 'ignored',
     });
     expect(sabnzbd.history).not.toHaveBeenCalled();
+  });
+
+  describe('checking a download that may be the wrong scene', () => {
+    const imported = (overrides: Partial<DownloadHandoff> = {}) =>
+      handoff({
+        id: 'h1',
+        status: 'imported',
+        stashSceneId: '77',
+        finishedAt: new Date(),
+        ...overrides,
+      });
+
+    it('relinks one the catalog called another scene when you say it is the wanted one', async () => {
+      rows.push(
+        imported({
+          verdict: 'different',
+          actualSceneId: 'fdb-other',
+          actualTitle: 'Pool Day',
+        }),
+      );
+
+      await service.review('h1', 'right');
+
+      expect(organizer.unlinkDownloadedScene).toHaveBeenCalledWith(
+        '77',
+        'fdb-other',
+      );
+      expect(organizer.linkDownloadedScene).toHaveBeenCalledWith('77', {
+        provider: 'FANSDB',
+        sceneId: 'fdb-scene-1',
+      });
+      expect(row()).toMatchObject({
+        verdict: 'confirmed',
+        actualSceneId: null,
+        reviewedAt: expect.any(Date) as unknown,
+      });
+    });
+
+    it('links a held download when you say it’s right', async () => {
+      rows.push(imported({ verdict: 'held' }));
+      await service.review('h1', 'right');
+      expect(organizer.unlinkDownloadedScene).not.toHaveBeenCalled();
+      expect(organizer.linkDownloadedScene).toHaveBeenCalledWith('77', {
+        provider: 'FANSDB',
+        sceneId: 'fdb-scene-1',
+      });
+    });
+
+    it('takes the wanted scene’s link off one you say is wrong, and remembers the release', async () => {
+      rows.push(imported({ verdict: 'unconfirmed' }));
+
+      await service.review('h1', 'wrong');
+
+      expect(organizer.unlinkDownloadedScene).toHaveBeenCalledWith(
+        '77',
+        'fdb-scene-1',
+      );
+      expect(stash.deleteScene).not.toHaveBeenCalled();
+      expect(row()).toMatchObject({ verdict: 'different', stashSceneId: '77' });
+      const failed = await service.failedReleases(
+        [row().releaseTitle],
+        'fdb-scene-1',
+      );
+      expect(failed.size).toBe(1);
+    });
+
+    it('deletes the file when you say it’s wrong and to delete it', async () => {
+      rows.push(imported({ verdict: 'held' }));
+
+      await service.review('h1', 'wrong-delete');
+
+      // Held, so never linked: nothing to take off.
+      expect(organizer.unlinkDownloadedScene).not.toHaveBeenCalled();
+      expect(stash.deleteScene).toHaveBeenCalledWith(
+        expect.anything(),
+        '77',
+        true,
+      );
+      expect(row()).toMatchObject({
+        verdict: 'different',
+        stashSceneId: null,
+        clearedAt: expect.any(Date) as unknown,
+      });
+    });
+
+    it('refuses a download added in SABnzbd by hand', async () => {
+      rows.push(imported({ source: 'sabnzbd-manual', sceneId: null }));
+      await expect(service.review('h1', 'wrong')).rejects.toThrow(
+        'Only a download brought in for a scene',
+      );
+    });
   });
 
   describe('retry', () => {

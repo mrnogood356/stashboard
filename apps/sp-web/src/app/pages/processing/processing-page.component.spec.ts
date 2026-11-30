@@ -120,6 +120,7 @@ async function render(
     importFromWhisparr: vi.fn().mockReturnValue(of({ ...whisparrImports, items: [] })),
     removeFromWhisparr: vi.fn().mockReturnValue(of({ ...whisparrImports, items: [] })),
     ignore: vi.fn().mockReturnValue(of({})),
+    reviewHandoff: vi.fn().mockReturnValue(of(processing())),
   };
   const notifications = { success: vi.fn(), error: vi.fn(), info: vi.fn() };
   await TestBed.configureTestingModule({
@@ -255,6 +256,100 @@ describe('ProcessingPageComponent', () => {
       'still wanted',
     );
     expect(root.querySelector('[data-testid="held-download"]')?.textContent).toContain('8 min');
+  });
+
+  it('shows a download that may be the wrong scene beside the scene it was grabbed for', async () => {
+    const wanted = {
+      id: 'want-1',
+      title: 'Beach House',
+      imageUrl: 'http://img/wanted.jpg',
+      studio: 'Sunny',
+      date: '2026-05-01',
+      performers: ['Ava', 'Mia'],
+      duration: 2040,
+    };
+    const actual = { ...wanted, id: 'real-1', title: 'Pool Day', imageUrl: 'http://img/pool.jpg' };
+    const { root, api, fixture } = await render(
+      processing({
+        recentHandoffs: [
+          handoff({
+            id: 'h0',
+            status: 'imported',
+            stage: 'done',
+            verdict: 'unconfirmed',
+            review: {
+              wanted,
+              arrived: { imageUrl: null, duration: null, resolution: null, fileName: null },
+              actual: null,
+            },
+          }),
+          handoff({
+            id: 'h1',
+            status: 'imported',
+            stage: 'done',
+            verdict: 'different',
+            verdictDetail: 'The file is “Pool Day”.',
+            review: {
+              wanted,
+              arrived: {
+                imageUrl: 'http://img/frame.jpg',
+                duration: 3723,
+                resolution: '1080p',
+                fileName: 'beach.house.mp4',
+              },
+              actual,
+            },
+          }),
+          handoff({ id: 'h2', status: 'imported', stage: 'done' }),
+        ],
+      }),
+    );
+    const cards = root.querySelectorAll('[data-testid="review-card"]');
+    expect(cards.length).toBe(2);
+    // The one it caught as a different scene comes first.
+    const card = cards[0];
+    expect(card.getAttribute('data-verdict')).toBe('different');
+    expect(text(card.querySelector('[data-testid="review-wanted"]'))).toContain('Beach House');
+    expect(text(card.querySelector('[data-testid="review-wanted"]'))).toContain('34:00');
+    expect(text(card.querySelector('[data-testid="review-wanted"]'))).toContain('Ava, Mia');
+    const arrived = card.querySelector('[data-testid="review-arrived"]');
+    expect(arrived?.querySelector('img')?.getAttribute('src')).toBe('http://img/frame.jpg');
+    expect(text(arrived)).toContain('1:02:03');
+    expect(text(arrived)).toContain('1080p');
+    expect(text(card.querySelector('[data-testid="review-actual"]'))).toContain('Pool Day');
+    expect(text(card.querySelector('[data-testid="review-wrong"]'))).toContain('“Pool Day”');
+    expect(cards[1].querySelector('[data-testid="review-actual"]')).toBeNull();
+
+    (card.querySelector('[data-testid="review-right"]') as HTMLButtonElement).click();
+    expect(api.reviewHandoff).toHaveBeenCalledWith('h1', 'right');
+    fixture.detectChanges();
+  });
+
+  it('asks before deleting a wrong download', async () => {
+    const { root, api, fixture } = await render(
+      processing({
+        recentHandoffs: [
+          handoff({
+            id: 'h1',
+            status: 'imported',
+            stage: 'done',
+            verdict: 'held',
+            review: {
+              wanted: null,
+              arrived: { imageUrl: null, duration: 60, resolution: null, fileName: 'x.mp4' },
+              actual: null,
+            },
+          }),
+        ],
+      }),
+    );
+    const remove = root.querySelector('[data-testid="review-delete"]') as HTMLButtonElement;
+    remove.click();
+    fixture.detectChanges();
+    expect(api.reviewHandoff).not.toHaveBeenCalled();
+    expect(text(remove)).toContain('Tap again');
+    remove.click();
+    expect(api.reviewHandoff).toHaveBeenCalledWith('h1', 'wrong-delete');
   });
 
   it('offers Clear history while there is any', async () => {

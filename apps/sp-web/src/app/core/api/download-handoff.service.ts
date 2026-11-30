@@ -163,8 +163,42 @@ export interface HandoffScene {
   studio: string | null;
 }
 
+/** A catalog scene on a "Check this download" card. */
+export interface ReviewScene {
+  id: string;
+  title: string | null;
+  imageUrl: string | null;
+  studio: string | null;
+  /** YYYY-MM-DD. */
+  date: string | null;
+  performers: string[];
+  /** Seconds. */
+  duration: number | null;
+}
+
+/**
+ * What a download that may be the wrong scene needs you to see: the scene it
+ * was grabbed for, a frame from the file itself, and the scene the catalog
+ * says the file is, when it knows.
+ */
+export interface HandoffReview {
+  wanted: ReviewScene | null;
+  arrived: {
+    /** A frame from the downloaded file. */
+    imageUrl: string | null;
+    duration: number | null;
+    resolution: string | null;
+    fileName: string | null;
+  };
+  actual: ReviewScene | null;
+}
+
+export type DownloadReviewAnswer = 'right' | 'wrong' | 'wrong-delete';
+
 export interface ProcessingHandoff extends DownloadHandoff {
   stage: HandoffStage;
+  /** Set when the download may be the wrong scene and you haven't looked yet. Older APIs: missing. */
+  review?: HandoffReview | null;
   /** Older APIs: missing. */
   scene?: HandoffScene | null;
   progress: number | null;
@@ -244,6 +278,14 @@ export class DownloadHandoffApiService {
     return this.http.post<Processing>(
       `/api/downloads/processing/handoffs/${encodeURIComponent(id)}/retry`,
       {},
+    );
+  }
+
+  /** Your answer on a download that may be the wrong scene. */
+  reviewHandoff(id: string, answer: DownloadReviewAnswer): Observable<Processing> {
+    return this.http.post<Processing>(
+      `/api/downloads/processing/handoffs/${encodeURIComponent(id)}/review`,
+      { answer },
     );
   }
 

@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { PrismaService } from '../prisma/prisma.service';
 import { stashMediaUrl } from '../media/media-url.util';
 import { CatalogProviderService } from '../providers/catalog/catalog-provider.service';
+import { StashAdapter } from '../providers/stash/stash.adapter';
 import { StashdbAdapter } from '../providers/stashdb/stashdb.adapter';
 import { withStashImageSize } from '../providers/stashdb/stashdb-image-url.util';
 import {
@@ -17,7 +18,9 @@ import {
   DEFAULT_HANDOFF_CATEGORY,
   MANUAL_HANDOFF_SOURCE,
   OPEN_HANDOFF_STATUSES,
+  type HandoffReviewDto,
   type HandoffSceneDto,
+  type ReviewSceneDto,
   type HandoffStatus,
   type ProcessingDropInDto,
   type ProcessingDto,
@@ -58,6 +61,11 @@ export class DownloadProcessingService {
     { scene: HandoffSceneDto | null; until: number }
   >();
   private readonly pendingLookups = new Map<string, Promise<void>>();
+  /** Scenes for review cards, with their date, performers and length. */
+  private readonly reviewScenes = new Map<
+    string,
+    { scene: ReviewSceneDto | null; until: number }
+  >();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -66,6 +74,7 @@ export class DownloadProcessingService {
     private readonly sabnzbd: SabnzbdAdapter,
     @Optional() private readonly catalog?: CatalogProviderService,
     @Optional() private readonly stashdb?: StashdbAdapter,
+    @Optional() private readonly stash?: StashAdapter,
   ) {}
 
   async snapshot(now = Date.now()): Promise<ProcessingDto> {
@@ -110,7 +119,12 @@ export class DownloadProcessingService {
     const handoffs = open.map((row) =>
       withScene(handoffItem(row, live ?? null)),
     );
-    const recentHandoffs = done.map((row) => withScene(handoffItem(row, null)));
+    const reviews = await this.reviewsFor(done);
+    const recentHandoffs = done.map((row) => {
+      const item = withScene(handoffItem(row, null));
+      const review = reviews.get(row.id);
+      return review ? { ...item, review } : item;
+    });
     const recent = recentDropIns.map(dropInItem);
     const since = now - PROBLEM_WINDOW_MS;
     const recentFailures =
@@ -255,6 +269,103 @@ export class DownloadProcessingService {
       }
     }
     return scenes;
+  }
+
+  /**
+   * For each download that may be the wrong scene and that you haven't
+   * looked at: the scene it was grabbed for, a frame from the file, and
+   * what the catalog says the file is. A part that can't be read is left
+   * empty; the card still shows the rest.
+   */
+  private async reviewsFor(
+    rows: DownloadHandoff[],
+  ): Promise<Map<string, HandoffReviewDto>> {
+    const due = rows.filter(needsReview).slice(0, REVIEW_LIMIT);
+    const reviews = new Map<string, HandoffReviewDto>();
+    if (due.length === 0) {
+      return reviews;
+    }
+    const config = this.stash ? await this.handoff.stashConfig() : null;
+    await Promise.all(
+      due.map(async (row) => {
+        const [wanted, actual, file] = await Promise.all([
+          this.reviewScene(row.sceneId!, row.provider),
+          row.actualSceneId
+            ? this.reviewScene(row.actualSceneId, row.provider)
+            : Promise.resolve(null),
+          config && this.stash
+            ? this.stash
+                .getOrganizerScene(config, row.stashSceneId!)
+                .catch(() => null)
+            : Promise.resolve(null),
+        ]);
+        const main = file?.files[0] ?? null;
+        reviews.set(row.id, {
+          wanted,
+          actual,
+          arrived: {
+            imageUrl: file
+              ? stashMediaUrl(
+                  `scenes/${encodeURIComponent(file.id)}/screenshot`,
+                  file.screenshotVersion,
+                  640,
+                )
+              : null,
+            duration: main?.duration ?? null,
+            resolution: main?.height ? `${main.height}p` : null,
+            fileName: main?.basename ?? null,
+          },
+        });
+      }),
+    );
+    return reviews;
+  }
+
+  /** A catalog scene for a review card, remembered like the rest. */
+  private async reviewScene(
+    id: string,
+    provider: string | null,
+  ): Promise<ReviewSceneDto | null> {
+    const now = Date.now();
+    const known = this.reviewScenes.get(id);
+    if (known && known.until > now) {
+      return known.scene;
+    }
+    let scene: ReviewSceneDto | null = null;
+    if (this.catalog && this.stashdb) {
+      try {
+        const catalog = await this.catalog.getProvider(
+          provider === 'FANSDB' ? 'FANSDB' : 'STASHDB',
+        );
+        const details = await this.stashdb.getSceneById(id, {
+          baseUrl: catalog.baseUrl,
+          apiKey: catalog.apiKey,
+        });
+        scene = {
+          id,
+          title: details.title,
+          imageUrl: details.imageUrl
+            ? withStashImageSize(details.imageUrl, 600)
+            : null,
+          studio: details.studioName ?? null,
+          date: details.releaseDate ?? null,
+          performers: details.performers.map((performer) => performer.name),
+          duration: details.duration ?? null,
+        };
+      } catch (error) {
+        this.logger.debug(
+          `Couldn't look up scene ${id} for a download check: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+    if (this.reviewScenes.size > 200) {
+      this.reviewScenes.clear();
+    }
+    this.reviewScenes.set(id, {
+      scene,
+      until: now + (scene ? CATALOG_SCENE_TTL_MS : CATALOG_MISS_TTL_MS),
+    });
+    return scene;
   }
 
   /** One scene straight from its catalog; remembers a miss for a shorter while. */
@@ -451,4 +562,20 @@ function dropInItem(row: DownloadDropIn): ProcessingDropInDto {
     canRetry: row.status === 'failed',
     canClear: row.status === 'imported' || row.status === 'failed',
   };
+}
+
+/** Downloads checked on one load at most: each costs a Stash and catalog lookup. */
+const REVIEW_LIMIT = 10;
+
+/** In the library, maybe the wrong scene, and not looked at yet. */
+export function needsReview(row: DownloadHandoff): boolean {
+  return (
+    row.status === 'imported' &&
+    !!row.sceneId &&
+    !!row.stashSceneId &&
+    !row.reviewedAt &&
+    (row.verdict === 'different' ||
+      row.verdict === 'held' ||
+      row.verdict === 'unconfirmed')
+  );
 }

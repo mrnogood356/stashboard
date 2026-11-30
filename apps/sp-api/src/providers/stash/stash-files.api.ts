@@ -201,6 +201,32 @@ export abstract class StashFilesApi extends StashJobsApi {
     };
   }
 
+  /** Sets a scene's catalog links to exactly these (removing one unlinks it). */
+  async setSceneStashIds(
+    config: StashAdapterBaseConfig,
+    sceneId: string,
+    stashIds: Array<{ endpoint: string; stashId: string }>,
+  ): Promise<void> {
+    const id = this.normalizeEntityId(sceneId);
+    if (!id) {
+      return;
+    }
+    await this.executeQuery(
+      config,
+      `mutation SetStashIds($input: SceneUpdateInput!) { sceneUpdate(input: $input) { id } }`,
+      {
+        input: {
+          id,
+          stash_ids: stashIds.map((link) => ({
+            endpoint: link.endpoint,
+            stash_id: link.stashId,
+          })),
+        },
+      },
+      false,
+    );
+  }
+
   /** Removes a scene from Stash, and its file from disk when asked. */
   async deleteScene(
     config: StashAdapterBaseConfig,

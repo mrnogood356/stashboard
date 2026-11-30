@@ -1,3 +1,4 @@
+import type { StashAdapter } from '../providers/stash/stash.adapter';
 import type { DownloadDropIn, DownloadHandoff } from '@prisma/client';
 import type { CatalogProviderService } from '../providers/catalog/catalog-provider.service';
 import type { StashdbAdapter } from '../providers/stashdb/stashdb.adapter';
@@ -402,6 +403,105 @@ describe('DownloadProcessingService', () => {
       studio: 'Northside',
     });
     expect(snapshot.handoffs[1].scene).toBeNull();
+  });
+
+  it('shows a download that may be the wrong scene with the wanted scene, a frame of the file and what it really is', async () => {
+    const { prisma } = setup({ open: [], done: [], placed: [], recent: [] });
+    const wrong = handoff({
+      id: 'h9',
+      status: 'imported',
+      sceneId: 'wanted-1',
+      stashSceneId: '77',
+      verdict: 'different',
+      actualSceneId: 'other-1',
+      actualTitle: 'Pool Day',
+      finishedAt: at,
+    });
+    const looked = handoff({
+      id: 'h10',
+      status: 'imported',
+      sceneId: 'wanted-2',
+      stashSceneId: '78',
+      verdict: 'different',
+      reviewedAt: at,
+      finishedAt: at,
+    });
+    prisma.downloadHandoff.findMany.mockImplementation(
+      ({ where }: { where: { status: object } }) =>
+        Promise.resolve('in' in where.status ? [] : [wrong, looked]),
+    );
+    const details = (id: string, title: string) => ({
+      id,
+      title,
+      imageUrl: `https://cdn.stashdb.org/images/${id}`,
+      studioName: 'Northside',
+      releaseDate: '2026-11-28',
+      duration: 1800,
+      performers: [{ name: 'Jane Doe' }],
+    });
+    const stashdb = {
+      getSceneById: jest.fn((id: string) =>
+        Promise.resolve(
+          details(id, id === 'wanted-1' ? 'Beach Day' : 'Pool Day'),
+        ),
+      ),
+    };
+    const catalog = {
+      getProvider: jest
+        .fn()
+        .mockResolvedValue({ baseUrl: 'http://db', apiKey: null }),
+    };
+    const stash = {
+      getOrganizerScene: jest.fn().mockResolvedValue({
+        id: '77',
+        screenshotVersion: '5',
+        files: [
+          { duration: 1795, height: 1080, basename: 'Release.1080p.mp4' },
+        ],
+      }),
+    };
+    const handoffService = {
+      getSettings: jest
+        .fn()
+        .mockResolvedValue({ enabled: true, category: 'stashboard' }),
+      sabConfig: jest.fn().mockResolvedValue(null),
+      stashConfig: jest
+        .fn()
+        .mockResolvedValue({ baseUrl: 'http://stash', apiKey: null }),
+    };
+    const service = new DownloadProcessingService(
+      prisma as unknown as PrismaService,
+      handoffService as unknown as DownloadHandoffService,
+      {
+        status: jest.fn().mockReturnValue(watching),
+      } as unknown as DownloadDropInService,
+      {} as unknown as SabnzbdAdapter,
+      catalog as unknown as CatalogProviderService,
+      stashdb as unknown as StashdbAdapter,
+      stash as unknown as StashAdapter,
+    );
+
+    const snapshot = await service.snapshot(at.getTime());
+
+    const card = snapshot.recentHandoffs.find(
+      (item) => item.id === 'h9',
+    )!.review!;
+    expect(card.wanted).toMatchObject({
+      title: 'Beach Day',
+      performers: ['Jane Doe'],
+      date: '2026-11-28',
+    });
+    expect(card.actual).toMatchObject({ title: 'Pool Day' });
+    expect(card.arrived).toEqual({
+      imageUrl: '/api/media/stash/scenes/77/screenshot?v=5&w=640',
+      duration: 1795,
+      resolution: '1080p',
+      fileName: 'Release.1080p.mp4',
+    });
+    // Already looked at: no card.
+    expect(
+      snapshot.recentHandoffs.find((item) => item.id === 'h10')!.review,
+    ).toBeUndefined();
   });
 
   it('asks SABnzbd at most every few seconds, and only with downloads in flight', async () => {
