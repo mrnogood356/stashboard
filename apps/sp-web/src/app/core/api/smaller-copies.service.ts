@@ -182,7 +182,7 @@ export class SmallerCopiesApiService {
 }
 
 /** This browser's time zone (IANA name), or null when it can't say. */
-function localTimeZone(): string | null {
+export function localTimeZone(): string | null {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || null;
   } catch {

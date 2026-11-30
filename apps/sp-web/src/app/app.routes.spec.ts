@@ -60,6 +60,7 @@ describe('app routes', () => {
       'following',
       'acquisition',
       'processing',
+      'find-missing',
       'library/scene/:sceneId',
       'library/performer/:id/all',
       'library/performer/:id',

@@ -914,3 +914,47 @@ model FollowedScene {
   @@index([sceneId])
   @@index([state, foundAt])
 }
+
+/// Find missing: searches Prowlarr for wanted scenes Whisparr hasn't found,
+/// one at a time at a set pace, and grabs (or lists for you) a sure match.
+model FindMissingSettings {
+  key            String   @id @default("GLOBAL")
+  enabled        Boolean  @default(false)
+  /// Grab a sure match by itself, or list it for you to grab.
+  autoGrab       Boolean  @default(false)
+  scenesPerHour  Int      @default(6)
+  /// Downloads it has sent that may be on their way at once.
+  maxOnTheWay    Int      @default(2)
+  activeFromHour Int?
+  activeToHour   Int?
+  /// The time zone the hours are in; null: the server's.
+  timeZone       String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+/// Find missing: the last search for a wanted scene, and when it's due again.
+model FindMissingAttempt {
+  /// The catalog scene (SceneIndex.stashId).
+  sceneId      String   @id
+  title        String
+  /// found | grabbed | none-found | failed | skipped
+  outcome      String
+  detail       String?
+  /// A match listed for you to grab.
+  releaseTitle String?
+  releaseGuid  String?
+  indexerId    Int?
+  releaseSize  Float?
+  handoffId    String?
+  /// Releases you said aren't the scene: never listed or grabbed again.
+  skippedTitles String[] @default([])
+  /// Searches in a row that found nothing: sets how long until the next.
+  misses       Int      @default(0)
+  searchedAt   DateTime @default(now())
+  /// Not searched again before this.
+  retryAfter   DateTime
+
+  @@index([retryAfter])
+  @@index([outcome])
+}
