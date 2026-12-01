@@ -56,7 +56,7 @@ export class FindMissingPageComponent implements OnInit {
 
   ngOnInit(): void {
     this.api.status().subscribe({
-      next: (data) => this.apply(data),
+      next: (data) => this.apply(data, 'all'),
       error: () => this.loadError.set(true),
     });
   }
@@ -66,12 +66,18 @@ export class FindMissingPageComponent implements OnInit {
     if (!current) {
       return;
     }
-    this.store({ ...current, enabled }, enabled ? 'Find missing is on' : 'Find missing is off');
+    // The saved settings with just this switch changed: unsaved edits below
+    // stay in the form, unsent.
+    this.store(
+      { ...current, enabled },
+      enabled ? 'Find missing is on' : 'Find missing is off',
+      'enabled',
+    );
   }
 
   protected save(): void {
     if (this.form) {
-      this.store({ ...this.form }, 'Saved');
+      this.store({ ...this.form }, 'Saved', 'all');
     }
   }
 
@@ -153,12 +159,12 @@ export class FindMissingPageComponent implements OnInit {
     });
   }
 
-  private store(settings: FindMissingSettings, success: string): void {
+  private store(settings: FindMissingSettings, success: string, sync: 'all' | 'enabled'): void {
     this.saving.set(true);
     this.api.save(settings).subscribe({
       next: (data) => {
         this.saving.set(false);
-        this.apply(data);
+        this.apply(data, sync);
         this.notifications.success(success);
       },
       error: (error: { error?: { message?: string } }) => {
@@ -168,9 +174,18 @@ export class FindMissingPageComponent implements OnInit {
     });
   }
 
-  private apply(data: FindMissing): void {
+  /**
+   * Shows a new status. The settings form is refilled only when asked:
+   * after loading or saving it ('all'), or just its switch ('enabled').
+   * Searches, grabs and skips leave edits in it alone.
+   */
+  private apply(data: FindMissing, sync: 'all' | 'enabled' | 'none' = 'none'): void {
     this.loadError.set(false);
     this.data.set(data);
-    this.form = { ...data.settings };
+    if (sync === 'all' || !this.form) {
+      this.form = { ...data.settings };
+    } else if (sync === 'enabled') {
+      this.form = { ...this.form, enabled: data.settings.enabled };
+    }
   }
 }

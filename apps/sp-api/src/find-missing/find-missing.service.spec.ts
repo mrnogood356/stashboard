@@ -65,7 +65,13 @@ function setup(
       findUnique: jest.fn(({ where }: { where: { sceneId: string } }) =>
         Promise.resolve(attempts.get(where.sceneId) ?? null),
       ),
-      findMany: jest.fn(() => Promise.resolve([...attempts.values()])),
+      findMany: jest.fn(({ where }: { where?: { outcome?: string } } = {}) =>
+        Promise.resolve(
+          [...attempts.values()].filter(
+            (row) => !where?.outcome || row.outcome === where.outcome,
+          ),
+        ),
+      ),
       count: jest.fn().mockResolvedValue(0),
       upsert: jest.fn(
         ({
@@ -180,6 +186,7 @@ describe('FindMissingService', () => {
     expect(handoff.failedReleases).toHaveBeenCalledWith(
       ['Studio.Beach.House.1080p'],
       's1',
+      true,
     );
     expect(attempts.get('s1')).toMatchObject({ outcome: 'none-found' });
   });
@@ -279,6 +286,54 @@ describe('FindMissingService', () => {
     await expect(service.grab('s1')).rejects.toThrow('isn’t there any more');
     expect(downloads.grabRelease).not.toHaveBeenCalled();
     expect(attempts.get('s1')).toMatchObject({ outcome: 'none-found' });
+  });
+
+  it('won’t grab a listed match that came back as a torrent', async () => {
+    const { service, downloads } = setup();
+    await service.tick(false);
+    downloads.searchReleases.mockResolvedValue({
+      releases: [release({ protocol: 'torrent' })],
+      queries: [],
+    });
+    await expect(service.grab('s1')).rejects.toThrow('no longer fits');
+    expect(downloads.grabRelease).not.toHaveBeenCalled();
+  });
+
+  it('doesn’t turn a sent grab into a failed search when noting it fails', async () => {
+    const { service, prisma, attempts } = setup({
+      settings: { autoGrab: true },
+    });
+    prisma.findMissingAttempt.upsert.mockRejectedValueOnce(
+      new Error('database went away'),
+    );
+    await expect(service.tick(false)).resolves.toContain('couldn');
+    // Nothing written as failed (that would lose the download).
+    expect(attempts.get('s1')).toBeUndefined();
+  });
+
+  it('counts a scene with a download on its way as not due', async () => {
+    const { service, prisma } = setup();
+    prisma.downloadHandoff.findMany.mockResolvedValue([{ sceneId: 's1' }]);
+    const status = await service.status();
+    expect(status.due).toBe(1);
+  });
+
+  it('lists a waiting match however many searches came after it', async () => {
+    const { service, attempts } = setup();
+    await service.tick(false);
+    for (let i = 0; i < 400; i += 1) {
+      attempts.set(`x${i}`, {
+        sceneId: `x${i}`,
+        title: `X${i}`,
+        outcome: 'none-found',
+        misses: 1,
+        skippedTitles: [],
+        retryAfter: new Date(NOW + DAY),
+        searchedAt: new Date(NOW + i),
+      });
+    }
+    const status = await service.status();
+    expect(status.found.map((row) => row.sceneId)).toEqual(['s1']);
   });
 
   it('notes a failed search and tries again tomorrow', async () => {

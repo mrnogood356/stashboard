@@ -10,7 +10,10 @@ import {
   type FindMissingSettings,
   SceneLifecycle,
 } from '@prisma/client';
-import { OPEN_HANDOFF_STATUSES } from '../download-handoff/download-handoff.model';
+import {
+  MANUAL_HANDOFF_SOURCE,
+  OPEN_HANDOFF_STATUSES,
+} from '../download-handoff/download-handoff.model';
 import {
   DownloadHandoffService,
   releaseKeyOf,
@@ -44,6 +47,9 @@ const WANTED: SceneLifecycle[] = [
 ];
 /** Searches shown on the page. */
 const RECENT_SHOWN = 300;
+
+/** A grab that was sent, but whose record couldn't be written. */
+class GrabbedButNotNoted extends Error {}
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -155,18 +161,28 @@ export class FindMissingService {
 
   async status(notice?: string | null): Promise<FindMissingDto> {
     const settings = await this.getSettings();
-    const [wantedIds, attempts, onTheWay, blocked] = await Promise.all([
-      this.wantedIds(),
-      this.prisma.findMissingAttempt.findMany({
-        orderBy: { searchedAt: 'desc' },
-        take: RECENT_SHOWN,
-      }),
-      this.onTheWay(),
-      this.blockedBy(settings),
-    ]);
+    const [wantedIds, attempts, onTheWay, blocked, dueScenes] =
+      await Promise.all([
+        this.wantedIds(),
+        this.prisma.findMissingAttempt.findMany({
+          orderBy: { searchedAt: 'desc' },
+          take: RECENT_SHOWN,
+        }),
+        this.onTheWay(),
+        this.blockedBy(settings),
+        this.dueScenes(),
+      ]);
     const wanted = new Set(wantedIds);
-    const now = this.now();
-    const due = await this.dueCount(wantedIds, now);
+    // Read on their own: a match waiting for you stays listed however
+    // many other scenes were searched since.
+    const waiting =
+      wantedIds.length > 0
+        ? await this.prisma.findMissingAttempt.findMany({
+            where: { outcome: 'found', sceneId: { in: wantedIds } },
+            orderBy: { searchedAt: 'desc' },
+          })
+        : [];
+    const due = dueScenes.length;
     const toDto = (row: FindMissingAttempt): FindMissingSceneDto => ({
       sceneId: row.sceneId,
       title: row.title,
@@ -196,9 +212,7 @@ export class FindMissingService {
       onTheWay,
       lastSearchAt: attempts[0]?.searchedAt.toISOString() ?? null,
       // A match for a scene that's since come in some other way is dropped.
-      found: attempts
-        .filter((row) => row.outcome === 'found' && wanted.has(row.sceneId))
-        .map(toDto),
+      found: waiting.map(toDto),
       recent: attempts.map(toDto),
     };
   }
@@ -227,20 +241,32 @@ export class FindMissingService {
       // Searched again: Prowlarr only remembers a search for a while, and
       // the release must still be there under the same name.
       const found = await this.downloads.searchReleases(sceneId, provider);
-      const release = found.releases.find(
+      const sameName = found.releases.filter(
         (candidate) =>
           releaseKeyOf(candidate.title) === releaseKeyOf(row.releaseTitle),
       );
+      // Still under the rules a search uses: a sure match, on usenet, not
+      // failed, the wrong scene or skipped since it was listed.
+      const failed = await this.handoff.failedReleases(
+        sameName.map((candidate) => candidate.title),
+        sceneId,
+        true,
+      );
+      const skipped = new Set(row.skippedTitles);
+      const release = pickMissingRelease(sameName, (candidate) => {
+        const key = releaseKeyOf(candidate.title);
+        return failed.has(key) || skipped.has(key);
+      });
       if (!release) {
         await this.note(sceneId, {
           title: row.title,
           outcome: 'none-found',
-          detail: `“${row.releaseTitle}” isn’t there any more; it’ll be searched again.`,
+          detail: `“${row.releaseTitle}” isn’t there any more, or no longer fits; it’ll be searched again.`,
           misses: 0,
           retryAfter: new Date(this.now() + DAY),
         });
         throw new ConflictException(
-          'That release isn’t there any more. The scene will be searched again.',
+          'That release isn’t there any more, or no longer fits. The scene will be searched again.',
         );
       }
       await this.send(sceneId, row.title, release, provider);
@@ -351,6 +377,7 @@ export class FindMissingService {
       const failed = await this.handoff.failedReleases(
         found.releases.map((release) => release.title),
         scene.sceneId,
+        true,
       );
       const skipped = new Set(before?.skippedTitles ?? []);
       const release = pickMissingRelease(found.releases, (candidate) => {
@@ -390,6 +417,9 @@ export class FindMissingService {
       }
       await this.send(scene.sceneId, scene.title, release, provider);
     } catch (error) {
+      if (error instanceof GrabbedButNotNoted) {
+        throw error;
+      }
       await this.note(scene.sceneId, {
         title: scene.title,
         outcome: 'failed',
@@ -419,7 +449,10 @@ export class FindMissingService {
       provider,
       { expectedTitle: release.title },
     );
-    await this.note(sceneId, {
+    // Sent: from here a failure to write it down mustn't read as a failed
+    // search (that would lose the download). The open download keeps the
+    // scene from being searched again and counts towards the cap.
+    const record = this.note(sceneId, {
       title,
       outcome: 'grabbed',
       detail:
@@ -434,6 +467,13 @@ export class FindMissingService {
       misses: 0,
       retryAfter: new Date(this.now() + LONG_WAIT),
     });
+    try {
+      await record;
+    } catch (error) {
+      throw new GrabbedButNotNoted(
+        `Grabbed “${release.title}” for ${title}, but couldn't note it: ${messageOf(error)}`,
+      );
+    }
     this.logger.log(`Find missing: grabbed “${release.title}” for ${title}.`);
   }
 
@@ -503,18 +543,19 @@ export class FindMissingService {
     return rows.map((row) => row.stashId);
   }
 
-  private async dueCount(wantedIds: string[], now: number): Promise<number> {
-    if (wantedIds.length === 0) {
-      return 0;
-    }
-    const waiting = await this.prisma.findMissingAttempt.count({
-      where: { sceneId: { in: wantedIds }, retryAfter: { gt: new Date(now) } },
-    });
-    return Math.max(0, wantedIds.length - waiting);
-  }
-
   /** The next wanted scene due a search: never searched first, then the longest due. */
   private async nextDue(): Promise<{ sceneId: string; title: string } | null> {
+    const next = (await this.dueScenes())[0];
+    return next ?? null;
+  }
+
+  /**
+   * Wanted scenes due a search, next first: no download on its way for it
+   * and its wait over. The page's count and the search use the same list.
+   */
+  private async dueScenes(): Promise<
+    Array<{ sceneId: string; title: string }>
+  > {
     const now = new Date(this.now());
     const scenes = await this.prisma.sceneIndex.findMany({
       where: { computedLifecycle: { in: WANTED } },
@@ -522,7 +563,7 @@ export class FindMissingService {
       orderBy: { requestUpdatedAt: 'asc' },
     });
     if (scenes.length === 0) {
-      return null;
+      return [];
     }
     const ids = scenes.map((scene) => scene.stashId);
     const [attempts, sent] = await Promise.all([
@@ -549,26 +590,43 @@ export class FindMissingService {
       .sort(
         (a, b) => (retryAt.get(a.stashId) ?? 0) - (retryAt.get(b.stashId) ?? 0),
       );
-    const next = due[0];
-    return next
-      ? { sceneId: next.stashId, title: next.title ?? `Scene ${next.stashId}` }
-      : null;
+    return due.map((scene) => ({
+      sceneId: scene.stashId,
+      title: scene.title ?? `Scene ${scene.stashId}`,
+    }));
   }
 
-  /** Its downloads still on their way. */
+  /**
+   * Downloads on their way for wanted scenes: its own, and any other
+   * grabbed for a wanted scene (counted by the scene too, so one whose
+   * record couldn't be written still counts).
+   */
   private async onTheWay(): Promise<number> {
-    const grabbed = await this.prisma.findMissingAttempt.findMany({
-      where: { outcome: 'grabbed', handoffId: { not: null } },
-      select: { handoffId: true },
-    });
+    const [grabbed, wantedIds] = await Promise.all([
+      this.prisma.findMissingAttempt.findMany({
+        where: { outcome: 'grabbed', handoffId: { not: null } },
+        select: { handoffId: true },
+      }),
+      this.wantedIds(),
+    ]);
     const ids = grabbed
       .map((row) => row.handoffId)
       .filter((id): id is string => !!id);
-    if (ids.length === 0) {
+    if (ids.length === 0 && wantedIds.length === 0) {
       return 0;
     }
     return this.prisma.downloadHandoff.count({
-      where: { id: { in: ids }, status: { in: OPEN_HANDOFF_STATUSES } },
+      where: {
+        status: { in: OPEN_HANDOFF_STATUSES },
+        OR: [
+          { id: { in: ids } },
+          {
+            sceneId: { in: wantedIds },
+            replacesStashSceneId: null,
+            source: { not: MANUAL_HANDOFF_SOURCE },
+          },
+        ],
+      },
     });
   }
 }

@@ -127,6 +127,23 @@ describe('FindMissingPageComponent', () => {
     expect(api.save).toHaveBeenCalledWith(expect.objectContaining({ enabled: true }));
   });
 
+  it('keeps unsaved settings edits when it’s switched on or a match is grabbed', async () => {
+    const off = status({ settings: { ...status().settings, enabled: false } });
+    const { root, api, fixture } = await render(off);
+    const component = fixture.componentInstance as unknown as {
+      form: { scenesPerHour: number };
+    };
+    component.form.scenesPerHour = 12;
+    api.save.mockReturnValue(of(status()));
+    const toggle = root.querySelector('[data-testid="find-missing-enabled"]') as HTMLInputElement;
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event('change'));
+    // Switching on sends the saved settings, not the unsaved edit...
+    expect(api.save).toHaveBeenCalledWith(expect.objectContaining({ scenesPerHour: 6 }));
+    // ...and the edit is still there to save.
+    expect(component.form.scenesPerHour).toBe(12);
+  });
+
   it('searches one now and says why if nothing was searched', async () => {
     const { root, api, notifications } = await render(status());
     api.searchNow.mockReturnValue(of(status({ notice: 'Nothing is due a search right now.' })));
