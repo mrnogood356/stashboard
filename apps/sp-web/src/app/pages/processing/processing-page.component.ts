@@ -333,6 +333,10 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
   }
 
   private refresh(): void {
+    // An answer on its way: polling waits for it (it starts again after).
+    if (this.reviewing().size > 0) {
+      return;
+    }
     this.stop();
     // Whisparr is asked at most every 20 s by the server; errors keep what's shown.
     this.api.whisparrImports().subscribe({

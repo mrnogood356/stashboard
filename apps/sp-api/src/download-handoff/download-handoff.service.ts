@@ -579,15 +579,14 @@ export class DownloadHandoffService {
     }
 
     const deleting = answer === 'wrong-delete';
-    // Linked to the scene you wanted only when it wasn't caught: held ones
-    // had that link taken off, different ones are linked to the other scene.
-    const linkedToWanted =
-      row.verdict !== 'different' && row.verdict !== 'held';
     let gone = false;
     if (deleting) {
       gone = await this.deleteDownloadedFile(row);
     }
-    if (linkedToWanted && !gone) {
+    // Whatever the verdict says, the wanted scene's link comes off a file
+    // that stays (nothing happens when it isn't there): an earlier answer
+    // that failed halfway may have linked it.
+    if (!gone) {
       await this.organizer.unlinkDownloadedScene(stashSceneId, {
         provider,
         sceneId: wantedId,
@@ -639,21 +638,24 @@ export class DownloadHandoffService {
       // Already gone (an earlier try deleted it): nothing left to do.
       return true;
     }
-    if (scene.files.length <= 1) {
+    // Only a file that is surely the download is deleted: the one at its
+    // path, and only one. Anything else (moved since, renamed): nothing is.
+    const matches = row.finalPath
+      ? scene.files.filter((candidate) =>
+          samePath(candidate.path, row.finalPath!),
+        )
+      : [];
+    if (matches.length !== 1) {
+      throw new ConflictException(
+        'The download couldn’t be found on its Stash scene by its path, so nothing was deleted. Delete it in Stash.',
+      );
+    }
+    const file = matches[0];
+    if (scene.files.length === 1) {
       await this.stash.deleteScene(config, row.stashSceneId!, true);
       return true;
     }
-    const file = row.finalPath
-      ? scene.files.find((candidate) =>
-          samePath(candidate.path, row.finalPath!),
-        )
-      : undefined;
-    const keep = scene.files.find((candidate) => candidate.id !== file?.id);
-    if (!file || !keep) {
-      throw new ConflictException(
-        'Its Stash scene has other files and the download couldn’t be told apart, so nothing was deleted. Delete it in Stash.',
-      );
-    }
+    const keep = scene.files.find((candidate) => candidate.id !== file.id)!;
     await this.stash.removeExtraFile(
       config,
       row.stashSceneId!,
@@ -1516,8 +1518,13 @@ export class DownloadHandoffService {
   ): Promise<void> {
     // Found by a link to the wanted scene it already had (renamed and
     // matched before it came in): that link comes off, so a download that
-    // may be wrong doesn't leave the scene looking like it's in.
+    // may be wrong doesn't leave the scene looking like it's in. Where the
+    // file is now is saved first, so a retry finds it without the link.
     if (row.sceneId) {
+      await this.prisma.downloadHandoff.update({
+        where: { id: row.id },
+        data: { finalPath, stashSceneId: sceneId },
+      });
       try {
         await this.organizer.unlinkDownloadedScene(sceneId, {
           provider: providerOf(row.provider),
@@ -1693,6 +1700,20 @@ export class DownloadHandoffService {
         await record(
           'kept-both',
           `${problem} Both were kept to check by hand.`,
+          newFile.size,
+        );
+        return;
+      }
+      // Claimed like an answer on Downloads, so you can't say it's the wrong
+      // scene while it takes the old copy's place; already answered: left be.
+      const claimed = await this.prisma.downloadHandoff.updateMany({
+        where: { id: row.id, reviewedAt: null },
+        data: { reviewedAt: new Date() },
+      });
+      if (claimed.count === 0) {
+        await record(
+          'kept-both',
+          'You answered for it on Downloads first, so the old copy was kept.',
           newFile.size,
         );
         return;

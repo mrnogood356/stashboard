@@ -349,6 +349,29 @@ describe('ProcessingPageComponent', () => {
     expect(api.reviewHandoff).toHaveBeenCalledTimes(1);
   });
 
+  it('doesn’t refresh while an answer is on its way, even when the tab comes back', async () => {
+    const card = handoff({
+      id: 'h1',
+      status: 'imported',
+      stage: 'done',
+      verdict: 'held',
+      review: {
+        wanted: null,
+        arrived: { imageUrl: null, duration: 60, resolution: null, fileName: 'x.mp4' },
+        actual: null,
+      },
+    });
+    const { root, api } = await render(processing({ recentHandoffs: [card] }));
+    const answer = new Subject<Processing>();
+    api.reviewHandoff.mockReturnValue(answer);
+    api.processing.mockClear();
+    (root.querySelector('[data-testid="review-right"]') as HTMLButtonElement).click();
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(api.processing).not.toHaveBeenCalled();
+    answer.next(processing());
+    answer.complete();
+  });
+
   it('asks before deleting a wrong download', async () => {
     const { root, api, fixture } = await render(
       processing({

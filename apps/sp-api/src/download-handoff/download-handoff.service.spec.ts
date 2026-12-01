@@ -1603,6 +1603,18 @@ describe('DownloadHandoffService', () => {
       expect(prisma.smallerCopySettings.upsert).not.toHaveBeenCalled();
     });
 
+    it('leaves the old copy alone once you answered for the download on Downloads', async () => {
+      row().reviewedAt = new Date();
+      await replace();
+      expect(stash.mergeScenes).not.toHaveBeenCalled();
+      expect(outcome()).toMatchObject({ outcome: 'kept-both' });
+    });
+
+    it('marks the download checked as it takes the old copy’s place', async () => {
+      await replace();
+      expect(row().reviewedAt).toEqual(expect.any(Date));
+    });
+
     it('merges the new scene into the old one and deletes the old file', async () => {
       await replace();
 
@@ -1929,7 +1941,7 @@ describe('DownloadHandoffService', () => {
     });
 
     it('deletes the file when you say it’s wrong and to delete it', async () => {
-      rows.push(imported({ verdict: 'held' }));
+      rows.push(imported({ verdict: 'held', finalPath: '/library/x.mkv' }));
       stash.getOrganizerScene.mockResolvedValue({
         id: '77',
         files: [{ id: 'f1', path: '/library/x.mkv' }],
@@ -1973,6 +1985,29 @@ describe('DownloadHandoffService', () => {
       // The scene stays, so the wanted scene's link comes off it.
       expect(organizer.unlinkDownloadedScene).toHaveBeenCalled();
       expect(row()).toMatchObject({ verdict: 'different', stashSceneId: '77' });
+    });
+
+    it('deletes nothing when the scene’s file isn’t the download any more', async () => {
+      rows.push(imported({ verdict: 'held', finalPath: '/library/x.mkv' }));
+      stash.getOrganizerScene.mockResolvedValue({
+        id: '77',
+        files: [{ id: 'f1', path: '/library/other.mkv' }],
+      });
+      await expect(service.review('h1', 'wrong-delete')).rejects.toThrow(
+        'nothing was deleted',
+      );
+      expect(stash.deleteScene).not.toHaveBeenCalled();
+      // The claim was given back, so it can be answered again.
+      expect(row()).toMatchObject({ reviewedAt: null, verdict: 'held' });
+    });
+
+    it('takes the wanted link off even when an earlier answer linked it halfway', async () => {
+      rows.push(imported({ verdict: 'held' }));
+      await service.review('h1', 'wrong');
+      expect(organizer.unlinkDownloadedScene).toHaveBeenCalledWith('77', {
+        provider: 'FANSDB',
+        sceneId: 'fdb-scene-1',
+      });
     });
 
     it('finishes a delete whose scene is already gone', async () => {
