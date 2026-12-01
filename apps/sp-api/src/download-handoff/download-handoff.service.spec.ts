@@ -1615,6 +1615,28 @@ describe('DownloadHandoffService', () => {
       expect(row().reviewedAt).toEqual(expect.any(Date));
     });
 
+    it('gives the claim back when the merge fails, so it can still be answered', async () => {
+      stash.mergeScenes.mockRejectedValueOnce(new Error('Stash said no'));
+      await replace();
+      expect(row().reviewedAt).toBeNull();
+      expect(outcome()).toMatchObject({ outcome: 'kept-both' });
+    });
+
+    it('marks a download Stash put on the old copy’s scene as checked', async () => {
+      await (
+        service as unknown as {
+          replaceOldCopy: (
+            c: unknown,
+            r: DownloadHandoff,
+            s: string,
+            p: string,
+          ) => Promise<void>;
+        }
+      ).replaceOldCopy(config, row(), '12', '/lib/new.mkv');
+      expect(stash.mergeScenes).not.toHaveBeenCalled();
+      expect(row().reviewedAt).toEqual(expect.any(Date));
+    });
+
     it('merges the new scene into the old one and deletes the old file', async () => {
       await replace();
 
@@ -2005,6 +2027,27 @@ describe('DownloadHandoffService', () => {
       rows.push(imported({ verdict: 'held' }));
       await service.review('h1', 'wrong');
       expect(organizer.unlinkDownloadedScene).toHaveBeenCalledWith('77', {
+        provider: 'FANSDB',
+        sceneId: 'fdb-scene-1',
+      });
+    });
+
+    it('deletes nothing when the only file differs from the download just in case', async () => {
+      rows.push(imported({ verdict: 'held', finalPath: '/library/x.mkv' }));
+      stash.getOrganizerScene.mockResolvedValue({
+        id: '77',
+        files: [{ id: 'f1', path: '/library/X.mkv' }],
+      });
+      await expect(service.review('h1', 'wrong-delete')).rejects.toThrow(
+        'nothing was deleted',
+      );
+      expect(stash.deleteScene).not.toHaveBeenCalled();
+    });
+
+    it('links the wanted scene again when you say an unconfirmed one is right', async () => {
+      rows.push(imported({ verdict: 'unconfirmed' }));
+      await service.review('h1', 'right');
+      expect(organizer.linkDownloadedScene).toHaveBeenCalledWith('77', {
         provider: 'FANSDB',
         sceneId: 'fdb-scene-1',
       });
