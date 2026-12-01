@@ -334,8 +334,10 @@ export class DownloadProcessingService {
           wanted,
           actual,
           arrived: {
+            // Stash's screenshot is the scene's, not one file's: shown only
+            // when the download is its only file.
             imageUrl:
-              file && main
+              file && main && file.files.length === 1
                 ? stashMediaUrl(
                     `scenes/${encodeURIComponent(file.id)}/screenshot`,
                     file.screenshotVersion,
