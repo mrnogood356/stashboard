@@ -556,12 +556,12 @@ export class DownloadHandoffService {
           sceneId: row.actualSceneId,
         });
       }
-      if (row.verdict === 'different' || row.verdict === 'held') {
-        await this.organizer.linkDownloadedScene(stashSceneId, {
-          provider,
-          sceneId: wantedId,
-        });
-      }
+      // Linked whatever the verdict says: an earlier answer that failed
+      // halfway may have taken the link off.
+      await this.organizer.linkDownloadedScene(stashSceneId, {
+        provider,
+        sceneId: wantedId,
+      });
       const updated = await this.prisma.downloadHandoff.update({
         where: { id: row.id },
         data: {
@@ -642,7 +642,7 @@ export class DownloadHandoffService {
     // path, and only one. Anything else (moved since, renamed): nothing is.
     const matches = row.finalPath
       ? scene.files.filter((candidate) =>
-          samePath(candidate.path, row.finalPath!),
+          exactSamePath(candidate.path, row.finalPath!),
         )
       : [];
     if (matches.length !== 1) {
@@ -1376,6 +1376,8 @@ export class DownloadHandoffService {
           row.createdAt,
         )
       : null;
+    // Found without a file path: where it is can't be saved for a retry.
+    const knownPath = !moved || !!moved.path;
     if (moved) {
       sceneId = moved.sceneId;
       finalPath = moved.path ?? finalPath;
@@ -1431,6 +1433,7 @@ export class DownloadHandoffService {
         finalPath,
         check.detail,
         verdictData,
+        knownPath,
       );
       return;
     }
@@ -1515,12 +1518,15 @@ export class DownloadHandoffService {
     finalPath: string,
     why: string,
     verdictData: Record<string, string | null>,
+    /** Where the file is, so a retry finds it once the link is off. */
+    knownPath = true,
   ): Promise<void> {
     // Found by a link to the wanted scene it already had (renamed and
     // matched before it came in): that link comes off, so a download that
     // may be wrong doesn't leave the scene looking like it's in. Where the
-    // file is now is saved first, so a retry finds it without the link.
-    if (row.sceneId) {
+    // file is now is saved first, so a retry finds it without the link;
+    // when that isn't known, the link stays (and the card still asks).
+    if (row.sceneId && knownPath) {
       await this.prisma.downloadHandoff.update({
         where: { id: row.id },
         data: { finalPath, stashSceneId: sceneId },
@@ -1654,12 +1660,23 @@ export class DownloadHandoffService {
           .catch(() => undefined),
       ]);
     if (oldSceneId === newSceneId) {
+      // On the old copy's scene: answering on Downloads would change that
+      // scene, so it's marked checked and left to Better copies.
+      await this.prisma.downloadHandoff
+        .updateMany({
+          where: { id: row.id, reviewedAt: null },
+          data: { reviewedAt: new Date() },
+        })
+        .catch(() => undefined);
       await record(
         'kept-both',
         'Stash put the new file on the same scene; nothing to replace.',
       );
       return;
     }
+    // Set once the download is claimed; given back if the merge never ran.
+    let claimedAt: Date | null = null;
+    let didMerge = false;
     try {
       const [fresh, old] = await Promise.all([
         this.stash.getOrganizerScene(config, newSceneId),
@@ -1706,11 +1723,13 @@ export class DownloadHandoffService {
       }
       // Claimed like an answer on Downloads, so you can't say it's the wrong
       // scene while it takes the old copy's place; already answered: left be.
+      claimedAt = new Date();
       const claimed = await this.prisma.downloadHandoff.updateMany({
         where: { id: row.id, reviewedAt: null },
-        data: { reviewedAt: new Date() },
+        data: { reviewedAt: claimedAt },
       });
       if (claimed.count === 0) {
+        claimedAt = null;
         await record(
           'kept-both',
           'You answered for it on Downloads first, so the old copy was kept.',
@@ -1719,6 +1738,7 @@ export class DownloadHandoffService {
         return;
       }
       await this.stash.mergeScenes(config, [newSceneId], oldSceneId);
+      didMerge = true;
       const merged = await this.stash.getOrganizerScene(config, oldSceneId);
       const keep = merged?.files.find((file) =>
         samePath(file.path, newFile.path),
@@ -1821,6 +1841,15 @@ export class DownloadHandoffService {
         ...(left.length > 0 ? { status: 'partial' as const } : {}),
       });
     } catch (error) {
+      if (claimedAt && !didMerge) {
+        // Still its own scene: it can be answered on Downloads again.
+        await this.prisma.downloadHandoff
+          .updateMany({
+            where: { id: row.id, reviewedAt: claimedAt },
+            data: { reviewedAt: null },
+          })
+          .catch(() => undefined);
+      }
       this.logger.warn(
         `Couldn't replace Stash scene ${oldSceneId}'s file: ${messageOf(error)}. Both copies are kept.`,
       );
@@ -2664,6 +2693,15 @@ function messageOf(error: unknown): string {
 }
 
 /** The same file, whatever the case or a trailing separator. */
+/**
+ * The same file, letter case included (only the slashes may differ): for
+ * deleting, where a file differing only in case is another file.
+ */
+function exactSamePath(a: string, b: string): boolean {
+  const flat = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '');
+  return flat(a) === flat(b);
+}
+
 function samePath(a: string, b: string): boolean {
   const flat = (path: string) => path.replace(/[\\/]+$/, '').toLowerCase();
   return flat(a) === flat(b);
