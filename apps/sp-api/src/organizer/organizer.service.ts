@@ -2055,12 +2055,31 @@ export class OrganizerService
         this.stashdb
           .getMatchScenesById(source.api, [catalog.sceneId])
           .then((answers) => answers.get(catalog.sceneId) ?? null)
-          .catch(() => null),
+          .catch((error: unknown) => ({ failed: messageOf(error) })),
       ]);
       if (!Array.isArray(found)) {
         return {
           verdict: 'held',
           detail: `Couldn’t look the file up in ${source.name} (${found.failed}), so it wasn’t linked.`,
+          actual: null,
+        };
+      }
+      if (wanted && 'failed' in wanted) {
+        // The fingerprints name the scene itself: that's enough. Anything
+        // else may be the same scene under a merged id, which only the
+        // failed lookup could say: held, not called another scene.
+        if (found.some((match) => match.id === catalog.sceneId)) {
+          return judgeDownload(
+            file.duration ?? null,
+            catalog.sceneId,
+            found,
+            null,
+            source.name,
+          );
+        }
+        return {
+          verdict: 'held',
+          detail: `Couldn’t look up the scene it was grabbed for in ${source.name} (${wanted.failed}), so it wasn’t linked.`,
           actual: null,
         };
       }
@@ -2095,9 +2114,16 @@ export class OrganizerService
     if (!scene) {
       return;
     }
+    // No links at all: nothing to take off, and no need to reach the catalog.
+    if (scene.stashIds.length === 0) {
+      return;
+    }
+    // Only this catalog's link: another catalog may use the same id.
+    const source = await this.sourceForProvider(context, catalog.provider);
     const ids = new Set([catalog.sceneId]);
-    if (!scene.stashIds.some((link) => link.stashId === catalog.sceneId)) {
-      const source = await this.sourceForProvider(context, catalog.provider);
+    const ours = (link: { endpoint: string; stashId: string }) =>
+      link.endpoint === source.endpoint && ids.has(link.stashId);
+    if (!scene.stashIds.some(ours)) {
       const current = (
         await this.stashdb.getMatchScenesById(source.api, [catalog.sceneId])
       ).get(catalog.sceneId);
@@ -2105,7 +2131,7 @@ export class OrganizerService
         ids.add(current.id);
       }
     }
-    const kept = scene.stashIds.filter((link) => !ids.has(link.stashId));
+    const kept = scene.stashIds.filter((link) => !ours(link));
     if (kept.length === scene.stashIds.length) {
       return;
     }
@@ -2376,9 +2402,9 @@ export function downloadedFile(
     }
     const name = filePath.split(/[\\/]/).pop();
     const named = files.filter((file) => file.basename === name);
-    if (named.length === 1) {
-      return named[0];
-    }
+    // Known by its path or name, or not at all: the scene's only file may
+    // be another one (the download gone from it since).
+    return named.length === 1 ? named[0] : null;
   }
   return files.length === 1 ? files[0] : null;
 }

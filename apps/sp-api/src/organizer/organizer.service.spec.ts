@@ -347,17 +347,68 @@ describe('OrganizerService', () => {
       ).resolves.toMatchObject({ verdict: 'held', actual: null });
     });
 
-    it('keeps what the fingerprints said when the wanted scene can’t be looked up', async () => {
+    it('holds a download when the wanted scene can’t be looked up and the fingerprints name another', async () => {
       stashdb.getMatchScenesById.mockRejectedValue(new Error('timed out'));
       await expect(
         service.checkDownloadedScene('7', {
           provider: 'FANSDB',
           sceneId: 'wanted-9',
         }),
-      ).resolves.toMatchObject({
-        verdict: 'different',
-        actual: { sceneId: 'remote-1' },
+      ).resolves.toMatchObject({ verdict: 'held' });
+    });
+
+    it('still confirms by fingerprint when only the wanted scene’s lookup fails', async () => {
+      stashdb.getMatchScenesById.mockRejectedValue(new Error('timed out'));
+      await expect(
+        service.checkDownloadedScene('7', {
+          provider: 'FANSDB',
+          sceneId: 'remote-1',
+        }),
+      ).resolves.toMatchObject({ verdict: 'confirmed' });
+    });
+
+    it('holds a download its path doesn’t find on the scene, not its other file', async () => {
+      await expect(
+        service.checkDownloadedScene(
+          '7',
+          { provider: 'FANSDB', sceneId: 'remote-1' },
+          '/dl/gone.mkv',
+        ),
+      ).resolves.toMatchObject({ verdict: 'held' });
+      expect(stashdb.findScenesByFingerprints).not.toHaveBeenCalled();
+    });
+
+    it('unlinks nothing, and asks no catalog, when the scene has no links', async () => {
+      stash.setSceneStashIds = jest.fn();
+      stash.getOrganizerScene.mockResolvedValue(localScene({ stashIds: [] }));
+      stashdb.getMatchScenesById.mockClear();
+      await service.unlinkDownloadedScene('7', {
+        provider: 'FANSDB',
+        sceneId: 'remote-1',
       });
+      expect(stash.setSceneStashIds).not.toHaveBeenCalled();
+      expect(stashdb.getMatchScenesById).not.toHaveBeenCalled();
+    });
+
+    it('takes off only this catalog’s link when another uses the same id', async () => {
+      stash.setSceneStashIds = jest.fn().mockResolvedValue(undefined);
+      stash.getOrganizerScene.mockResolvedValue(
+        localScene({
+          stashIds: [
+            { endpoint: 'https://fansdb.cc/graphql', stashId: 'remote-1' },
+            { endpoint: 'https://stashdb.org/graphql', stashId: 'remote-1' },
+          ],
+        }),
+      );
+      await service.unlinkDownloadedScene('7', {
+        provider: 'FANSDB',
+        sceneId: 'remote-1',
+      });
+      expect(stash.setSceneStashIds).toHaveBeenCalledWith(
+        expect.anything(),
+        '7',
+        [{ endpoint: 'https://stashdb.org/graphql', stashId: 'remote-1' }],
+      );
     });
 
     it('judges only the downloaded file when the Stash scene holds others', async () => {

@@ -66,6 +66,7 @@ describe('DownloadHandoffService', () => {
     actualSceneId: null,
     actualTitle: null,
     reviewedAt: null,
+    reviewClaimedAt: null,
     error: null,
     attempts: 0,
     finishedAt: null,
@@ -173,12 +174,26 @@ describe('DownloadHandoffService', () => {
             where: Record<string, unknown>;
             data: Partial<DownloadHandoff>;
           }) => {
-            // Plain equality on each field asked for (null included).
+            // Equality on each field asked for (null included), plus the
+            // OR and lt the review claim uses.
+            const holds = (
+              entry: Record<string, unknown>,
+              clause: Record<string, unknown>,
+            ): boolean =>
+              Object.entries(clause).every(([key, value]) => {
+                if (key === 'OR') {
+                  return (value as Record<string, unknown>[]).some((option) =>
+                    holds(entry, option),
+                  );
+                }
+                if (value && typeof value === 'object' && 'lt' in value) {
+                  const at = entry[key] as Date | null;
+                  return !!at && at < (value as { lt: Date }).lt;
+                }
+                return (entry[key] ?? null) === value;
+              });
             const hits = rows.filter((entry) =>
-              Object.entries(where).every(
-                ([key, value]) =>
-                  (entry as unknown as Record<string, unknown>)[key] === value,
-              ),
+              holds(entry as unknown as Record<string, unknown>, where),
             );
             hits.forEach((entry) => Object.assign(entry, data));
             return Promise.resolve({ count: hits.length });
@@ -862,6 +877,30 @@ describe('DownloadHandoffService', () => {
         });
       },
     );
+
+    it('finds a download an earlier pass moved, through the Stash scene it saved', async () => {
+      rows.push(
+        handoff({
+          id: 'h1',
+          status: 'completed',
+          stashSceneId: '77',
+          finalPath: path.join(destination, 'gone', 'Old.Name.mkv'),
+        }),
+      );
+      stash.getOrganizerScene.mockResolvedValue({
+        id: '77',
+        files: [{ id: 'f1', path: '/library/Studio/Old.Name.mkv' }],
+      });
+
+      await service.checkOpen();
+
+      expect(organizer.checkDownloadedScene).toHaveBeenCalledWith(
+        '77',
+        expect.anything(),
+        '/library/Studio/Old.Name.mkv',
+      );
+      expect(row()).toMatchObject({ status: 'imported', stashSceneId: '77' });
+    });
 
     it('says why when it couldn’t go into its own folder, leaving it in place', async () => {
       rows.push(handoff({ id: 'h1' }));
@@ -2095,13 +2134,16 @@ describe('DownloadHandoffService', () => {
         'old',
         'new',
       );
-      // The scene stays, so the wanted scene's link comes off it.
-      expect(organizer.unlinkDownloadedScene).toHaveBeenCalled();
+      // The scene stays with its other file, so its link stays too.
+      expect(organizer.unlinkDownloadedScene).not.toHaveBeenCalled();
       expect(row()).toMatchObject({ verdict: 'different', stashSceneId: '77' });
     });
 
     it('deletes nothing when the scene’s file isn’t the download any more', async () => {
-      rows.push(imported({ verdict: 'held', finalPath: '/library/x.mkv' }));
+      const onDisk = path.join(destination, 'x.mkv');
+      await fs.mkdir(destination, { recursive: true });
+      await fs.writeFile(onDisk, 'video');
+      rows.push(imported({ verdict: 'held', finalPath: onDisk }));
       stash.getOrganizerScene.mockResolvedValue({
         id: '77',
         files: [{ id: 'f1', path: '/library/other.mkv' }],
@@ -2124,10 +2166,13 @@ describe('DownloadHandoffService', () => {
     });
 
     it('deletes nothing when the only file differs from the download just in case', async () => {
-      rows.push(imported({ verdict: 'held', finalPath: '/library/x.mkv' }));
+      const onDisk = path.join(destination, 'x.mkv');
+      await fs.mkdir(destination, { recursive: true });
+      await fs.writeFile(onDisk, 'video');
+      rows.push(imported({ verdict: 'held', finalPath: onDisk }));
       stash.getOrganizerScene.mockResolvedValue({
         id: '77',
-        files: [{ id: 'f1', path: '/library/X.mkv' }],
+        files: [{ id: 'f1', path: path.join(destination, 'X.mkv') }],
       });
       await expect(service.review('h1', 'wrong-delete')).rejects.toThrow(
         'nothing was deleted',
@@ -2142,6 +2187,23 @@ describe('DownloadHandoffService', () => {
         provider: 'FANSDB',
         sceneId: 'fdb-scene-1',
       });
+    });
+
+    it('finishes a delete whose file an earlier try already removed', async () => {
+      rows.push(
+        imported({
+          verdict: 'unconfirmed',
+          finalPath: path.join(destination, 'already-gone.mkv'),
+        }),
+      );
+      stash.getOrganizerScene.mockResolvedValue({
+        id: '77',
+        files: [{ id: 'old', path: '/library/old.mkv' }],
+      });
+      await service.review('h1', 'wrong-delete');
+      expect(stash.removeExtraFile).not.toHaveBeenCalled();
+      expect(stash.deleteScene).not.toHaveBeenCalled();
+      expect(row()).toMatchObject({ verdict: 'different', stashSceneId: '77' });
     });
 
     it('finishes a delete whose scene is already gone', async () => {
@@ -2159,6 +2221,21 @@ describe('DownloadHandoffService', () => {
         'already been checked',
       );
       expect(stash.deleteScene).not.toHaveBeenCalled();
+    });
+
+    it('refuses an answer while another is being applied, and lets a lapsed claim go', async () => {
+      rows.push(imported({ verdict: 'held', reviewClaimedAt: new Date() }));
+      await expect(service.review('h1', 'right')).rejects.toThrow(
+        'being checked',
+      );
+      // A claim stranded long ago (its give-back failed) no longer blocks.
+      row().reviewClaimedAt = new Date(Date.now() - 10 * 60_000);
+      await service.review('h1', 'right');
+      expect(row()).toMatchObject({
+        verdict: 'confirmed',
+        reviewClaimedAt: null,
+        reviewedAt: expect.any(Date) as unknown,
+      });
     });
 
     it('gives the claim back when the change in Stash fails', async () => {

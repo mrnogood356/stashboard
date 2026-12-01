@@ -372,6 +372,36 @@ describe('ProcessingPageComponent', () => {
     answer.complete();
   });
 
+  it('keeps an answered card away when an older snapshot comes back last', async () => {
+    const card = (id: string) =>
+      handoff({
+        id,
+        status: 'imported',
+        stage: 'done',
+        verdict: 'held',
+        review: {
+          wanted: null,
+          arrived: { imageUrl: null, duration: 60, resolution: null, fileName: `${id}.mp4` },
+          actual: null,
+        },
+      });
+    const { root, api, fixture } = await render(
+      processing({ recentHandoffs: [card('a'), card('b')] }),
+    );
+    const first = new Subject<Processing>();
+    const second = new Subject<Processing>();
+    api.reviewHandoff.mockReturnValueOnce(first).mockReturnValueOnce(second);
+    const buttons = () =>
+      root.querySelectorAll('[data-testid="review-right"]') as NodeListOf<HTMLButtonElement>;
+    buttons()[0].click();
+    buttons()[1].click();
+    // B's answer comes back first, then A's, built before B's was saved.
+    second.next(processing({ recentHandoffs: [card('a')] }));
+    first.next(processing({ recentHandoffs: [card('b')] }));
+    fixture.detectChanges();
+    expect(root.querySelectorAll('[data-testid="review-card"]').length).toBe(0);
+  });
+
   it('asks before deleting a wrong download', async () => {
     const { root, api, fixture } = await render(
       processing({
