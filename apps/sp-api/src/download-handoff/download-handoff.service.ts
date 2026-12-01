@@ -1254,6 +1254,32 @@ export class DownloadHandoffService {
       actualSceneId: check.actual?.sceneId ?? null,
       actualTitle: check.actual?.title ?? null,
     };
+    // A Better copies download Stash put on the old copy's own scene, that
+    // may not be the scene: that scene's links are left as they are (it's
+    // the old copy's), it's not offered on Downloads, and the old file stays.
+    if (
+      row.replacesStashSceneId &&
+      sceneId === row.replacesStashSceneId &&
+      (check.verdict === 'held' || check.verdict === 'different')
+    ) {
+      await this.prisma.downloadHandoff.update({
+        where: { id: row.id },
+        data: {
+          status: 'imported',
+          stashSceneId: sceneId,
+          finalPath,
+          error: null,
+          finishedAt: new Date(),
+          reviewedAt: new Date(),
+          ...verdictData,
+        },
+      });
+      await this.keepBothWrongScene(row, check.detail);
+      this.logger.warn(
+        `“${row.releaseTitle}” landed on the old copy's Stash scene ${sceneId} and may not be the scene: left as it is. ${check.detail}`,
+      );
+      return;
+    }
     if (check.verdict === 'held') {
       await this.holdForCheck(
         config,
