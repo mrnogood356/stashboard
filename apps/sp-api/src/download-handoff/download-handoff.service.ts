@@ -408,10 +408,18 @@ export class DownloadHandoffService {
       }
     }
     if (forSceneId) {
-      const wrong = await this.prisma.downloadHandoff.findMany({
-        where: { sceneId: forSceneId, verdict: 'different' },
-        select: { releaseTitle: true, actualTitle: true },
-      });
+      // A failed read here keeps the download failures found above.
+      const wrong = await this.prisma.downloadHandoff
+        .findMany({
+          where: { sceneId: forSceneId, verdict: 'different' },
+          select: { releaseTitle: true, actualTitle: true },
+        })
+        .catch((error: unknown) => {
+          this.logger.warn(
+            `Couldn't read which downloads were the wrong scene: ${messageOf(error)}`,
+          );
+          return [];
+        });
       for (const row of wrong) {
         const key = releaseKeyOf(row.releaseTitle);
         if (keys.has(key) && !failed.has(key)) {
@@ -1322,6 +1330,24 @@ export class DownloadHandoffService {
     why: string,
     verdictData: Record<string, string | null>,
   ): Promise<void> {
+    // Found by a link to the wanted scene it already had (renamed and
+    // matched before it came in): that link comes off, so a download that
+    // may be wrong doesn't leave the scene looking like it's in.
+    if (row.sceneId) {
+      try {
+        await this.organizer.unlinkDownloadedScene(sceneId, {
+          provider: providerOf(row.provider),
+          sceneId: row.sceneId,
+        });
+      } catch (error) {
+        await this.retryLater(
+          row,
+          `Moved to ${finalPath}, but it may be the wrong scene and its link couldn’t be taken off: ${messageOf(error)}`,
+          sceneId,
+        );
+        return;
+      }
+    }
     await this.generatePreviews(config, sceneId);
     await this.prisma.downloadHandoff.update({
       where: { id: row.id },
@@ -1357,8 +1383,7 @@ export class DownloadHandoffService {
     row: DownloadHandoff,
     why: string,
   ): Promise<void> {
-    const detail =
-      `Not replaced: the download isn’t the same scene. ${why}`.slice(0, 300);
+    const detail = `Not replaced. ${why}`.slice(0, 300);
     await Promise.all([
       this.prisma.smallerCopyAttempt
         .updateMany({

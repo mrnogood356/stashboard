@@ -214,6 +214,7 @@ describe('DownloadHandoffService', () => {
     };
     organizer = {
       linkDownloadedScene: jest.fn().mockResolvedValue({ title: 'Beach Day' }),
+      unlinkDownloadedScene: jest.fn().mockResolvedValue(undefined),
       checkDownloadedScene: jest.fn().mockResolvedValue({
         verdict: 'confirmed',
         detail: 'FansDB knows this file as the scene it was grabbed for.',
@@ -788,6 +789,11 @@ describe('DownloadHandoffService', () => {
 
       await service.checkOpen();
 
+      // A link to the wanted scene it may already carry comes off.
+      expect(organizer.unlinkDownloadedScene).toHaveBeenCalledWith('77', {
+        provider: expect.any(String),
+        sceneId: expect.any(String),
+      });
       expect(organizer.linkDownloadedScene).not.toHaveBeenCalled();
       expect(organizer.placeInSceneFolder).not.toHaveBeenCalled();
       expect(row()).toMatchObject({
