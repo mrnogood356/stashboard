@@ -809,6 +809,30 @@ describe('DownloadHandoffService', () => {
       );
     });
 
+    it('finds a download an earlier pass moved, through the Stash scene it saved', async () => {
+      rows.push(
+        handoff({
+          id: 'h1',
+          status: 'completed',
+          stashSceneId: '77',
+          finalPath: path.join(destination, 'gone', 'Old.Name.mkv'),
+        }),
+      );
+      stash.getOrganizerScene.mockResolvedValue({
+        id: '77',
+        files: [{ id: 'f1', path: '/library/Studio/Old.Name.mkv' }],
+      });
+
+      await service.checkOpen();
+
+      expect(organizer.checkDownloadedScene).toHaveBeenCalledWith(
+        '77',
+        expect.anything(),
+        '/library/Studio/Old.Name.mkv',
+      );
+      expect(row()).toMatchObject({ status: 'imported', stashSceneId: '77' });
+    });
+
     it('says why when it couldn’t go into its own folder, leaving it in place', async () => {
       rows.push(handoff({ id: 'h1' }));
       await write(video());

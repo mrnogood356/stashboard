@@ -386,6 +386,11 @@ export class DownloadHandoffService {
     titles: string[],
     /** The catalog scene they're for: releases that turned out to be another scene count too. */
     forSceneId?: string,
+    /**
+     * For grabbing by itself: a failed read of the wrong-scene list fails
+     * the call, rather than let a release known to be wrong through.
+     */
+    strict = false,
   ): Promise<Map<string, string>> {
     const keys = new Set(titles.map(releaseKeyOf).filter(Boolean));
     if (keys.size === 0) {
@@ -415,6 +420,9 @@ export class DownloadHandoffService {
           select: { releaseTitle: true, actualTitle: true },
         })
         .catch((error: unknown) => {
+          if (strict) {
+            throw error;
+          }
           this.logger.warn(
             `Couldn't read which downloads were the wrong scene: ${messageOf(error)}`,
           );
@@ -1190,9 +1198,18 @@ export class DownloadHandoffService {
           row.createdAt,
         )
       : null;
+    // Moved by an earlier pass that stopped before saving: found again
+    // through the Stash scene that pass saved.
+    const resumed =
+      !moved && row.stashSceneId
+        ? await this.resumeFromScene(config, row.stashSceneId, finalPath)
+        : null;
     if (moved) {
       sceneId = moved.sceneId;
       finalPath = moved.path ?? finalPath;
+    } else if (resumed) {
+      sceneId = row.stashSceneId!;
+      finalPath = resumed;
     }
     try {
       sceneId ??= await this.findInStash(config, finalPath);
@@ -1266,6 +1283,13 @@ export class DownloadHandoffService {
       );
       return;
     }
+    // Its Stash scene saved before the file moves: should the save after
+    // fail, the next look finds the file through it (it may no longer be
+    // linked to the scene it was grabbed for).
+    await this.prisma.downloadHandoff.update({
+      where: { id: row.id },
+      data: { stashSceneId: sceneId, finalPath },
+    });
     const placed = await this.placeInFolder(sceneId, finalPath);
     await this.generatePreviews(config, sceneId);
 
@@ -1886,6 +1910,40 @@ export class DownloadHandoffService {
    * is no longer where it was put. Null while the file is still there, or
    * Stash has no such scene.
    */
+  /**
+   * Where a download is now, when it's gone from where it was put and an
+   * earlier pass saved its Stash scene: that scene's file by the same name,
+   * or its only file. Null when it's still in place or can't be told.
+   */
+  private async resumeFromScene(
+    config: StashAdapterBaseConfig,
+    stashSceneId: string,
+    file: string,
+  ): Promise<string | null> {
+    const stillThere = await fs
+      .stat(file)
+      .then(() => true)
+      .catch(() => false);
+    if (stillThere) {
+      return null;
+    }
+    const scene = await this.stash
+      .getOrganizerScene(config, stashSceneId)
+      .catch(() => null);
+    const files = scene?.files ?? [];
+    const named = files.filter(
+      (candidate) => path.basename(candidate.path) === path.basename(file),
+    );
+    const found =
+      named.length === 1 ? named[0] : files.length === 1 ? files[0] : null;
+    if (found) {
+      this.logger.log(
+        `${file} was moved by an earlier pass; Stash has it at ${found.path}.`,
+      );
+    }
+    return found?.path ?? null;
+  }
+
   private async movedInStash(
     config: StashAdapterBaseConfig,
     catalogSceneId: string,
