@@ -830,6 +830,33 @@ describe('DownloadHandoffService', () => {
       );
     });
 
+    it('leaves the old copy’s scene alone when a doubtful replacement lands on it', async () => {
+      rows.push(handoff({ id: 'h1', replacesStashSceneId: '77' }));
+      prisma.smallerCopyAttempt = {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      };
+      await write(video());
+      sabnzbd.history.mockResolvedValue([historyEntry()]);
+      organizer.checkDownloadedScene.mockResolvedValue({
+        verdict: 'held',
+        detail: 'It runs 8 min where the scene runs 34 min.',
+        actual: null,
+      });
+
+      await service.checkOpen();
+
+      // The old copy's links stay as they are.
+      expect(organizer.unlinkDownloadedScene).not.toHaveBeenCalled();
+      expect(organizer.linkDownloadedScene).not.toHaveBeenCalled();
+      // Checked, so it never takes a place on the Downloads cards.
+      expect(row()).toMatchObject({
+        status: 'imported',
+        stashSceneId: '77',
+        verdict: 'held',
+        reviewedAt: expect.any(Date) as unknown,
+      });
+    });
+
     it('says why when it couldn’t go into its own folder, leaving it in place', async () => {
       rows.push(handoff({ id: 'h1' }));
       await write(video());
