@@ -92,12 +92,10 @@ describe('judgeDownload', () => {
     ).toBe('unconfirmed');
   });
 
-  it('can’t confirm without fingerprints or lengths, and doesn’t hold it', () => {
+  it('holds a file it can neither fingerprint nor measure against the scene', () => {
     expect(
       judgeDownload(null, 'a', [], scene('a', null), 'StashDB').verdict,
-    ).toBe('unconfirmed');
-    expect(judgeDownload(1800, 'a', [], null, 'StashDB').verdict).toBe(
-      'unconfirmed',
-    );
+    ).toBe('held');
+    expect(judgeDownload(1800, 'a', [], null, 'StashDB').verdict).toBe('held');
   });
 });

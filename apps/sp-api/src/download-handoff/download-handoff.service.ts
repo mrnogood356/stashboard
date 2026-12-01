@@ -409,10 +409,18 @@ export class DownloadHandoffService {
       }
     }
     if (forSceneId) {
-      const wrong = await this.prisma.downloadHandoff.findMany({
-        where: { sceneId: forSceneId, verdict: 'different' },
-        select: { releaseTitle: true, actualTitle: true },
-      });
+      // A failed read here keeps the download failures found above.
+      const wrong = await this.prisma.downloadHandoff
+        .findMany({
+          where: { sceneId: forSceneId, verdict: 'different' },
+          select: { releaseTitle: true, actualTitle: true },
+        })
+        .catch((error: unknown) => {
+          this.logger.warn(
+            `Couldn't read which downloads were the wrong scene: ${messageOf(error)}`,
+          );
+          return [];
+        });
       for (const row of wrong) {
         const key = releaseKeyOf(row.releaseTitle);
         if (keys.has(key) && !failed.has(key)) {
@@ -498,24 +506,64 @@ export class DownloadHandoffService {
         'Only a download brought in for a scene can be checked.',
       );
     }
+    if (!awaitsReview(row)) {
+      throw new ConflictException('This download has already been checked.');
+    }
+    if (
+      row.replacesStashSceneId &&
+      row.stashSceneId === row.replacesStashSceneId
+    ) {
+      throw new ConflictException(
+        'It already took the old copy’s place in Better copies; look at it there.',
+      );
+    }
+    // Claimed before anything in Stash changes, so two answers at once
+    // (two tabs) can't both run; given back if the change fails.
+    const now = new Date();
+    const claimed = await this.prisma.downloadHandoff.updateMany({
+      where: { id, reviewedAt: null, verdict: row.verdict },
+      data: { reviewedAt: now },
+    });
+    if (claimed.count === 0) {
+      throw new ConflictException('This download was just checked.');
+    }
+    try {
+      return await this.applyReview(row, answer, now);
+    } catch (error) {
+      await this.prisma.downloadHandoff
+        .updateMany({
+          where: { id, reviewedAt: now },
+          data: { reviewedAt: null },
+        })
+        .catch(() => undefined);
+      throw error;
+    }
+  }
+
+  private async applyReview(
+    row: DownloadHandoff,
+    answer: DownloadReviewAnswer,
+    now: Date,
+  ): Promise<DownloadHandoffDto> {
+    const stashSceneId = row.stashSceneId!;
+    const wantedId = row.sceneId!;
     const provider = providerOf(row.provider);
     const label = getCatalogProviderLabel(provider);
-    const now = new Date();
     if (answer === 'right') {
       if (row.verdict === 'different' && row.actualSceneId) {
-        await this.organizer.unlinkDownloadedScene(
-          row.stashSceneId,
-          row.actualSceneId,
-        );
+        await this.organizer.unlinkDownloadedScene(stashSceneId, {
+          provider,
+          sceneId: row.actualSceneId,
+        });
       }
       if (row.verdict === 'different' || row.verdict === 'held') {
-        await this.organizer.linkDownloadedScene(row.stashSceneId, {
+        await this.organizer.linkDownloadedScene(stashSceneId, {
           provider,
-          sceneId: row.sceneId,
+          sceneId: wantedId,
         });
       }
       const updated = await this.prisma.downloadHandoff.update({
-        where: { id },
+        where: { id: row.id },
         data: {
           verdict: 'confirmed',
           verdictDetail: 'You said it’s the scene it was grabbed for.',
@@ -525,27 +573,28 @@ export class DownloadHandoffService {
         },
       });
       this.logger.log(
-        `You said “${row.releaseTitle}” is ${label} scene ${row.sceneId}; it's linked to it.`,
+        `You said “${row.releaseTitle}” is ${label} scene ${wantedId}; it's linked to it.`,
       );
       return toDto(updated);
     }
 
-    if (row.verdict !== 'different' && row.verdict !== 'held') {
-      // Linked to the scene you wanted: that link comes off.
-      await this.organizer.unlinkDownloadedScene(row.stashSceneId, row.sceneId);
-    }
     const deleting = answer === 'wrong-delete';
+    // Linked to the scene you wanted only when it wasn't caught: held ones
+    // had that link taken off, different ones are linked to the other scene.
+    const linkedToWanted =
+      row.verdict !== 'different' && row.verdict !== 'held';
+    let gone = false;
     if (deleting) {
-      const config = await this.stashConfig();
-      if (!config) {
-        throw new ConflictException(
-          'Stash isn’t set up, so the file can’t be deleted.',
-        );
-      }
-      await this.stash.deleteScene(config, row.stashSceneId, true);
+      gone = await this.deleteDownloadedFile(row);
+    }
+    if (linkedToWanted && !gone) {
+      await this.organizer.unlinkDownloadedScene(stashSceneId, {
+        provider,
+        sceneId: wantedId,
+      });
     }
     const updated = await this.prisma.downloadHandoff.update({
-      where: { id },
+      where: { id: row.id },
       data: {
         // Marked so the same release isn't grabbed for this scene again.
         verdict: 'different',
@@ -553,11 +602,11 @@ export class DownloadHandoffService {
           ? 'You said it’s not the scene it was grabbed for, and it was deleted.'
           : 'You said it’s not the scene it was grabbed for.',
         reviewedAt: now,
-        ...(deleting ? { clearedAt: now, stashSceneId: null } : {}),
+        ...(gone ? { clearedAt: now, stashSceneId: null } : {}),
       },
     });
     this.logger.log(
-      `You said “${row.releaseTitle}” isn't ${label} scene ${row.sceneId}${deleting ? '; deleted it' : ''}. The scene is wanted again.`,
+      `You said “${row.releaseTitle}” isn't ${label} scene ${wantedId}${deleting ? '; deleted it' : ''}. The scene is wanted again.`,
     );
     await this.activity?.record({
       kind: 'download',
@@ -566,10 +615,52 @@ export class DownloadHandoffService {
         : `“${row.releaseTitle}” isn’t the scene it was grabbed for`,
       detail: [
         row.finalPath ?? row.releaseTitle,
-        `It was grabbed for ${label} scene ${row.sceneId}, which is wanted again.`,
+        `It was grabbed for ${label} scene ${wantedId}, which is wanted again.`,
       ].join('\n'),
     });
     return toDto(updated);
+  }
+
+  /**
+   * Deletes a wrong download from disk. Its scene goes with it when the
+   * download is all it holds (true: the scene is gone); when the scene has
+   * other files, only the download's own file is removed (false), and when
+   * it can't be told apart, nothing is.
+   */
+  private async deleteDownloadedFile(row: DownloadHandoff): Promise<boolean> {
+    const config = await this.stashConfig();
+    if (!config) {
+      throw new ConflictException(
+        'Stash isn’t set up, so the file can’t be deleted.',
+      );
+    }
+    const scene = await this.stash.getOrganizerScene(config, row.stashSceneId!);
+    if (!scene) {
+      // Already gone (an earlier try deleted it): nothing left to do.
+      return true;
+    }
+    if (scene.files.length <= 1) {
+      await this.stash.deleteScene(config, row.stashSceneId!, true);
+      return true;
+    }
+    const file = row.finalPath
+      ? scene.files.find((candidate) =>
+          samePath(candidate.path, row.finalPath!),
+        )
+      : undefined;
+    const keep = scene.files.find((candidate) => candidate.id !== file?.id);
+    if (!file || !keep) {
+      throw new ConflictException(
+        'Its Stash scene has other files and the download couldn’t be told apart, so nothing was deleted. Delete it in Stash.',
+      );
+    }
+    await this.stash.removeExtraFile(
+      config,
+      row.stashSceneId!,
+      keep.id,
+      file.id,
+    );
+    return false;
   }
 
   /**
@@ -1423,6 +1514,24 @@ export class DownloadHandoffService {
     why: string,
     verdictData: Record<string, string | null>,
   ): Promise<void> {
+    // Found by a link to the wanted scene it already had (renamed and
+    // matched before it came in): that link comes off, so a download that
+    // may be wrong doesn't leave the scene looking like it's in.
+    if (row.sceneId) {
+      try {
+        await this.organizer.unlinkDownloadedScene(sceneId, {
+          provider: providerOf(row.provider),
+          sceneId: row.sceneId,
+        });
+      } catch (error) {
+        await this.retryLater(
+          row,
+          `Moved to ${finalPath}, but it may be the wrong scene and its link couldn’t be taken off: ${messageOf(error)}`,
+          sceneId,
+        );
+        return;
+      }
+    }
     await this.generatePreviews(config, sceneId);
     await this.prisma.downloadHandoff.update({
       where: { id: row.id },
@@ -1458,8 +1567,7 @@ export class DownloadHandoffService {
     row: DownloadHandoff,
     why: string,
   ): Promise<void> {
-    const detail =
-      `Not replaced: the download isn’t the same scene. ${why}`.slice(0, 300);
+    const detail = `Not replaced. ${why}`.slice(0, 300);
     await Promise.all([
       this.prisma.smallerCopyAttempt
         .updateMany({
@@ -2443,6 +2551,18 @@ export const SAB_DOWNLOAD_FAILED = 'SABnzbd couldn’t download it:';
  * A release title as it's compared: case and spacing don't make a different
  * release.
  */
+/** A download that may be the wrong scene and that you haven't answered for yet. */
+export function awaitsReview(
+  row: Pick<DownloadHandoff, 'verdict' | 'reviewedAt'>,
+): boolean {
+  return (
+    !row.reviewedAt &&
+    (row.verdict === 'different' ||
+      row.verdict === 'held' ||
+      row.verdict === 'unconfirmed')
+  );
+}
+
 export function releaseKeyOf(title: string | null | undefined): string {
   return (title ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 }

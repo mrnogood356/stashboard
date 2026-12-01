@@ -126,7 +126,7 @@
                     type="button"
                     class="btn"
                     data-testid="review-right"
-                    [disabled]="busy() === entry.id"
+                    [disabled]="isReviewing(entry.id)"
                     (click)="reviewHandoff(entry, 'right')"
                   >
                     <i class="pi pi-check" aria-hidden="true"></i>
@@ -136,7 +136,7 @@
                     type="button"
                     class="btn quiet"
                     data-testid="review-wrong"
-                    [disabled]="busy() === entry.id"
+                    [disabled]="isReviewing(entry.id)"
                     (click)="reviewHandoff(entry, 'wrong')"
                   >
                     @if (entry.verdict === 'different' && review.actual?.title) {
@@ -149,7 +149,7 @@
                     type="button"
                     class="btn quiet danger"
                     data-testid="review-delete"
-                    [disabled]="busy() === entry.id"
+                    [disabled]="isReviewing(entry.id)"
                     (click)="reviewHandoff(entry, 'wrong-delete')"
                   >
                     @if (confirmDelete() === entry.id) {
@@ -323,9 +323,11 @@
                 }
                 @if (entry.verdict === 'different') {
                   <p class="detail bad" data-testid="wrong-scene">
-                    Not the scene it was grabbed for: it’s
-                    {{ entry.actualTitle ? '“' + entry.actualTitle + '”' : 'another scene' }}, and
-                    it’s in your library as that. The scene you wanted is still wanted.
+                    Not the scene it was grabbed for.
+                    @if (entry.actualTitle) {
+                      It’s “{{ entry.actualTitle }}”, and it’s in your library as that.
+                    }
+                    The scene you wanted is still wanted.
                   </p>
                 } @else if (entry.verdict === 'held') {
                   <p class="detail bad" data-testid="held-download">

@@ -2011,8 +2011,8 @@ export class OrganizerService
    * Whether a downloaded file really is the catalog scene it was grabbed
    * for, before it's linked: a release's name can say one scene and hold
    * another. The catalog's fingerprints decide when it knows the file;
-   * otherwise the length has to be close. Never throws: a failed lookup
-   * counts as not confirmed.
+   * otherwise the length has to be close. Never throws: a check that
+   * couldn't be made holds the download back.
    */
   async checkDownloadedScene(
     sceneId: string,
@@ -2025,7 +2025,7 @@ export class OrganizerService
       const scene = await this.stash.getOrganizerScene(context.config, sceneId);
       if (!scene) {
         return {
-          verdict: 'unconfirmed',
+          verdict: 'held',
           detail: 'Stash no longer has the file, so it couldn’t be checked.',
           actual: null,
         };
@@ -2073,7 +2073,7 @@ export class OrganizerService
       );
     } catch (error) {
       return {
-        verdict: 'unconfirmed',
+        verdict: 'held',
         detail: `Couldn’t check it against the catalog: ${messageOf(error)}`,
         actual: null,
       };
@@ -2082,26 +2082,36 @@ export class OrganizerService
 
   /**
    * Takes a catalog scene's link off a Stash scene: a download you said
-   * isn't that scene, so the scene shows as still wanted again.
+   * isn't that scene, so the scene shows as still wanted again. A scene the
+   * catalog has since merged into another is linked under the new id, so
+   * that one comes off too.
    */
   async unlinkDownloadedScene(
     sceneId: string,
-    catalogSceneId: string,
+    catalog: { provider: CatalogProviderKey; sceneId: string },
   ): Promise<void> {
     const context = await this.context();
     const scene = await this.stash.getOrganizerScene(context.config, sceneId);
     if (!scene) {
       return;
     }
-    const kept = scene.stashIds.filter(
-      (link) => link.stashId !== catalogSceneId,
-    );
+    const ids = new Set([catalog.sceneId]);
+    if (!scene.stashIds.some((link) => link.stashId === catalog.sceneId)) {
+      const source = await this.sourceForProvider(context, catalog.provider);
+      const current = (
+        await this.stashdb.getMatchScenesById(source.api, [catalog.sceneId])
+      ).get(catalog.sceneId);
+      if (current) {
+        ids.add(current.id);
+      }
+    }
+    const kept = scene.stashIds.filter((link) => !ids.has(link.stashId));
     if (kept.length === scene.stashIds.length) {
       return;
     }
     await this.stash.setSceneStashIds(context.config, sceneId, kept);
     this.logger.log(
-      `Unlinked Stash scene ${sceneId} from catalog scene ${catalogSceneId}.`,
+      `Unlinked Stash scene ${sceneId} from catalog scene ${catalog.sceneId}.`,
     );
     this.scheduleRefresh();
   }

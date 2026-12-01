@@ -59,9 +59,10 @@ export function judgeDownload(
       actual: null,
     };
   }
+  // Neither the fingerprints nor the length say it's the scene: held back.
   return {
-    verdict: 'unconfirmed',
-    detail: `${catalogName} doesn’t know this file yet, so it couldn’t be confirmed.`,
+    verdict: 'held',
+    detail: `${catalogName} doesn’t know this file yet, and its length couldn’t be compared, so it wasn’t linked.`,
     actual: null,
   };
 }
