@@ -42,6 +42,7 @@ function handoff(overrides: Partial<DownloadHandoff> = {}): DownloadHandoff {
     actualSceneId: null,
     actualTitle: null,
     reviewedAt: null,
+    reviewClaimedAt: null,
     clearedAt: null,
     createdAt: at,
     updatedAt: at,

@@ -72,6 +72,11 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
   /** The queue entry whose Remove is waiting for a second tap. */
   protected readonly confirmRemove = signal<number | null>(null);
 
+  /**
+   * Downloads answered here: a snapshot built before an answer was saved
+   * (another answer's, or a refresh) can't bring its card back.
+   */
+  private readonly answered = new Set<string>();
   /** Downloads whose answer is being sent, each on its own. */
   protected readonly reviewing = signal<ReadonlySet<string>>(new Set());
   /** The download whose "Wrong scene, delete it" is waiting for a second tap. */
@@ -220,6 +225,7 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
           : `Kept it; “${wanted}” is still wanted`;
     this.api.reviewHandoff(entry.id, answer).subscribe({
       next: (data) => {
+        this.answered.add(entry.id);
         this.setReviewing(entry.id, false);
         this.apply(data);
         this.notifications.success(success);
@@ -359,6 +365,14 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
   }
 
   private apply(data: Processing): void {
+    if (this.answered.size > 0) {
+      data = {
+        ...data,
+        recentHandoffs: data.recentHandoffs.map((entry) =>
+          this.answered.has(entry.id) && entry.review ? { ...entry, review: null } : entry,
+        ),
+      };
+    }
     this.data.set(data);
     this.loadError.set(false);
     this.now.set(Date.now());

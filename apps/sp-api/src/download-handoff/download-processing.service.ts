@@ -108,7 +108,9 @@ export class DownloadProcessingService {
             sceneId: { not: null },
             stashSceneId: { not: null },
           },
-          orderBy: FINISHED_FIRST,
+          // Different and held first (they sort before unconfirmed), so
+          // the limit never leaves them waiting behind ones it couldn't check.
+          orderBy: [{ verdict: 'asc' }, ...FINISHED_FIRST],
           take: REVIEW_LIMIT,
         }),
         this.prisma.downloadDropIn.findMany({
@@ -325,11 +327,15 @@ export class DownloadProcessingService {
         ]);
         // The downloaded file itself: by its path, or the only file there
         // is. Can't tell: its details (and the frame) are left out.
-        const main =
-          file?.files.find(
-            (candidate) =>
-              !!row.finalPath && samePath(candidate.path, row.finalPath),
-          ) ?? (file?.files.length === 1 ? file.files[0] : null);
+        // Only the scene's only file when where the download is isn't known:
+        // a known path that matches nothing means the file there is another.
+        const main = row.finalPath
+          ? (file?.files.find((candidate) =>
+              samePath(candidate.path, row.finalPath!),
+            ) ?? null)
+          : file?.files.length === 1
+            ? file.files[0]
+            : null;
         reviews.set(row.id, {
           wanted,
           actual,
