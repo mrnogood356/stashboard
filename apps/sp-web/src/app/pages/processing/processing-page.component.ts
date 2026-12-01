@@ -72,6 +72,8 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
   /** The queue entry whose Remove is waiting for a second tap. */
   protected readonly confirmRemove = signal<number | null>(null);
 
+  /** Downloads whose answer is being sent, each on its own. */
+  protected readonly reviewing = signal<ReadonlySet<string>>(new Set());
   /** The download whose "Wrong scene, delete it" is waiting for a second tap. */
   protected readonly confirmDelete = signal<string | null>(null);
 
@@ -197,12 +199,18 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
    * first: the first tap arms it, the second deletes the file.
    */
   protected reviewHandoff(entry: ProcessingHandoff, answer: DownloadReviewAnswer): void {
+    if (this.reviewing().has(entry.id)) {
+      return;
+    }
     if (answer === 'wrong-delete' && this.confirmDelete() !== entry.id) {
       this.confirmDelete.set(entry.id);
       return;
     }
     this.confirmDelete.set(null);
-    this.busy.set(entry.id);
+    this.setReviewing(entry.id, true);
+    // A refresh already on its way would bring the card back: dropped, and
+    // polling starts again once the answer is in.
+    this.stop();
     const wanted = entry.review?.wanted?.title ?? entry.scene?.title ?? 'the scene';
     const success =
       answer === 'right'
@@ -210,10 +218,37 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
         : answer === 'wrong-delete'
           ? 'Deleted the wrong download; the scene is still wanted'
           : `Kept it; “${wanted}” is still wanted`;
-    this.run(this.api.reviewHandoff(entry.id, answer), {
-      done: () => this.busy.set(null),
-      failed: 'Couldn’t save your answer',
-      success,
+    this.api.reviewHandoff(entry.id, answer).subscribe({
+      next: (data) => {
+        this.setReviewing(entry.id, false);
+        this.apply(data);
+        this.notifications.success(success);
+        this.schedule();
+      },
+      error: (error: { error?: { message?: string } }) => {
+        this.setReviewing(entry.id, false);
+        this.notifications.error(
+          'Couldn’t save your answer',
+          error?.error?.message ?? 'Try again.',
+        );
+        this.refresh();
+      },
+    });
+  }
+
+  protected isReviewing(id: string): boolean {
+    return this.reviewing().has(id);
+  }
+
+  private setReviewing(id: string, on: boolean): void {
+    this.reviewing.update((ids) => {
+      const next = new Set(ids);
+      if (on) {
+        next.add(id);
+      } else {
+        next.delete(id);
+      }
+      return next;
     });
   }
 

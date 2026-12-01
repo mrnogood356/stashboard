@@ -13,7 +13,12 @@ import {
   SabnzbdQueueEntry,
 } from '../providers/sabnzbd/sabnzbd.adapter';
 import { DownloadDropInService, toDropInDto } from './download-drop-in.service';
-import { DownloadHandoffService, toDto } from './download-handoff.service';
+import {
+  DownloadHandoffService,
+  awaitsReview,
+  toDto,
+} from './download-handoff.service';
+import { samePath } from '../organizer/organizer-plan.util';
 import {
   DEFAULT_HANDOFF_CATEGORY,
   MANUAL_HANDOFF_SOURCE,
@@ -78,7 +83,7 @@ export class DownloadProcessingService {
   ) {}
 
   async snapshot(now = Date.now()): Promise<ProcessingDto> {
-    const [settings, sab, open, done, placed, recentDropIns] =
+    const [settings, sab, open, recentDone, pending, placed, recentDropIns] =
       await Promise.all([
         this.handoff.getSettings(),
         this.handoff.sabConfig(),
@@ -92,6 +97,20 @@ export class DownloadProcessingService {
           orderBy: FINISHED_FIRST,
           take: RECENT_LIMIT,
         }),
+        // Read on their own: a download waiting for you to check it stays
+        // on the page however many have finished since.
+        this.prisma.downloadHandoff.findMany({
+          where: {
+            status: 'imported',
+            clearedAt: null,
+            reviewedAt: null,
+            verdict: { in: ['different', 'held', 'unconfirmed'] },
+            sceneId: { not: null },
+            stashSceneId: { not: null },
+          },
+          orderBy: FINISHED_FIRST,
+          take: REVIEW_LIMIT,
+        }),
         this.prisma.downloadDropIn.findMany({
           where: { status: 'placed' },
           orderBy: { createdAt: 'desc' },
@@ -103,6 +122,11 @@ export class DownloadProcessingService {
           take: RECENT_LIMIT,
         }),
       ]);
+    const shown = new Set(recentDone.map((row) => row.id));
+    const done = [
+      ...recentDone,
+      ...pending.filter((row) => !shown.has(row.id)),
+    ];
     const category = settings.category || DEFAULT_HANDOFF_CATEGORY;
     const waiting = open.some((row) => row.status !== 'completed');
     const live =
@@ -299,18 +323,25 @@ export class DownloadProcessingService {
                 .catch(() => null)
             : Promise.resolve(null),
         ]);
-        const main = file?.files[0] ?? null;
+        // The downloaded file itself: by its path, or the only file there
+        // is. Can't tell: its details (and the frame) are left out.
+        const main =
+          file?.files.find(
+            (candidate) =>
+              !!row.finalPath && samePath(candidate.path, row.finalPath),
+          ) ?? (file?.files.length === 1 ? file.files[0] : null);
         reviews.set(row.id, {
           wanted,
           actual,
           arrived: {
-            imageUrl: file
-              ? stashMediaUrl(
-                  `scenes/${encodeURIComponent(file.id)}/screenshot`,
-                  file.screenshotVersion,
-                  640,
-                )
-              : null,
+            imageUrl:
+              file && main
+                ? stashMediaUrl(
+                    `scenes/${encodeURIComponent(file.id)}/screenshot`,
+                    file.screenshotVersion,
+                    640,
+                  )
+                : null,
             duration: main?.duration ?? null,
             resolution: main?.height ? `${main.height}p` : null,
             fileName: main?.basename ?? null,
@@ -573,9 +604,12 @@ export function needsReview(row: DownloadHandoff): boolean {
     row.status === 'imported' &&
     !!row.sceneId &&
     !!row.stashSceneId &&
-    !row.reviewedAt &&
-    (row.verdict === 'different' ||
-      row.verdict === 'held' ||
-      row.verdict === 'unconfirmed')
+    row.source !== MANUAL_HANDOFF_SOURCE &&
+    // A Better copies download that took the old copy's place is looked
+    // at there: answering here would change the old copy's scene.
+    !(
+      row.replacesStashSceneId && row.stashSceneId === row.replacesStashSceneId
+    ) &&
+    awaitsReview(row)
   );
 }

@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DownloadHandoffApiService,
@@ -323,6 +323,30 @@ describe('ProcessingPageComponent', () => {
     (card.querySelector('[data-testid="review-right"]') as HTMLButtonElement).click();
     expect(api.reviewHandoff).toHaveBeenCalledWith('h1', 'right');
     fixture.detectChanges();
+  });
+
+  it('drops a refresh that was on its way when an answer is sent', async () => {
+    const card = handoff({
+      id: 'h1',
+      status: 'imported',
+      stage: 'done',
+      verdict: 'held',
+      review: {
+        wanted: null,
+        arrived: { imageUrl: null, duration: 60, resolution: null, fileName: 'x.mp4' },
+        actual: null,
+      },
+    });
+    const { root, api, fixture } = await render(processing({ recentHandoffs: [card] }));
+    const pending = new Subject<Processing>();
+    api.processing.mockReturnValue(pending);
+    // A poll goes out, then the answer comes back first.
+    (fixture.componentInstance as unknown as { refresh(): void }).refresh();
+    (root.querySelector('[data-testid="review-right"]') as HTMLButtonElement).click();
+    pending.next(processing({ recentHandoffs: [card] }));
+    fixture.detectChanges();
+    expect(root.querySelectorAll('[data-testid="review-card"]').length).toBe(0);
+    expect(api.reviewHandoff).toHaveBeenCalledTimes(1);
   });
 
   it('asks before deleting a wrong download', async () => {

@@ -233,6 +233,8 @@ describe('DownloadProcessingService', () => {
   function setup(rows: {
     open?: DownloadHandoff[];
     done?: DownloadHandoff[];
+    /** Downloads waiting for you to check them. */
+    pending?: DownloadHandoff[];
     placed?: DownloadDropIn[];
     recent?: DownloadDropIn[];
     watch?: DropInWatchStatusDto;
@@ -248,8 +250,19 @@ describe('DownloadProcessingService', () => {
         findMany: jest.fn().mockResolvedValue(rows.scenes ?? []),
       },
       downloadHandoff: {
-        findMany: jest.fn(({ where }: { where: { status: object } }) =>
-          Promise.resolve('in' in where.status ? rows.open : rows.done),
+        findMany: jest.fn(
+          ({
+            where,
+          }: {
+            where: { status: string | Record<string, unknown> };
+          }) =>
+            Promise.resolve(
+              typeof where.status === 'string'
+                ? (rows.pending ?? [])
+                : 'in' in where.status
+                  ? rows.open
+                  : rows.done,
+            ),
         ),
       },
       downloadDropIn: {
@@ -427,8 +440,14 @@ describe('DownloadProcessingService', () => {
       finishedAt: at,
     });
     prisma.downloadHandoff.findMany.mockImplementation(
-      ({ where }: { where: { status: object } }) =>
-        Promise.resolve('in' in where.status ? [] : [wrong, looked]),
+      ({ where }: { where: { status: string | Record<string, unknown> } }) =>
+        Promise.resolve(
+          typeof where.status === 'string'
+            ? [wrong]
+            : 'in' in where.status
+              ? []
+              : [wrong, looked],
+        ),
     );
     const details = (id: string, title: string) => ({
       id,
@@ -623,8 +642,19 @@ describe('DownloadProcessingService pictures', () => {
     const prisma = {
       sceneIndex: { findMany: jest.fn().mockResolvedValue([]) },
       downloadHandoff: {
-        findMany: jest.fn(({ where }: { where: { status: object } }) =>
-          Promise.resolve('in' in where.status ? [rows[0]] : [rows[1]]),
+        findMany: jest.fn(
+          ({
+            where,
+          }: {
+            where: { status: string | Record<string, unknown> };
+          }) =>
+            Promise.resolve(
+              typeof where.status === 'string'
+                ? []
+                : 'in' in where.status
+                  ? [rows[0]]
+                  : [rows[1]],
+            ),
         ),
       },
       downloadDropIn: { findMany: jest.fn().mockResolvedValue([]) },

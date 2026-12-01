@@ -399,6 +399,40 @@ describe('OrganizerService', () => {
       ).resolves.toMatchObject({ verdict: 'held' });
     });
 
+    it('holds a download back when Stash can’t be read for the check', async () => {
+      stash.getOrganizerScene.mockRejectedValue(new Error('Stash is down'));
+      await expect(
+        service.checkDownloadedScene('7', {
+          provider: 'FANSDB',
+          sceneId: 'remote-1',
+        }),
+      ).resolves.toMatchObject({ verdict: 'held' });
+    });
+
+    it('unlinks a merged scene under the id it was linked by', async () => {
+      stash.setSceneStashIds = jest.fn().mockResolvedValue(undefined);
+      stash.getOrganizerScene.mockResolvedValue(
+        localScene({
+          stashIds: [
+            { endpoint: 'https://fansdb.cc/graphql', stashId: 'remote-1' },
+            { endpoint: 'https://other/graphql', stashId: 'keep' },
+          ],
+        }),
+      );
+      stashdb.getMatchScenesById.mockResolvedValue(
+        new Map([['old-id', remote]]),
+      );
+      await service.unlinkDownloadedScene('7', {
+        provider: 'FANSDB',
+        sceneId: 'old-id',
+      });
+      expect(stash.setSceneStashIds).toHaveBeenCalledWith(
+        expect.anything(),
+        '7',
+        [{ endpoint: 'https://other/graphql', stashId: 'keep' }],
+      );
+    });
+
     it('confirms a download of a scene that was merged into another', async () => {
       stashdb.getMatchScenesById.mockResolvedValue(
         new Map([['old-id', remote]]),

@@ -165,6 +165,25 @@ describe('DownloadHandoffService', () => {
             return Promise.resolve({ ...found });
           },
         ),
+        updateMany: jest.fn(
+          ({
+            where,
+            data,
+          }: {
+            where: Record<string, unknown>;
+            data: Partial<DownloadHandoff>;
+          }) => {
+            // Plain equality on each field asked for (null included).
+            const hits = rows.filter((entry) =>
+              Object.entries(where).every(
+                ([key, value]) =>
+                  (entry as unknown as Record<string, unknown>)[key] === value,
+              ),
+            );
+            hits.forEach((entry) => Object.assign(entry, data));
+            return Promise.resolve({ count: hits.length });
+          },
+        ),
         create: jest.fn(({ data }: { data: Partial<DownloadHandoff> }) => {
           const created = handoff(data);
           rows.push(created);
@@ -212,6 +231,7 @@ describe('DownloadHandoffService', () => {
       sceneIdsForPaths: jest.fn().mockResolvedValue(['77']),
       startLibraryTask: jest.fn().mockResolvedValue('job-2'),
       deleteScene: jest.fn().mockResolvedValue(undefined),
+      removeExtraFile: jest.fn().mockResolvedValue(undefined),
     };
     organizer = {
       linkDownloadedScene: jest.fn().mockResolvedValue({ title: 'Beach Day' }),
@@ -790,6 +810,11 @@ describe('DownloadHandoffService', () => {
 
       await service.checkOpen();
 
+      // A link to the wanted scene it may already carry comes off.
+      expect(organizer.unlinkDownloadedScene).toHaveBeenCalledWith('77', {
+        provider: expect.any(String),
+        sceneId: expect.any(String),
+      });
       expect(organizer.linkDownloadedScene).not.toHaveBeenCalled();
       expect(organizer.placeInSceneFolder).not.toHaveBeenCalled();
       expect(row()).toMatchObject({
@@ -1860,10 +1885,10 @@ describe('DownloadHandoffService', () => {
 
       await service.review('h1', 'right');
 
-      expect(organizer.unlinkDownloadedScene).toHaveBeenCalledWith(
-        '77',
-        'fdb-other',
-      );
+      expect(organizer.unlinkDownloadedScene).toHaveBeenCalledWith('77', {
+        provider: 'FANSDB',
+        sceneId: 'fdb-other',
+      });
       expect(organizer.linkDownloadedScene).toHaveBeenCalledWith('77', {
         provider: 'FANSDB',
         sceneId: 'fdb-scene-1',
@@ -1890,10 +1915,10 @@ describe('DownloadHandoffService', () => {
 
       await service.review('h1', 'wrong');
 
-      expect(organizer.unlinkDownloadedScene).toHaveBeenCalledWith(
-        '77',
-        'fdb-scene-1',
-      );
+      expect(organizer.unlinkDownloadedScene).toHaveBeenCalledWith('77', {
+        provider: 'FANSDB',
+        sceneId: 'fdb-scene-1',
+      });
       expect(stash.deleteScene).not.toHaveBeenCalled();
       expect(row()).toMatchObject({ verdict: 'different', stashSceneId: '77' });
       const failed = await service.failedReleases(
@@ -1905,6 +1930,10 @@ describe('DownloadHandoffService', () => {
 
     it('deletes the file when you say it’s wrong and to delete it', async () => {
       rows.push(imported({ verdict: 'held' }));
+      stash.getOrganizerScene.mockResolvedValue({
+        id: '77',
+        files: [{ id: 'f1', path: '/library/x.mkv' }],
+      });
 
       await service.review('h1', 'wrong-delete');
 
@@ -1920,6 +1949,54 @@ describe('DownloadHandoffService', () => {
         stashSceneId: null,
         clearedAt: expect.any(Date) as unknown,
       });
+    });
+
+    it('removes only the download’s file when its scene holds others too', async () => {
+      rows.push(
+        imported({ verdict: 'unconfirmed', finalPath: '/library/new.mkv' }),
+      );
+      stash.getOrganizerScene.mockResolvedValue({
+        id: '77',
+        files: [
+          { id: 'old', path: '/library/old.mkv' },
+          { id: 'new', path: '/library/new.mkv' },
+        ],
+      });
+      await service.review('h1', 'wrong-delete');
+      expect(stash.deleteScene).not.toHaveBeenCalled();
+      expect(stash.removeExtraFile).toHaveBeenCalledWith(
+        expect.anything(),
+        '77',
+        'old',
+        'new',
+      );
+      // The scene stays, so the wanted scene's link comes off it.
+      expect(organizer.unlinkDownloadedScene).toHaveBeenCalled();
+      expect(row()).toMatchObject({ verdict: 'different', stashSceneId: '77' });
+    });
+
+    it('finishes a delete whose scene is already gone', async () => {
+      rows.push(imported({ verdict: 'held' }));
+      stash.getOrganizerScene.mockResolvedValue(null);
+      await service.review('h1', 'wrong-delete');
+      expect(stash.deleteScene).not.toHaveBeenCalled();
+      expect(row()).toMatchObject({ stashSceneId: null });
+    });
+
+    it('refuses a second answer once one was given', async () => {
+      rows.push(imported({ verdict: 'held' }));
+      await service.review('h1', 'right');
+      await expect(service.review('h1', 'wrong-delete')).rejects.toThrow(
+        'already been checked',
+      );
+      expect(stash.deleteScene).not.toHaveBeenCalled();
+    });
+
+    it('gives the claim back when the change in Stash fails', async () => {
+      rows.push(imported({ verdict: 'held' }));
+      organizer.linkDownloadedScene.mockRejectedValueOnce(new Error('down'));
+      await expect(service.review('h1', 'right')).rejects.toThrow('down');
+      expect(row()).toMatchObject({ reviewedAt: null, verdict: 'held' });
     });
 
     it('refuses a download added in SABnzbd by hand', async () => {
