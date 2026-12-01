@@ -1898,6 +1898,64 @@ describe('DownloadHandoffService', () => {
     expect(sabnzbd.history).not.toHaveBeenCalled();
   });
 
+  describe('holding a download back', () => {
+    const hold = (knownPath: boolean) =>
+      (
+        service as unknown as {
+          holdForCheck: (
+            c: unknown,
+            r: DownloadHandoff,
+            s: string,
+            p: string,
+            why: string,
+            v: Record<string, string | null>,
+            k: boolean,
+          ) => Promise<void>;
+        }
+      ).holdForCheck(
+        {},
+        row(),
+        '77',
+        '/library/renamed.mkv',
+        'Length is far off.',
+        { verdict: 'held' },
+        knownPath,
+      );
+
+    beforeEach(() => {
+      rows.push(handoff({ id: 'h1', status: 'completed' }));
+    });
+
+    it('saves where the file is before it takes the link off', async () => {
+      prisma.downloadHandoff.update
+        .mockImplementationOnce(
+          ({ data }: { data: Partial<DownloadHandoff> }) => {
+            Object.assign(row(), data);
+            return Promise.resolve({ ...row() });
+          },
+        )
+        .mockRejectedValueOnce(new Error('database went away'));
+      await expect(hold(true)).rejects.toThrow('database went away');
+      expect(organizer.unlinkDownloadedScene).toHaveBeenCalled();
+      // A retry starts from the file's new path and scene.
+      expect(row()).toMatchObject({
+        finalPath: '/library/renamed.mkv',
+        stashSceneId: '77',
+      });
+    });
+
+    it('keeps the link when where the file is isn’t known', async () => {
+      await hold(false);
+      expect(organizer.unlinkDownloadedScene).not.toHaveBeenCalled();
+      expect(row()).toMatchObject({ status: 'imported', verdict: 'held' });
+      expect(activity.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          detail: expect.stringContaining('link to the wanted scene was kept'),
+        }),
+      );
+    });
+  });
+
   describe('checking a download that may be the wrong scene', () => {
     const imported = (overrides: Partial<DownloadHandoff> = {}) =>
       handoff({

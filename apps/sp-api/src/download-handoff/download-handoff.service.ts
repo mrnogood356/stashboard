@@ -1569,7 +1569,9 @@ export class DownloadHandoffService {
       detail: [
         `${row.sabPath ?? row.releaseTitle} → ${finalPath}`,
         why,
-        'Not linked to any scene: check it on Downloads.',
+        row.sceneId && !knownPath
+          ? 'Its link to the wanted scene was kept, since where the file is couldn’t be saved: check it on Downloads.'
+          : 'Not linked to any scene: check it on Downloads.',
       ].join('\n'),
       status: 'partial',
     });
