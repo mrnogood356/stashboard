@@ -461,6 +461,28 @@ describe('FindMissingPageComponent', () => {
     expect(root.querySelectorAll('[data-testid="find-missing-grab-row"]').length).toBe(0);
   });
 
+  it('saves the size limits with the rest of the settings', async () => {
+    const { root, api, open, fixture } = await render(status());
+    open('settings');
+    // The form's controls bind on the next turn.
+    await fixture.whenStable();
+    const set = (id: string, value: string) => {
+      const input = root.querySelector(`[data-testid="${id}"]`) as HTMLInputElement;
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+    };
+    set('find-missing-min-size', '1');
+    set('find-missing-max-size', '4');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    (root.querySelector('[data-testid="find-missing-settings"]') as HTMLFormElement).dispatchEvent(
+      new Event('submit'),
+    );
+    expect(api.save).toHaveBeenCalledWith(
+      expect.objectContaining({ minGbPerHour: 1, maxGbPerHour: 4 }),
+    );
+  });
+
   it('turns it on and off', async () => {
     const { root, api } = await render(
       status({ settings: { ...status().settings, enabled: false } }),

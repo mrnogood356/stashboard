@@ -57,9 +57,10 @@ function setup(
     },
     sceneIndex: {
       findMany: jest.fn().mockResolvedValue([
-        { stashId: 's1', title: 'Beach House' },
-        { stashId: 's2', title: 'Pool Day' },
+        { stashId: 's1', title: 'Beach House', duration: 1800 },
+        { stashId: 's2', title: 'Pool Day', duration: 1800 },
       ]),
+      findUnique: jest.fn().mockResolvedValue({ duration: 1800 }),
     },
     findMissingAttempt: {
       findUnique: jest.fn(({ where }: { where: { sceneId: string } }) =>
@@ -699,6 +700,70 @@ describe('FindMissingService', () => {
     }
     const status = await service.status();
     expect(status.found.map((row) => row.sceneId)).toEqual(['s1']);
+  });
+
+  it('only takes a release within your size limits for the scene’s length', async () => {
+    const GB = 1024 ** 3;
+    const { service, attempts } = setup({
+      // Half-hour scenes: 1–4 GB an hour is 0.5–2 GB.
+      settings: { minGbPerHour: 1, maxGbPerHour: 4 },
+      releases: [
+        release({ guid: 'huge', title: 'Huge', size: 9 * GB, ageHours: 1 }),
+        release({ guid: 'tiny', title: 'Tiny', size: 0.2 * GB, ageHours: 2 }),
+        release({ guid: 'fits', title: 'Fits', size: 1.5 * GB, ageHours: 5 }),
+      ],
+    });
+    await service.tick(true);
+    // The newest two are out of bounds: the older one that fits is taken.
+    expect(attempts.get('s1')).toMatchObject({
+      outcome: 'found',
+      releaseTitle: 'Fits',
+    });
+  });
+
+  it('says when every sure match is outside the size limits', async () => {
+    const GB = 1024 ** 3;
+    const { service, attempts } = setup({
+      settings: { minGbPerHour: null, maxGbPerHour: 4 },
+      releases: [release({ size: 9 * GB })],
+    });
+    await service.tick(true);
+    expect(attempts.get('s1')).toMatchObject({ outcome: 'none-found' });
+    expect(attempts.get('s1')!.detail).toBe(
+      'No sure match on usenet (1 found, 1 sure, but none within at most 4 GB an hour: 18.0 GB an hour).',
+    );
+  });
+
+  it('takes nothing it can’t size-check when limits are set', async () => {
+    const {
+      service,
+      prisma: db,
+      attempts,
+    } = setup({
+      settings: { minGbPerHour: 1, maxGbPerHour: null },
+    });
+    db.sceneIndex.findMany.mockResolvedValue([
+      { stashId: 's1', title: 'Beach House', duration: null },
+    ]);
+    await service.tick(true);
+    expect(attempts.get('s1')).toMatchObject({ outcome: 'none-found' });
+    expect(attempts.get('s1')!.detail).toContain('length isn’t known');
+  });
+
+  it('refuses a smallest size bigger than the largest', async () => {
+    const { service } = setup();
+    await expect(
+      service.saveSettings({
+        enabled: true,
+        autoGrab: false,
+        scenesPerHour: 6,
+        maxOnTheWay: 2,
+        activeFromHour: null,
+        activeToHour: null,
+        minGbPerHour: 5,
+        maxGbPerHour: 2,
+      }),
+    ).rejects.toThrow('bigger than the largest');
   });
 
   it('notes a failed search and tries again tomorrow', async () => {

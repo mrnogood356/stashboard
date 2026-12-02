@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   Logger,
@@ -43,7 +44,12 @@ import {
   inGrabFilter,
   queueOrder,
 } from './find-missing-activity';
-import { pickMissingRelease, waitAfterMisses } from './find-missing.util';
+import {
+  gbPerHour,
+  type MissingSizeLimits,
+  pickMissingRelease,
+  waitAfterMisses,
+} from './find-missing.util';
 
 const KEY = 'GLOBAL';
 const HOUR = 60 * 60_000;
@@ -88,6 +94,9 @@ export interface FindMissingSettingsInput {
   maxOnTheWay: number;
   activeFromHour: number | null;
   activeToHour: number | null;
+  /** Size limits for the release, in GB per hour of the scene; null: any. */
+  minGbPerHour?: number | null;
+  maxGbPerHour?: number | null;
   /** The time zone the hours are in (your browser's); null: the server's. */
   timeZone?: string | null;
 }
@@ -148,6 +157,8 @@ interface PlannedScene {
   imageUrl: string | null;
   studio: string | null;
   releaseDate: string | null;
+  /** Its length in seconds, from the catalog; null when not known. */
+  duration: number | null;
   /** A download for it is on its way. */
   busy: boolean;
   /** When it may be searched again; 0 when never searched. */
@@ -191,6 +202,15 @@ export class FindMissingService {
   }
 
   async saveSettings(input: FindMissingSettingsInput): Promise<FindMissingDto> {
+    const positive = (value: number | null | undefined) =>
+      value !== null && value !== undefined && value > 0 ? value : null;
+    const min = positive(input.minGbPerHour);
+    const max = positive(input.maxGbPerHour);
+    if (min !== null && max !== null && min > max) {
+      throw new BadRequestException(
+        'The smallest size is bigger than the largest. Swap them, or clear one.',
+      );
+    }
     const hour = (value: number | null | undefined) =>
       value === null || value === undefined
         ? null
@@ -202,6 +222,8 @@ export class FindMissingService {
       maxOnTheWay: Math.min(10, Math.max(1, Math.round(input.maxOnTheWay))),
       activeFromHour: hour(input.activeFromHour),
       activeToHour: hour(input.activeToHour),
+      minGbPerHour: positive(input.minGbPerHour),
+      maxGbPerHour: positive(input.maxGbPerHour),
       ...(input.timeZone !== undefined
         ? { timeZone: validTimeZone(input.timeZone) }
         : {}),
@@ -212,7 +234,7 @@ export class FindMissingService {
       update: data,
     });
     this.logger.log(
-      `Find missing settings saved: ${data.enabled ? 'on' : 'off'}, ${data.autoGrab ? 'grabs by itself' : 'lists matches for you'}, ${data.scenesPerHour} an hour, ${data.maxOnTheWay} on the way at most.`,
+      `Find missing settings saved: ${data.enabled ? 'on' : 'off'}, ${data.autoGrab ? 'grabs by itself' : 'lists matches for you'}, ${data.scenesPerHour} an hour, ${data.maxOnTheWay} on the way at most, ${sizeRule(data)}.`,
     );
     return this.status();
   }
@@ -302,6 +324,8 @@ export class FindMissingService {
         maxOnTheWay: settings.maxOnTheWay,
         activeFromHour: settings.activeFromHour,
         activeToHour: settings.activeToHour,
+        minGbPerHour: settings.minGbPerHour,
+        maxGbPerHour: settings.maxGbPerHour,
         timeZone: settings.timeZone,
       },
       blocked,
@@ -369,10 +393,19 @@ export class FindMissingService {
         );
       }
       const skipped = new Set(current.skippedTitles);
-      const release = pickMissingRelease(sameName, (candidate) => {
-        const key = releaseKeyOf(candidate.title);
-        return failed.has(key) || skipped.has(key);
-      });
+      const [settings, seconds] = await Promise.all([
+        this.getSettings(),
+        this.sceneLength(sceneId),
+      ]);
+      const release = pickMissingRelease(
+        sameName,
+        (candidate) => {
+          const key = releaseKeyOf(candidate.title);
+          return failed.has(key) || skipped.has(key);
+        },
+        seconds,
+        settings,
+      );
       if (!release) {
         await this.note(sceneId, {
           title: row.title,
@@ -493,7 +526,7 @@ export class FindMissingService {
   }
 
   private async searchOne(
-    scene: { sceneId: string; title: string },
+    scene: { sceneId: string; title: string; duration?: number | null },
     settings: FindMissingSettings,
   ): Promise<void> {
     const before = await this.prisma.findMissingAttempt.findUnique({
@@ -515,14 +548,18 @@ export class FindMissingService {
         true,
       );
       const skipped = new Set(before?.skippedTitles ?? []);
-      const release = pickMissingRelease(found.releases, (candidate) => {
+      const leaveOut = (candidate: MatchedProwlarrRelease) => {
         const key = releaseKeyOf(candidate.title);
         return failed.has(key) || skipped.has(key);
-      });
+      };
+      const seconds = scene.duration ?? null;
+      const release = pickMissingRelease(
+        found.releases,
+        leaveOut,
+        seconds,
+        settings,
+      );
       if (!release) {
-        const strong = found.releases.filter(
-          (candidate) => candidate.match?.strength === 'strong',
-        ).length;
         const wait = waitAfterMisses(misses + 1);
         await this.note(scene.sceneId, {
           title: scene.title,
@@ -530,7 +567,7 @@ export class FindMissingService {
           detail:
             found.releases.length === 0
               ? 'Nothing found.'
-              : `No sure match on usenet (${found.releases.length} found, ${strong} naming the scene${strong > 0 ? ', but failed, skipped or not on usenet' : ''}).`,
+              : noMatchDetail(found.releases, leaveOut, seconds, settings),
           misses: misses + 1,
           retryAfter: new Date(this.now() + wait),
         });
@@ -661,6 +698,15 @@ export class FindMissingService {
     });
   }
 
+  /** A wanted scene's length in seconds, from the catalog; null when not known. */
+  private async sceneLength(sceneId: string): Promise<number | null> {
+    const scene = await this.prisma.sceneIndex.findUnique({
+      where: { stashId: sceneId },
+      select: { duration: true },
+    });
+    return scene?.duration ?? null;
+  }
+
   /** Why it can't search at all; null when it can. */
   private async blockedBy(
     settings: FindMissingSettings,
@@ -706,6 +752,7 @@ export class FindMissingService {
         imageUrl: true,
         studioName: true,
         releaseDate: true,
+        duration: true,
       },
       orderBy: { requestUpdatedAt: 'asc' },
     });
@@ -733,6 +780,7 @@ export class FindMissingService {
       imageUrl: scene.imageUrl ?? null,
       studio: scene.studioName ?? null,
       releaseDate: scene.releaseDate ?? null,
+      duration: scene.duration ?? null,
       busy: busy.has(scene.stashId),
       retryAt: retryAt.get(scene.stashId) ?? 0,
     }));
@@ -972,6 +1020,56 @@ const TO_CHECK = {
   reviewedAt: null,
   verdict: { in: ['different', 'held', 'unconfirmed'] },
 };
+
+/** The size rule in words, for the log. */
+function sizeRule(limits: MissingSizeLimits): string {
+  const min = limits.minGbPerHour ?? null;
+  const max = limits.maxGbPerHour ?? null;
+  if (min === null && max === null) {
+    return 'any size';
+  }
+  if (min !== null && max !== null) {
+    return `${min}–${max} GB an hour`;
+  }
+  return min !== null
+    ? `at least ${min} GB an hour`
+    : `at most ${max} GB an hour`;
+}
+
+/** Why nothing was taken, in a line. */
+function noMatchDetail(
+  releases: MatchedProwlarrRelease[],
+  leaveOut: (release: MatchedProwlarrRelease) => boolean,
+  seconds: number | null,
+  limits: MissingSizeLimits,
+): string {
+  if (releases.length === 0) {
+    return 'Nothing found.';
+  }
+  const sure = releases.filter(
+    (release) =>
+      release.match?.strength === 'strong' &&
+      release.protocol === 'usenet' &&
+      !release.failedBefore &&
+      !leaveOut(release),
+  );
+  const head = `No sure match on usenet (${releases.length} found`;
+  if (sure.length === 0) {
+    const strong = releases.filter(
+      (release) => release.match?.strength === 'strong',
+    ).length;
+    return `${head}, ${strong} naming the scene${strong > 0 ? ', but failed, skipped or not on usenet' : ''}).`;
+  }
+  // Every sure match fell outside the size limits.
+  if (seconds === null) {
+    return `${head}, ${sure.length} sure, but the scene’s length isn’t known, so their size can’t be checked against your limits).`;
+  }
+  const sizes = sure
+    .map((release) => gbPerHour(release.size, seconds))
+    .filter((value): value is number => value !== null)
+    .map((value) => value.toFixed(1));
+  return `${head}, ${sure.length} sure, but none within ${sizeRule(limits)}${sizes.length > 0 ? `: ${[...new Set(sizes)].join(', ')} GB an hour` : ''}).`;
+}
 
 /** Due a search: no download on its way for it, and its wait over. */
 function isDue(scene: PlannedScene, now: number): boolean {

@@ -510,6 +510,40 @@
             </div>
             <div class="pair">
               <label class="field">
+                <span class="field-label">Release at least (GB an hour)</span>
+                <input
+                  class="text-input"
+                  type="number"
+                  min="0"
+                  step="0.5"
+                  name="minGbPerHour"
+                  placeholder="Any"
+                  data-testid="find-missing-min-size"
+                  [(ngModel)]="f.minGbPerHour"
+                />
+                <span class="muted small">Lighter is too squeezed to want.</span>
+              </label>
+              <label class="field">
+                <span class="field-label">Release at most (GB an hour)</span>
+                <input
+                  class="text-input"
+                  type="number"
+                  min="0"
+                  step="0.5"
+                  name="maxGbPerHour"
+                  placeholder="No limit"
+                  data-testid="find-missing-max-size"
+                  [(ngModel)]="f.maxGbPerHour"
+                />
+              </label>
+            </div>
+            <p class="muted small">
+              Per hour of the scene, so a limit means the same at any length: 4 GB an hour is 2 GB
+              for a half-hour scene. With a limit set, a scene whose length the catalog doesn’t know
+              isn’t grabbed.
+            </p>
+            <div class="pair">
+              <label class="field">
                 <span class="field-label">Searches an hour</span>
                 <input
                   class="text-input"
