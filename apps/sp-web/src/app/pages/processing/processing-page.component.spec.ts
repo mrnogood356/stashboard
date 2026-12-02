@@ -343,6 +343,8 @@ describe('ProcessingPageComponent', () => {
     // A poll goes out, then the answer comes back first.
     (fixture.componentInstance as unknown as { refresh(): void }).refresh();
     (root.querySelector('[data-testid="review-right"]') as HTMLButtonElement).click();
+    // Answering drops the poll that was on its way.
+    expect(pending.observed).toBe(false);
     pending.next(processing({ recentHandoffs: [card] }));
     fixture.detectChanges();
     expect(root.querySelectorAll('[data-testid="review-card"]').length).toBe(0);
@@ -366,10 +368,35 @@ describe('ProcessingPageComponent', () => {
     api.reviewHandoff.mockReturnValue(answer);
     api.processing.mockClear();
     (root.querySelector('[data-testid="review-right"]') as HTMLButtonElement).click();
+    // The tab is visible again: only the answer on its way holds it back.
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
     document.dispatchEvent(new Event('visibilitychange'));
     expect(api.processing).not.toHaveBeenCalled();
+    visibility.mockRestore();
     answer.next(processing());
     answer.complete();
+  });
+
+  it('asks for nothing more once you left the page, when an answer fails later', async () => {
+    const card = handoff({
+      id: 'h1',
+      status: 'imported',
+      stage: 'done',
+      verdict: 'held',
+      review: {
+        wanted: null,
+        arrived: { imageUrl: null, duration: 60, resolution: null, fileName: 'x.mp4' },
+        actual: null,
+      },
+    });
+    const { root, api, fixture } = await render(processing({ recentHandoffs: [card] }));
+    const answer = new Subject<Processing>();
+    api.reviewHandoff.mockReturnValue(answer);
+    (root.querySelector('[data-testid="review-right"]') as HTMLButtonElement).click();
+    api.processing.mockClear();
+    fixture.destroy();
+    answer.error({ error: { message: 'Stash is down' } });
+    expect(api.processing).not.toHaveBeenCalled();
   });
 
   it('keeps an answered card away when an older snapshot comes back last', async () => {

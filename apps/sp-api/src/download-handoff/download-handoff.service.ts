@@ -137,6 +137,8 @@ const MAX_HISTORY_PAGES = 10;
 @Injectable()
 export class DownloadHandoffService {
   private readonly logger = new Logger(DownloadHandoffService.name);
+  /** Downloads whose review answer is being applied by this server now. */
+  private readonly answering = new Set<string>();
   /**
    * Downloads whose wait on a busy Stash ended (Stash answered) but whose
    * saved wait couldn't be cleared yet.
@@ -518,6 +520,11 @@ export class DownloadHandoffService {
     if (!awaitsReview(row)) {
       throw new ConflictException('This download has already been checked.');
     }
+    if (this.answering.has(id)) {
+      throw new ConflictException(
+        'This download was just checked, or is being checked.',
+      );
+    }
     if (row.reviewAnswer === 'wrong-delete' && answer !== 'wrong-delete') {
       throw new ConflictException(
         'Deleting it was started and didn’t finish. Tap “Wrong scene, delete it” again to finish.',
@@ -553,6 +560,10 @@ export class DownloadHandoffService {
         'This download was just checked, or is being checked.',
       );
     }
+    // Held here too until it's done, however long Stash takes: the claim
+    // in the database can lapse, but another answer can't take over while
+    // this one may still be changing Stash. (The claim covers a restart.)
+    this.answering.add(id);
     try {
       return await this.applyReview(row, answer, now);
     } catch (error) {
@@ -563,6 +574,8 @@ export class DownloadHandoffService {
         })
         .catch(() => undefined);
       throw error;
+    } finally {
+      this.answering.delete(id);
     }
   }
 
@@ -575,6 +588,10 @@ export class DownloadHandoffService {
     const wantedId = row.sceneId!;
     const provider = providerOf(row.provider);
     const label = getCatalogProviderLabel(provider);
+    // Its link is only changed on the Stash scene that still holds it.
+    if (answer !== 'wrong-delete') {
+      await this.stillOnItsScene(row);
+    }
     if (answer === 'right') {
       await this.ownClaim(row.id, now, { reviewClaimedAt: now });
       if (row.verdict === 'different' && row.actualSceneId) {
@@ -664,6 +681,34 @@ export class DownloadHandoffService {
     }
   }
 
+  /**
+   * Refuses to change a scene's links unless it still holds the download:
+   * by its saved Stash file id, else by its path. Moved to another scene
+   * since (merged in Stash, say), it's left for you to sort out there.
+   */
+  private async stillOnItsScene(row: DownloadHandoff): Promise<void> {
+    const config = await this.stashConfig();
+    if (!config) {
+      throw new ConflictException(
+        'Stash isn’t set up, so its link can’t be changed.',
+      );
+    }
+    const scene = await this.stash.getOrganizerScene(config, row.stashSceneId!);
+    const there =
+      !!scene &&
+      (row.stashFileId
+        ? scene.files.some((candidate) => candidate.id === row.stashFileId)
+        : !row.finalPath ||
+          scene.files.some((candidate) =>
+            exactSamePath(candidate.path, row.finalPath!),
+          ));
+    if (!there) {
+      throw new ConflictException(
+        'The download isn’t on its Stash scene any more (moved or merged in Stash), so nothing was changed. Sort it out in Stash.',
+      );
+    }
+  }
+
   /** Marks a review done, under its claim (see ownClaim). */
   private async finishReview(
     row: DownloadHandoff,
@@ -738,6 +783,8 @@ export class DownloadHandoffService {
       await this.ownClaim(row.id, claimedAt, {
         reviewAnswer: 'wrong-delete',
         reviewFileId: file.id,
+        // Back on the list if it was just cleared, so it can be finished.
+        clearedAt: null,
       });
     }
     if (scene.files.length === 1) {
@@ -1881,7 +1928,13 @@ export class DownloadHandoffService {
       // scene while it takes the old copy's place; already answered: left be.
       claimedAt = new Date();
       const claimed = await this.prisma.downloadHandoff.updateMany({
-        where: { id: row.id, reviewedAt: null, ...claimFree(claimedAt) },
+        where: {
+          id: row.id,
+          reviewedAt: null,
+          // A delete you started is finished on Downloads, not merged away.
+          reviewAnswer: null,
+          ...claimFree(claimedAt),
+        },
         data: { reviewedAt: claimedAt },
       });
       if (claimed.count === 0) {

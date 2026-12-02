@@ -547,6 +547,8 @@ describe('DownloadProcessingService', () => {
       verdict: 'held',
       finishedAt: new Date(at.getTime() - 60_000),
     });
+    // Answered between the two reads: the recent read already says so.
+    const answered = { ...unsure[0], reviewedAt: at };
     prisma.downloadHandoff.findMany.mockImplementation(
       ({ where }: { where: { status: string | Record<string, unknown> } }) =>
         Promise.resolve(
@@ -555,7 +557,7 @@ describe('DownloadProcessingService', () => {
               [held, ...unsure].slice(0, 10)
             : 'in' in where.status
               ? []
-              : [...unsure].reverse(),
+              : [...unsure.slice(1)].reverse().concat(answered),
         ),
     );
     const service = new DownloadProcessingService(
@@ -578,6 +580,21 @@ describe('DownloadProcessingService', () => {
     expect(
       snapshot.recentHandoffs.find((item) => item.id === 'held')!.review,
     ).toBeDefined();
+    expect(
+      snapshot.recentHandoffs.find((item) => item.id === 'u0')!.review,
+    ).toBeUndefined();
+    // Held and different first, then the limit: what keeps the card.
+    expect(prisma.downloadHandoff.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ reviewedAt: null }) as unknown,
+        orderBy: [
+          { verdict: 'asc' },
+          { finishedAt: { sort: 'desc', nulls: 'last' } },
+          { updatedAt: 'desc' },
+        ],
+        take: 10,
+      }),
+    );
   });
 
   it('asks SABnzbd at most every few seconds, and only with downloads in flight', async () => {
@@ -648,6 +665,7 @@ describe('DownloadProcessingService clearing', () => {
         id: 'h1',
         status: { notIn: OPEN_HANDOFF_STATUSES },
         clearedAt: null,
+        NOT: { reviewAnswer: 'wrong-delete', reviewedAt: null },
       },
       data: { clearedAt: expect.any(Date) },
     });
@@ -660,7 +678,11 @@ describe('DownloadProcessingService clearing', () => {
 
     expect(prisma.downloadHandoff.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { status: { notIn: OPEN_HANDOFF_STATUSES }, clearedAt: null },
+        where: {
+          status: { notIn: OPEN_HANDOFF_STATUSES },
+          clearedAt: null,
+          NOT: { reviewAnswer: 'wrong-delete', reviewedAt: null },
+        },
       }),
     );
     expect(prisma.downloadDropIn.updateMany).toHaveBeenCalledWith(
