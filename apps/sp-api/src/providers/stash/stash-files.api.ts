@@ -249,6 +249,36 @@ export abstract class StashFilesApi extends StashJobsApi {
    * Deletes one file of a scene from disk, keeping the scene: another of its
    * files becomes the main one first, so the scene never loses its video.
    */
+  /**
+   * Where Stash has this file now, by its id, or null when Stash has no such
+   * file (deleted). Throws when Stash can't say.
+   */
+  async fileInStash(
+    config: StashAdapterBaseConfig,
+    fileId: string,
+  ): Promise<string | null> {
+    const id = this.normalizeEntityId(fileId);
+    if (!id) {
+      throw new BadGatewayException('Missing the file id.');
+    }
+    try {
+      const payload = (await this.executeQuery(
+        config,
+        `query FileById($id: ID) { findFile(id: $id) { path } }`,
+        { id },
+        false,
+      )) as unknown as { data?: { findFile?: { path?: unknown } | null } };
+      const found = payload.data?.findFile?.path;
+      return typeof found === 'string' && found.length > 0 ? found : null;
+    } catch (error) {
+      // Stash answers a missing file with an error saying so.
+      if (error instanceof Error && /not found|no rows/i.test(error.message)) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
   async removeExtraFile(
     config: StashAdapterBaseConfig,
     sceneId: string,

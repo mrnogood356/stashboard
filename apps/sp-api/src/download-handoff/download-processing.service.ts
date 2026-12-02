@@ -340,13 +340,18 @@ export class DownloadProcessingService {
         // is. Can't tell: its details (and the frame) are left out.
         // Only the scene's only file when where the download is isn't known:
         // a known path that matches nothing means the file there is another.
-        const main = row.finalPath
-          ? (file?.files.find((candidate) =>
-              samePath(candidate.path, row.finalPath!),
+        // By the file id saved when it came in, when there is one.
+        const main = row.stashFileId
+          ? (file?.files.find(
+              (candidate) => candidate.id === row.stashFileId,
             ) ?? null)
-          : file?.files.length === 1
-            ? file.files[0]
-            : null;
+          : row.finalPath
+            ? (file?.files.find((candidate) =>
+                samePath(candidate.path, row.finalPath!),
+              ) ?? null)
+            : file?.files.length === 1
+              ? file.files[0]
+              : null;
         reviews.set(row.id, {
           wanted,
           actual,

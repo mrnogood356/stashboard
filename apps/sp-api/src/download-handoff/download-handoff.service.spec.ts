@@ -246,6 +246,8 @@ describe('DownloadHandoffService', () => {
       forgetFolderScan: jest.fn(),
       findScenesByStashId: jest.fn().mockResolvedValue([]),
       getOrganizerScene: jest.fn().mockResolvedValue(null),
+      // Stash has no such file (deleted).
+      fileInStash: jest.fn().mockResolvedValue(null),
       waitForJob: jest.fn().mockResolvedValue('FINISHED'),
       sceneIdsForPaths: jest.fn().mockResolvedValue(['77']),
       startLibraryTask: jest.fn().mockResolvedValue('job-2'),
@@ -2539,6 +2541,94 @@ describe('DownloadHandoffService', () => {
         'another answer took over',
       );
       expect(row()).toMatchObject({ reviewedAt: null, verdict: 'held' });
+    });
+
+    it('doesn’t count a file moved to another scene as deleted', async () => {
+      rows.push(
+        imported({
+          verdict: 'held',
+          reviewAnswer: 'wrong-delete',
+          reviewFileId: 'f2',
+        }),
+      );
+      stash.getOrganizerScene.mockResolvedValue({
+        id: '77',
+        files: [{ id: 'f1', path: '/library/old.mkv' }],
+      });
+      stash.fileInStash.mockResolvedValue('/library/Other/x.mkv');
+      await expect(service.review('h1', 'wrong-delete')).rejects.toThrow(
+        'still in Stash',
+      );
+      expect(row()).toMatchObject({ reviewedAt: null });
+      // Stash can't say: not counted either.
+      stash.fileInStash.mockRejectedValue(new Error('Stash is down'));
+      await expect(service.review('h1', 'wrong-delete')).rejects.toThrow(
+        'couldn’t say',
+      );
+    });
+
+    it('deletes the download by its saved file id, not another file at its old path', async () => {
+      rows.push(
+        imported({
+          verdict: 'held',
+          finalPath: '/library/x.mkv',
+          stashFileId: 'f1',
+        }),
+      );
+      // Renamed by Stash; another file took the old path.
+      stash.getOrganizerScene.mockResolvedValue({
+        id: '77',
+        files: [
+          { id: 'f1', path: '/library/Studio/Renamed.mkv' },
+          { id: 'f2', path: '/library/x.mkv' },
+        ],
+      });
+      await service.review('h1', 'wrong-delete');
+      expect(stash.removeExtraFile).toHaveBeenCalledWith(
+        expect.anything(),
+        '77',
+        'f2',
+        'f1',
+      );
+    });
+
+    it('finishes a delete that went through when only writing it down failed', async () => {
+      rows.push(imported({ verdict: 'held', finalPath: '/library/x.mkv' }));
+      stash.getOrganizerScene.mockResolvedValue({
+        id: '77',
+        files: [
+          { id: 'f1', path: '/library/old.mkv' },
+          { id: 'f2', path: '/library/x.mkv' },
+        ],
+      });
+      // The file goes; noting the answer then fails.
+      const real = prisma.downloadHandoff.updateMany.getMockImplementation()!;
+      let writes = 0;
+      prisma.downloadHandoff.updateMany.mockImplementation((args: never) => {
+        const data = (args as { data: { reviewedAt?: unknown } }).data;
+        if (data.reviewedAt && writes++ === 0) {
+          return Promise.reject(new Error('database went away'));
+        }
+        return real(args);
+      });
+      await expect(service.review('h1', 'wrong-delete')).rejects.toThrow(
+        'database went away',
+      );
+      expect(stash.removeExtraFile).toHaveBeenCalledTimes(1);
+      // Another answer is refused; finishing the delete doesn't delete again.
+      await expect(service.review('h1', 'right')).rejects.toThrow(
+        'again to finish',
+      );
+      stash.getOrganizerScene.mockResolvedValue({
+        id: '77',
+        files: [{ id: 'f1', path: '/library/old.mkv' }],
+      });
+      await service.review('h1', 'wrong-delete');
+      expect(stash.removeExtraFile).toHaveBeenCalledTimes(1);
+      expect(row()).toMatchObject({
+        verdict: 'different',
+        reviewedAt: expect.any(Date) as unknown,
+      });
     });
 
     it('finishes a delete whose scene is already gone', async () => {

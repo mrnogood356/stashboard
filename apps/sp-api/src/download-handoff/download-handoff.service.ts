@@ -671,6 +671,26 @@ export class DownloadHandoffService {
     return toDto(updated);
   }
 
+  /** Refuses unless Stash says this file no longer exists anywhere. */
+  private async confirmDeleted(
+    config: StashAdapterBaseConfig,
+    fileId: string,
+  ): Promise<void> {
+    let where: string | null;
+    try {
+      where = await this.stash.fileInStash(config, fileId);
+    } catch (error) {
+      throw new ConflictException(
+        `Stash couldn’t say whether the download is still there (${messageOf(error)}), so it isn’t counted as deleted yet. Try again.`,
+      );
+    }
+    if (where) {
+      throw new ConflictException(
+        `The download is still in Stash, at ${where}, so it isn’t counted as deleted. Delete it in Stash.`,
+      );
+    }
+  }
+
   /**
    * Writes to a download under review only while this answer still holds
    * its claim: one that took so long its claim lapsed, and another answer
@@ -756,10 +776,12 @@ export class DownloadHandoffService {
     }
     const scene = await this.stash.getOrganizerScene(config, row.stashSceneId!);
     if (!scene) {
-      // Already gone after an earlier try set out to delete it: nothing
-      // left to do. Gone otherwise (merged away in Stash, say): it can't be
-      // told what became of the file, so nothing is deleted.
+      // Gone after an earlier try set out to delete it: done, once Stash
+      // says the file itself is gone too (not merged into another scene).
+      // Gone otherwise: it can't be told what became of the file, so
+      // nothing is deleted.
       if (noted) {
+        await this.confirmDeleted(config, noted);
         return 'scene';
       }
       throw new ConflictException(
@@ -772,16 +794,22 @@ export class DownloadHandoffService {
       // since, say), it's deleted now; gone, the earlier try deleted it.
       file = scene.files.find((candidate) => candidate.id === noted);
       if (!file) {
+        // Off its scene: deleted, once Stash says the file is gone (it may
+        // have been moved to another scene instead).
+        await this.confirmDeleted(config, noted);
         return 'file';
       }
     } else {
-      // Only a file that is surely the download is deleted: the one at its
+      // Only a file that is surely the download is deleted: its own file
+      // by the id saved when it came in; with none saved, the one at its
       // path, and only one. Anything else (moved since, renamed): nothing.
-      const matches = row.finalPath
-        ? scene.files.filter((candidate) =>
-            exactSamePath(candidate.path, row.finalPath!),
-          )
-        : [];
+      const matches = row.stashFileId
+        ? scene.files.filter((candidate) => candidate.id === row.stashFileId)
+        : row.finalPath
+          ? scene.files.filter((candidate) =>
+              exactSamePath(candidate.path, row.finalPath!),
+            )
+          : [];
       if (matches.length !== 1) {
         throw new ConflictException(
           'The download couldn’t be found on its Stash scene by its path, so nothing was deleted. Delete it in Stash.',
