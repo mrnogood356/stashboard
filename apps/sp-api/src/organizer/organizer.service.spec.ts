@@ -399,6 +399,24 @@ describe('OrganizerService', () => {
       expect(stashdb.getMatchScenesById).not.toHaveBeenCalled();
     });
 
+    it('asks the catalog nothing when the scene has no link to it', async () => {
+      stash.setSceneStashIds = jest.fn();
+      stash.getOrganizerScene.mockResolvedValue(
+        localScene({
+          stashIds: [
+            { endpoint: 'https://stashdb.org/graphql', stashId: 's1' },
+          ],
+        }),
+      );
+      stashdb.getMatchScenesById.mockClear();
+      await service.unlinkDownloadedScene('7', {
+        provider: 'FANSDB',
+        sceneId: 'remote-1',
+      });
+      expect(stashdb.getMatchScenesById).not.toHaveBeenCalled();
+      expect(stash.setSceneStashIds).not.toHaveBeenCalled();
+    });
+
     it('takes off only this catalog’s link when another uses the same id', async () => {
       stash.setSceneStashIds = jest.fn().mockResolvedValue(undefined);
       stash.getOrganizerScene.mockResolvedValue(

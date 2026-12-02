@@ -2124,6 +2124,11 @@ export class OrganizerService
     const ids = new Set([catalog.sceneId]);
     const ours = (link: { endpoint: string; stashId: string }) =>
       link.endpoint === source.endpoint && ids.has(link.stashId);
+    // No link to this catalog at all: nothing to take off, and no need to
+    // ask it about merged scenes.
+    if (!scene.stashIds.some((link) => link.endpoint === source.endpoint)) {
+      return;
+    }
     if (!scene.stashIds.some(ours)) {
       const current = (
         await this.stashdb.getMatchScenesById(source.api, [catalog.sceneId])

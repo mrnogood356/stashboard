@@ -58,6 +58,7 @@ describe('DownloadHandoffService', () => {
     finalPath: null,
     stashSceneId: null,
     replacesStashSceneId: null,
+    stashFileId: null,
     rematchTriedAt: null,
     placePending: false,
     matchedBy: null,
@@ -848,6 +849,53 @@ describe('DownloadHandoffService', () => {
           title: expect.stringContaining('may be the wrong scene') as unknown,
           status: 'partial',
         }),
+      );
+    });
+
+    it('finds a moved download by the Stash file it saved, renamed or not', async () => {
+      rows.push(
+        handoff({
+          id: 'h1',
+          status: 'completed',
+          stashSceneId: '77',
+          stashFileId: 'f1',
+          finalPath: path.join(destination, 'gone', 'Old.Name.mkv'),
+        }),
+      );
+      stash.getOrganizerScene.mockResolvedValue({
+        id: '77',
+        files: [{ id: 'f1', path: '/library/Studio/Beach Day (2026).mkv' }],
+      });
+
+      await service.checkOpen();
+
+      expect(organizer.checkDownloadedScene).toHaveBeenCalledWith(
+        '77',
+        expect.anything(),
+        '/library/Studio/Beach Day (2026).mkv',
+      );
+    });
+
+    it('never takes another file, the only one left on the saved scene, for the download', async () => {
+      rows.push(
+        handoff({
+          id: 'h1',
+          status: 'completed',
+          stashSceneId: '77',
+          finalPath: path.join(destination, 'gone', 'Old.Name.mkv'),
+        }),
+      );
+      stash.getOrganizerScene.mockResolvedValue({
+        id: '77',
+        files: [{ id: 'f9', path: '/library/Other/Something.Else.mkv' }],
+      });
+
+      await service.checkOpen();
+
+      expect(organizer.checkDownloadedScene).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        '/library/Other/Something.Else.mkv',
       );
     });
 
@@ -1731,6 +1779,13 @@ describe('DownloadHandoffService', () => {
       expect(outcome()).toMatchObject({ outcome: 'kept-both' });
     });
 
+    it('leaves the old copy alone while a delete you started is unfinished', async () => {
+      row().reviewAnswer = 'wrong-delete';
+      await replace();
+      expect(stash.mergeScenes).not.toHaveBeenCalled();
+      expect(row().reviewedAt).toBeNull();
+    });
+
     it('marks the download checked as it takes the old copy’s place', async () => {
       await replace();
       expect(row().reviewedAt).toEqual(expect.any(Date));
@@ -2086,6 +2141,14 @@ describe('DownloadHandoffService', () => {
         finishedAt: new Date(),
         ...overrides,
       });
+
+    beforeEach(() => {
+      // The download is still on its Stash scene.
+      stash.getOrganizerScene.mockResolvedValue({
+        id: '77',
+        files: [{ id: 'f1', path: '/library/x.mkv' }],
+      });
+    });
 
     it('relinks one the catalog called another scene when you say it is the wanted one', async () => {
       rows.push(
@@ -2450,7 +2513,51 @@ describe('DownloadHandoffService', () => {
       rows.push(imported({ verdict: 'held' }));
       organizer.linkDownloadedScene.mockRejectedValueOnce(new Error('down'));
       await expect(service.review('h1', 'right')).rejects.toThrow('down');
-      expect(row()).toMatchObject({ reviewedAt: null, verdict: 'held' });
+      expect(row()).toMatchObject({
+        reviewedAt: null,
+        reviewClaimedAt: null,
+        verdict: 'held',
+      });
+      // Answered again straight away: no lapsed claim to wait for.
+      await service.review('h1', 'right');
+      expect(row()).toMatchObject({ verdict: 'confirmed' });
+    });
+
+    it('refuses a second answer while this server is still applying the first, claim lapsed or not', async () => {
+      rows.push(imported({ verdict: 'held' }));
+      let finish!: () => void;
+      organizer.linkDownloadedScene.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      );
+      const first = service.review('h1', 'right');
+      await new Promise((resolve) => setImmediate(resolve));
+      // Stash is slow: the claim in the database looks lapsed to a second
+      // answer (put back before the first one finishes).
+      const claimedAt = row().reviewClaimedAt;
+      row().reviewClaimedAt = new Date(Date.now() - 10 * 60_000);
+      await expect(service.review('h1', 'wrong')).rejects.toThrow(
+        'being checked',
+      );
+      expect(organizer.unlinkDownloadedScene).not.toHaveBeenCalled();
+      row().reviewClaimedAt = claimedAt;
+      finish();
+      await first;
+    });
+
+    it('changes no link once the download has left its Stash scene', async () => {
+      rows.push(imported({ verdict: 'held', finalPath: '/library/x.mkv' }));
+      stash.getOrganizerScene.mockResolvedValue({
+        id: '77',
+        files: [{ id: 'f9', path: '/library/someone-else.mkv' }],
+      });
+      await expect(service.review('h1', 'right')).rejects.toThrow(
+        'isn’t on its Stash scene',
+      );
+      expect(organizer.linkDownloadedScene).not.toHaveBeenCalled();
+      expect(row()).toMatchObject({ reviewedAt: null, reviewClaimedAt: null });
     });
 
     it('refuses a download added in SABnzbd by hand', async () => {

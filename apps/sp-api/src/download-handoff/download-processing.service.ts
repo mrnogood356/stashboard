@@ -150,7 +150,8 @@ export class DownloadProcessingService {
     const reviews = await this.reviewsFor(pending);
     const recentHandoffs = done.map((row) => {
       const item = withScene(handoffItem(row, null));
-      const review = reviews.get(row.id);
+      // Not on one answered between the two reads.
+      const review = row.reviewedAt ? undefined : reviews.get(row.id);
       return review ? { ...item, review } : item;
     });
     const recent = recentDropIns.map(dropInItem);
@@ -193,6 +194,8 @@ export class DownloadProcessingService {
         ...(id ? { id } : {}),
         status: { notIn: OPEN_HANDOFF_STATUSES },
         clearedAt: null,
+        // A Wrong-and-delete that didn't finish stays, so it can be.
+        NOT: { reviewAnswer: 'wrong-delete', reviewedAt: null },
       },
       data: { clearedAt: new Date() },
     });

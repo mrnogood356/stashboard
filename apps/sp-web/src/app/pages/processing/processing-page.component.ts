@@ -229,7 +229,10 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
         this.setReviewing(entry.id, false);
         this.apply(data);
         this.notifications.success(success);
-        this.schedule();
+        // Polling starts again once the last answer on its way is in.
+        if (this.reviewing().size === 0) {
+          this.schedule();
+        }
       },
       error: (error: { error?: { message?: string } }) => {
         this.setReviewing(entry.id, false);
@@ -339,8 +342,9 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
   }
 
   private refresh(): void {
-    // An answer on its way: polling waits for it (it starts again after).
-    if (this.reviewing().size > 0) {
+    // Left the page, or an answer on its way: polling waits for it (it
+    // starts again after).
+    if (this.destroyed || this.reviewing().size > 0) {
       return;
     }
     this.stop();
@@ -399,6 +403,10 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
   private schedule(): void {
     if (this.destroyed || this.document.visibilityState === 'hidden') {
       return;
+    }
+    // Only ever one: stop() must be able to cancel it.
+    if (this.timer) {
+      clearTimeout(this.timer);
     }
     this.timer = setTimeout(() => this.refresh(), POLL_MS);
   }
