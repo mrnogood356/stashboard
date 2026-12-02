@@ -541,6 +541,9 @@ export class DownloadHandoffService {
         id,
         reviewedAt: null,
         verdict: row.verdict,
+        // Still as read: a delete started meanwhile means this answer was
+        // decided on an out-of-date row.
+        reviewAnswer: row.reviewAnswer,
         ...claimFree(now),
       },
       data: { reviewClaimedAt: now },
@@ -573,6 +576,7 @@ export class DownloadHandoffService {
     const provider = providerOf(row.provider);
     const label = getCatalogProviderLabel(provider);
     if (answer === 'right') {
+      await this.ownClaim(row.id, now, { reviewClaimedAt: now });
       if (row.verdict === 'different' && row.actualSceneId) {
         await this.organizer.unlinkDownloadedScene(stashSceneId, {
           provider,
@@ -606,6 +610,9 @@ export class DownloadHandoffService {
       // finishes the delete instead of taking another answer.
       await this.ownClaim(row.id, now, { reviewAnswer: 'wrong-delete' });
     }
+    // Checked again right before Stash is changed, so an answer whose claim
+    // lapsed (and was taken over) stops here.
+    await this.ownClaim(row.id, now, { reviewClaimedAt: now });
     const deleted = deleting
       ? await this.deleteDownloadedFile(row, resuming)
       : null;

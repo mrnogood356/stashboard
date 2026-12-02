@@ -2348,6 +2348,36 @@ describe('DownloadHandoffService', () => {
       expect(organizer.linkDownloadedScene).not.toHaveBeenCalled();
     });
 
+    it('refuses an answer read before a delete was started', async () => {
+      rows.push(imported({ verdict: 'held', reviewAnswer: 'wrong-delete' }));
+      // Read just before another tab started deleting it.
+      prisma.downloadHandoff.findUnique.mockResolvedValueOnce({
+        ...row(),
+        reviewAnswer: null,
+      });
+      await expect(service.review('h1', 'right')).rejects.toThrow(
+        'being checked',
+      );
+      expect(organizer.linkDownloadedScene).not.toHaveBeenCalled();
+    });
+
+    it('changes nothing in Stash once another answer took its claim', async () => {
+      rows.push(imported({ verdict: 'held' }));
+      const real = prisma.downloadHandoff.updateMany.getMockImplementation()!;
+      prisma.downloadHandoff.updateMany.mockImplementationOnce(
+        (args: never) => {
+          const result = real(args);
+          // Claimed; then the claim lapses and another answer takes it.
+          row().reviewClaimedAt = new Date(Date.now() + 1000);
+          return result;
+        },
+      );
+      await expect(service.review('h1', 'right')).rejects.toThrow(
+        'another answer took over',
+      );
+      expect(organizer.linkDownloadedScene).not.toHaveBeenCalled();
+    });
+
     it('doesn’t write over an answer that took over after its claim lapsed', async () => {
       rows.push(imported({ verdict: 'held' }));
       organizer.linkDownloadedScene.mockImplementationOnce(() => {
