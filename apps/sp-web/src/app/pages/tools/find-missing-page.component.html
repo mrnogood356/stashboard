@@ -510,6 +510,36 @@
             </div>
             <div class="pair">
               <label class="field">
+                <span class="field-label">Release at least (GB)</span>
+                <input
+                  class="text-input"
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  name="minGb"
+                  placeholder="Any"
+                  data-testid="find-missing-min-size"
+                  [(ngModel)]="f.minGb"
+                />
+                <span class="muted small">Smaller is usually a squeezed re-encode.</span>
+              </label>
+              <label class="field">
+                <span class="field-label">Release at most (GB)</span>
+                <input
+                  class="text-input"
+                  type="number"
+                  min="0"
+                  step="0.5"
+                  name="maxGb"
+                  placeholder="No limit"
+                  data-testid="find-missing-max-size"
+                  [(ngModel)]="f.maxGb"
+                />
+                <span class="muted small">Nothing bigger is ever grabbed.</span>
+              </label>
+            </div>
+            <div class="pair">
+              <label class="field">
                 <span class="field-label">Searches an hour</span>
                 <input
                   class="text-input"

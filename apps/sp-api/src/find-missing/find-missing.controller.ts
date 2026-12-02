@@ -13,6 +13,7 @@ import {
   IsBoolean,
   IsIn,
   IsInt,
+  IsNumber,
   IsOptional,
   IsString,
   Max,
@@ -63,6 +64,20 @@ export class FindMissingSettingsDto implements FindMissingSettingsInput {
   @Min(0)
   @Max(23)
   activeToHour!: number | null;
+
+  @Transform(toNumberOrNull)
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(500)
+  minGb?: number | null;
+
+  @Transform(toNumberOrNull)
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(500)
+  maxGb?: number | null;
 
   @IsOptional()
   @IsString()

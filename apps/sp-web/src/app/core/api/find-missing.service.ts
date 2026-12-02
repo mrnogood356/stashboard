@@ -12,6 +12,9 @@ export interface FindMissingSettings {
   maxOnTheWay: number;
   activeFromHour: number | null;
   activeToHour: number | null;
+  /** Size limits for the release, in GB; null: any. */
+  minGb?: number | null;
+  maxGb?: number | null;
   timeZone?: string | null;
 }
 

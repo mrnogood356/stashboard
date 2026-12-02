@@ -57,9 +57,10 @@ function setup(
     },
     sceneIndex: {
       findMany: jest.fn().mockResolvedValue([
-        { stashId: 's1', title: 'Beach House' },
-        { stashId: 's2', title: 'Pool Day' },
+        { stashId: 's1', title: 'Beach House', duration: 1800 },
+        { stashId: 's2', title: 'Pool Day', duration: 1800 },
       ]),
+      findUnique: jest.fn().mockResolvedValue({ duration: 1800 }),
     },
     findMissingAttempt: {
       findUnique: jest.fn(({ where }: { where: { sceneId: string } }) =>
@@ -94,6 +95,23 @@ function setup(
         },
       ),
       count: jest.fn().mockResolvedValue(0),
+      updateMany: jest.fn(
+        ({
+          where,
+          data,
+        }: {
+          where: { sceneId: { in: string[] }; outcome?: string };
+          data: Record<string, unknown>;
+        }) => {
+          for (const id of where.sceneId.in) {
+            const row = attempts.get(id);
+            if (row && (!where.outcome || row.outcome === where.outcome)) {
+              attempts.set(id, { ...row, ...data });
+            }
+          }
+          return Promise.resolve({ count: where.sceneId.in.length });
+        },
+      ),
       upsert: jest.fn(
         ({
           where,
@@ -699,6 +717,106 @@ describe('FindMissingService', () => {
     }
     const status = await service.status();
     expect(status.found.map((row) => row.sceneId)).toEqual(['s1']);
+  });
+
+  it('only takes a release within your size limits', async () => {
+    const GB = 1024 ** 3;
+    const { service, attempts } = setup({
+      settings: { minGb: 0.5, maxGb: 6 },
+      releases: [
+        release({ guid: 'huge', title: 'Huge', size: 9 * GB, ageHours: 1 }),
+        release({ guid: 'tiny', title: 'Tiny', size: 0.2 * GB, ageHours: 2 }),
+        release({ guid: 'fits', title: 'Fits', size: 1.5 * GB, ageHours: 5 }),
+      ],
+    });
+    await service.tick(true);
+    // The newest two are out of bounds: the older one that fits is taken.
+    expect(attempts.get('s1')).toMatchObject({
+      outcome: 'found',
+      releaseTitle: 'Fits',
+    });
+  });
+
+  it('says when every sure match is outside the size limits', async () => {
+    const GB = 1024 ** 3;
+    const { service, attempts } = setup({
+      settings: { minGb: null, maxGb: 6 },
+      releases: [release({ size: 9.2 * GB })],
+    });
+    await service.tick(true);
+    expect(attempts.get('s1')).toMatchObject({ outcome: 'none-found' });
+    expect(attempts.get('s1')!.detail).toBe(
+      'No sure match on usenet (1 found, 1 sure, but none within at most 6 GB: 9.2 GB).',
+    );
+  });
+
+  it('uses limits saved while its search was running', async () => {
+    const GB = 1024 ** 3;
+    const {
+      service,
+      downloads,
+      prisma: db,
+      attempts,
+    } = setup({
+      releases: [release({ size: 9 * GB })],
+    });
+    // The limit is lowered while Prowlarr is being asked.
+    downloads.searchReleases.mockImplementation(() => {
+      db.findMissingSettings.upsert.mockResolvedValue(settings({ maxGb: 4 }));
+      return Promise.resolve({
+        releases: [release({ size: 9 * GB })],
+        queries: [],
+      });
+    });
+    await service.tick(true);
+    expect(attempts.get('s1')).toMatchObject({ outcome: 'none-found' });
+  });
+
+  it('takes off waiting matches the new limits leave out', async () => {
+    const GB = 1024 ** 3;
+    const match = (sceneId: string, size: number) => ({
+      sceneId,
+      title: sceneId,
+      outcome: 'found',
+      releaseTitle: `${sceneId}.release`,
+      releaseSize: size,
+      misses: 0,
+      skippedTitles: [],
+      searchedAt: new Date(NOW - DAY),
+      retryAfter: new Date(NOW + 30 * DAY),
+    });
+    const { service, attempts } = setup({
+      attempts: [match('s1', 5 * GB), match('s2', 1 * GB)],
+    });
+    await service.saveSettings({
+      enabled: true,
+      autoGrab: false,
+      scenesPerHour: 6,
+      maxOnTheWay: 2,
+      activeFromHour: null,
+      activeToHour: null,
+      minGb: null,
+      maxGb: 4,
+    });
+    expect(attempts.get('s1')).toMatchObject({ outcome: 'none-found' });
+    expect((attempts.get('s1')!.retryAfter as Date).getTime()).toBe(NOW);
+    expect(attempts.get('s2')).toMatchObject({ outcome: 'found' });
+  });
+
+  it('refuses a smallest size bigger than the largest', async () => {
+    const { service } = setup();
+    await expect(
+      service.saveSettings({
+        enabled: true,
+        autoGrab: false,
+        scenesPerHour: 6,
+        maxOnTheWay: 2,
+        activeFromHour: null,
+        activeToHour: null,
+        minGb: 5,
+        maxGb: 2,
+      }),
+    ).rejects.toThrow('bigger than the largest');
   });
 
   it('notes a failed search and tries again tomorrow', async () => {

@@ -1,5 +1,10 @@
 import type { MatchedProwlarrRelease } from '../downloads/downloads.service';
-import { pickMissingRelease, waitAfterMisses } from './find-missing.util';
+import {
+  gbOf,
+  withinSize,
+  pickMissingRelease,
+  waitAfterMisses,
+} from './find-missing.util';
 
 const DAY = 24 * 60 * 60_000;
 
@@ -76,5 +81,24 @@ describe('pickMissingRelease', () => {
       none,
     );
     expect(picked?.guid).toBe('big');
+  });
+});
+
+describe('size limits', () => {
+  const GB = 1024 ** 3;
+  it('measures a release in GB', () => {
+    expect(gbOf(2 * GB)).toBe(2);
+    expect(gbOf(null)).toBeNull();
+    expect(gbOf(0)).toBeNull();
+  });
+
+  it('keeps a release within the limits, and any when none are set', () => {
+    const limits = { minGb: 0.5, maxGb: 6 };
+    expect(withinSize({ size: 6 * GB }, limits)).toBe(true);
+    expect(withinSize({ size: 6.1 * GB }, limits)).toBe(false);
+    expect(withinSize({ size: 0.4 * GB }, limits)).toBe(false);
+    // A size not known with limits set: not taken.
+    expect(withinSize({ size: null }, limits)).toBe(false);
+    expect(withinSize({ size: 99 * GB }, {})).toBe(true);
   });
 });
