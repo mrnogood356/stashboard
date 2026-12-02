@@ -1526,6 +1526,7 @@ export class DownloadHandoffService {
             finalPath,
             row.replacesStashSceneId,
             row.createdAt,
+            row.stashFileId,
           )
         : null;
     // Found without a file path: where it is can't be saved for a retry.
@@ -2381,6 +2382,11 @@ export class DownloadHandoffService {
     replacing: string | null = null,
     /** When the download was sent: a scene Stash had before is an older copy. */
     sentAt: Date | null = null,
+    /**
+     * The download's own Stash file id, when it was saved: then only the
+     * scene holding that file is it, never one found by name or alone.
+     */
+    fileId: string | null = null,
   ): Promise<{ sceneId: string; path: string | null } | null> {
     const stillThere = await fs
       .stat(file)
@@ -2411,6 +2417,16 @@ export class DownloadHandoffService {
       const scene = await this.stash
         .getOrganizerScene(config, match.id)
         .catch(() => null);
+      if (fileId) {
+        const own = scene?.files.find((candidate) => candidate.id === fileId);
+        if (own) {
+          this.logger.log(
+            `${file} was moved since it came in; Stash has it on scene ${match.id}.`,
+          );
+          return { sceneId: match.id, path: own.path };
+        }
+        continue;
+      }
       if (!this.newSince(scene?.createdAt, sentAt)) {
         continue;
       }

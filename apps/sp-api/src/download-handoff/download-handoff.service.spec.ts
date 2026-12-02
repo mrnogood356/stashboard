@@ -899,6 +899,39 @@ describe('DownloadHandoffService', () => {
       );
     });
 
+    it('takes no other file for a download whose saved file is gone, even the only scene for its catalog entry', async () => {
+      rows.push(
+        handoff({
+          id: 'h1',
+          status: 'completed',
+          stashSceneId: '77',
+          stashFileId: 'f1',
+          finalPath: path.join(destination, 'gone', 'Old.Name.mkv'),
+        }),
+      );
+      stash.findScenesByStashId.mockResolvedValue([{ id: '88' }]);
+      stash.getOrganizerScene.mockImplementation(
+        (_config: unknown, id: string) =>
+          Promise.resolve(
+            id === '77'
+              ? { id: '77', files: [] }
+              : {
+                  id: '88',
+                  createdAt: new Date(Date.now() + 60_000).toISOString(),
+                  files: [{ id: 'f9', path: '/library/Other/Renamed.mkv' }],
+                },
+          ),
+      );
+
+      await service.checkOpen();
+
+      expect(organizer.checkDownloadedScene).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        '/library/Other/Renamed.mkv',
+      );
+    });
+
     it('prefers the Stash scene it saved over another one for the same catalog scene', async () => {
       rows.push(
         handoff({
