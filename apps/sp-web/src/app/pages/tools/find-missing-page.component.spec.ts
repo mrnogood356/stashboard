@@ -420,6 +420,47 @@ describe('FindMissingPageComponent', () => {
     expect(root.querySelectorAll('[data-testid="find-missing-grab-row"]').length).toBe(4);
   });
 
+  it('drops an older row from Needs a look once it’s been answered', async () => {
+    const { root, api, open, fixture } = await render(
+      status({ grabbed: 300, grabsAfter: 'h100', grabs: [grab({ id: 'h1' })] }),
+    );
+    open('grabbed');
+    (root.querySelector('[data-testid="grab-filter-look"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    api.moreGrabs.mockReturnValueOnce(
+      of({
+        grabs: [
+          grab({
+            id: 'h150',
+            state: 'held',
+            needsCheck: true,
+            grabbedAt: '2026-11-01T00:00:00.000Z',
+          }),
+        ],
+        next: null,
+      }),
+    );
+    (root.querySelector('[data-testid="find-missing-show-older"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(root.querySelectorAll('[data-testid="find-missing-grab-row"]').length).toBe(1);
+    // Answered as the wrong scene on Downloads: the status sends it back so.
+    api.status.mockReturnValueOnce(
+      of(
+        status({
+          grabbed: 300,
+          grabsAfter: 'h100',
+          grabs: [
+            grab({ id: 'h1' }),
+            grab({ id: 'h150', state: 'wrong-scene', grabbedAt: '2026-11-01T00:00:00.000Z' }),
+          ],
+        }),
+      ),
+    );
+    (fixture.componentInstance as unknown as { refresh(): void }).refresh();
+    fixture.detectChanges();
+    expect(root.querySelectorAll('[data-testid="find-missing-grab-row"]').length).toBe(0);
+  });
+
   it('turns it on and off', async () => {
     const { root, api } = await render(
       status({ settings: { ...status().settings, enabled: false } }),

@@ -121,15 +121,12 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
   protected readonly shownGrabs = computed(() => {
     const filter = this.grabFilter();
     const older = this.older();
-    // The status's copy last, so it wins for a row in both.
-    const rows = [
-      ...(older?.filter === filter ? older.rows : []),
-      ...this.grabs().filter((row) => this.inFilter(row, filter)),
-    ];
-    // Once each, newest first: a page can repeat one sent with the status.
-    return [...new Map(rows.map((row) => [row.id, row])).values()].sort(
-      (a, b) => Date.parse(b.grabbedAt) - Date.parse(a.grabbedAt),
-    );
+    // Once each, the status's copy last so it wins for a row in both, and
+    // only then the filter: a row answered since leaves the filter it was in.
+    const rows = [...(older?.filter === filter ? older.rows : []), ...this.grabs()];
+    return [...new Map(rows.map((row) => [row.id, row])).values()]
+      .filter((row) => this.inFilter(row, filter))
+      .sort((a, b) => Date.parse(b.grabbedAt) - Date.parse(a.grabbedAt));
   });
   /** Where Show more reads from next; null when there's nothing older. */
   protected readonly olderFrom = computed(() => {
