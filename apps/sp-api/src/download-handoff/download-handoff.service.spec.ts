@@ -931,6 +931,38 @@ describe('DownloadHandoffService', () => {
       );
     });
 
+    it('follows its saved file, not another file now at its old path', async () => {
+      const oldPath = path.join(destination, 'Old.Name.mkv');
+      // Another file took the old path since.
+      await write(oldPath);
+      rows.push(
+        handoff({
+          id: 'h1',
+          status: 'completed',
+          stashSceneId: '77',
+          stashFileId: 'f1',
+          finalPath: oldPath,
+        }),
+      );
+      stash.getOrganizerScene.mockResolvedValue({
+        id: '77',
+        files: [{ id: 'f1', path: '/library/Studio/Renamed.mkv' }],
+      });
+
+      await service.checkOpen();
+
+      expect(organizer.checkDownloadedScene).toHaveBeenCalledWith(
+        '77',
+        expect.anything(),
+        '/library/Studio/Renamed.mkv',
+      );
+      expect(organizer.checkDownloadedScene).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        oldPath,
+      );
+    });
+
     it('prefers the Stash scene it saved over another one for the same catalog scene', async () => {
       rows.push(
         handoff({
