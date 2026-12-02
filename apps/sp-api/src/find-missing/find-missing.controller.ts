@@ -6,10 +6,12 @@ import {
   Param,
   Post,
   Put,
+  Query,
 } from '@nestjs/common';
 import { Transform } from 'class-transformer';
 import {
   IsBoolean,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -22,6 +24,11 @@ import {
   type FindMissingDto,
   type FindMissingSettingsInput,
 } from './find-missing.service';
+import {
+  type FindMissingGrabDto,
+  type FindMissingGrabFilter,
+  GRAB_FILTERS,
+} from './find-missing-activity';
 
 const toNumberOrNull = ({ value }: { value: unknown }) =>
   value === null || value === '' || value === undefined ? null : Number(value);
@@ -63,6 +70,18 @@ export class FindMissingSettingsDto implements FindMissingSettingsInput {
   timeZone?: string | null;
 }
 
+export class FindMissingGrabsQueryDto {
+  @IsOptional()
+  @IsIn(GRAB_FILTERS)
+  filter?: FindMissingGrabFilter;
+
+  /** The download the page starts after. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  after?: string;
+}
+
 /** Wanted → Find missing. */
 @Controller('api/find-missing')
 export class FindMissingController {
@@ -71,6 +90,17 @@ export class FindMissingController {
   @Get()
   status(): Promise<FindMissingDto> {
     return this.findMissing.status();
+  }
+
+  /** Older downloads it grabbed, under one filter: Show more under Grabbed. */
+  @Get('grabs')
+  grabs(
+    @Query() query: FindMissingGrabsQueryDto,
+  ): Promise<{ grabs: FindMissingGrabDto[]; next: string | null }> {
+    return this.findMissing.moreGrabs(
+      query.filter ?? 'all',
+      query.after ?? null,
+    );
   }
 
   @Put()

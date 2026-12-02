@@ -552,14 +552,65 @@ describe('FindMissingService', () => {
                 : held,
         ),
     );
+    db.downloadHandoff.count.mockResolvedValue(300);
     const status = await service.status();
     expect(status.grabs).toHaveLength(201);
+    // More than it sent: Show more starts after the newest 100.
+    expect(status.grabsAfter).toBe('new99');
     expect(status.grabs[0].id).toBe('new0');
     // Newest first, the old one last, still there.
     expect(status.grabs[200]).toMatchObject({
       id: 'old',
       state: 'wrong-scene',
     });
+  });
+
+  it('pages through older grabs under a filter, newest first', async () => {
+    const { service, prisma: db } = setup();
+    // 450 of its downloads, newest first: every third one another scene.
+    const all = Array.from({ length: 450 }, (_, i) => ({
+      id: `h${String(i).padStart(3, '0')}`,
+      sceneId: 's1',
+      releaseTitle: `r${i}`,
+      status: 'imported',
+      verdict: i % 3 === 0 ? 'different' : 'confirmed',
+      verdictDetail: null,
+      actualSceneId: null,
+      actualTitle: null,
+      reviewAnswer: null,
+      reviewedAt: null,
+      stashSceneId: null,
+      error: null,
+      createdAt: new Date(NOW - i * 1000),
+      finishedAt: null,
+    }));
+    db.downloadHandoff.findMany.mockImplementation(
+      ({
+        cursor,
+        skip,
+        take,
+      }: {
+        cursor?: { id: string };
+        skip?: number;
+        take: number;
+      }) => {
+        const from = cursor
+          ? all.findIndex((row) => row.id === cursor.id) + (skip ?? 0)
+          : 0;
+        return Promise.resolve(all.slice(from, from + take));
+      },
+    );
+    const first = await service.moreGrabs('wrong-scene', null);
+    expect(first.grabs).toHaveLength(100);
+    expect(first.grabs.every((row) => row.state === 'wrong-scene')).toBe(true);
+    expect(first.grabs[0].id).toBe('h000');
+    const second = await service.moreGrabs('wrong-scene', first.next);
+    // 150 in all: the last 50, then the end.
+    expect(second.grabs).toHaveLength(50);
+    expect(second.grabs[0].id).toBe('h300');
+    expect(second.next).toBeNull();
+    const ids = [...first.grabs, ...second.grabs].map((row) => row.id);
+    expect(new Set(ids).size).toBe(150);
   });
 
   it('lists its grabs with the scene each really was', async () => {

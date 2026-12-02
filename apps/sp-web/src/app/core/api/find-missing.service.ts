@@ -56,6 +56,18 @@ export interface FindMissing {
   grabbed?: number;
   /** Of its downloads, how many were another scene. */
   wrongScene?: number;
+  /** Older ones exist: Show more reads from after this download. */
+  grabsAfter?: string | null;
+}
+
+/** The filters under Grabbed. */
+export type FindMissingGrabFilter =
+  'all' | 'on-the-way' | 'linked' | 'wrong-scene' | 'look' | 'failed';
+
+/** A page of older grabs; `next` is null at the end. */
+export interface FindMissingGrabPage {
+  grabs: FindMissingGrab[];
+  next: string | null;
 }
 
 /** A scene as the page shows it. */
@@ -130,6 +142,13 @@ export class FindMissingApiService {
       `/api/find-missing/scenes/${encodeURIComponent(sceneId)}/grab`,
       {},
     );
+  }
+
+  /** Older downloads it grabbed under one filter, after `after`. */
+  moreGrabs(filter: FindMissingGrabFilter, after: string): Observable<FindMissingGrabPage> {
+    return this.http.get<FindMissingGrabPage>('/api/find-missing/grabs', {
+      params: { filter, after },
+    });
   }
 
   skip(sceneId: string): Observable<FindMissing> {

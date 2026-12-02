@@ -279,3 +279,9 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.show-older {
+  display: flex;
+  justify-content: center;
+  padding-top: 0.25rem;
+}

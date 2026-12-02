@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import {
+  type DownloadHandoff,
   type FindMissingAttempt,
   type FindMissingSettings,
   SceneLifecycle,
@@ -33,11 +34,13 @@ import {
 } from '../smaller-copies/smaller-copies.util';
 import {
   type FindMissingGrabDto,
+  type FindMissingGrabFilter,
   type FindMissingPictureDto,
   type FindMissingQueueDto,
   type FindMissingQueueState,
   grabNeedsCheck,
   grabStateOf,
+  inGrabFilter,
   queueOrder,
 } from './find-missing-activity';
 import { pickMissingRelease, waitAfterMisses } from './find-missing.util';
@@ -60,8 +63,12 @@ const WANTED: SceneLifecycle[] = [
 const RECENT_SHOWN = 300;
 /** Wanted scenes listed under Up next. */
 const QUEUE_SHOWN = 200;
-/** Its downloads listed under Grabbed. */
+/** Its downloads listed under Grabbed, and in each Show more page. */
 const GRABS_SHOWN = 100;
+/** Downloads read at a time for a Show more page. */
+const GRAB_BATCH = 200;
+/** Read at most this many for one Show more page before handing back. */
+const GRAB_SCAN_LIMIT = 5000;
 
 /** A grab that was sent, but whose record couldn't be written. */
 class GrabbedButNotNoted extends Error {}
@@ -127,6 +134,11 @@ export interface FindMissingDto {
   /** All its downloads, and how many were another scene. */
   grabbed: number;
   wrongScene: number;
+  /**
+   * Older ones exist: Show more under Grabbed reads from after this
+   * download. Null when every one of them was sent.
+   */
+  grabsAfter: string | null;
 }
 
 /** A wanted scene and where it is in the search. */
@@ -307,6 +319,7 @@ export class FindMissingService {
       grabs: grabs.rows,
       grabbed: grabs.total,
       wrongScene: grabs.wrong,
+      grabsAfter: grabs.after,
     };
   }
 
@@ -733,6 +746,7 @@ export class FindMissingService {
     rows: FindMissingGrabDto[];
     total: number;
     wrong: number;
+    after: string | null;
   }> {
     const noted = await this.prisma.findMissingAttempt.findMany({
       where: { handoffId: { not: null } },
@@ -741,26 +755,14 @@ export class FindMissingService {
     const ids = noted
       .map((row) => row.handoffId)
       .filter((id): id is string => !!id);
-    const mine = {
-      OR: [{ requestedBy: FIND_MISSING }, { id: { in: ids } }],
-    };
-    const wrongScene = {
-      OR: [
-        { verdict: 'different', reviewAnswer: { not: 'right' } },
-        { verdict: 'different', reviewAnswer: null },
-        { reviewAnswer: { in: ['wrong', 'wrong-delete'] } },
-      ],
-    };
-    // Ones waiting for you to look at them on Downloads.
-    const toCheck = {
-      status: 'imported',
-      reviewedAt: null,
-      verdict: { in: ['different', 'held', 'unconfirmed'] },
-    };
+    const mine = mineWhere(ids);
+    const wrongScene = WRONG_SCENE;
+    const toCheck = TO_CHECK;
     const newestOf = (where: object) =>
       this.prisma.downloadHandoff.findMany({
         where,
-        orderBy: { createdAt: 'desc' },
+        // The same order Show more pages through.
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: GRABS_SHOWN,
       });
     const [newest, wrongOnes, toCheckOnes, total, wrong] = await Promise.all([
@@ -780,6 +782,71 @@ export class FindMissingService {
         [...newest, ...wrongOnes, ...toCheckOnes].map((row) => [row.id, row]),
       ).values(),
     ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    return {
+      rows: await this.toGrabDtos(rows),
+      total,
+      wrong,
+      // Every download newer than this one is among the rows: Show more
+      // starts after it, whatever the filter.
+      after:
+        total > newest.length && newest.length > 0
+          ? newest[newest.length - 1].id
+          : null,
+    };
+  }
+
+  /**
+   * Older downloads of its own under one filter, a page at a time, for
+   * Show more under Grabbed: the 100 after `after` (a download's id), newest
+   * first. `next` is where the page after starts; null at the end.
+   */
+  async moreGrabs(
+    filter: FindMissingGrabFilter,
+    after: string | null,
+  ): Promise<{ grabs: FindMissingGrabDto[]; next: string | null }> {
+    const noted = await this.prisma.findMissingAttempt.findMany({
+      where: { handoffId: { not: null } },
+      select: { handoffId: true },
+    });
+    const mine = mineWhere(
+      noted.map((row) => row.handoffId).filter((id): id is string => !!id),
+    );
+    const found: DownloadHandoff[] = [];
+    let cursor = after;
+    let scanned = 0;
+    // Read in batches and kept by what each turned out to be, as the page
+    // sorts them, so a filter's pages hold exactly what it shows.
+    for (;;) {
+      const batch = await this.prisma.downloadHandoff.findMany({
+        where: mine,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: GRAB_BATCH,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      });
+      for (const row of batch) {
+        cursor = row.id;
+        if (inGrabFilter(row, filter)) {
+          found.push(row);
+          if (found.length === GRABS_SHOWN) {
+            return { grabs: await this.toGrabDtos(found), next: row.id };
+          }
+        }
+      }
+      scanned += batch.length;
+      if (batch.length < GRAB_BATCH) {
+        return { grabs: await this.toGrabDtos(found), next: null };
+      }
+      if (scanned >= GRAB_SCAN_LIMIT) {
+        // Stops reading for this page; Show more carries on from here.
+        return { grabs: await this.toGrabDtos(found), next: cursor };
+      }
+    }
+  }
+
+  /** Downloads as the page shows them, with their scenes' pictures. */
+  private async toGrabDtos(
+    rows: DownloadHandoff[],
+  ): Promise<FindMissingGrabDto[]> {
     const sceneIds = [
       ...new Set(
         rows.flatMap((row) =>
@@ -819,37 +886,33 @@ export class FindMissingService {
         releaseDate: scene?.releaseDate ?? null,
       };
     };
-    return {
-      rows: rows.map((row) => {
-        const state = grabStateOf(row);
-        return {
-          id: row.id,
-          wanted: picture(row.sceneId, null),
-          releaseTitle: row.releaseTitle,
-          state,
-          detail:
-            state === 'failed' || state === 'ignored'
-              ? row.error
-              : row.verdictDetail,
-          actual:
-            state === 'wrong-scene'
-              ? picture(row.actualSceneId, row.actualTitle)
-              : null,
-          // The file that came in, once Stash has it (and it wasn't deleted).
-          arrivedImageUrl:
-            row.stashSceneId && row.reviewAnswer !== 'wrong-delete'
-              ? libraryScreenshot(row.stashSceneId)
-              : null,
-          stashSceneId:
-            row.reviewAnswer === 'wrong-delete' ? null : row.stashSceneId,
-          needsCheck: grabNeedsCheck(row),
-          grabbedAt: row.createdAt.toISOString(),
-          finishedAt: row.finishedAt?.toISOString() ?? null,
-        };
-      }),
-      total,
-      wrong,
-    };
+    return rows.map((row) => {
+      const state = grabStateOf(row);
+      return {
+        id: row.id,
+        wanted: picture(row.sceneId, null),
+        releaseTitle: row.releaseTitle,
+        state,
+        detail:
+          state === 'failed' || state === 'ignored'
+            ? row.error
+            : row.verdictDetail,
+        actual:
+          state === 'wrong-scene'
+            ? picture(row.actualSceneId, row.actualTitle)
+            : null,
+        // The file that came in, once Stash has it (and it wasn't deleted).
+        arrivedImageUrl:
+          row.stashSceneId && row.reviewAnswer !== 'wrong-delete'
+            ? libraryScreenshot(row.stashSceneId)
+            : null,
+        stashSceneId:
+          row.reviewAnswer === 'wrong-delete' ? null : row.stashSceneId,
+        needsCheck: grabNeedsCheck(row),
+        grabbedAt: row.createdAt.toISOString(),
+        finishedAt: row.finishedAt?.toISOString() ?? null,
+      };
+    });
   }
 
   /**
@@ -886,6 +949,29 @@ export class FindMissingService {
     });
   }
 }
+
+/** Its downloads: marked as its own, or noted against a search. */
+function mineWhere(handoffIds: string[]) {
+  return {
+    OR: [{ requestedBy: FIND_MISSING }, { id: { in: handoffIds } }],
+  };
+}
+
+/** Another scene, by the check (unless you said Right) or by you. */
+const WRONG_SCENE = {
+  OR: [
+    { verdict: 'different', reviewAnswer: { not: 'right' } },
+    { verdict: 'different', reviewAnswer: null },
+    { reviewAnswer: { in: ['wrong', 'wrong-delete'] } },
+  ],
+};
+
+/** Waiting for you to look at it on Downloads. */
+const TO_CHECK = {
+  status: 'imported',
+  reviewedAt: null,
+  verdict: { in: ['different', 'held', 'unconfirmed'] },
+};
 
 /** Due a search: no download on its way for it, and its wait over. */
 function isDue(scene: PlannedScene, now: number): boolean {

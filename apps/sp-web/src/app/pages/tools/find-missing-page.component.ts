@@ -1,4 +1,13 @@
-import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import {
+  Component,
+  OnDestroy,
+  OnInit,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+} from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -7,6 +16,7 @@ import {
   FindMissing,
   FindMissingApiService,
   FindMissingGrab,
+  FindMissingGrabFilter,
   FindMissingGrabState,
   FindMissingQueueState,
   FindMissingScene,
@@ -44,7 +54,7 @@ const REFRESH_MS = 20_000;
 
 export type FindMissingTab = 'overview' | 'queue' | 'matches' | 'grabbed' | 'searched' | 'settings';
 
-type GrabFilter = 'all' | 'on-the-way' | 'linked' | 'wrong-scene' | 'look' | 'failed';
+type GrabFilter = FindMissingGrabFilter;
 
 /** Held back or not confirmed: worth a look on Downloads. */
 const TO_LOOK_AT: ReadonlySet<FindMissingGrabState> = new Set(['held', 'unconfirmed']);
@@ -95,10 +105,38 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
   );
   protected readonly queue = computed(() => this.data()?.queue ?? []);
   protected readonly grabs = computed(() => this.data()?.grabs ?? []);
-  /** Its downloads, narrowed to the filter picked. */
+  /** Older pages read with Show more, for the filter they were read for. */
+  protected readonly older = signal<{
+    filter: GrabFilter;
+    rows: FindMissingGrab[];
+    next: string | null;
+  } | null>(null);
+  protected readonly loadingOlder = signal(false);
+  /** Picking another filter starts its older pages afresh. */
+  private readonly forgetOlder = effect(() => {
+    this.grabFilter();
+    untracked(() => this.older.set(null));
+  });
+  /** Its downloads, narrowed to the filter picked, with any older pages read. */
   protected readonly shownGrabs = computed(() => {
     const filter = this.grabFilter();
-    return this.grabs().filter((row) => this.inFilter(row, filter));
+    const older = this.older();
+    const rows = [
+      ...this.grabs().filter((row) => this.inFilter(row, filter)),
+      ...(older?.filter === filter ? older.rows : []),
+    ];
+    // Once each, newest first: a page can repeat one sent with the status.
+    return [...new Map(rows.map((row) => [row.id, row])).values()].sort(
+      (a, b) => Date.parse(b.grabbedAt) - Date.parse(a.grabbedAt),
+    );
+  });
+  /** Where Show more reads from next; null when there's nothing older. */
+  protected readonly olderFrom = computed(() => {
+    const older = this.older();
+    if (older && older.filter === this.grabFilter()) {
+      return older.next;
+    }
+    return this.data()?.grabsAfter ?? null;
   });
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
   /**
@@ -145,6 +183,35 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
     const shown = this.shownGrabs().length;
     return total !== undefined && total > shown ? total : null;
   });
+
+  /** Reads the next 100 older downloads under the filter picked. */
+  protected showOlder(): void {
+    const filter = this.grabFilter();
+    const after = this.olderFrom();
+    if (!after || this.loadingOlder()) {
+      return;
+    }
+    this.loadingOlder.set(true);
+    this.api.moreGrabs(filter, after).subscribe({
+      next: (page) => {
+        this.loadingOlder.set(false);
+        // Not if the filter changed meanwhile.
+        if (this.grabFilter() !== filter) {
+          return;
+        }
+        const before = this.older();
+        this.older.set({
+          filter,
+          rows: [...(before?.filter === filter ? before.rows : []), ...page.grabs],
+          next: page.next,
+        });
+      },
+      error: (error: { error?: { message?: string } }) => {
+        this.loadingOlder.set(false);
+        this.notifications.error('Couldn’t load older ones', error?.error?.message ?? 'Try again.');
+      },
+    });
+  }
 
   protected grabCount(filter: GrabFilter): number {
     return this.grabs().filter((row) => this.inFilter(row, filter)).length;

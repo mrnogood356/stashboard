@@ -331,7 +331,13 @@
           </p>
         }
         @if (shownGrabs().length === 0) {
-          <p class="muted">Nothing here yet.</p>
+          <p class="muted">
+            {{
+              olderFrom()
+                ? 'None among the newest. Show older to look further back.'
+                : 'Nothing here yet.'
+            }}
+          </p>
         } @else {
           <ul class="grabs">
             @for (row of shownGrabs(); track row.id) {
@@ -429,6 +435,19 @@
               </li>
             }
           </ul>
+        }
+        @if (olderFrom()) {
+          <div class="show-older">
+            <button
+              type="button"
+              class="btn small"
+              data-testid="find-missing-show-older"
+              [disabled]="loadingOlder()"
+              (click)="showOlder()"
+            >
+              {{ loadingOlder() ? 'Loading…' : 'Show older' }}
+            </button>
+          </div>
         }
       }
 

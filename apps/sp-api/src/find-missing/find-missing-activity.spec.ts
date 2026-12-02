@@ -1,4 +1,8 @@
-import { grabNeedsCheck, grabStateOf } from './find-missing-activity';
+import {
+  grabNeedsCheck,
+  grabStateOf,
+  inGrabFilter,
+} from './find-missing-activity';
 
 const row = (overrides: Record<string, unknown> = {}) => ({
   status: 'imported',
@@ -44,5 +48,22 @@ describe('grabNeedsCheck', () => {
     expect(
       grabNeedsCheck(row({ status: 'sent', verdict: 'held' }) as never),
     ).toBe(false);
+  });
+});
+
+describe('inGrabFilter', () => {
+  it('sorts downloads as the page does', () => {
+    const held = row({ verdict: 'held' }) as never;
+    expect(inGrabFilter(held, 'look')).toBe(true);
+    expect(inGrabFilter(held, 'linked')).toBe(false);
+    expect(inGrabFilter(held, 'all')).toBe(true);
+    const wrong = row({ verdict: 'different' }) as never;
+    // Another scene, not yet answered: wrong, and still to look at.
+    expect(inGrabFilter(wrong, 'wrong-scene')).toBe(true);
+    expect(inGrabFilter(wrong, 'look')).toBe(true);
+    expect(inGrabFilter(row({ status: 'ignored' }) as never, 'failed')).toBe(
+      true,
+    );
+    expect(inGrabFilter(row() as never, 'linked')).toBe(true);
   });
 });

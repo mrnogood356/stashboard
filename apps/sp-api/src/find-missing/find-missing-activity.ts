@@ -131,3 +131,35 @@ export function queueOrder(
   };
   return rank[a.state] - rank[b.state] || a.order - b.order;
 }
+
+/** The filters under Grabbed. */
+export const GRAB_FILTERS = [
+  'all',
+  'on-the-way',
+  'linked',
+  'wrong-scene',
+  'look',
+  'failed',
+] as const;
+export type FindMissingGrabFilter = (typeof GRAB_FILTERS)[number];
+
+/** Whether a download is listed under a filter, as the page sorts them. */
+export function inGrabFilter(
+  row: Pick<
+    DownloadHandoff,
+    'status' | 'verdict' | 'reviewAnswer' | 'reviewedAt'
+  >,
+  filter: FindMissingGrabFilter,
+): boolean {
+  const state = grabStateOf(row);
+  switch (filter) {
+    case 'all':
+      return true;
+    case 'look':
+      return state === 'held' || state === 'unconfirmed' || grabNeedsCheck(row);
+    case 'failed':
+      return state === 'failed' || state === 'ignored';
+    default:
+      return state === filter;
+  }
+}

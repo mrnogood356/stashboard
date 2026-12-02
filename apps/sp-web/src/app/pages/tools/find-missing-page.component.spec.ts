@@ -54,6 +54,7 @@ async function render(data: FindMissing) {
     searchNow: vi.fn().mockReturnValue(of(data)),
     grab: vi.fn().mockReturnValue(of(status())),
     skip: vi.fn().mockReturnValue(of(status())),
+    moreGrabs: vi.fn(),
   };
   const notifications = { success: vi.fn(), error: vi.fn(), info: vi.fn() };
   await TestBed.configureTestingModule({
@@ -309,6 +310,50 @@ describe('FindMissingPageComponent', () => {
     expect(
       root.querySelector('[data-testid="find-missing-grabs-left-out"]')?.textContent?.trim(),
     ).toBe('Showing the newest 1 of 101.');
+  });
+
+  it('shows older grabs a page at a time, under the filter picked', async () => {
+    const { root, api, open, fixture } = await render(
+      status({
+        grabbed: 250,
+        wrongScene: 3,
+        grabsAfter: 'h100',
+        grabs: [grab({ id: 'h1', state: 'wrong-scene' }), grab({ id: 'h2' })],
+      }),
+    );
+    open('grabbed');
+    (root.querySelector('[data-testid="grab-filter-wrong-scene"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    const older = (id: string, at: string) => grab({ id, state: 'wrong-scene', grabbedAt: at });
+    api.moreGrabs
+      .mockReturnValueOnce(
+        of({
+          // One already shown comes back too: listed once.
+          grabs: [
+            older('h1', '2026-12-01T10:00:00.000Z'),
+            older('h150', '2026-11-01T00:00:00.000Z'),
+          ],
+          next: 'h150',
+        }),
+      )
+      .mockReturnValueOnce(of({ grabs: [older('h200', '2026-10-01T00:00:00.000Z')], next: null }));
+    const more = () => {
+      (root.querySelector('[data-testid="find-missing-show-older"]') as HTMLButtonElement).click();
+      fixture.detectChanges();
+    };
+    more();
+    expect(api.moreGrabs).toHaveBeenLastCalledWith('wrong-scene', 'h100');
+    more();
+    expect(api.moreGrabs).toHaveBeenLastCalledWith('wrong-scene', 'h150');
+    const ids = [...root.querySelectorAll('[data-testid="find-missing-grab-row"]')].length;
+    expect(ids).toBe(3);
+    // The end: no more to show.
+    expect(root.querySelector('[data-testid="find-missing-show-older"]')).toBeNull();
+    // Another filter starts again from the status.
+    (root.querySelector('[data-testid="grab-filter-all"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(root.querySelectorAll('[data-testid="find-missing-grab-row"]').length).toBe(2);
+    expect(root.querySelector('[data-testid="find-missing-show-older"]')).not.toBeNull();
   });
 
   it('turns it on and off', async () => {
