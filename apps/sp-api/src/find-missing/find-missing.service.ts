@@ -757,29 +757,28 @@ export class FindMissingService {
       reviewedAt: null,
       verdict: { in: ['different', 'held', 'unconfirmed'] },
     };
-    const [newest, notable, total, wrong] = await Promise.all([
+    const newestOf = (where: object) =>
       this.prisma.downloadHandoff.findMany({
-        where: mine,
+        where,
         orderBy: { createdAt: 'desc' },
         take: GRABS_SHOWN,
-      }),
-      // Read on their own: a wrong scene, or one still to check, stays
-      // listed however many came in since, so the filters show what the
-      // counts say.
-      this.prisma.downloadHandoff.findMany({
-        where: { AND: [mine, { OR: [wrongScene, toCheck] }] },
-        orderBy: { createdAt: 'desc' },
-        take: GRABS_SHOWN,
-      }),
+      });
+    const [newest, wrongOnes, toCheckOnes, total, wrong] = await Promise.all([
+      newestOf(mine),
+      // Read on their own, each with its own limit: a wrong scene, or one
+      // still to check, stays listed however many came in since, so each
+      // filter shows what its count says.
+      newestOf({ AND: [mine, wrongScene] }),
+      newestOf({ AND: [mine, toCheck] }),
       this.prisma.downloadHandoff.count({ where: mine }),
       this.prisma.downloadHandoff.count({
         where: { AND: [mine, wrongScene] },
       }),
     ]);
-    const seen = new Set(newest.map((row) => row.id));
     const rows = [
-      ...newest,
-      ...notable.filter((row) => !seen.has(row.id)),
+      ...new Map(
+        [...newest, ...wrongOnes, ...toCheckOnes].map((row) => [row.id, row]),
+      ).values(),
     ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
     const sceneIds = [
       ...new Set(

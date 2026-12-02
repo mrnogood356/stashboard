@@ -526,21 +526,37 @@ describe('FindMissingService', () => {
     const recent = Array.from({ length: 100 }, (_, i) =>
       row(`new${i}`, NOW - i * 1000, 'confirmed'),
     );
+    // 100 newer ones still to check, and one old wrong scene before them.
+    const held = Array.from({ length: 100 }, (_, i) =>
+      row(`held${i}`, NOW - 200_000 - i * 1000, 'held'),
+    );
+    const old = row('old', NOW - 30 * DAY, 'different');
     db.downloadHandoff.findMany.mockImplementation(
-      ({ where }: { where: { status?: unknown; AND?: unknown } }) =>
+      ({
+        where,
+      }: {
+        where: {
+          status?: unknown;
+          AND?: Array<{ OR?: Array<{ verdict?: string }> }>;
+        };
+      }) =>
         Promise.resolve(
           where.status
             ? []
-            : where.AND
-              ? [row('old', NOW - 30 * DAY, 'different'), recent[0]]
-              : recent,
+            : !where.AND
+              ? recent
+              : // Only a query for wrong scenes alone reaches the old one:
+                // anything that also takes ones to check fills up on them.
+                where.AND[1].OR?.[0]?.verdict === 'different'
+                ? [old]
+                : held,
         ),
     );
     const status = await service.status();
-    expect(status.grabs).toHaveLength(101);
+    expect(status.grabs).toHaveLength(201);
     expect(status.grabs[0].id).toBe('new0');
-    // Newest first, the old one last.
-    expect(status.grabs[100]).toMatchObject({
+    // Newest first, the old one last, still there.
+    expect(status.grabs[200]).toMatchObject({
       id: 'old',
       state: 'wrong-scene',
     });
