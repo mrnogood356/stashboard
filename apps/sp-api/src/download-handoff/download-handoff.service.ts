@@ -582,6 +582,8 @@ export class DownloadHandoffService {
           provider,
           sceneId: row.actualSceneId,
         });
+        // Still this answer's, before the next change.
+        await this.ownClaim(row.id, now, { reviewClaimedAt: now });
       }
       // Linked whatever the verdict says: an earlier answer that failed
       // halfway may have taken the link off.

@@ -2371,6 +2371,25 @@ describe('DownloadHandoffService', () => {
       expect(organizer.linkDownloadedScene).not.toHaveBeenCalled();
     });
 
+    it('doesn’t link the wanted scene once another answer took over after the unlink', async () => {
+      rows.push(
+        imported({
+          verdict: 'different',
+          actualSceneId: 'fdb-other',
+          actualTitle: 'Pool Day',
+        }),
+      );
+      organizer.unlinkDownloadedScene.mockImplementationOnce(() => {
+        // Meanwhile, the claim lapsed and another answer took it.
+        row().reviewClaimedAt = new Date(Date.now() + 1000);
+        return Promise.resolve();
+      });
+      await expect(service.review('h1', 'right')).rejects.toThrow(
+        'another answer took over',
+      );
+      expect(organizer.linkDownloadedScene).not.toHaveBeenCalled();
+    });
+
     it('doesn’t write over an answer that took over after its claim lapsed', async () => {
       rows.push(imported({ verdict: 'held' }));
       organizer.linkDownloadedScene.mockImplementationOnce(() => {
