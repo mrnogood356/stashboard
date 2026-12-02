@@ -71,6 +71,20 @@ describe('judgeDownload', () => {
     expect(check.detail).toContain('“Pool Day”');
   });
 
+  it.each([
+    ['two scenes just as close', 1800, [scene('x', 1790), scene('y', 1810)]],
+    ['no length to tell them apart', null, [scene('x', 1790), scene('y', 600)]],
+  ] as const)(
+    'holds a file the catalog knows as several scenes, with %s',
+    (_case, seconds, found) => {
+      for (const order of [[...found], [...found].reverse()]) {
+        expect(
+          judgeDownload(seconds, 'a', order, scene('a', 1800), 'StashDB'),
+        ).toMatchObject({ verdict: 'held', actual: null });
+      }
+    },
+  );
+
   it('holds a file the catalog doesn’t know whose length is far off', () => {
     const check = judgeDownload(480, 'a', [], scene('a', 2040), 'FansDB');
     expect(check.verdict).toBe('held');
