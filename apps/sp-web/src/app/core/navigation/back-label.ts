@@ -14,6 +14,7 @@ const BACK_LABELS: ReadonlyArray<readonly [prefix: string, label: string]> = [
   ['/chapters', 'Back to Chapters'],
   ['/acquisition', 'Back to Wanted'],
   ['/processing', 'Back to Downloads'],
+  ['/find-missing', 'Back to Find missing'],
   ['/library/scene/', 'Back to Scene'],
   ['/library/performer/', 'Back to Performer'],
   ['/library/studio/', 'Back to Studio'],

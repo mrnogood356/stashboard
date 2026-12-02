@@ -8,6 +8,8 @@ import { DownloadsService } from './downloads.service';
 import { StashModule } from '../providers/stash/stash.module';
 import { SmallerCopiesController } from '../smaller-copies/smaller-copies.controller';
 import { SmallerCopiesService } from '../smaller-copies/smaller-copies.service';
+import { FindMissingController } from '../find-missing/find-missing.controller';
+import { FindMissingService } from '../find-missing/find-missing.service';
 
 @Module({
   imports: [
@@ -17,8 +19,12 @@ import { SmallerCopiesService } from '../smaller-copies/smaller-copies.service';
     DownloadHandoffModule,
     StashModule,
   ],
-  controllers: [DownloadsController, SmallerCopiesController],
-  providers: [DownloadsService, SmallerCopiesService],
+  controllers: [
+    DownloadsController,
+    SmallerCopiesController,
+    FindMissingController,
+  ],
+  providers: [DownloadsService, SmallerCopiesService, FindMissingService],
   exports: [SmallerCopiesService],
 })
 export class DownloadsModule {}

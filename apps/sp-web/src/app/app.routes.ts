@@ -239,6 +239,14 @@ export const routes: Routes = [
           ),
       },
       {
+        // Searches Prowlarr for wanted scenes Whisparr hasn't found.
+        path: 'find-missing',
+        loadComponent: () =>
+          import('./pages/find-missing/find-missing-page.component').then(
+            (m) => m.FindMissingPageComponent,
+          ),
+      },
+      {
         // A scene in your own Stash library: details and a Play button.
         path: 'library/scene/:sceneId',
         loadComponent: () =>
