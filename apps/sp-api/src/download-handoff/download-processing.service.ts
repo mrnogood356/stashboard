@@ -145,7 +145,9 @@ export class DownloadProcessingService {
     const handoffs = open.map((row) =>
       withScene(handoffItem(row, live ?? null)),
     );
-    const reviews = await this.reviewsFor(done);
+    // From the pending list, in its order: different and held before
+    // unconfirmed, however recent the unconfirmed ones are.
+    const reviews = await this.reviewsFor(pending);
     const recentHandoffs = done.map((row) => {
       const item = withScene(handoffItem(row, null));
       const review = reviews.get(row.id);

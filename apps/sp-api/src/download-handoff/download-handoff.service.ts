@@ -19,6 +19,7 @@ import {
   DownloadHandoff,
   DownloadHandoffSettings,
   IntegrationStatus,
+  Prisma,
 } from '@prisma/client';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
@@ -517,6 +518,11 @@ export class DownloadHandoffService {
     if (!awaitsReview(row)) {
       throw new ConflictException('This download has already been checked.');
     }
+    if (row.reviewAnswer === 'wrong-delete' && answer !== 'wrong-delete') {
+      throw new ConflictException(
+        'Deleting it was started and didn’t finish. Tap “Wrong scene, delete it” again to finish.',
+      );
+    }
     if (
       row.replacesStashSceneId &&
       row.stashSceneId === row.replacesStashSceneId
@@ -579,16 +585,11 @@ export class DownloadHandoffService {
         provider,
         sceneId: wantedId,
       });
-      const updated = await this.prisma.downloadHandoff.update({
-        where: { id: row.id },
-        data: {
-          verdict: 'confirmed',
-          verdictDetail: 'You said it’s the scene it was grabbed for.',
-          actualSceneId: null,
-          actualTitle: null,
-          reviewedAt: now,
-          reviewClaimedAt: null,
-        },
+      const updated = await this.finishReview(row, now, {
+        verdict: 'confirmed',
+        verdictDetail: 'You said it’s the scene it was grabbed for.',
+        actualSceneId: null,
+        actualTitle: null,
       });
       this.logger.log(
         `You said “${row.releaseTitle}” is ${label} scene ${wantedId}; it's linked to it.`,
@@ -597,7 +598,17 @@ export class DownloadHandoffService {
     }
 
     const deleting = answer === 'wrong-delete';
-    const deleted = deleting ? await this.deleteDownloadedFile(row) : null;
+    // An earlier try already set out to delete it (read before this one
+    // notes the same).
+    const resuming = row.reviewAnswer === 'wrong-delete';
+    if (deleting && !resuming) {
+      // Noted before anything is deleted: should this stop partway, a retry
+      // finishes the delete instead of taking another answer.
+      await this.ownClaim(row.id, now, { reviewAnswer: 'wrong-delete' });
+    }
+    const deleted = deleting
+      ? await this.deleteDownloadedFile(row, resuming)
+      : null;
     const gone = deleted === 'scene';
     // Whatever the verdict says, the wanted scene's link comes off a file
     // you keep (nothing happens when it isn't there): an earlier answer that
@@ -609,18 +620,13 @@ export class DownloadHandoffService {
         sceneId: wantedId,
       });
     }
-    const updated = await this.prisma.downloadHandoff.update({
-      where: { id: row.id },
-      data: {
-        // Marked so the same release isn't grabbed for this scene again.
-        verdict: 'different',
-        verdictDetail: deleting
-          ? 'You said it’s not the scene it was grabbed for, and it was deleted.'
-          : 'You said it’s not the scene it was grabbed for.',
-        reviewedAt: now,
-        reviewClaimedAt: null,
-        ...(gone ? { clearedAt: now, stashSceneId: null } : {}),
-      },
+    const updated = await this.finishReview(row, now, {
+      // Marked so the same release isn't grabbed for this scene again.
+      verdict: 'different',
+      verdictDetail: deleting
+        ? 'You said it’s not the scene it was grabbed for, and it was deleted.'
+        : 'You said it’s not the scene it was grabbed for.',
+      ...(gone ? { clearedAt: now, stashSceneId: null } : {}),
     });
     this.logger.log(
       `You said “${row.releaseTitle}” isn't ${label} scene ${wantedId}${deleting ? '; deleted it' : ''}. The scene is wanted again.`,
@@ -639,6 +645,43 @@ export class DownloadHandoffService {
   }
 
   /**
+   * Writes to a download under review only while this answer still holds
+   * its claim: one that took so long its claim lapsed, and another answer
+   * took over, doesn't write over that one.
+   */
+  private async ownClaim(
+    id: string,
+    claimedAt: Date,
+    data: Prisma.DownloadHandoffUpdateManyMutationInput,
+  ): Promise<void> {
+    const owned = await this.prisma.downloadHandoff.updateMany({
+      where: { id, reviewedAt: null, reviewClaimedAt: claimedAt },
+      data,
+    });
+    if (owned.count === 0) {
+      throw new ConflictException(
+        'This took too long and another answer took over. Refresh to see where it stands.',
+      );
+    }
+  }
+
+  /** Marks a review done, under its claim (see ownClaim). */
+  private async finishReview(
+    row: DownloadHandoff,
+    claimedAt: Date,
+    data: Prisma.DownloadHandoffUpdateManyMutationInput,
+  ): Promise<DownloadHandoff> {
+    await this.ownClaim(row.id, claimedAt, {
+      ...data,
+      reviewedAt: claimedAt,
+      reviewClaimedAt: null,
+    });
+    return (await this.prisma.downloadHandoff.findUnique({
+      where: { id: row.id },
+    }))!;
+  }
+
+  /**
    * Deletes a wrong download from disk. Its scene goes with it when the
    * download is all it holds ('scene'); when the scene has other files,
    * only the download's own file is removed ('file'), and when it can't be
@@ -646,6 +689,8 @@ export class DownloadHandoffService {
    */
   private async deleteDownloadedFile(
     row: DownloadHandoff,
+    /** An earlier try set out to delete it and may have got that far. */
+    resuming: boolean,
   ): Promise<'scene' | 'file'> {
     const config = await this.stashConfig();
     if (!config) {
@@ -655,8 +700,15 @@ export class DownloadHandoffService {
     }
     const scene = await this.stash.getOrganizerScene(config, row.stashSceneId!);
     if (!scene) {
-      // Already gone (an earlier try deleted it): nothing left to do.
-      return 'scene';
+      // Already gone after an earlier try set out to delete it: nothing
+      // left to do. Gone otherwise (merged away in Stash, say): it can't be
+      // told what became of the file, so nothing is deleted.
+      if (resuming) {
+        return 'scene';
+      }
+      throw new ConflictException(
+        'Its Stash scene isn’t there any more, so nothing was deleted. Delete it in Stash.',
+      );
     }
     // Only a file that is surely the download is deleted: the one at its
     // path, and only one. Anything else (moved since, renamed): nothing is.
@@ -665,14 +717,16 @@ export class DownloadHandoffService {
           exactSamePath(candidate.path, row.finalPath!),
         )
       : [];
-    if (matches.length === 0 && row.finalPath) {
-      // Gone from the scene and from disk: an earlier try deleted it and
-      // stopped before writing that down. Nothing left to delete.
-      const onDisk = await fs
-        .stat(row.finalPath)
-        .then(() => true)
-        .catch(() => false);
-      if (!onDisk) {
+    if (matches.length === 0 && row.finalPath && resuming) {
+      // Gone from the scene and from disk, after an earlier try set out to
+      // delete it and stopped before writing that down: nothing left to
+      // delete. Not when a file of the same name is still on the scene
+      // (moved, not deleted), nor when the disk can't be read.
+      const name = path.basename(row.finalPath);
+      const sameName = scene.files.some(
+        (candidate) => path.basename(candidate.path) === name,
+      );
+      if (!sameName && (await missingOnDisk(row.finalPath))) {
         return 'file';
       }
     }
@@ -1395,32 +1449,34 @@ export class DownloadHandoffService {
     }
     let finalPath = row.finalPath;
     let sceneId: string | undefined;
+    // Moved by an earlier pass that stopped before saving: found again
+    // through the Stash scene that pass saved. That scene is the download
+    // itself, so it comes first: another scene for the catalog entry may be
+    // some other file.
+    const resumed = row.stashSceneId
+      ? await this.resumeFromScene(config, row.stashSceneId, finalPath)
+      : null;
     // Gone from where it was put: moved since (renamed into its own folder,
     // say). If Stash already has the catalog scene, that's it: looking for
     // the old path would only scan the folder again and again.
-    const moved = row.sceneId
-      ? await this.movedInStash(
-          config,
-          row.sceneId,
-          finalPath,
-          row.replacesStashSceneId,
-          row.createdAt,
-        )
-      : null;
+    const moved =
+      !resumed && row.sceneId
+        ? await this.movedInStash(
+            config,
+            row.sceneId,
+            finalPath,
+            row.replacesStashSceneId,
+            row.createdAt,
+          )
+        : null;
     // Found without a file path: where it is can't be saved for a retry.
     const knownPath = !moved || !!moved.path;
-    // Moved by an earlier pass that stopped before saving: found again
-    // through the Stash scene that pass saved.
-    const resumed =
-      !moved && row.stashSceneId
-        ? await this.resumeFromScene(config, row.stashSceneId, finalPath)
-        : null;
-    if (moved) {
-      sceneId = moved.sceneId;
-      finalPath = moved.path ?? finalPath;
-    } else if (resumed) {
+    if (resumed) {
       sceneId = row.stashSceneId!;
       finalPath = resumed;
+    } else if (moved) {
+      sceneId = moved.sceneId;
+      finalPath = moved.path ?? finalPath;
     }
     try {
       sceneId ??= await this.findInStash(config, finalPath);
@@ -1656,20 +1712,24 @@ export class DownloadHandoffService {
     why: string,
   ): Promise<void> {
     const detail = `Not replaced. ${why}`.slice(0, 300);
-    await Promise.all([
-      this.prisma.smallerCopyAttempt
-        .updateMany({
+    // Together or not at all: Smaller copies settles a try left 'grabbed'
+    // along with its attempt, but not an attempt whose try was settled.
+    await this.prisma
+      .$transaction([
+        this.prisma.smallerCopyAttempt.updateMany({
           where: { handoffId: row.id },
           data: { outcome: 'kept-both', detail },
-        })
-        .catch(() => undefined),
-      this.prisma.smallerCopyTry
-        .updateMany({
+        }),
+        this.prisma.smallerCopyTry.updateMany({
           where: { handoffId: row.id },
           data: { outcome: 'kept-both', detail },
-        })
-        .catch(() => undefined),
-    ]);
+        }),
+      ])
+      .catch((error: unknown) =>
+        this.logger.warn(
+          `Couldn't note that “${row.releaseTitle}” kept both copies: ${messageOf(error)}`,
+        ),
+      );
   }
 
   /**
@@ -2819,6 +2879,19 @@ function messageOf(error: unknown): string {
  * The same file, letter case included (only the slashes may differ): for
  * deleting, where a file differing only in case is another file.
  */
+/** True only when the path surely isn't there (ENOENT); other errors throw. */
+async function missingOnDisk(file: string): Promise<boolean> {
+  try {
+    await fs.stat(file);
+    return false;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return true;
+    }
+    throw error;
+  }
+}
+
 function exactSamePath(a: string, b: string): boolean {
   const flat = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '');
   return flat(a) === flat(b);
