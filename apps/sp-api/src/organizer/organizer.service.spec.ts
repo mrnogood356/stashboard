@@ -382,10 +382,19 @@ describe('OrganizerService', () => {
       stash.setSceneStashIds = jest.fn();
       stash.getOrganizerScene.mockResolvedValue(localScene({ stashIds: [] }));
       stashdb.getMatchScenesById.mockClear();
-      await service.unlinkDownloadedScene('7', {
-        provider: 'FANSDB',
-        sceneId: 'remote-1',
-      });
+      // Even with no catalog set up to match against.
+      jest
+        .spyOn(
+          service as unknown as { context: () => Promise<unknown> },
+          'context',
+        )
+        .mockRejectedValue(new Error('Nothing to match against.'));
+      await expect(
+        service.unlinkDownloadedScene('7', {
+          provider: 'FANSDB',
+          sceneId: 'remote-1',
+        }),
+      ).resolves.toBeUndefined();
       expect(stash.setSceneStashIds).not.toHaveBeenCalled();
       expect(stashdb.getMatchScenesById).not.toHaveBeenCalled();
     });

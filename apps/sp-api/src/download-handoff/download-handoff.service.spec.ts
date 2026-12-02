@@ -28,6 +28,7 @@ describe('DownloadHandoffService', () => {
   let settings: Record<string, unknown>;
   let integrations: Record<string, Record<string, unknown> | null>;
   let prisma: Record<string, Record<string, jest.Mock>>;
+  let transaction: jest.Mock;
   let sabnzbd: Record<string, jest.Mock>;
   let stash: Record<string, jest.Mock>;
   let organizer: Record<string, jest.Mock>;
@@ -225,6 +226,8 @@ describe('DownloadHandoffService', () => {
       ),
     };
     activity = { record: jest.fn().mockResolvedValue(undefined) };
+    transaction = jest.fn((ops: Array<Promise<unknown>>) => Promise.all(ops));
+    Object.assign(prisma, { $transaction: transaction });
     service = new DownloadHandoffService(
       prisma as unknown as PrismaService,
       sabnzbd as unknown as SabnzbdAdapter,
@@ -833,6 +836,44 @@ describe('DownloadHandoffService', () => {
       expect(row()).toMatchObject({ status: 'imported', stashSceneId: '77' });
     });
 
+    it('prefers the Stash scene it saved over another one for the same catalog scene', async () => {
+      rows.push(
+        handoff({
+          id: 'h1',
+          status: 'completed',
+          stashSceneId: '77',
+          finalPath: path.join(destination, 'gone', 'Old.Name.mkv'),
+        }),
+      );
+      // Another, newer scene in Stash is linked to the wanted catalog scene.
+      stash.findScenesByStashId.mockResolvedValue([{ id: '88' }]);
+      stash.getOrganizerScene.mockImplementation(
+        (_config: unknown, id: string) =>
+          Promise.resolve(
+            id === '77'
+              ? {
+                  id: '77',
+                  files: [{ id: 'f1', path: '/library/Studio/Old.Name.mkv' }],
+                }
+              : {
+                  id: '88',
+                  createdAt: new Date(Date.now() + 60_000).toISOString(),
+                  files: [{ id: 'f9', path: '/library/Other/Old.Name.mkv' }],
+                },
+          ),
+      );
+
+      await service.checkOpen();
+
+      expect(organizer.checkDownloadedScene).toHaveBeenCalledWith(
+        '77',
+        expect.anything(),
+        '/library/Studio/Old.Name.mkv',
+      );
+      expect(stash.findScenesByStashId).not.toHaveBeenCalled();
+      expect(row()).toMatchObject({ status: 'imported', stashSceneId: '77' });
+    });
+
     it.each([
       ['held', null],
       ['different', { sceneId: 'fdb-other', title: 'Pool Day' }],
@@ -855,6 +896,11 @@ describe('DownloadHandoffService', () => {
 
         // The old copy's links stay as they are.
         expect(organizer.unlinkDownloadedScene).not.toHaveBeenCalled();
+        // Kept-both is noted on the attempt and its try together.
+        expect(transaction).toHaveBeenCalledWith([
+          expect.anything(),
+          expect.anything(),
+        ]);
         expect(organizer.linkDownloadedScene).not.toHaveBeenCalled();
         // Checked, so it never takes a place on the Downloads cards.
         expect(row()).toMatchObject({
