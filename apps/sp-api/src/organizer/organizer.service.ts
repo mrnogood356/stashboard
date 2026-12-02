@@ -2037,7 +2037,7 @@ export class OrganizerService
         return {
           verdict: 'held',
           detail:
-            'The Stash scene has more than one file and the download couldn’t be told apart, so it wasn’t linked.',
+            'Stash couldn’t tell which file on this scene is the download, so it wasn’t linked.',
           actual: null,
         };
       }
