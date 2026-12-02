@@ -192,6 +192,9 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
     if (!after || this.loadingOlder()) {
       return;
     }
+    // What's shown as it's asked for: a refresh landing before the page
+    // can let go of rows just newer than where it starts.
+    const shown = this.shownGrabs();
     this.loadingOlder.set(true);
     this.api.moreGrabs(filter, after).subscribe({
       next: (page) => {
@@ -205,7 +208,7 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
         // than where these pages start, so they'd be lost from the list.
         this.older.set({
           filter,
-          rows: [...this.shownGrabs(), ...page.grabs],
+          rows: [...shown, ...this.shownGrabs(), ...page.grabs],
           next: page.next,
         });
       },
