@@ -43,6 +43,7 @@ function handoff(overrides: Partial<DownloadHandoff> = {}): DownloadHandoff {
     actualTitle: null,
     reviewedAt: null,
     reviewClaimedAt: null,
+    reviewAnswer: null,
     clearedAt: null,
     createdAt: at,
     updatedAt: at,
@@ -522,6 +523,59 @@ describe('DownloadProcessingService', () => {
     expect(
       snapshot.recentHandoffs.find((item) => item.id === 'h10')!.review,
     ).toBeUndefined();
+  });
+
+  it('keeps a card for an older held download behind ten newer unconfirmed ones', async () => {
+    const { prisma } = setup({ open: [], done: [], placed: [], recent: [] });
+    const unsure = Array.from({ length: 10 }, (_, i) =>
+      handoff({
+        id: `u${i}`,
+        status: 'imported',
+        sceneId: `wanted-u${i}`,
+        stashSceneId: `${100 + i}`,
+        verdict: 'unconfirmed',
+        finishedAt: new Date(at.getTime() + i),
+      }),
+    );
+    const held = handoff({
+      id: 'held',
+      status: 'imported',
+      sceneId: 'wanted-h',
+      stashSceneId: '99',
+      verdict: 'held',
+      finishedAt: new Date(at.getTime() - 60_000),
+    });
+    prisma.downloadHandoff.findMany.mockImplementation(
+      ({ where }: { where: { status: string | Record<string, unknown> } }) =>
+        Promise.resolve(
+          typeof where.status === 'string'
+            ? // As the database orders them: held before unconfirmed.
+              [held, ...unsure].slice(0, 10)
+            : 'in' in where.status
+              ? []
+              : [...unsure].reverse(),
+        ),
+    );
+    const service = new DownloadProcessingService(
+      prisma as unknown as PrismaService,
+      {
+        getSettings: jest
+          .fn()
+          .mockResolvedValue({ enabled: true, category: 'stashboard' }),
+        sabConfig: jest.fn().mockResolvedValue(null),
+        stashConfig: jest.fn().mockResolvedValue(null),
+      } as unknown as DownloadHandoffService,
+      {
+        status: jest.fn().mockReturnValue(watching),
+      } as unknown as DownloadDropInService,
+      {} as unknown as SabnzbdAdapter,
+    );
+
+    const snapshot = await service.snapshot(at.getTime());
+
+    expect(
+      snapshot.recentHandoffs.find((item) => item.id === 'held')!.review,
+    ).toBeDefined();
   });
 
   it('asks SABnzbd at most every few seconds, and only with downloads in flight', async () => {

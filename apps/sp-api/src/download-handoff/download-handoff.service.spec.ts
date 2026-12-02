@@ -68,6 +68,7 @@ describe('DownloadHandoffService', () => {
     actualTitle: null,
     reviewedAt: null,
     reviewClaimedAt: null,
+    reviewAnswer: null,
     error: null,
     attempts: 0,
     finishedAt: null,
@@ -2240,6 +2241,8 @@ describe('DownloadHandoffService', () => {
         imported({
           verdict: 'unconfirmed',
           finalPath: path.join(destination, 'already-gone.mkv'),
+          // An earlier try set out to delete it.
+          reviewAnswer: 'wrong-delete',
         }),
       );
       stash.getOrganizerScene.mockResolvedValue({
@@ -2252,8 +2255,114 @@ describe('DownloadHandoffService', () => {
       expect(row()).toMatchObject({ verdict: 'different', stashSceneId: '77' });
     });
 
-    it('finishes a delete whose scene is already gone', async () => {
+    it('doesn’t count a file as deleted when no delete was started for it', async () => {
+      rows.push(
+        imported({
+          verdict: 'unconfirmed',
+          finalPath: path.join(destination, 'moved-away.mkv'),
+        }),
+      );
+      stash.getOrganizerScene.mockResolvedValue({
+        id: '77',
+        files: [{ id: 'old', path: '/library/old.mkv' }],
+      });
+      await expect(service.review('h1', 'wrong-delete')).rejects.toThrow(
+        'nothing was deleted',
+      );
+      expect(row()).toMatchObject({ reviewedAt: null, verdict: 'unconfirmed' });
+    });
+
+    it('doesn’t count a moved file as deleted, even after a delete was started', async () => {
+      rows.push(
+        imported({
+          verdict: 'unconfirmed',
+          finalPath: path.join(destination, 'Beach.mkv'),
+          reviewAnswer: 'wrong-delete',
+        }),
+      );
+      // Same name, new folder: moved, not deleted.
+      stash.getOrganizerScene.mockResolvedValue({
+        id: '77',
+        files: [
+          { id: 'old', path: '/library/old.mkv' },
+          { id: 'new', path: '/library/Studio/Beach.mkv' },
+        ],
+      });
+      await expect(service.review('h1', 'wrong-delete')).rejects.toThrow(
+        'nothing was deleted',
+      );
+      expect(stash.removeExtraFile).not.toHaveBeenCalled();
+    });
+
+    it('doesn’t count a file it can’t look at as deleted', async () => {
+      const blocked = path.join(destination, 'locked', 'x.mkv');
+      rows.push(
+        imported({
+          verdict: 'unconfirmed',
+          finalPath: blocked,
+          reviewAnswer: 'wrong-delete',
+        }),
+      );
+      stash.getOrganizerScene.mockResolvedValue({
+        id: '77',
+        files: [{ id: 'old', path: '/library/old.mkv' }],
+      });
+      const stat = jest
+        .spyOn(fs, 'stat')
+        .mockRejectedValueOnce(
+          Object.assign(new Error('permission denied'), { code: 'EACCES' }),
+        );
+      await expect(service.review('h1', 'wrong-delete')).rejects.toThrow(
+        'permission denied',
+      );
+      stat.mockRestore();
+      expect(row()).toMatchObject({ reviewedAt: null });
+    });
+
+    it('only finishes a delete it started, not another answer', async () => {
+      rows.push(imported({ verdict: 'held', finalPath: '/library/x.mkv' }));
+      stash.getOrganizerScene.mockResolvedValue({
+        id: '77',
+        files: [
+          { id: 'f1', path: '/library/old.mkv' },
+          { id: 'f2', path: '/library/x.mkv' },
+        ],
+      });
+      // The file is taken off, then noting the answer fails.
+      prisma.downloadHandoff.updateMany.mockImplementationOnce(
+        prisma.downloadHandoff.updateMany.getMockImplementation()!,
+      );
+      stash.removeExtraFile.mockImplementationOnce(() => {
+        throw new Error('Stash went away');
+      });
+      await expect(service.review('h1', 'wrong-delete')).rejects.toThrow(
+        'Stash went away',
+      );
+      expect(row()).toMatchObject({
+        reviewedAt: null,
+        reviewAnswer: 'wrong-delete',
+      });
+      await expect(service.review('h1', 'right')).rejects.toThrow(
+        'again to finish',
+      );
+      expect(organizer.linkDownloadedScene).not.toHaveBeenCalled();
+    });
+
+    it('doesn’t write over an answer that took over after its claim lapsed', async () => {
       rows.push(imported({ verdict: 'held' }));
+      organizer.linkDownloadedScene.mockImplementationOnce(() => {
+        // Meanwhile, the claim lapsed and another answer took it.
+        row().reviewClaimedAt = new Date(Date.now() + 1000);
+        return Promise.resolve();
+      });
+      await expect(service.review('h1', 'right')).rejects.toThrow(
+        'another answer took over',
+      );
+      expect(row()).toMatchObject({ reviewedAt: null, verdict: 'held' });
+    });
+
+    it('finishes a delete whose scene is already gone', async () => {
+      rows.push(imported({ verdict: 'held', reviewAnswer: 'wrong-delete' }));
       stash.getOrganizerScene.mockResolvedValue(null);
       await service.review('h1', 'wrong-delete');
       expect(stash.deleteScene).not.toHaveBeenCalled();
@@ -2280,6 +2389,7 @@ describe('DownloadHandoffService', () => {
       expect(row()).toMatchObject({
         verdict: 'confirmed',
         reviewClaimedAt: null,
+        reviewAnswer: null,
         reviewedAt: expect.any(Date) as unknown,
       });
     });
