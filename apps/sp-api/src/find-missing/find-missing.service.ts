@@ -114,6 +114,11 @@ export class FindMissingService {
   private lastSearchAt: number | null = null;
   /** Scenes whose match is being sent right now. */
   private readonly sending = new Set<string>();
+  /**
+   * Downloads sent whose attempt couldn't be written down: counted as on
+   * their way (while open) all the same.
+   */
+  private readonly unnoted = new Set<string>();
   /** Swapped in tests. */
   now: () => number = Date.now;
 
@@ -470,6 +475,12 @@ export class FindMissingService {
     try {
       await record;
     } catch (error) {
+      // Still counted towards the cap, whatever becomes of the scene
+      // meanwhile (Whisparr may start its own download and move it out of
+      // the wanted list), until the download is done.
+      if (sent.handoffId) {
+        this.unnoted.add(sent.handoffId);
+      }
       throw new GrabbedButNotNoted(
         `Grabbed “${release.title}” for ${title}, but couldn't note it: ${messageOf(error)}`,
       );
@@ -609,9 +620,10 @@ export class FindMissingService {
       }),
       this.wantedIds(),
     ]);
-    const ids = grabbed
-      .map((row) => row.handoffId)
-      .filter((id): id is string => !!id);
+    const ids = [
+      ...grabbed.map((row) => row.handoffId),
+      ...this.unnoted,
+    ].filter((id): id is string => !!id);
     if (ids.length === 0 && wantedIds.length === 0) {
       return 0;
     }

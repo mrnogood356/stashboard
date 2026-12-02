@@ -65,12 +65,33 @@ function setup(
       findUnique: jest.fn(({ where }: { where: { sceneId: string } }) =>
         Promise.resolve(attempts.get(where.sceneId) ?? null),
       ),
-      findMany: jest.fn(({ where }: { where?: { outcome?: string } } = {}) =>
-        Promise.resolve(
-          [...attempts.values()].filter(
+      findMany: jest.fn(
+        ({
+          where,
+          orderBy,
+          take,
+        }: {
+          where?: { outcome?: string };
+          orderBy?: { searchedAt?: 'asc' | 'desc' };
+          take?: number;
+        } = {}) => {
+          const rows = [...attempts.values()].filter(
             (row) => !where?.outcome || row.outcome === where.outcome,
-          ),
-        ),
+          );
+          // As the database would: newest search first, then the limit.
+          if (orderBy?.searchedAt) {
+            const sign = orderBy.searchedAt === 'desc' ? -1 : 1;
+            rows.sort(
+              (a, b) =>
+                sign *
+                ((a.searchedAt as Date).getTime() -
+                  (b.searchedAt as Date).getTime()),
+            );
+          }
+          return Promise.resolve(
+            take === undefined ? rows : rows.slice(0, take),
+          );
+        },
       ),
       count: jest.fn().mockResolvedValue(0),
       upsert: jest.fn(
@@ -309,6 +330,24 @@ describe('FindMissingService', () => {
     await expect(service.tick(false)).resolves.toContain('couldn');
     // Nothing written as failed (that would lose the download).
     expect(attempts.get('s1')).toBeUndefined();
+  });
+
+  it('counts a grab it couldn’t note as on its way, whatever the scene is now', async () => {
+    const { service, prisma } = setup({
+      settings: { autoGrab: true },
+    });
+    prisma.findMissingAttempt.upsert.mockRejectedValueOnce(
+      new Error('database went away'),
+    );
+    await service.tick(false);
+    // Whisparr started its own download: the scene isn't wanted any more.
+    prisma.sceneIndex.findMany.mockResolvedValue([]);
+    await service.status();
+    expect(prisma.downloadHandoff.count).toHaveBeenLastCalledWith({
+      where: expect.objectContaining({
+        OR: expect.arrayContaining([{ id: { in: ['h1'] } }]) as unknown,
+      }) as unknown,
+    });
   });
 
   it('counts a scene with a download on its way as not due', async () => {
