@@ -1811,6 +1811,16 @@ describe('DownloadHandoffService', () => {
       expect(outcome()).toMatchObject({ outcome: 'kept-both' });
     });
 
+    it('leaves the old copy alone while an answer on Downloads is still being applied', async () => {
+      // A slow answer: its claim in the database may have lapsed, but this
+      // server is still applying it.
+      (service as unknown as { answering: Set<string> }).answering.add('h1');
+      await replace();
+      expect(stash.mergeScenes).not.toHaveBeenCalled();
+      expect(outcome()).toMatchObject({ outcome: 'kept-both' });
+      expect(row().reviewedAt).toBeNull();
+    });
+
     it('leaves the old copy alone while a delete you started is unfinished', async () => {
       row().reviewAnswer = 'wrong-delete';
       await replace();

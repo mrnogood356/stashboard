@@ -195,7 +195,13 @@ export class DownloadProcessingService {
         status: { notIn: OPEN_HANDOFF_STATUSES },
         clearedAt: null,
         // A Wrong-and-delete that didn't finish stays, so it can be.
-        NOT: { reviewAnswer: 'wrong-delete', reviewedAt: null },
+        // (Spelled out: a NOT over two columns would also skip rows where
+        // both are null, in SQL.)
+        OR: [
+          { reviewAnswer: null },
+          { reviewAnswer: { not: 'wrong-delete' } },
+          { reviewedAt: { not: null } },
+        ],
       },
       data: { clearedAt: new Date() },
     });
