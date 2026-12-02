@@ -69,6 +69,7 @@ describe('DownloadHandoffService', () => {
     reviewedAt: null,
     reviewClaimedAt: null,
     reviewAnswer: null,
+    reviewFileId: null,
     error: null,
     attempts: 0,
     finishedAt: null,
@@ -2241,8 +2242,9 @@ describe('DownloadHandoffService', () => {
         imported({
           verdict: 'unconfirmed',
           finalPath: path.join(destination, 'already-gone.mkv'),
-          // An earlier try set out to delete it.
+          // An earlier try set out to delete this file.
           reviewAnswer: 'wrong-delete',
+          reviewFileId: 'gone',
         }),
       );
       stash.getOrganizerScene.mockResolvedValue({
@@ -2272,51 +2274,41 @@ describe('DownloadHandoffService', () => {
       expect(row()).toMatchObject({ reviewedAt: null, verdict: 'unconfirmed' });
     });
 
-    it('doesn’t count a moved file as deleted, even after a delete was started', async () => {
-      rows.push(
-        imported({
-          verdict: 'unconfirmed',
-          finalPath: path.join(destination, 'Beach.mkv'),
-          reviewAnswer: 'wrong-delete',
-        }),
-      );
-      // Same name, new folder: moved, not deleted.
+    it('finishes deleting the file it picked, renamed since, on a second try', async () => {
+      rows.push(imported({ verdict: 'held', finalPath: '/library/x.mkv' }));
       stash.getOrganizerScene.mockResolvedValue({
         id: '77',
         files: [
-          { id: 'old', path: '/library/old.mkv' },
-          { id: 'new', path: '/library/Studio/Beach.mkv' },
+          { id: 'f1', path: '/library/old.mkv' },
+          { id: 'f2', path: '/library/x.mkv' },
         ],
       });
+      stash.removeExtraFile.mockImplementationOnce(() => {
+        throw new Error('Stash went away');
+      });
       await expect(service.review('h1', 'wrong-delete')).rejects.toThrow(
-        'nothing was deleted',
+        'Stash went away',
       );
-      expect(stash.removeExtraFile).not.toHaveBeenCalled();
-    });
-
-    it('doesn’t count a file it can’t look at as deleted', async () => {
-      const blocked = path.join(destination, 'locked', 'x.mkv');
-      rows.push(
-        imported({
-          verdict: 'unconfirmed',
-          finalPath: blocked,
-          reviewAnswer: 'wrong-delete',
-        }),
-      );
+      expect(row()).toMatchObject({
+        reviewAnswer: 'wrong-delete',
+        reviewFileId: 'f2',
+      });
+      // Renamed in Stash before the second try: the old path is gone.
       stash.getOrganizerScene.mockResolvedValue({
         id: '77',
-        files: [{ id: 'old', path: '/library/old.mkv' }],
+        files: [
+          { id: 'f1', path: '/library/old.mkv' },
+          { id: 'f2', path: '/library/Studio/Renamed.mkv' },
+        ],
       });
-      const stat = jest
-        .spyOn(fs, 'stat')
-        .mockRejectedValueOnce(
-          Object.assign(new Error('permission denied'), { code: 'EACCES' }),
-        );
-      await expect(service.review('h1', 'wrong-delete')).rejects.toThrow(
-        'permission denied',
+      await service.review('h1', 'wrong-delete');
+      expect(stash.removeExtraFile).toHaveBeenLastCalledWith(
+        expect.anything(),
+        '77',
+        'f1',
+        'f2',
       );
-      stat.mockRestore();
-      expect(row()).toMatchObject({ reviewedAt: null });
+      expect(row()).toMatchObject({ verdict: 'different' });
     });
 
     it('only finishes a delete it started, not another answer', async () => {
@@ -2354,6 +2346,7 @@ describe('DownloadHandoffService', () => {
       prisma.downloadHandoff.findUnique.mockResolvedValueOnce({
         ...row(),
         reviewAnswer: null,
+        reviewFileId: null,
       });
       await expect(service.review('h1', 'right')).rejects.toThrow(
         'being checked',
@@ -2392,7 +2385,13 @@ describe('DownloadHandoffService', () => {
     });
 
     it('finishes a delete whose scene is already gone', async () => {
-      rows.push(imported({ verdict: 'held', reviewAnswer: 'wrong-delete' }));
+      rows.push(
+        imported({
+          verdict: 'held',
+          reviewAnswer: 'wrong-delete',
+          reviewFileId: 'f1',
+        }),
+      );
       stash.getOrganizerScene.mockResolvedValue(null);
       await service.review('h1', 'wrong-delete');
       expect(stash.deleteScene).not.toHaveBeenCalled();
@@ -2420,6 +2419,7 @@ describe('DownloadHandoffService', () => {
         verdict: 'confirmed',
         reviewClaimedAt: null,
         reviewAnswer: null,
+        reviewFileId: null,
         reviewedAt: expect.any(Date) as unknown,
       });
     });

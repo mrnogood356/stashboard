@@ -576,6 +576,8 @@ model DownloadHandoff {
   reviewClaimedAt      DateTime?
   /// A Wrong-and-delete answer started: a retry must finish it, not answer otherwise.
   reviewAnswer         String?
+  /// The Stash file that Wrong-and-delete picked, so a retry deletes that same file.
+  reviewFileId         String?
   /// Cleared from Downloads by you. Kept, so it's never brought in twice.
   clearedAt            DateTime?
   createdAt            DateTime  @default(now())
