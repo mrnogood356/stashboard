@@ -1,0 +1,474 @@
+import type { MatchedProwlarrRelease } from '../downloads/downloads.service';
+import { releaseKeyOf } from '../download-handoff/download-handoff.service';
+import { FindMissingService } from './find-missing.service';
+
+const NOW = Date.parse('2026-12-01T12:00:00Z');
+const DAY = 24 * 60 * 60_000;
+
+function release(
+  overrides: Partial<MatchedProwlarrRelease> = {},
+): MatchedProwlarrRelease {
+  return {
+    guid: 'g1',
+    indexerId: 3,
+    indexer: 'NZB',
+    title: 'Studio.Beach.House.1080p',
+    size: 2000,
+    protocol: 'usenet',
+    seeders: null,
+    leechers: null,
+    ageHours: 4,
+    publishDate: null,
+    infoUrl: null,
+    match: { strength: 'strong', matched: ['title'] },
+    ...overrides,
+  };
+}
+
+function settings(overrides: Record<string, unknown> = {}) {
+  return {
+    key: 'GLOBAL',
+    enabled: true,
+    autoGrab: false,
+    scenesPerHour: 6,
+    maxOnTheWay: 2,
+    activeFromHour: null,
+    activeToHour: null,
+    timeZone: null,
+    ...overrides,
+  };
+}
+
+function setup(
+  options: {
+    settings?: Record<string, unknown>;
+    attempts?: Array<Record<string, unknown>>;
+    releases?: MatchedProwlarrRelease[];
+    failed?: Map<string, string>;
+    openHandoffs?: number;
+  } = {},
+) {
+  const attempts = new Map<string, Record<string, unknown>>(
+    (options.attempts ?? []).map((row) => [row.sceneId as string, row]),
+  );
+  const prisma = {
+    findMissingSettings: {
+      upsert: jest.fn().mockResolvedValue(settings(options.settings)),
+    },
+    sceneIndex: {
+      findMany: jest.fn().mockResolvedValue([
+        { stashId: 's1', title: 'Beach House' },
+        { stashId: 's2', title: 'Pool Day' },
+      ]),
+    },
+    findMissingAttempt: {
+      findUnique: jest.fn(({ where }: { where: { sceneId: string } }) =>
+        Promise.resolve(attempts.get(where.sceneId) ?? null),
+      ),
+      findMany: jest.fn(
+        ({
+          where,
+          orderBy,
+          take,
+        }: {
+          where?: { outcome?: string };
+          orderBy?: { searchedAt?: 'asc' | 'desc' };
+          take?: number;
+        } = {}) => {
+          const rows = [...attempts.values()].filter(
+            (row) => !where?.outcome || row.outcome === where.outcome,
+          );
+          // As the database would: newest search first, then the limit.
+          if (orderBy?.searchedAt) {
+            const sign = orderBy.searchedAt === 'desc' ? -1 : 1;
+            rows.sort(
+              (a, b) =>
+                sign *
+                ((a.searchedAt as Date).getTime() -
+                  (b.searchedAt as Date).getTime()),
+            );
+          }
+          return Promise.resolve(
+            take === undefined ? rows : rows.slice(0, take),
+          );
+        },
+      ),
+      count: jest.fn().mockResolvedValue(0),
+      upsert: jest.fn(
+        ({
+          where,
+          create,
+        }: {
+          where: { sceneId: string };
+          create: Record<string, unknown>;
+        }) => {
+          attempts.set(where.sceneId, create);
+          return Promise.resolve(create);
+        },
+      ),
+      update: jest.fn(
+        ({
+          where,
+          data,
+        }: {
+          where: { sceneId: string };
+          data: Record<string, unknown>;
+        }) => {
+          const row = { ...attempts.get(where.sceneId), ...data };
+          attempts.set(where.sceneId, row);
+          return Promise.resolve(row);
+        },
+      ),
+    },
+    downloadHandoff: {
+      findMany: jest.fn().mockResolvedValue([]),
+      count: jest.fn().mockResolvedValue(options.openHandoffs ?? 0),
+    },
+  };
+  const downloads = {
+    searchReleases: jest.fn().mockResolvedValue({
+      releases: options.releases ?? [release()],
+      queries: ['beach house'],
+    }),
+    grabRelease: jest.fn().mockResolvedValue({
+      accepted: true,
+      sentTo: 'sabnzbd',
+      handoffId: 'h1',
+    }),
+  };
+  const handoff = {
+    isActive: jest.fn().mockResolvedValue(true),
+    failedReleases: jest.fn().mockResolvedValue(options.failed ?? new Map()),
+  };
+  const catalog = {
+    getInstanceCatalogProvider: jest
+      .fn()
+      .mockResolvedValue({ providerKey: 'STASHDB' }),
+  };
+  const service = new FindMissingService(
+    prisma as never,
+    downloads as never,
+    handoff as never,
+    catalog as never,
+  );
+  service.now = () => NOW;
+  return { service, prisma, downloads, handoff, attempts };
+}
+
+describe('FindMissingService', () => {
+  it('does nothing while it is off', async () => {
+    const { service, downloads } = setup({ settings: { enabled: false } });
+    await expect(service.tick(true)).resolves.toBe('Off.');
+    expect(downloads.searchReleases).not.toHaveBeenCalled();
+  });
+
+  it('needs Finished downloads, which checks each download before linking it', async () => {
+    const { service, handoff, downloads } = setup();
+    handoff.isActive.mockResolvedValue(false);
+    await expect(service.tick(true)).resolves.toContain('Finished downloads');
+    expect(downloads.searchReleases).not.toHaveBeenCalled();
+  });
+
+  it('lists a sure match for you to grab by default', async () => {
+    const { service, downloads, attempts } = setup();
+    await expect(service.tick(false)).resolves.toBeNull();
+    expect(downloads.searchReleases).toHaveBeenCalledWith('s1', 'STASHDB');
+    expect(downloads.grabRelease).not.toHaveBeenCalled();
+    expect(attempts.get('s1')).toMatchObject({
+      outcome: 'found',
+      releaseTitle: 'Studio.Beach.House.1080p',
+    });
+  });
+
+  it('grabs a sure match by itself when allowed', async () => {
+    const { service, downloads, attempts } = setup({
+      settings: { autoGrab: true },
+    });
+    await service.tick(false);
+    expect(downloads.grabRelease).toHaveBeenCalledWith(
+      's1',
+      expect.objectContaining({ guid: 'g1', indexerId: 3 }),
+      'STASHDB',
+      {
+        expectedTitle: 'Studio.Beach.House.1080p',
+        requestedBy: 'find-missing',
+        requireHandoff: true,
+      },
+    );
+    expect(attempts.get('s1')).toMatchObject({
+      outcome: 'grabbed',
+      handoffId: 'h1',
+    });
+  });
+
+  it('never takes a release that failed or was the wrong scene for it', async () => {
+    const { service, handoff, attempts } = setup({
+      failed: new Map([
+        [releaseKeyOf('Studio.Beach.House.1080p'), 'It was another scene.'],
+      ]),
+    });
+    await service.tick(false);
+    expect(handoff.failedReleases).toHaveBeenCalledWith(
+      ['Studio.Beach.House.1080p'],
+      's1',
+      true,
+    );
+    expect(attempts.get('s1')).toMatchObject({ outcome: 'none-found' });
+  });
+
+  it('waits longer after each search that finds nothing', async () => {
+    const { service, attempts, prisma } = setup({
+      releases: [],
+      attempts: [
+        {
+          sceneId: 's1',
+          title: 'Beach House',
+          outcome: 'none-found',
+          misses: 2,
+          skippedTitles: [],
+          retryAfter: new Date(NOW - 1000),
+          searchedAt: new Date(NOW - 3 * DAY),
+        },
+      ],
+    });
+    prisma.sceneIndex.findMany.mockResolvedValue([
+      { stashId: 's1', title: 'Beach House' },
+    ]);
+    await service.tick(true);
+    const row = attempts.get('s1')!;
+    expect(row.misses).toBe(3);
+    expect((row.retryAfter as Date).getTime()).toBe(NOW + 7 * DAY);
+  });
+
+  it('keeps to the hourly pace unless you tap Search now', async () => {
+    const { service, downloads } = setup();
+    await service.tick(false);
+    await expect(service.tick(false)).resolves.toBe(
+      'Waiting for the next search slot.',
+    );
+    expect(downloads.searchReleases).toHaveBeenCalledTimes(1);
+    await service.tick(true);
+    expect(downloads.searchReleases).toHaveBeenCalledTimes(2);
+  });
+
+  it('holds off while its own downloads are still on their way', async () => {
+    const { service, downloads } = setup({
+      openHandoffs: 2,
+      attempts: [
+        {
+          sceneId: 'x',
+          title: 'X',
+          outcome: 'grabbed',
+          handoffId: 'h9',
+          misses: 0,
+          skippedTitles: [],
+          retryAfter: new Date(NOW + DAY),
+          searchedAt: new Date(NOW),
+        },
+      ],
+    });
+    await expect(service.tick(true)).resolves.toContain('still on their way');
+    expect(downloads.searchReleases).not.toHaveBeenCalled();
+  });
+
+  it('skips a scene that already has a download on its way', async () => {
+    const { service, prisma, downloads } = setup();
+    prisma.downloadHandoff.findMany.mockResolvedValue([{ sceneId: 's1' }]);
+    await service.tick(false);
+    expect(downloads.searchReleases).toHaveBeenCalledWith('s2', 'STASHDB');
+  });
+
+  it('leaves out a release you skipped from then on', async () => {
+    const { service, attempts, downloads } = setup();
+    await service.tick(false);
+    await service.skip('s1');
+    expect(attempts.get('s1')).toMatchObject({ outcome: 'skipped' });
+    attempts.set('s1', {
+      ...attempts.get('s1'),
+      skippedTitles: [releaseKeyOf('Studio.Beach.House.1080p')],
+      retryAfter: new Date(NOW - 1),
+    });
+    downloads.searchReleases.mockClear();
+    // s2 is due first now (never searched): searched, then s1 again.
+    await service.tick(true);
+    await service.tick(true);
+    expect(attempts.get('s1')).toMatchObject({ outcome: 'none-found' });
+  });
+
+  it('grabs a listed match after finding it again under the same name', async () => {
+    const { service, downloads, attempts } = setup();
+    await service.tick(false);
+    await service.grab('s1');
+    expect(downloads.searchReleases).toHaveBeenCalledTimes(2);
+    expect(downloads.grabRelease).toHaveBeenCalled();
+    expect(attempts.get('s1')).toMatchObject({ outcome: 'grabbed' });
+  });
+
+  it('sends nothing you skipped while its grab was searching again', async () => {
+    const { service, downloads, attempts } = setup();
+    await service.tick(false);
+    downloads.searchReleases.mockImplementationOnce(async () => {
+      // Skipped meanwhile (as from another tab, before this one's guard).
+      attempts.set('s1', {
+        ...attempts.get('s1'),
+        outcome: 'skipped',
+        skippedTitles: [releaseKeyOf('Studio.Beach.House.1080p')],
+      });
+      return { releases: [release()], queries: [] };
+    });
+    await expect(service.grab('s1')).rejects.toThrow('nothing was sent');
+    expect(downloads.grabRelease).not.toHaveBeenCalled();
+    expect(attempts.get('s1')).toMatchObject({ outcome: 'skipped' });
+  });
+
+  it('won’t skip a match while it’s being grabbed', async () => {
+    const { service, downloads } = setup();
+    await service.tick(false);
+    let finish!: () => void;
+    downloads.searchReleases.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ releases: [release()], queries: [] });
+        }),
+    );
+    const grabbing = service.grab('s1');
+    await new Promise((resolve) => setImmediate(resolve));
+    await expect(service.skip('s1')).rejects.toThrow('being grabbed');
+    finish();
+    await grabbing;
+    expect(downloads.grabRelease).toHaveBeenCalled();
+  });
+
+  it('won’t grab a match while it’s being skipped', async () => {
+    const { service, prisma, downloads } = setup();
+    await service.tick(false);
+    let finish!: () => void;
+    const real = prisma.findMissingAttempt.update.getMockImplementation()!;
+    prisma.findMissingAttempt.update.mockImplementationOnce(
+      (args: Parameters<typeof real>[0]) =>
+        new Promise((resolve) => {
+          finish = () => resolve(real(args));
+        }),
+    );
+    const skipping = service.skip('s1');
+    await new Promise((resolve) => setImmediate(resolve));
+    await expect(service.grab('s1')).rejects.toThrow('being sent or skipped');
+    finish();
+    await skipping;
+    expect(downloads.grabRelease).not.toHaveBeenCalled();
+  });
+
+  it('says so when a listed match is gone', async () => {
+    const { service, downloads, attempts } = setup();
+    await service.tick(false);
+    downloads.searchReleases.mockResolvedValue({ releases: [], queries: [] });
+    await expect(service.grab('s1')).rejects.toThrow('isn’t there any more');
+    expect(downloads.grabRelease).not.toHaveBeenCalled();
+    expect(attempts.get('s1')).toMatchObject({ outcome: 'none-found' });
+  });
+
+  it('won’t grab a listed match that came back as a torrent', async () => {
+    const { service, downloads } = setup();
+    await service.tick(false);
+    downloads.searchReleases.mockResolvedValue({
+      releases: [release({ protocol: 'torrent' })],
+      queries: [],
+    });
+    await expect(service.grab('s1')).rejects.toThrow('no longer fits');
+    expect(downloads.grabRelease).not.toHaveBeenCalled();
+  });
+
+  it('doesn’t turn a sent grab into a failed search when noting it fails', async () => {
+    const { service, prisma, attempts } = setup({
+      settings: { autoGrab: true },
+    });
+    prisma.findMissingAttempt.upsert.mockRejectedValueOnce(
+      new Error('database went away'),
+    );
+    await expect(service.tick(false)).resolves.toContain('couldn');
+    // Nothing written as failed (that would lose the download).
+    expect(attempts.get('s1')).toBeUndefined();
+  });
+
+  it('counts its own grabs as on their way from the download itself, after a restart too', async () => {
+    const { service, prisma, downloads, handoff } = setup({
+      settings: { autoGrab: true, maxOnTheWay: 1 },
+    });
+    prisma.findMissingAttempt.upsert.mockRejectedValueOnce(
+      new Error('database went away'),
+    );
+    await service.tick(false);
+    // The download says Find missing asked for it.
+    expect(downloads.grabRelease).toHaveBeenCalledWith(
+      's1',
+      expect.anything(),
+      'STASHDB',
+      expect.objectContaining({ requestedBy: 'find-missing' }),
+    );
+    // The database has that download, open, marked as Find missing's own.
+    prisma.downloadHandoff.count.mockImplementation(
+      ({ where }: { where: { OR?: Array<Record<string, unknown>> } }) =>
+        Promise.resolve(
+          where.OR?.some((clause) => clause.requestedBy === 'find-missing')
+            ? 1
+            : 0,
+        ),
+    );
+    // Restarted, and Whisparr started its own download meanwhile: that
+    // scene isn't wanted any more, and nothing is remembered in memory.
+    const restarted = new FindMissingService(
+      prisma as never,
+      downloads as never,
+      handoff as never,
+      {
+        getInstanceCatalogProvider: jest
+          .fn()
+          .mockResolvedValue({ providerKey: 'STASHDB' }),
+      } as never,
+    );
+    restarted.now = () => NOW + 2 * 60 * 60_000;
+    prisma.sceneIndex.findMany.mockResolvedValue([
+      { stashId: 's2', title: 'Pool Day' },
+    ]);
+    downloads.searchReleases.mockClear();
+    // At the cap: no other scene is searched, even when asked to.
+    await expect(restarted.tick(true)).resolves.toContain('still on their way');
+    expect(downloads.searchReleases).not.toHaveBeenCalled();
+  });
+
+  it('counts a scene with a download on its way as not due', async () => {
+    const { service, prisma } = setup();
+    prisma.downloadHandoff.findMany.mockResolvedValue([{ sceneId: 's1' }]);
+    const status = await service.status();
+    expect(status.due).toBe(1);
+  });
+
+  it('lists a waiting match however many searches came after it', async () => {
+    const { service, attempts } = setup();
+    await service.tick(false);
+    for (let i = 0; i < 400; i += 1) {
+      attempts.set(`x${i}`, {
+        sceneId: `x${i}`,
+        title: `X${i}`,
+        outcome: 'none-found',
+        misses: 1,
+        skippedTitles: [],
+        retryAfter: new Date(NOW + DAY),
+        searchedAt: new Date(NOW + i),
+      });
+    }
+    const status = await service.status();
+    expect(status.found.map((row) => row.sceneId)).toEqual(['s1']);
+  });
+
+  it('notes a failed search and tries again tomorrow', async () => {
+    const { service, downloads, attempts } = setup();
+    downloads.searchReleases.mockRejectedValue(new Error('Prowlarr is down'));
+    await service.tick(true);
+    expect(attempts.get('s1')).toMatchObject({
+      outcome: 'failed',
+      detail: 'Prowlarr is down',
+    });
+    expect((attempts.get('s1')!.retryAfter as Date).getTime()).toBe(NOW + DAY);
+  });
+});

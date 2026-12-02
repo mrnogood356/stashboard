@@ -223,8 +223,41 @@ export interface HandoffSceneDto {
   studio: string | null;
 }
 
+/** A catalog scene as a review card shows it. */
+export interface ReviewSceneDto {
+  id: string;
+  title: string | null;
+  imageUrl: string | null;
+  studio: string | null;
+  /** YYYY-MM-DD. */
+  date: string | null;
+  performers: string[];
+  /** Seconds. */
+  duration: number | null;
+}
+
+/**
+ * What a download that may be the wrong scene needs you to see: the scene
+ * it was grabbed for, a frame from the file itself, and the scene the
+ * catalog says the file is, when it knows.
+ */
+export interface HandoffReviewDto {
+  wanted: ReviewSceneDto | null;
+  arrived: {
+    /** A frame from the downloaded file (Stash's screenshot of it). */
+    imageUrl: string | null;
+    duration: number | null;
+    /** e.g. "1080p". */
+    resolution: string | null;
+    fileName: string | null;
+  };
+  actual: ReviewSceneDto | null;
+}
+
 export interface ProcessingHandoffDto extends DownloadHandoffDto {
   stage: HandoffStage;
+  /** Set when the download may be the wrong scene and you haven't looked yet. */
+  review?: HandoffReviewDto | null;
   /** Title, picture and studio of the scene it's for; null when unknown. */
   scene: HandoffSceneDto | null;
   /** How much SABnzbd has downloaded, 0–100; null when it doesn't say. */
@@ -302,3 +335,11 @@ export interface DownloadHandoffDto {
   createdAt: string;
   updatedAt: string;
 }
+
+/** Your answer on a download that may be the wrong scene (see DownloadHandoffService.review). */
+export const DOWNLOAD_REVIEW_ANSWERS = [
+  'right',
+  'wrong',
+  'wrong-delete',
+] as const;
+export type DownloadReviewAnswer = (typeof DOWNLOAD_REVIEW_ANSWERS)[number];

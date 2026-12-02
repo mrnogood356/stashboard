@@ -358,6 +358,29 @@ describe('DownloadsService', () => {
       expect(handoff.isActive).toHaveBeenCalledTimes(1);
     });
 
+    it('sends a grab that needs Finished downloads nowhere else', async () => {
+      search.mockResolvedValue([
+        usenet,
+        { ...usenet, guid: 'n', downloadUrl: null },
+      ]);
+      await service.searchReleases('scene-1', 'FANSDB');
+      // No usenet link: it can't go through Finished downloads.
+      await expect(
+        service.grabRelease('scene-1', { guid: 'n', indexerId: 7 }, 'FANSDB', {
+          requireHandoff: true,
+        }),
+      ).rejects.toThrow('wasn’t sent');
+      // Finished downloads turned off.
+      handoff.isActive.mockResolvedValue(false);
+      await expect(
+        service.grabRelease('scene-1', { guid: 'u', indexerId: 7 }, 'FANSDB', {
+          requireHandoff: true,
+        }),
+      ).rejects.toThrow('wasn’t sent');
+      expect(grab).not.toHaveBeenCalled();
+      expect(handoff.send).not.toHaveBeenCalled();
+    });
+
     it('asks for a new search when the result is gone', async () => {
       await expect(
         service.grabRelease('scene-1', { guid: 'u', indexerId: 7 }, 'FANSDB'),

@@ -19,6 +19,7 @@ import {
   DownloadHandoff,
   DownloadHandoffSettings,
   IntegrationStatus,
+  Prisma,
 } from '@prisma/client';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
@@ -64,6 +65,7 @@ import {
   type DownloadHandoffSettingsUpdate,
   type HandoffImportMode,
   type HandoffSource,
+  type DownloadReviewAnswer,
   type HandoffStatus,
   type MatchedBy,
   matchedByOf,
@@ -135,6 +137,8 @@ const MAX_HISTORY_PAGES = 10;
 @Injectable()
 export class DownloadHandoffService {
   private readonly logger = new Logger(DownloadHandoffService.name);
+  /** Downloads whose review answer is being applied by this server now. */
+  private readonly answering = new Set<string>();
   /**
    * Downloads whose wait on a busy Stash ended (Stash answered) but whose
    * saved wait couldn't be cleared yet.
@@ -311,6 +315,8 @@ export class DownloadHandoffService {
     scene: { id: string; provider: CatalogProviderKey; title: string | null };
     /** Smaller copies: the Stash scene whose file this download replaces. */
     replacesStashSceneId?: string;
+    /** What asked for it, kept with it (Find missing counts its own). */
+    requestedBy?: string;
   }): Promise<DownloadHandoffDto> {
     const [settings, config] = await Promise.all([
       this.getSettings(),
@@ -339,6 +345,7 @@ export class DownloadHandoffService {
       releaseTitle,
       status: 'sent',
       replacesStashSceneId: input.replacesStashSceneId ?? null,
+      requestedBy: input.requestedBy ?? null,
     };
     let row: DownloadHandoff | undefined;
     for (let attempt = 1; !row; attempt += 1) {
@@ -485,6 +492,355 @@ export class DownloadHandoffService {
         },
       }),
     );
+  }
+
+  /**
+   * Your answer on a download that may not be the scene it was grabbed for.
+   * `right`: it is that scene; it's linked to it (instead of the scene the
+   * catalog named, or after being held). `wrong`: it isn't; the link to the
+   * scene you wanted comes off, so it shows as still wanted, and the
+   * release is marked when searching for it again. `wrong-delete`: the
+   * same, and the file is deleted from Stash and the disk.
+   */
+  async review(
+    id: string,
+    answer: DownloadReviewAnswer,
+  ): Promise<DownloadHandoffDto> {
+    const row = await this.prisma.downloadHandoff.findUnique({ where: { id } });
+    if (!row) {
+      throw new NotFoundException('That download isn’t listed any more.');
+    }
+    if (
+      row.status !== 'imported' ||
+      !row.stashSceneId ||
+      !row.sceneId ||
+      row.source === MANUAL_HANDOFF_SOURCE
+    ) {
+      throw new ConflictException(
+        'Only a download brought in for a scene can be checked.',
+      );
+    }
+    if (!awaitsReview(row)) {
+      throw new ConflictException('This download has already been checked.');
+    }
+    if (this.answering.has(id)) {
+      throw new ConflictException(
+        'This download was just checked, or is being checked.',
+      );
+    }
+    if (row.reviewAnswer === 'wrong-delete' && answer !== 'wrong-delete') {
+      throw new ConflictException(
+        'Deleting it was started and didn’t finish. Tap “Wrong scene, delete it” again to finish.',
+      );
+    }
+    if (
+      row.replacesStashSceneId &&
+      row.stashSceneId === row.replacesStashSceneId
+    ) {
+      throw new ConflictException(
+        'It already took the old copy’s place in Better copies; look at it there.',
+      );
+    }
+    // Held here until it's done, however long Stash takes, and taken before
+    // anything is awaited: the claim in the database can lapse, but neither
+    // another answer nor Better copies can take over while this one may
+    // still be changing Stash. (The database claim covers a restart.)
+    this.answering.add(id);
+    try {
+      return await this.claimAndApply(row, answer);
+    } finally {
+      this.answering.delete(id);
+    }
+  }
+
+  private async claimAndApply(
+    row: DownloadHandoff,
+    answer: DownloadReviewAnswer,
+  ): Promise<DownloadHandoffDto> {
+    const id = row.id;
+    // Claimed before anything in Stash changes, so two answers at once
+    // (two tabs) can't both run; given back if the change fails.
+    // A claim is held apart from the answer itself, and lapses: should
+    // giving it back fail too, it can still be answered a few minutes on.
+    const now = new Date();
+    const claimed = await this.prisma.downloadHandoff.updateMany({
+      where: {
+        id,
+        reviewedAt: null,
+        verdict: row.verdict,
+        // Still as read: a delete started meanwhile means this answer was
+        // decided on an out-of-date row.
+        reviewAnswer: row.reviewAnswer,
+        ...claimFree(now),
+      },
+      data: { reviewClaimedAt: now },
+    });
+    if (claimed.count === 0) {
+      throw new ConflictException(
+        'This download was just checked, or is being checked.',
+      );
+    }
+    try {
+      return await this.applyReview(row, answer, now);
+    } catch (error) {
+      await this.prisma.downloadHandoff
+        .updateMany({
+          where: { id, reviewClaimedAt: now },
+          data: { reviewClaimedAt: null },
+        })
+        .catch(() => undefined);
+      throw error;
+    }
+  }
+
+  private async applyReview(
+    row: DownloadHandoff,
+    answer: DownloadReviewAnswer,
+    now: Date,
+  ): Promise<DownloadHandoffDto> {
+    const stashSceneId = row.stashSceneId!;
+    const wantedId = row.sceneId!;
+    const provider = providerOf(row.provider);
+    const label = getCatalogProviderLabel(provider);
+    // Its link is only changed on the Stash scene that still holds it.
+    if (answer !== 'wrong-delete') {
+      await this.stillOnItsScene(row);
+    }
+    if (answer === 'right') {
+      await this.ownClaim(row.id, now, { reviewClaimedAt: now });
+      if (row.verdict === 'different' && row.actualSceneId) {
+        await this.organizer.unlinkDownloadedScene(stashSceneId, {
+          provider,
+          sceneId: row.actualSceneId,
+        });
+        // Still this answer's, before the next change.
+        await this.ownClaim(row.id, now, { reviewClaimedAt: now });
+      }
+      // Linked whatever the verdict says: an earlier answer that failed
+      // halfway may have taken the link off.
+      await this.organizer.linkDownloadedScene(stashSceneId, {
+        provider,
+        sceneId: wantedId,
+      });
+      const updated = await this.finishReview(row, now, {
+        verdict: 'confirmed',
+        verdictDetail: 'You said it’s the scene it was grabbed for.',
+        actualSceneId: null,
+        actualTitle: null,
+      });
+      this.logger.log(
+        `You said “${row.releaseTitle}” is ${label} scene ${wantedId}; it's linked to it.`,
+      );
+      return toDto(updated);
+    }
+
+    const deleting = answer === 'wrong-delete';
+    // Checked again right before Stash is changed, so an answer whose claim
+    // lapsed (and was taken over) stops here.
+    await this.ownClaim(row.id, now, { reviewClaimedAt: now });
+    const deleted = deleting ? await this.deleteDownloadedFile(row, now) : null;
+    const gone = deleted === 'scene';
+    // Whatever the verdict says, the wanted scene's link comes off a file
+    // you keep (nothing happens when it isn't there): an earlier answer that
+    // failed halfway may have linked it. When only the download was taken
+    // off a scene with other files, the link stays with the files left.
+    if (!deleting) {
+      await this.organizer.unlinkDownloadedScene(stashSceneId, {
+        provider,
+        sceneId: wantedId,
+      });
+    }
+    const updated = await this.finishReview(row, now, {
+      // Marked so the same release isn't grabbed for this scene again.
+      verdict: 'different',
+      verdictDetail: deleting
+        ? 'You said it’s not the scene it was grabbed for, and it was deleted.'
+        : 'You said it’s not the scene it was grabbed for.',
+      ...(gone ? { clearedAt: now, stashSceneId: null } : {}),
+    });
+    this.logger.log(
+      `You said “${row.releaseTitle}” isn't ${label} scene ${wantedId}${deleting ? '; deleted it' : ''}. The scene is wanted again.`,
+    );
+    await this.activity?.record({
+      kind: 'download',
+      title: deleting
+        ? `Deleted “${row.releaseTitle}”: the wrong scene`
+        : `“${row.releaseTitle}” isn’t the scene it was grabbed for`,
+      detail: [
+        row.finalPath ?? row.releaseTitle,
+        `It was grabbed for ${label} scene ${wantedId}, which is wanted again.`,
+      ].join('\n'),
+    });
+    return toDto(updated);
+  }
+
+  /** Refuses unless Stash says this file no longer exists anywhere. */
+  private async confirmDeleted(
+    config: StashAdapterBaseConfig,
+    fileId: string,
+  ): Promise<void> {
+    let where: string | null;
+    try {
+      where = await this.stash.fileInStash(config, fileId);
+    } catch (error) {
+      throw new ConflictException(
+        `Stash couldn’t say whether the download is still there (${messageOf(error)}), so it isn’t counted as deleted yet. Try again.`,
+      );
+    }
+    if (where) {
+      throw new ConflictException(
+        `The download is still in Stash, at ${where}, so it isn’t counted as deleted. Delete it in Stash.`,
+      );
+    }
+  }
+
+  /**
+   * Writes to a download under review only while this answer still holds
+   * its claim: one that took so long its claim lapsed, and another answer
+   * took over, doesn't write over that one.
+   */
+  private async ownClaim(
+    id: string,
+    claimedAt: Date,
+    data: Prisma.DownloadHandoffUpdateManyMutationInput,
+  ): Promise<void> {
+    const owned = await this.prisma.downloadHandoff.updateMany({
+      where: { id, reviewedAt: null, reviewClaimedAt: claimedAt },
+      data,
+    });
+    if (owned.count === 0) {
+      throw new ConflictException(
+        'This took too long and another answer took over. Refresh to see where it stands.',
+      );
+    }
+  }
+
+  /**
+   * Refuses to change a scene's links unless it still holds the download:
+   * by its saved Stash file id, else by its path. Moved to another scene
+   * since (merged in Stash, say), it's left for you to sort out there.
+   */
+  private async stillOnItsScene(row: DownloadHandoff): Promise<void> {
+    const config = await this.stashConfig();
+    if (!config) {
+      throw new ConflictException(
+        'Stash isn’t set up, so its link can’t be changed.',
+      );
+    }
+    const scene = await this.stash.getOrganizerScene(config, row.stashSceneId!);
+    const there =
+      !!scene &&
+      (row.stashFileId
+        ? scene.files.some((candidate) => candidate.id === row.stashFileId)
+        : !row.finalPath ||
+          scene.files.some((candidate) =>
+            exactSamePath(candidate.path, row.finalPath!),
+          ));
+    if (!there) {
+      throw new ConflictException(
+        'The download isn’t on its Stash scene any more (moved or merged in Stash), so nothing was changed. Sort it out in Stash.',
+      );
+    }
+  }
+
+  /** Marks a review done, under its claim (see ownClaim). */
+  private async finishReview(
+    row: DownloadHandoff,
+    claimedAt: Date,
+    data: Prisma.DownloadHandoffUpdateManyMutationInput,
+  ): Promise<DownloadHandoff> {
+    await this.ownClaim(row.id, claimedAt, {
+      ...data,
+      reviewedAt: claimedAt,
+      reviewClaimedAt: null,
+    });
+    return (await this.prisma.downloadHandoff.findUnique({
+      where: { id: row.id },
+    }))!;
+  }
+
+  /**
+   * Deletes a wrong download from disk. Its scene goes with it when the
+   * download is all it holds ('scene'); when the scene has other files,
+   * only the download's own file is removed ('file'), and when it can't be
+   * told apart, nothing is.
+   */
+  private async deleteDownloadedFile(
+    row: DownloadHandoff,
+    claimedAt: Date,
+  ): Promise<'scene' | 'file'> {
+    // The file an earlier try picked and set out to delete.
+    const noted = row.reviewAnswer === 'wrong-delete' ? row.reviewFileId : null;
+    const config = await this.stashConfig();
+    if (!config) {
+      throw new ConflictException(
+        'Stash isn’t set up, so the file can’t be deleted.',
+      );
+    }
+    const scene = await this.stash.getOrganizerScene(config, row.stashSceneId!);
+    if (!scene) {
+      // Gone after an earlier try set out to delete it: done, once Stash
+      // says the file itself is gone too (not merged into another scene).
+      // Gone otherwise: it can't be told what became of the file, so
+      // nothing is deleted.
+      if (noted) {
+        await this.confirmDeleted(config, noted);
+        return 'scene';
+      }
+      throw new ConflictException(
+        'Its Stash scene isn’t there any more, so nothing was deleted. Delete it in Stash.',
+      );
+    }
+    let file: (typeof scene.files)[number] | undefined;
+    if (noted) {
+      // The same file, by its Stash id: still there (renamed or moved
+      // since, say), it's deleted now; gone, the earlier try deleted it.
+      file = scene.files.find((candidate) => candidate.id === noted);
+      if (!file) {
+        // Off its scene: deleted, once Stash says the file is gone (it may
+        // have been moved to another scene instead).
+        await this.confirmDeleted(config, noted);
+        return 'file';
+      }
+    } else {
+      // Only a file that is surely the download is deleted: its own file
+      // by the id saved when it came in; with none saved, the one at its
+      // path, and only one. Anything else (moved since, renamed): nothing.
+      const matches = row.stashFileId
+        ? scene.files.filter((candidate) => candidate.id === row.stashFileId)
+        : row.finalPath
+          ? scene.files.filter((candidate) =>
+              exactSamePath(candidate.path, row.finalPath!),
+            )
+          : [];
+      if (matches.length !== 1) {
+        throw new ConflictException(
+          'The download couldn’t be found on its Stash scene by its path, so nothing was deleted. Delete it in Stash.',
+        );
+      }
+      file = matches[0];
+      // Noted, with which file, before anything is deleted: should this
+      // stop partway, a retry finishes deleting that same file instead of
+      // taking another answer.
+      await this.ownClaim(row.id, claimedAt, {
+        reviewAnswer: 'wrong-delete',
+        reviewFileId: file.id,
+        // Back on the list if it was just cleared, so it can be finished.
+        clearedAt: null,
+      });
+    }
+    if (scene.files.length === 1) {
+      await this.stash.deleteScene(config, row.stashSceneId!, true);
+      return 'scene';
+    }
+    const keep = scene.files.find((candidate) => candidate.id !== file.id)!;
+    await this.stash.removeExtraFile(
+      config,
+      row.stashSceneId!,
+      keep.id,
+      file.id,
+    );
+    return 'file';
   }
 
   /**
@@ -1212,6 +1568,8 @@ export class DownloadHandoffService {
             row.stashFileId,
           )
         : null;
+    // Found without a file path: where it is can't be saved for a retry.
+    const knownPath = !moved || !!moved.path;
     if (resumed) {
       sceneId = row.stashSceneId!;
       finalPath = resumed;
@@ -1319,6 +1677,7 @@ export class DownloadHandoffService {
         finalPath,
         check.detail,
         verdictData,
+        knownPath,
       );
       return;
     }
@@ -1440,12 +1799,16 @@ export class DownloadHandoffService {
     finalPath: string,
     why: string,
     verdictData: Record<string, string | null>,
+    /** Where the file is, so a retry finds it once the link is off. */
+    knownPath = true,
   ): Promise<void> {
     // Found by a link to the wanted scene it already had (renamed and
     // matched before it came in): that link comes off, so a download that
     // may be wrong doesn't leave the scene looking like it's in. Where it
-    // is gets saved first: without that link, it's found again by these.
-    if (row.sceneId) {
+    // is gets saved first (scene, path and file id), so a retry finds it
+    // without the link; when that isn't known, the link stays (and the
+    // card still asks).
+    if (row.sceneId && knownPath) {
       try {
         await this.saveWhereItIs(config, row, sceneId, finalPath);
         await this.organizer.unlinkDownloadedScene(sceneId, {
@@ -1485,7 +1848,9 @@ export class DownloadHandoffService {
       detail: [
         `${row.sabPath ?? row.releaseTitle} → ${finalPath}`,
         why,
-        'Not linked to the scene it was grabbed for: check it on Downloads.',
+        row.sceneId && !knownPath
+          ? 'Its link to the wanted scene was kept, since where the file is couldn’t be saved: check it on Downloads.'
+          : 'Not linked to the scene it was grabbed for: check it on Downloads.',
       ].join('\n'),
       status: 'partial',
     });
@@ -1581,12 +1946,24 @@ export class DownloadHandoffService {
           .catch(() => undefined),
       ]);
     if (oldSceneId === newSceneId) {
+      // On the old copy's scene: answering on Downloads would change that
+      // scene, so it's marked checked and left to Better copies.
+      await this.prisma.downloadHandoff
+        .updateMany({
+          where: { id: row.id, reviewedAt: null },
+          data: { reviewedAt: new Date() },
+        })
+        .catch(() => undefined);
       await record(
         'kept-both',
         'Stash put the new file on the same scene; nothing to replace.',
       );
       return;
     }
+    // Set once the download is claimed; given back if the merge never ran.
+    let claimedAt: Date | null = null;
+    let didMerge = false;
+    let holding = false;
     try {
       const [fresh, old] = await Promise.all([
         this.stash.getOrganizerScene(config, newSceneId),
@@ -1631,7 +2008,43 @@ export class DownloadHandoffService {
         );
         return;
       }
+      // An answer on Downloads being applied right now: left be (it may
+      // still be changing Stash, whatever its claim says).
+      if (this.answering.has(row.id)) {
+        await record(
+          'kept-both',
+          'You were answering for it on Downloads, so the old copy was kept.',
+          newFile.size,
+        );
+        return;
+      }
+      // Held until the swap is done, like an answer on Downloads.
+      this.answering.add(row.id);
+      holding = true;
+      // Claimed like an answer on Downloads, so you can't say it's the wrong
+      // scene while it takes the old copy's place; already answered: left be.
+      claimedAt = new Date();
+      const claimed = await this.prisma.downloadHandoff.updateMany({
+        where: {
+          id: row.id,
+          reviewedAt: null,
+          // A delete you started is finished on Downloads, not merged away.
+          reviewAnswer: null,
+          ...claimFree(claimedAt),
+        },
+        data: { reviewedAt: claimedAt },
+      });
+      if (claimed.count === 0) {
+        claimedAt = null;
+        await record(
+          'kept-both',
+          'You answered for it on Downloads first, so the old copy was kept.',
+          newFile.size,
+        );
+        return;
+      }
       await this.stash.mergeScenes(config, [newSceneId], oldSceneId);
+      didMerge = true;
       const merged = await this.stash.getOrganizerScene(config, oldSceneId);
       const keep = merged?.files.find((file) =>
         samePath(file.path, newFile.path),
@@ -1734,6 +2147,15 @@ export class DownloadHandoffService {
         ...(left.length > 0 ? { status: 'partial' as const } : {}),
       });
     } catch (error) {
+      if (claimedAt && !didMerge) {
+        // Still its own scene: it can be answered on Downloads again.
+        await this.prisma.downloadHandoff
+          .updateMany({
+            where: { id: row.id, reviewedAt: claimedAt },
+            data: { reviewedAt: null },
+          })
+          .catch(() => undefined);
+      }
       this.logger.warn(
         `Couldn't replace Stash scene ${oldSceneId}'s file: ${messageOf(error)}. Both copies are kept.`,
       );
@@ -1741,6 +2163,10 @@ export class DownloadHandoffService {
         'kept-both',
         `Couldn’t replace the old file: ${messageOf(error)}. Both are kept.`,
       );
+    } finally {
+      if (holding) {
+        this.answering.delete(row.id);
+      }
     }
   }
 
@@ -2548,6 +2974,31 @@ export const SAB_DOWNLOAD_FAILED = 'SABnzbd couldn’t download it:';
  * A release title as it's compared: case and spacing don't make a different
  * release.
  */
+/** How long an answer's claim holds before another answer may take over. */
+const REVIEW_CLAIM_MS = 5 * 60_000;
+
+/** No answer being applied, or one whose claim has lapsed. */
+function claimFree(now: Date) {
+  return {
+    OR: [
+      { reviewClaimedAt: null },
+      { reviewClaimedAt: { lt: new Date(now.getTime() - REVIEW_CLAIM_MS) } },
+    ],
+  };
+}
+
+/** A download that may be the wrong scene and that you haven't answered for yet. */
+export function awaitsReview(
+  row: Pick<DownloadHandoff, 'verdict' | 'reviewedAt'>,
+): boolean {
+  return (
+    !row.reviewedAt &&
+    (row.verdict === 'different' ||
+      row.verdict === 'held' ||
+      row.verdict === 'unconfirmed')
+  );
+}
+
 export function releaseKeyOf(title: string | null | undefined): string {
   return (title ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
@@ -2628,6 +3079,15 @@ function messageOf(error: unknown): string {
 }
 
 /** The same file, whatever the case or a trailing separator. */
+/**
+ * The same file, letter case included (only the slashes may differ): for
+ * deleting, where a file differing only in case is another file.
+ */
+function exactSamePath(a: string, b: string): boolean {
+  const flat = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '');
+  return flat(a) === flat(b);
+}
+
 function samePath(a: string, b: string): boolean {
   const flat = (path: string) => path.replace(/[\\/]+$/, '').toLowerCase();
   return flat(a) === flat(b);

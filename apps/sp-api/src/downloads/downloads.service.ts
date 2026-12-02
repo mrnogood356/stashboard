@@ -216,6 +216,13 @@ export class DownloadsService {
        * what was checked.
        */
       expectedTitle?: string;
+      /** What asked for it, kept with the Finished downloads entry. */
+      requestedBy?: string;
+      /**
+       * Only through Finished downloads, never Prowlarr's own client (Find
+       * missing counts and checks its grabs through it): refused instead.
+       */
+      requireHandoff?: boolean;
     } = {},
   ): Promise<{
     accepted: true;
@@ -228,6 +235,11 @@ export class DownloadsService {
     // Asked once: a replacement must never fall through to Prowlarr because
     // the answer changed between two asks.
     const handoffActive = !!this.handoff && (await this.handoff.isActive());
+    if (options.requireHandoff && !handoffActive) {
+      throw new ConflictException(
+        'Finished downloads is off, so this wasn’t sent: it’s needed to check the download before it’s linked.',
+      );
+    }
     if (replacing && !handoffActive) {
       // Only Finished downloads can swap the file in; Prowlarr's client can't.
       throw new ConflictException(
@@ -264,6 +276,7 @@ export class DownloadsService {
           releaseTitle: found.title,
           scene: { id: scene.id, provider: scene.provider, title: scene.title },
           replacesStashSceneId: options.replacesStashSceneId,
+          requestedBy: options.requestedBy,
         });
         this.logger.log(
           `Sent “${found.title}”${found.indexer ? ` from ${found.indexer}` : ''} to SABnzbd for “${scene.title ?? scene.id}”.`,
@@ -273,6 +286,11 @@ export class DownloadsService {
       if (replacing) {
         throw new ConflictException(
           'Only a usenet release with a download link can replace a file. Pick another release.',
+        );
+      }
+      if (options.requireHandoff) {
+        throw new ConflictException(
+          'That release has no usenet download link, so it can’t go through Finished downloads and wasn’t sent.',
         );
       }
     }

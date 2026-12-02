@@ -574,6 +574,14 @@ model DownloadHandoff {
   actualTitle          String?
   /// When you looked at it and said whether it's right.
   reviewedAt           DateTime?
+  /// An answer being applied right now (see DownloadHandoffService.review); lapses after a few minutes.
+  reviewClaimedAt      DateTime?
+  /// A Wrong-and-delete answer started: a retry must finish it, not answer otherwise.
+  reviewAnswer         String?
+  /// The Stash file that Wrong-and-delete picked, so a retry deletes that same file.
+  reviewFileId         String?
+  /// What asked for it: 'find-missing' for Find missing's own grabs (null otherwise).
+  requestedBy          String?
   /// Cleared from Downloads by you. Kept, so it's never brought in twice.
   clearedAt            DateTime?
   createdAt            DateTime  @default(now())
@@ -915,4 +923,48 @@ model FollowedScene {
   @@id([followId, sceneId])
   @@index([sceneId])
   @@index([state, foundAt])
+}
+
+/// Find missing: searches Prowlarr for wanted scenes Whisparr hasn't found,
+/// one at a time at a set pace, and grabs (or lists for you) a sure match.
+model FindMissingSettings {
+  key            String   @id @default("GLOBAL")
+  enabled        Boolean  @default(false)
+  /// Grab a sure match by itself, or list it for you to grab.
+  autoGrab       Boolean  @default(false)
+  scenesPerHour  Int      @default(6)
+  /// Downloads it has sent that may be on their way at once.
+  maxOnTheWay    Int      @default(2)
+  activeFromHour Int?
+  activeToHour   Int?
+  /// The time zone the hours are in; null: the server's.
+  timeZone       String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+/// Find missing: the last search for a wanted scene, and when it's due again.
+model FindMissingAttempt {
+  /// The catalog scene (SceneIndex.stashId).
+  sceneId      String   @id
+  title        String
+  /// found | grabbed | none-found | failed | skipped
+  outcome      String
+  detail       String?
+  /// A match listed for you to grab.
+  releaseTitle String?
+  releaseGuid  String?
+  indexerId    Int?
+  releaseSize  Float?
+  handoffId    String?
+  /// Releases you said aren't the scene: never listed or grabbed again.
+  skippedTitles String[] @default([])
+  /// Searches in a row that found nothing: sets how long until the next.
+  misses       Int      @default(0)
+  searchedAt   DateTime @default(now())
+  /// Not searched again before this.
+  retryAfter   DateTime
+
+  @@index([retryAfter])
+  @@index([outcome])
 }

@@ -117,11 +117,11 @@ describe('PageTabsComponent', () => {
     expect(searched).toEqual([{ q: 'golden' }, { q: null }, { q: 'golden' }]);
   });
 
-  it('folds Downloads into Requests, without Search', async () => {
+  it('folds Downloads and Find missing into Requests, without Search', async () => {
     const root = await render(REQUESTS_TABS, false);
     expect(root.querySelector('[data-testid="page-tabs-search"]')).toBeNull();
     expect(
       Array.from(root.querySelectorAll('.page-tab')).map((tab) => tab.textContent?.trim()),
-    ).toEqual(['Wanted', 'Downloads']);
+    ).toEqual(['Wanted', 'Downloads', 'Find missing']);
   });
 });

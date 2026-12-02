@@ -5,6 +5,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { Observable, Subscription } from 'rxjs';
 import {
   DownloadHandoffApiService,
+  DownloadReviewAnswer,
   DropInWatchStatus,
   Processing,
   ProcessingDropIn,
@@ -13,7 +14,7 @@ import {
   WhisparrImports,
 } from '../../core/api/download-handoff.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
-import { fileSize, matchNote, relativeTime, stageLabel } from './processing.format';
+import { clockTime, fileSize, matchNote, relativeTime, stageLabel } from './processing.format';
 import {
   Stage,
   percentText,
@@ -70,6 +71,25 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
   protected readonly whisparr = signal<WhisparrImports | null>(null);
   /** The queue entry whose Remove is waiting for a second tap. */
   protected readonly confirmRemove = signal<number | null>(null);
+
+  /**
+   * Downloads answered here: a snapshot built before an answer was saved
+   * (another answer's, or a refresh) can't bring its card back.
+   */
+  private readonly answered = new Set<string>();
+  /** Downloads whose answer is being sent, each on its own. */
+  protected readonly reviewing = signal<ReadonlySet<string>>(new Set());
+  /** The download whose "Wrong scene, delete it" is waiting for a second tap. */
+  protected readonly confirmDelete = signal<string | null>(null);
+
+  /** Downloads that may be the wrong scene: the ones it caught first, then the ones it couldn't check. */
+  protected readonly toReview = computed(() => {
+    const all = (this.data()?.recentHandoffs ?? []).filter((entry) => !!entry.review);
+    return [
+      ...all.filter((entry) => entry.verdict === 'different' || entry.verdict === 'held'),
+      ...all.filter((entry) => entry.verdict !== 'different' && entry.verdict !== 'held'),
+    ];
+  });
 
   protected readonly watch = computed(() => this.data()?.dropIns.watch ?? null);
   /** "47% · 8 min left", in the same words as Requests. */
@@ -179,6 +199,68 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
     });
   }
 
+  /**
+   * Your answer on a download that may be the wrong scene. Deleting asks
+   * first: the first tap arms it, the second deletes the file.
+   */
+  protected reviewHandoff(entry: ProcessingHandoff, answer: DownloadReviewAnswer): void {
+    if (this.reviewing().has(entry.id)) {
+      return;
+    }
+    if (answer === 'wrong-delete' && this.confirmDelete() !== entry.id) {
+      this.confirmDelete.set(entry.id);
+      return;
+    }
+    this.confirmDelete.set(null);
+    this.setReviewing(entry.id, true);
+    // A refresh already on its way would bring the card back: dropped, and
+    // polling starts again once the answer is in.
+    this.stop();
+    const wanted = entry.review?.wanted?.title ?? entry.scene?.title ?? 'the scene';
+    const success =
+      answer === 'right'
+        ? `Linked to “${wanted}”`
+        : answer === 'wrong-delete'
+          ? 'Deleted the wrong download; the scene is still wanted'
+          : `Kept it; “${wanted}” is still wanted`;
+    this.api.reviewHandoff(entry.id, answer).subscribe({
+      next: (data) => {
+        this.answered.add(entry.id);
+        this.setReviewing(entry.id, false);
+        this.apply(data);
+        this.notifications.success(success);
+        // Polling starts again once the last answer on its way is in.
+        if (this.reviewing().size === 0) {
+          this.schedule();
+        }
+      },
+      error: (error: { error?: { message?: string } }) => {
+        this.setReviewing(entry.id, false);
+        this.notifications.error(
+          'Couldn’t save your answer',
+          error?.error?.message ?? 'Try again.',
+        );
+        this.refresh();
+      },
+    });
+  }
+
+  protected isReviewing(id: string): boolean {
+    return this.reviewing().has(id);
+  }
+
+  private setReviewing(id: string, on: boolean): void {
+    this.reviewing.update((ids) => {
+      const next = new Set(ids);
+      if (on) {
+        next.add(id);
+      } else {
+        next.delete(id);
+      }
+      return next;
+    });
+  }
+
   protected clearHandoff(entry: ProcessingHandoff): void {
     this.busy.set(entry.id);
     this.run(this.api.clearHandoff(entry.id), {
@@ -229,6 +311,7 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
   /** Where a file that isn't matched yet is matched by hand. */
   protected readonly findMatchQuery = { edit: 1, returnTo: '/processing' };
   protected fileSize = fileSize;
+  protected clockTime = clockTime;
 
   protected ago(iso: string | null): string | null {
     return relativeTime(iso, this.now());
@@ -259,6 +342,11 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
   }
 
   private refresh(): void {
+    // Left the page, or an answer on its way: polling waits for it (it
+    // starts again after).
+    if (this.destroyed || this.reviewing().size > 0) {
+      return;
+    }
     this.stop();
     // Whisparr is asked at most every 20 s by the server; errors keep what's shown.
     this.api.whisparrImports().subscribe({
@@ -281,6 +369,14 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
   }
 
   private apply(data: Processing): void {
+    if (this.answered.size > 0) {
+      data = {
+        ...data,
+        recentHandoffs: data.recentHandoffs.map((entry) =>
+          this.answered.has(entry.id) && entry.review ? { ...entry, review: null } : entry,
+        ),
+      };
+    }
     this.data.set(data);
     this.loadError.set(false);
     this.now.set(Date.now());
@@ -307,6 +403,10 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
   private schedule(): void {
     if (this.destroyed || this.document.visibilityState === 'hidden') {
       return;
+    }
+    // Only ever one: stop() must be able to cancel it.
+    if (this.timer) {
+      clearTimeout(this.timer);
     }
     this.timer = setTimeout(() => this.refresh(), POLL_MS);
   }

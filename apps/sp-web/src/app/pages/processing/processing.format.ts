@@ -75,3 +75,16 @@ const MATCH_NOTES: Record<MatchedBy, MatchNote> = {
 export function matchNote(matchedBy: MatchedBy | null | undefined): MatchNote | null {
   return matchedBy ? (MATCH_NOTES[matchedBy] ?? null) : null;
 }
+
+/** "1:02:03" or "24:05" for a length in seconds; null when unknown. */
+export function clockTime(seconds: number | null | undefined): string | null {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds <= 0) {
+    return null;
+  }
+  const total = Math.round(seconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
