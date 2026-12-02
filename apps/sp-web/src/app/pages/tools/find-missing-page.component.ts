@@ -9,7 +9,6 @@ import {
   FindMissingSettings,
 } from '../../core/api/find-missing.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
-import { PageTabsComponent, REQUESTS_TABS } from '../../shared/page-tabs/page-tabs.component';
 
 const OUTCOMES: Record<string, string> = {
   found: 'Match found',
@@ -27,16 +26,15 @@ const OUTCOMES: Record<string, string> = {
  */
 @Component({
   selector: 'app-find-missing-page',
-  imports: [FormsModule, PageTabsComponent, RouterLink],
+  imports: [FormsModule, RouterLink],
   templateUrl: './find-missing-page.component.html',
   styleUrls: [
-    '../tools/tools-shared.scss',
-    '../tools/smaller-copies-page.component.scss',
+    './tools-shared.scss',
+    './smaller-copies-page.component.scss',
     './find-missing-page.component.scss',
   ],
 })
 export class FindMissingPageComponent implements OnInit {
-  protected readonly pageTabs = REQUESTS_TABS;
   private readonly api = inject(FindMissingApiService);
   private readonly notifications = inject(AppNotificationsService);
 

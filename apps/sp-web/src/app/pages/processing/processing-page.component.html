@@ -73,6 +73,13 @@
                 @if (entry.verdictDetail) {
                   <p class="review-why">{{ entry.verdictDetail }}</p>
                 }
+                @if (entry.requestedBy === 'find-missing') {
+                  <p class="review-why">
+                    <a routerLink="/tools/find-missing" data-testid="from-find-missing"
+                      >Found by Find missing</a
+                    >
+                  </p>
+                }
 
                 <div class="review-compare">
                   <figure class="review-side" data-testid="review-wanted">
@@ -221,6 +228,14 @@
                     @if (entry.source === 'sabnzbd-manual') {
                       <span class="source-tag" data-testid="added-in-sab">Added in SABnzbd</span>
                     }
+                    @if (entry.requestedBy === 'find-missing') {
+                      <a
+                        class="source-tag"
+                        routerLink="/tools/find-missing"
+                        data-testid="from-find-missing"
+                        >Found by Find missing</a
+                      >
+                    }
                   </p>
                   <span class="pill" [attr.data-stage]="entry.stage">{{
                     stageLabel(entry.stage)
@@ -313,6 +328,14 @@
                 <p class="row-meta">
                   @if (entry.source === 'sabnzbd-manual') {
                     <span class="source-tag" data-testid="added-in-sab">Added in SABnzbd</span>
+                  }
+                  @if (entry.requestedBy === 'find-missing') {
+                    <a
+                      class="source-tag"
+                      routerLink="/tools/find-missing"
+                      data-testid="from-find-missing"
+                      >Found by Find missing</a
+                    >
                   }
                   {{ ago(entry.finishedAt ?? entry.updatedAt) }}
                 </p>

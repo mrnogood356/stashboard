@@ -1,5 +1,14 @@
 <main class="app-page-shell">
-  <app-page-tabs title="Queue" [tabs]="pageTabs" />
+  <a class="back-link app-back-link app-back-link--media" routerLink="/tools">Library tools</a>
+  <header class="page-head-compact">
+    <div class="page-head-compact__title">
+      <h1>Find missing</h1>
+      <p>
+        Searches Prowlarr for wanted scenes Whisparr hasn’t found, a few an hour. Each download is
+        checked on Downloads before it’s linked.
+      </p>
+    </div>
+  </header>
 
   @if (loadError() && !data()) {
     <div class="notice error" role="alert">
