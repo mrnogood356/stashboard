@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { Subject, of } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import {
   FindMissing,
@@ -258,6 +258,25 @@ describe('FindMissingPageComponent', () => {
     page.refresh();
     second.next(status({ wanted: 9 }));
     first.next(status({ wanted: 3 }));
+    expect(page.data()?.wanted).toBe(9);
+  });
+
+  it('lets a newer refresh win over the read after a failed grab', async () => {
+    const match = scene({ outcome: 'found', releaseTitle: 'Studio.Beach.House' });
+    const { root, api, fixture, open } = await render(status({ found: [match] }));
+    open('matches');
+    const after = new Subject<FindMissing>();
+    const later = new Subject<FindMissing>();
+    api.grab.mockReturnValue(throwError(() => ({ error: { message: 'No' } })));
+    api.status.mockReturnValueOnce(after).mockReturnValueOnce(later);
+    (root.querySelector('[data-testid="find-missing-grab"]') as HTMLButtonElement).click();
+    const page = fixture.componentInstance as unknown as {
+      refresh(): void;
+      data(): FindMissing | null;
+    };
+    page.refresh();
+    later.next(status({ wanted: 9 }));
+    after.next(status({ wanted: 3 }));
     expect(page.data()?.wanted).toBe(9);
   });
 

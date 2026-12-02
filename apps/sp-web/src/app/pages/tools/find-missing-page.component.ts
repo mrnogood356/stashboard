@@ -274,7 +274,15 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
       error: (error: { error?: { message?: string } }) => {
         this.busy.set(null);
         this.notifications.error(failed, error?.error?.message ?? 'Try again.');
-        this.api.status().subscribe({ next: (data) => this.apply(data) });
+        // Shows what's true now; numbered like the rest, so a later read wins.
+        const read = ++this.reads;
+        this.api.status().subscribe({
+          next: (data) => {
+            if (read === this.reads) {
+              this.apply(data);
+            }
+          },
+        });
       },
     });
   }
