@@ -336,8 +336,8 @@ describe('FindMissingService', () => {
   });
 
   it('counts its own grabs as on their way from the download itself, after a restart too', async () => {
-    const { service, prisma, downloads } = setup({
-      settings: { autoGrab: true },
+    const { service, prisma, downloads, handoff } = setup({
+      settings: { autoGrab: true, maxOnTheWay: 1 },
     });
     prisma.findMissingAttempt.upsert.mockRejectedValueOnce(
       new Error('database went away'),
@@ -350,23 +350,35 @@ describe('FindMissingService', () => {
       'STASHDB',
       expect.objectContaining({ requestedBy: 'find-missing' }),
     );
-    // Restarted, and Whisparr started its own download meanwhile: the
+    // The database has that download, open, marked as Find missing's own.
+    prisma.downloadHandoff.count.mockImplementation(
+      ({ where }: { where: { OR?: Array<Record<string, unknown>> } }) =>
+        Promise.resolve(
+          where.OR?.some((clause) => clause.requestedBy === 'find-missing')
+            ? 1
+            : 0,
+        ),
+    );
+    // Restarted, and Whisparr started its own download meanwhile: that
     // scene isn't wanted any more, and nothing is remembered in memory.
     const restarted = new FindMissingService(
       prisma as never,
       downloads as never,
-      { isActive: jest.fn(), failedReleases: jest.fn() } as never,
-      { getInstanceCatalogProvider: jest.fn() } as never,
+      handoff as never,
+      {
+        getInstanceCatalogProvider: jest
+          .fn()
+          .mockResolvedValue({ providerKey: 'STASHDB' }),
+      } as never,
     );
-    prisma.sceneIndex.findMany.mockResolvedValue([]);
-    await restarted.status();
-    expect(prisma.downloadHandoff.count).toHaveBeenLastCalledWith({
-      where: expect.objectContaining({
-        OR: expect.arrayContaining([
-          { requestedBy: 'find-missing' },
-        ]) as unknown,
-      }) as unknown,
-    });
+    restarted.now = () => NOW + 2 * 60 * 60_000;
+    prisma.sceneIndex.findMany.mockResolvedValue([
+      { stashId: 's2', title: 'Pool Day' },
+    ]);
+    downloads.searchReleases.mockClear();
+    // At the cap: no other scene is searched, even when asked to.
+    await expect(restarted.tick(true)).resolves.toContain('still on their way');
+    expect(downloads.searchReleases).not.toHaveBeenCalled();
   });
 
   it('counts a scene with a download on its way as not due', async () => {
