@@ -38,12 +38,15 @@ export function judgeDownload(
         lengthGap(fileSeconds, a.duration) - lengthGap(fileSeconds, b.duration),
     );
     const closest = ranked[0];
-    // Two just as close (or no length to tell them apart): which one it is
+    // Two just as close, or lengths missing to tell them apart: which one it is
     // can't be told, so neither is linked and it waits for you.
+    // A missing length can't be compared either, so it can't settle it.
     if (
       ranked.length > 1 &&
-      lengthGap(fileSeconds, ranked[1].duration) ===
-        lengthGap(fileSeconds, closest.duration)
+      (!fileSeconds ||
+        ranked.some((scene) => !scene.duration) ||
+        lengthGap(fileSeconds, ranked[1].duration) ===
+          lengthGap(fileSeconds, closest.duration))
     ) {
       const names = ranked
         .slice(0, 3)

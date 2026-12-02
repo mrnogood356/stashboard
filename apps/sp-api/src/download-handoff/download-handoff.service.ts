@@ -1241,6 +1241,29 @@ export class DownloadHandoffService {
       );
       return;
     }
+    // Its own file saved before, and not found by it: what's at its old
+    // path now is only taken if it's that same file.
+    if (row.stashFileId && !resumed && !moved) {
+      const same = await this.stash
+        .getOrganizerScene(config, sceneId)
+        .then(
+          (scene) =>
+            scene?.files.some(
+              (candidate) =>
+                candidate.id === row.stashFileId &&
+                candidate.path === finalPath,
+            ) ?? false,
+        )
+        .catch(() => false);
+      if (!same) {
+        await this.retryLater(
+          row,
+          `Stash no longer has the download's own file where it was saved; what's at ${finalPath} isn't it, so it was left alone.`,
+          sceneId,
+        );
+        return;
+      }
+    }
 
     const catalogSceneId = row.sceneId;
     if (row.source === MANUAL_HANDOFF_SOURCE || !catalogSceneId) {
@@ -1306,22 +1329,7 @@ export class DownloadHandoffService {
     // Its Stash scene saved before its link changes or the file moves:
     // should anything after fail, the next look finds the file through it
     // (relinked to another scene, the wanted one no longer finds it).
-    const stashFile = await this.stash
-      .getOrganizerScene(config, sceneId)
-      .then(
-        (scene) =>
-          scene?.files.find((candidate) => candidate.path === finalPath) ??
-          null,
-      )
-      .catch(() => null);
-    await this.prisma.downloadHandoff.update({
-      where: { id: row.id },
-      data: {
-        stashSceneId: sceneId,
-        finalPath,
-        stashFileId: stashFile?.id ?? null,
-      },
-    });
+    await this.saveWhereItIs(config, row, sceneId, finalPath);
     let linked: { title: string | null };
     try {
       linked = await this.organizer.linkDownloadedScene(sceneId, {
@@ -1392,6 +1400,35 @@ export class DownloadHandoffService {
    * that the catalog doesn't know: left in Stash as it is, linked to
    * nothing, until you look at it on Downloads.
    */
+  /**
+   * Saves the download's Stash scene, path and own file id (status left as
+   * it is), before its links change or it moves: should anything after
+   * fail, the next look finds this same file through them.
+   */
+  private async saveWhereItIs(
+    config: StashAdapterBaseConfig,
+    row: DownloadHandoff,
+    sceneId: string,
+    finalPath: string,
+  ): Promise<void> {
+    const stashFile = await this.stash
+      .getOrganizerScene(config, sceneId)
+      .then(
+        (scene) =>
+          scene?.files.find((candidate) => candidate.path === finalPath) ??
+          null,
+      )
+      .catch(() => null);
+    await this.prisma.downloadHandoff.update({
+      where: { id: row.id },
+      data: {
+        stashSceneId: sceneId,
+        finalPath,
+        stashFileId: stashFile?.id ?? row.stashFileId ?? null,
+      },
+    });
+  }
+
   private async holdForCheck(
     config: StashAdapterBaseConfig,
     row: DownloadHandoff,
@@ -1402,9 +1439,11 @@ export class DownloadHandoffService {
   ): Promise<void> {
     // Found by a link to the wanted scene it already had (renamed and
     // matched before it came in): that link comes off, so a download that
-    // may be wrong doesn't leave the scene looking like it's in.
+    // may be wrong doesn't leave the scene looking like it's in. Where it
+    // is gets saved first: without that link, it's found again by these.
     if (row.sceneId) {
       try {
+        await this.saveWhereItIs(config, row, sceneId, finalPath);
         await this.organizer.unlinkDownloadedScene(sceneId, {
           provider: providerOf(row.provider),
           sceneId: row.sceneId,
@@ -1458,12 +1497,13 @@ export class DownloadHandoffService {
     // along with its attempt, but not an attempt whose try was settled.
     await this.prisma
       .$transaction([
+        // Not over a copy you removed meanwhile.
         this.prisma.smallerCopyAttempt.updateMany({
-          where: { handoffId: row.id },
+          where: { handoffId: row.id, outcome: { not: 'removed' } },
           data: { outcome: 'kept-both', detail },
         }),
         this.prisma.smallerCopyTry.updateMany({
-          where: { handoffId: row.id },
+          where: { handoffId: row.id, outcome: { not: 'removed' } },
           data: { outcome: 'kept-both', detail },
         }),
       ])
@@ -1972,10 +2012,14 @@ export class DownloadHandoffService {
     /** The file's own id in Stash, when it was saved. */
     fileId: string | null,
   ): Promise<string | null> {
-    const stillThere = await fs
-      .stat(file)
-      .then(() => true)
-      .catch(() => false);
+    // A saved file id decides it, whether or not something is at the old
+    // path now (another file may have taken it).
+    const stillThere =
+      !fileId &&
+      (await fs
+        .stat(file)
+        .then(() => true)
+        .catch(() => false));
     if (stillThere) {
       return null;
     }
@@ -2015,10 +2059,12 @@ export class DownloadHandoffService {
      */
     fileId: string | null = null,
   ): Promise<{ sceneId: string; path: string | null } | null> {
-    const stillThere = await fs
-      .stat(file)
-      .then(() => true)
-      .catch(() => false);
+    const stillThere =
+      !fileId &&
+      (await fs
+        .stat(file)
+        .then(() => true)
+        .catch(() => false));
     if (stillThere) {
       return null;
     }

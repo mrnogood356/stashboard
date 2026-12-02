@@ -85,6 +85,18 @@ describe('judgeDownload', () => {
     },
   );
 
+  it('holds a file the catalog knows as several scenes when one has no length', () => {
+    expect(
+      judgeDownload(
+        1800,
+        'a',
+        [scene('short', 600), scene('unknown', null)],
+        scene('a', 1800),
+        'StashDB',
+      ),
+    ).toMatchObject({ verdict: 'held', actual: null });
+  });
+
   it('holds a file the catalog doesn’t know whose length is far off', () => {
     const check = judgeDownload(480, 'a', [], scene('a', 2040), 'FansDB');
     expect(check.verdict).toBe('held');
