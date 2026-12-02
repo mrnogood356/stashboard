@@ -1,3 +1,4 @@
+import type { StashAdapter } from '../providers/stash/stash.adapter';
 import type { DownloadDropIn, DownloadHandoff } from '@prisma/client';
 import type { CatalogProviderService } from '../providers/catalog/catalog-provider.service';
 import type { StashdbAdapter } from '../providers/stashdb/stashdb.adapter';
@@ -42,6 +43,9 @@ function handoff(overrides: Partial<DownloadHandoff> = {}): DownloadHandoff {
     actualSceneId: null,
     actualTitle: null,
     reviewedAt: null,
+    reviewClaimedAt: null,
+    reviewAnswer: null,
+    reviewFileId: null,
     clearedAt: null,
     createdAt: at,
     updatedAt: at,
@@ -233,6 +237,8 @@ describe('DownloadProcessingService', () => {
   function setup(rows: {
     open?: DownloadHandoff[];
     done?: DownloadHandoff[];
+    /** Downloads waiting for you to check them. */
+    pending?: DownloadHandoff[];
     placed?: DownloadDropIn[];
     recent?: DownloadDropIn[];
     watch?: DropInWatchStatusDto;
@@ -248,8 +254,19 @@ describe('DownloadProcessingService', () => {
         findMany: jest.fn().mockResolvedValue(rows.scenes ?? []),
       },
       downloadHandoff: {
-        findMany: jest.fn(({ where }: { where: { status: object } }) =>
-          Promise.resolve('in' in where.status ? rows.open : rows.done),
+        findMany: jest.fn(
+          ({
+            where,
+          }: {
+            where: { status: string | Record<string, unknown> };
+          }) =>
+            Promise.resolve(
+              typeof where.status === 'string'
+                ? (rows.pending ?? [])
+                : 'in' in where.status
+                  ? rows.open
+                  : rows.done,
+            ),
         ),
       },
       downloadDropIn: {
@@ -405,6 +422,252 @@ describe('DownloadProcessingService', () => {
     expect(snapshot.handoffs[1].scene).toBeNull();
   });
 
+  it('shows a download that may be the wrong scene with the wanted scene, a frame of the file and what it really is', async () => {
+    const { prisma } = setup({ open: [], done: [], placed: [], recent: [] });
+    const wrong = handoff({
+      id: 'h9',
+      status: 'imported',
+      sceneId: 'wanted-1',
+      stashSceneId: '77',
+      verdict: 'different',
+      actualSceneId: 'other-1',
+      actualTitle: 'Pool Day',
+      finishedAt: at,
+    });
+    const looked = handoff({
+      id: 'h10',
+      status: 'imported',
+      sceneId: 'wanted-2',
+      stashSceneId: '78',
+      verdict: 'different',
+      reviewedAt: at,
+      finishedAt: at,
+    });
+    prisma.downloadHandoff.findMany.mockImplementation(
+      ({ where }: { where: { status: string | Record<string, unknown> } }) =>
+        Promise.resolve(
+          typeof where.status === 'string'
+            ? [wrong]
+            : 'in' in where.status
+              ? []
+              : [wrong, looked],
+        ),
+    );
+    const details = (id: string, title: string) => ({
+      id,
+      title,
+      imageUrl: `https://cdn.stashdb.org/images/${id}`,
+      studioName: 'Northside',
+      releaseDate: '2026-11-28',
+      duration: 1800,
+      performers: [{ name: 'Jane Doe' }],
+    });
+    const stashdb = {
+      getSceneById: jest.fn((id: string) =>
+        Promise.resolve(
+          details(id, id === 'wanted-1' ? 'Beach Day' : 'Pool Day'),
+        ),
+      ),
+    };
+    const catalog = {
+      getProvider: jest
+        .fn()
+        .mockResolvedValue({ baseUrl: 'http://db', apiKey: null }),
+    };
+    const stash = {
+      getOrganizerScene: jest.fn().mockResolvedValue({
+        id: '77',
+        screenshotVersion: '5',
+        files: [
+          { duration: 1795, height: 1080, basename: 'Release.1080p.mp4' },
+        ],
+      }),
+    };
+    const handoffService = {
+      getSettings: jest
+        .fn()
+        .mockResolvedValue({ enabled: true, category: 'stashboard' }),
+      sabConfig: jest.fn().mockResolvedValue(null),
+      stashConfig: jest
+        .fn()
+        .mockResolvedValue({ baseUrl: 'http://stash', apiKey: null }),
+    };
+    const service = new DownloadProcessingService(
+      prisma as unknown as PrismaService,
+      handoffService as unknown as DownloadHandoffService,
+      {
+        status: jest.fn().mockReturnValue(watching),
+      } as unknown as DownloadDropInService,
+      {} as unknown as SabnzbdAdapter,
+      catalog as unknown as CatalogProviderService,
+      stashdb as unknown as StashdbAdapter,
+      stash as unknown as StashAdapter,
+    );
+
+    const snapshot = await service.snapshot(at.getTime());
+
+    const card = snapshot.recentHandoffs.find(
+      (item) => item.id === 'h9',
+    )!.review!;
+    expect(card.wanted).toMatchObject({
+      title: 'Beach Day',
+      performers: ['Jane Doe'],
+      date: '2026-11-28',
+    });
+    expect(card.actual).toMatchObject({ title: 'Pool Day' });
+    expect(card.arrived).toEqual({
+      imageUrl: '/api/media/stash/scenes/77/screenshot?v=5&w=640',
+      duration: 1795,
+      resolution: '1080p',
+      fileName: 'Release.1080p.mp4',
+    });
+    // Already looked at: no card.
+    expect(
+      snapshot.recentHandoffs.find((item) => item.id === 'h10')!.review,
+    ).toBeUndefined();
+  });
+
+  it('shows the download’s own file by its saved id, not another file at its old path', async () => {
+    const { prisma } = setup({ open: [], done: [], placed: [], recent: [] });
+    const held = handoff({
+      id: 'h9',
+      status: 'imported',
+      sceneId: 'wanted-1',
+      stashSceneId: '77',
+      stashFileId: 'f1',
+      finalPath: '/library/x.mkv',
+      verdict: 'held',
+      finishedAt: at,
+    });
+    prisma.downloadHandoff.findMany.mockImplementation(
+      ({ where }: { where: { status: string | Record<string, unknown> } }) =>
+        Promise.resolve(
+          typeof where.status === 'string'
+            ? [held]
+            : 'in' in where.status
+              ? []
+              : [held],
+        ),
+    );
+    const stash = {
+      getOrganizerScene: jest.fn().mockResolvedValue({
+        id: '77',
+        screenshotVersion: '5',
+        files: [
+          {
+            id: 'f1',
+            path: '/library/Studio/Renamed.mkv',
+            duration: 1795,
+            height: 1080,
+            basename: 'Renamed.mkv',
+          },
+          {
+            id: 'f2',
+            path: '/library/x.mkv',
+            duration: 600,
+            height: 480,
+            basename: 'x.mkv',
+          },
+        ],
+      }),
+    };
+    const service = new DownloadProcessingService(
+      prisma as unknown as PrismaService,
+      {
+        getSettings: jest
+          .fn()
+          .mockResolvedValue({ enabled: true, category: 'stashboard' }),
+        sabConfig: jest.fn().mockResolvedValue(null),
+        stashConfig: jest
+          .fn()
+          .mockResolvedValue({ baseUrl: 'http://stash', apiKey: null }),
+      } as unknown as DownloadHandoffService,
+      {
+        status: jest.fn().mockReturnValue(watching),
+      } as unknown as DownloadDropInService,
+      {} as unknown as SabnzbdAdapter,
+      undefined,
+      undefined,
+      stash as unknown as StashAdapter,
+    );
+
+    const snapshot = await service.snapshot(at.getTime());
+
+    expect(
+      snapshot.recentHandoffs.find((item) => item.id === 'h9')!.review!.arrived,
+    ).toMatchObject({ fileName: 'Renamed.mkv', duration: 1795 });
+  });
+
+  it('keeps a card for an older held download behind ten newer unconfirmed ones', async () => {
+    const { prisma } = setup({ open: [], done: [], placed: [], recent: [] });
+    const unsure = Array.from({ length: 10 }, (_, i) =>
+      handoff({
+        id: `u${i}`,
+        status: 'imported',
+        sceneId: `wanted-u${i}`,
+        stashSceneId: `${100 + i}`,
+        verdict: 'unconfirmed',
+        finishedAt: new Date(at.getTime() + i),
+      }),
+    );
+    const held = handoff({
+      id: 'held',
+      status: 'imported',
+      sceneId: 'wanted-h',
+      stashSceneId: '99',
+      verdict: 'held',
+      finishedAt: new Date(at.getTime() - 60_000),
+    });
+    // Answered between the two reads: the recent read already says so.
+    const answered = { ...unsure[0], reviewedAt: at };
+    prisma.downloadHandoff.findMany.mockImplementation(
+      ({ where }: { where: { status: string | Record<string, unknown> } }) =>
+        Promise.resolve(
+          typeof where.status === 'string'
+            ? // As the database orders them: held before unconfirmed.
+              [held, ...unsure].slice(0, 10)
+            : 'in' in where.status
+              ? []
+              : [...unsure.slice(1)].reverse().concat(answered),
+        ),
+    );
+    const service = new DownloadProcessingService(
+      prisma as unknown as PrismaService,
+      {
+        getSettings: jest
+          .fn()
+          .mockResolvedValue({ enabled: true, category: 'stashboard' }),
+        sabConfig: jest.fn().mockResolvedValue(null),
+        stashConfig: jest.fn().mockResolvedValue(null),
+      } as unknown as DownloadHandoffService,
+      {
+        status: jest.fn().mockReturnValue(watching),
+      } as unknown as DownloadDropInService,
+      {} as unknown as SabnzbdAdapter,
+    );
+
+    const snapshot = await service.snapshot(at.getTime());
+
+    expect(
+      snapshot.recentHandoffs.find((item) => item.id === 'held')!.review,
+    ).toBeDefined();
+    expect(
+      snapshot.recentHandoffs.find((item) => item.id === 'u0')!.review,
+    ).toBeUndefined();
+    // Held and different first, then the limit: what keeps the card.
+    expect(prisma.downloadHandoff.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ reviewedAt: null }) as unknown,
+        orderBy: [
+          { verdict: 'asc' },
+          { finishedAt: { sort: 'desc', nulls: 'last' } },
+          { updatedAt: 'desc' },
+        ],
+        take: 10,
+      }),
+    );
+  });
+
   it('asks SABnzbd at most every few seconds, and only with downloads in flight', async () => {
     const { service, sabnzbd } = setup({
       open: [handoff()],
@@ -473,6 +736,11 @@ describe('DownloadProcessingService clearing', () => {
         id: 'h1',
         status: { notIn: OPEN_HANDOFF_STATUSES },
         clearedAt: null,
+        OR: [
+          { reviewAnswer: null },
+          { reviewAnswer: { not: 'wrong-delete' } },
+          { reviewedAt: { not: null } },
+        ],
       },
       data: { clearedAt: expect.any(Date) },
     });
@@ -485,7 +753,15 @@ describe('DownloadProcessingService clearing', () => {
 
     expect(prisma.downloadHandoff.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { status: { notIn: OPEN_HANDOFF_STATUSES }, clearedAt: null },
+        where: {
+          status: { notIn: OPEN_HANDOFF_STATUSES },
+          clearedAt: null,
+          OR: [
+            { reviewAnswer: null },
+            { reviewAnswer: { not: 'wrong-delete' } },
+            { reviewedAt: { not: null } },
+          ],
+        },
       }),
     );
     expect(prisma.downloadDropIn.updateMany).toHaveBeenCalledWith(
@@ -524,8 +800,19 @@ describe('DownloadProcessingService pictures', () => {
     const prisma = {
       sceneIndex: { findMany: jest.fn().mockResolvedValue([]) },
       downloadHandoff: {
-        findMany: jest.fn(({ where }: { where: { status: object } }) =>
-          Promise.resolve('in' in where.status ? [rows[0]] : [rows[1]]),
+        findMany: jest.fn(
+          ({
+            where,
+          }: {
+            where: { status: string | Record<string, unknown> };
+          }) =>
+            Promise.resolve(
+              typeof where.status === 'string'
+                ? []
+                : 'in' in where.status
+                  ? [rows[0]]
+                  : [rows[1]],
+            ),
         ),
       },
       downloadDropIn: { findMany: jest.fn().mockResolvedValue([]) },

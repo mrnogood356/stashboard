@@ -29,6 +29,143 @@
   }
 
   @if (data(); as d) {
+    <!-- Downloads that may be the wrong scene: shown side by side to check by eye -->
+    @if (toReview().length) {
+      <section
+        class="block app-section-panel"
+        data-tone="attention"
+        aria-labelledby="processing-review"
+        data-testid="review-section"
+      >
+        <div class="app-section-head">
+          <div class="app-section-head__copy">
+            <div class="title-row">
+              <h2 id="processing-review">Check these downloads</h2>
+              <span class="count">{{ toReview().length }}</span>
+            </div>
+            <p>
+              Each one may not be the scene it was grabbed for. Compare the scene you wanted with a
+              frame from the file that arrived.
+            </p>
+          </div>
+        </div>
+
+        <ul class="review-list">
+          @for (entry of toReview(); track entry.id) {
+            @if (entry.review; as review) {
+              <li class="review-card" [attr.data-verdict]="entry.verdict" data-testid="review-card">
+                <p class="review-verdict" [attr.data-verdict]="entry.verdict">
+                  @switch (entry.verdict) {
+                    @case ('different') {
+                      <i class="pi pi-times-circle" aria-hidden="true"></i>
+                      <span>Different scene</span>
+                    }
+                    @case ('held') {
+                      <i class="pi pi-pause-circle" aria-hidden="true"></i>
+                      <span>Held back, not linked</span>
+                    }
+                    @default {
+                      <i class="pi pi-question-circle" aria-hidden="true"></i>
+                      <span>Couldn’t confirm</span>
+                    }
+                  }
+                </p>
+                @if (entry.verdictDetail) {
+                  <p class="review-why">{{ entry.verdictDetail }}</p>
+                }
+
+                <div class="review-compare">
+                  <figure class="review-side" data-testid="review-wanted">
+                    <figcaption>Grabbed for</figcaption>
+                    <ng-container
+                      [ngTemplateOutlet]="reviewScene"
+                      [ngTemplateOutletContext]="{ $implicit: review.wanted }"
+                    />
+                  </figure>
+
+                  <figure class="review-side" data-testid="review-arrived">
+                    <figcaption>What arrived</figcaption>
+                    <div class="review-image">
+                      @if (review.arrived.imageUrl) {
+                        <img
+                          [src]="review.arrived.imageUrl"
+                          alt="A frame from the downloaded file"
+                          loading="lazy"
+                        />
+                      } @else {
+                        <span class="review-image__none">No frame yet</span>
+                      }
+                      @if (clockTime(review.arrived.duration); as length) {
+                        <span class="review-length">{{ length }}</span>
+                      }
+                    </div>
+                    <p class="review-facts">
+                      @if (review.arrived.resolution) {
+                        <span>{{ review.arrived.resolution }}</span>
+                      }
+                      @if (review.arrived.fileName) {
+                        <span class="review-file" [title]="review.arrived.fileName">{{
+                          review.arrived.fileName
+                        }}</span>
+                      }
+                    </p>
+                    @if (review.actual) {
+                      <div class="review-actual" data-testid="review-actual">
+                        <p class="review-actual__label">The catalog says it’s</p>
+                        <ng-container
+                          [ngTemplateOutlet]="reviewScene"
+                          [ngTemplateOutletContext]="{ $implicit: review.actual, small: true }"
+                        />
+                      </div>
+                    }
+                  </figure>
+                </div>
+
+                <div class="review-actions">
+                  <button
+                    type="button"
+                    class="btn"
+                    data-testid="review-right"
+                    [disabled]="isReviewing(entry.id)"
+                    (click)="reviewHandoff(entry, 'right')"
+                  >
+                    <i class="pi pi-check" aria-hidden="true"></i>
+                    <span>It’s the right scene</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="btn quiet"
+                    data-testid="review-wrong"
+                    [disabled]="isReviewing(entry.id)"
+                    (click)="reviewHandoff(entry, 'wrong')"
+                  >
+                    @if (entry.verdict === 'different' && review.actual?.title) {
+                      <span>Keep it as “{{ review.actual?.title }}”</span>
+                    } @else {
+                      <span>Wrong scene, keep the file</span>
+                    }
+                  </button>
+                  <button
+                    type="button"
+                    class="btn quiet danger"
+                    data-testid="review-delete"
+                    [disabled]="isReviewing(entry.id)"
+                    (click)="reviewHandoff(entry, 'wrong-delete')"
+                  >
+                    @if (confirmDelete() === entry.id) {
+                      <span>Tap again to delete the file</span>
+                    } @else {
+                      <span>Wrong scene, delete it</span>
+                    }
+                  </button>
+                </div>
+              </li>
+            }
+          }
+        </ul>
+      </section>
+    }
+
     <!-- SABnzbd downloads -->
     <section
       class="block app-section-panel"
@@ -186,9 +323,11 @@
                 }
                 @if (entry.verdict === 'different') {
                   <p class="detail bad" data-testid="wrong-scene">
-                    Not the scene it was grabbed for: it’s
-                    {{ entry.actualTitle ? '“' + entry.actualTitle + '”' : 'another scene' }}, and
-                    it’s in your library as that. The scene you wanted is still wanted.
+                    Not the scene it was grabbed for.
+                    @if (entry.actualTitle) {
+                      The catalog knows it as “{{ entry.actualTitle }}”.
+                    }
+                    The scene you wanted is still wanted.
                   </p>
                 } @else if (entry.verdict === 'held') {
                   <p class="detail bad" data-testid="held-download">
@@ -583,5 +722,37 @@
       [attr.aria-label]="'Check the match for ' + name"
       >Check it</a
     >
+  }
+</ng-template>
+
+<!-- A catalog scene on a "Check these downloads" card -->
+<ng-template #reviewScene let-scene let-small="small">
+  @if (scene) {
+    <div class="review-scene" [class.review-scene--small]="small">
+      <div class="review-image">
+        @if (scene.imageUrl) {
+          <img [src]="scene.imageUrl" [alt]="scene.title ?? 'Scene cover'" loading="lazy" />
+        } @else {
+          <span class="review-image__none">No cover</span>
+        }
+        @if (clockTime(scene.duration); as length) {
+          <span class="review-length">{{ length }}</span>
+        }
+      </div>
+      <p class="review-title">{{ scene.title ?? 'Untitled scene' }}</p>
+      <p class="review-facts">
+        @if (scene.studio) {
+          <span>{{ scene.studio }}</span>
+        }
+        @if (scene.date) {
+          <span>{{ scene.date }}</span>
+        }
+      </p>
+      @if (!small && scene.performers.length) {
+        <p class="review-performers">{{ scene.performers.join(', ') }}</p>
+      }
+    </div>
+  } @else {
+    <p class="review-image__none">The catalog didn’t say</p>
   }
 </ng-template>

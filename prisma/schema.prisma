@@ -574,6 +574,12 @@ model DownloadHandoff {
   actualTitle          String?
   /// When you looked at it and said whether it's right.
   reviewedAt           DateTime?
+  /// An answer being applied right now (see DownloadHandoffService.review); lapses after a few minutes.
+  reviewClaimedAt      DateTime?
+  /// A Wrong-and-delete answer started: a retry must finish it, not answer otherwise.
+  reviewAnswer         String?
+  /// The Stash file that Wrong-and-delete picked, so a retry deletes that same file.
+  reviewFileId         String?
   /// Cleared from Downloads by you. Kept, so it's never brought in twice.
   clearedAt            DateTime?
   createdAt            DateTime  @default(now())
