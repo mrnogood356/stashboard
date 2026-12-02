@@ -1,10 +1,14 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { Observable } from 'rxjs';
 import {
   FindMissing,
   FindMissingApiService,
+  FindMissingGrab,
+  FindMissingGrabState,
+  FindMissingQueueState,
   FindMissingScene,
   FindMissingSettings,
 } from '../../core/api/find-missing.service';
@@ -18,6 +22,33 @@ const OUTCOMES: Record<string, string> = {
   skipped: 'Skipped',
 };
 
+const QUEUE_STATES: Record<FindMissingQueueState, string> = {
+  due: 'Due now',
+  found: 'Match waiting',
+  later: 'Waiting',
+  'on-the-way': 'On its way',
+};
+
+const GRAB_STATES: Record<FindMissingGrabState, string> = {
+  'on-the-way': 'On its way',
+  linked: 'Linked',
+  'wrong-scene': 'Wrong scene',
+  held: 'Held back',
+  unconfirmed: 'Couldn’t confirm',
+  failed: 'Failed',
+  ignored: 'Ignored',
+};
+
+/** Read again while the page is open, so a search running shows. */
+const REFRESH_MS = 20_000;
+
+export type FindMissingTab = 'overview' | 'queue' | 'matches' | 'grabbed' | 'searched' | 'settings';
+
+type GrabFilter = 'all' | 'on-the-way' | 'linked' | 'wrong-scene' | 'look' | 'failed';
+
+/** Held back or not confirmed: worth a look on Downloads. */
+const TO_LOOK_AT: ReadonlySet<FindMissingGrabState> = new Set(['held', 'unconfirmed']);
+
 /**
  * Find missing: searches Prowlarr for wanted scenes Whisparr hasn't found, a
  * few an hour. Sure matches wait here for you to grab or skip (or are
@@ -26,7 +57,7 @@ const OUTCOMES: Record<string, string> = {
  */
 @Component({
   selector: 'app-find-missing-page',
-  imports: [FormsModule, RouterLink],
+  imports: [FormsModule, NgTemplateOutlet, RouterLink],
   templateUrl: './find-missing-page.component.html',
   styleUrls: [
     './tools-shared.scss',
@@ -34,7 +65,7 @@ const OUTCOMES: Record<string, string> = {
     './find-missing-page.component.scss',
   ],
 })
-export class FindMissingPageComponent implements OnInit {
+export class FindMissingPageComponent implements OnInit, OnDestroy {
   private readonly api = inject(FindMissingApiService);
   private readonly notifications = inject(AppNotificationsService);
 
@@ -47,16 +78,59 @@ export class FindMissingPageComponent implements OnInit {
   protected form: FindMissingSettings | null = null;
   protected readonly hours = Array.from({ length: 24 }, (_, hour) => hour);
 
+  protected readonly tab = signal<FindMissingTab>('overview');
+  protected readonly grabFilter = signal<GrabFilter>('all');
+  protected readonly grabFilters: Array<{ id: GrabFilter; label: string }> = [
+    { id: 'all', label: 'All' },
+    { id: 'on-the-way', label: 'On its way' },
+    { id: 'linked', label: 'Linked' },
+    { id: 'wrong-scene', label: 'Wrong scene' },
+    { id: 'look', label: 'Needs a look' },
+    { id: 'failed', label: 'Failed' },
+  ];
+
   /** Searches other than the matches waiting for you. */
   protected readonly history = computed(
     () => this.data()?.recent.filter((row) => row.outcome !== 'found' || !row.nextSearchAt) ?? [],
   );
+  protected readonly queue = computed(() => this.data()?.queue ?? []);
+  protected readonly grabs = computed(() => this.data()?.grabs ?? []);
+  /** Its downloads, narrowed to the filter picked. */
+  protected readonly shownGrabs = computed(() => {
+    const filter = this.grabFilter();
+    return this.grabs().filter((row) => this.inFilter(row, filter));
+  });
+  private refreshTimer: ReturnType<typeof setInterval> | null = null;
+  /**
+   * Bumped when a change made from the page starts and when any answer
+   * lands: a refresh read before then is dropped, not shown over it.
+   */
+  private version = 0;
 
   ngOnInit(): void {
     this.api.status().subscribe({
       next: (data) => this.apply(data, 'all'),
       error: () => this.loadError.set(true),
     });
+    this.refreshTimer = setInterval(() => this.refresh(), REFRESH_MS);
+  }
+
+  ngOnDestroy(): void {
+    if (this.refreshTimer) {
+      clearInterval(this.refreshTimer);
+    }
+  }
+
+  protected grabCount(filter: GrabFilter): number {
+    return this.grabs().filter((row) => this.inFilter(row, filter)).length;
+  }
+
+  protected queueLabel(state: FindMissingQueueState): string {
+    return QUEUE_STATES[state];
+  }
+
+  protected grabLabel(state: FindMissingGrabState): string {
+    return GRAB_STATES[state];
   }
 
   protected toggleEnabled(enabled: boolean): void {
@@ -80,6 +154,7 @@ export class FindMissingPageComponent implements OnInit {
   }
 
   protected searchNow(): void {
+    this.version += 1;
     this.searching.set(true);
     this.api.searchNow().subscribe({
       next: (data) => {
@@ -136,12 +211,45 @@ export class FindMissingPageComponent implements OnInit {
         });
   }
 
+  private inFilter(row: FindMissingGrab, filter: GrabFilter): boolean {
+    switch (filter) {
+      case 'all':
+        return true;
+      case 'look':
+        return TO_LOOK_AT.has(row.state) || row.needsCheck;
+      case 'failed':
+        return row.state === 'failed' || row.state === 'ignored';
+      default:
+        return row.state === filter;
+    }
+  }
+
+  /**
+   * Reads the lists again, leaving the settings form as it is. Skipped
+   * while something you did is on its way, so its answer isn't overtaken.
+   */
+  private refresh(): void {
+    if (this.saving() || this.searching() || this.busy()) {
+      return;
+    }
+    const seen = this.version;
+    this.api.status().subscribe({
+      next: (data) => {
+        if (seen === this.version) {
+          this.show(data, 'none');
+        }
+      },
+      error: () => undefined,
+    });
+  }
+
   private act(
     row: FindMissingScene,
     request: Observable<FindMissing>,
     success: string,
     failed: string,
   ): void {
+    this.version += 1;
     this.busy.set(row.sceneId);
     request.subscribe({
       next: (data) => {
@@ -158,6 +266,7 @@ export class FindMissingPageComponent implements OnInit {
   }
 
   private store(settings: FindMissingSettings, success: string, sync: 'all' | 'enabled'): void {
+    this.version += 1;
     this.saving.set(true);
     this.api.save(settings).subscribe({
       next: (data) => {
@@ -178,6 +287,11 @@ export class FindMissingPageComponent implements OnInit {
    * Searches, grabs and skips leave edits in it alone.
    */
   private apply(data: FindMissing, sync: 'all' | 'enabled' | 'none' = 'none'): void {
+    this.version += 1;
+    this.show(data, sync);
+  }
+
+  private show(data: FindMissing, sync: 'all' | 'enabled' | 'none'): void {
     this.loadError.set(false);
     this.data.set(data);
     if (sync === 'all' || !this.form) {

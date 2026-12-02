@@ -18,219 +18,532 @@
   }
 
   @if (data(); as info) {
-    <section class="panel status-panel" data-testid="find-missing-status">
-      <div class="switch-row">
-        <span>
-          <strong>Find missing</strong>
-          <small>
-            Searches Prowlarr for wanted scenes Whisparr hasn’t found, a few an hour. Off until you
-            turn it on.
-          </small>
-        </span>
-        <input
-          type="checkbox"
-          class="app-switch"
-          role="switch"
-          aria-label="Find missing"
-          data-testid="find-missing-enabled"
-          [checked]="info.settings.enabled"
-          [disabled]="saving()"
-          (change)="toggleEnabled($any($event.target).checked)"
-        />
-      </div>
-      @if (info.blocked) {
-        <p class="state off" data-testid="find-missing-blocked">
-          <i class="pi pi-pause-circle" aria-hidden="true"></i> {{ info.blocked }}
-        </p>
-      } @else {
-        <p class="state on">
-          <i class="pi pi-check-circle" aria-hidden="true"></i>
-          Running: {{ info.wanted }} wanted scene{{ info.wanted === 1 ? '' : 's' }},
-          {{ info.due }} due a search.
-          @if (info.onTheWay > 0) {
-            {{ info.onTheWay }} on {{ info.onTheWay === 1 ? 'its' : 'their' }} way.
-          }
-        </p>
-      }
-      <p class="muted small">
-        Only takes a release whose name names the scene, on usenet, so Finished downloads checks the
-        file is the scene before it’s linked. Nothing found: searched again after a day, three days,
-        a week, then monthly.
-      </p>
-      <div class="status-actions">
-        <button
-          type="button"
-          class="btn small"
-          data-testid="find-missing-search-now"
-          [disabled]="!!info.blocked || searching()"
-          (click)="searchNow()"
-        >
-          {{ searching() ? 'Searching…' : 'Search one now' }}
-        </button>
-        @if (info.lastSearchAt) {
-          <span class="muted small">Last search {{ when(info.lastSearchAt) }}</span>
+    <div class="app-tabs" role="tablist" aria-label="Find missing">
+      <button
+        type="button"
+        role="tab"
+        [class.active]="tab() === 'overview'"
+        [attr.aria-selected]="tab() === 'overview'"
+        data-testid="find-missing-tab-overview"
+        (click)="tab.set('overview')"
+      >
+        Overview
+      </button>
+      <button
+        type="button"
+        role="tab"
+        [class.active]="tab() === 'queue'"
+        [attr.aria-selected]="tab() === 'queue'"
+        data-testid="find-missing-tab-queue"
+        (click)="tab.set('queue')"
+      >
+        Up next
+        @if (info.due > 0) {
+          <span class="count">{{ info.due }}</span>
         }
-      </div>
-    </section>
-
-    <section class="block" aria-labelledby="find-missing-found">
-      <h2 id="find-missing-found" class="section-title">
-        Matches for you
-        @if (info.found.length) {
+      </button>
+      <button
+        type="button"
+        role="tab"
+        [class.active]="tab() === 'matches'"
+        [attr.aria-selected]="tab() === 'matches'"
+        data-testid="find-missing-tab-matches"
+        (click)="tab.set('matches')"
+      >
+        Matches
+        @if (info.found.length > 0) {
           <span class="count">{{ info.found.length }}</span>
         }
-      </h2>
-      @if (info.found.length === 0) {
-        <p class="muted small">
-          @if (info.settings.autoGrab) {
-            Sure matches are grabbed by themselves, so none wait here.
+      </button>
+      <button
+        type="button"
+        role="tab"
+        [class.active]="tab() === 'grabbed'"
+        [attr.aria-selected]="tab() === 'grabbed'"
+        data-testid="find-missing-tab-grabbed"
+        (click)="tab.set('grabbed')"
+      >
+        Grabbed
+        @if (info.grabbed ?? 0 > 0) {
+          <span class="count">{{ info.grabbed ?? 0 }}</span>
+        }
+        @if ((info.wrongScene ?? 0) > 0) {
+          <span class="count bad">{{ info.wrongScene }} wrong</span>
+        }
+      </button>
+      <button
+        type="button"
+        role="tab"
+        [class.active]="tab() === 'searched'"
+        [attr.aria-selected]="tab() === 'searched'"
+        data-testid="find-missing-tab-searched"
+        (click)="tab.set('searched')"
+      >
+        Searched
+      </button>
+      <button
+        type="button"
+        role="tab"
+        [class.active]="tab() === 'settings'"
+        [attr.aria-selected]="tab() === 'settings'"
+        data-testid="find-missing-tab-settings"
+        (click)="tab.set('settings')"
+      >
+        Settings
+      </button>
+    </div>
+
+    @switch (tab()) {
+      @case ('overview') {
+        <section class="panel status-panel" data-testid="find-missing-status">
+          <div class="switch-row">
+            <span>
+              <strong>Find missing</strong>
+              <small>
+                Searches Prowlarr for wanted scenes Whisparr hasn’t found, a few an hour. Off until
+                you turn it on.
+              </small>
+            </span>
+            <input
+              type="checkbox"
+              class="app-switch"
+              role="switch"
+              aria-label="Find missing"
+              data-testid="find-missing-enabled"
+              [checked]="info.settings.enabled"
+              [disabled]="saving()"
+              (change)="toggleEnabled($any($event.target).checked)"
+            />
+          </div>
+          @if (info.blocked) {
+            <p class="state off" data-testid="find-missing-blocked">
+              <i class="pi pi-pause-circle" aria-hidden="true"></i> {{ info.blocked }}
+            </p>
           } @else {
-            Nothing waiting. Each sure match found waits here for you to grab or skip.
-          }
-        </p>
-      } @else {
-        <ul class="recent">
-          @for (row of info.found; track row.sceneId) {
-            <li class="panel attempt" data-testid="find-missing-match">
-              <div class="attempt-head">
-                <a class="attempt-title" [routerLink]="['/scene', row.sceneId]">{{ row.title }}</a>
-                <span class="badge" [attr.data-outcome]="row.outcome">{{
-                  outcomeLabel(row.outcome)
-                }}</span>
-              </div>
-              @if (row.releaseTitle) {
-                <p class="release">{{ row.releaseTitle }}</p>
+            <p class="state on">
+              <i class="pi pi-check-circle" aria-hidden="true"></i>
+              Running: {{ info.wanted }} wanted scene{{ info.wanted === 1 ? '' : 's' }},
+              {{ info.due }} due a search.
+              @if (info.onTheWay > 0) {
+                {{ info.onTheWay }} on {{ info.onTheWay === 1 ? 'its' : 'their' }} way.
               }
-              <p class="muted small">
-                Found {{ when(row.searchedAt) }}
-                @if (row.releaseSize) {
-                  · {{ gb(row.releaseSize) }}
-                }
-              </p>
-              <div class="match-actions">
-                <button
-                  type="button"
-                  class="btn small primary"
-                  data-testid="find-missing-grab"
-                  [disabled]="busy() === row.sceneId"
-                  (click)="grab(row)"
-                >
-                  {{ busy() === row.sceneId ? 'Working…' : 'Grab' }}
-                </button>
-                <button
-                  type="button"
-                  class="btn small"
-                  data-testid="find-missing-skip"
-                  [disabled]="busy() === row.sceneId"
-                  (click)="skip(row)"
-                >
-                  Not this one
-                </button>
-              </div>
-            </li>
+            </p>
           }
-        </ul>
-      }
-    </section>
+          <p class="muted small">
+            Only takes a release whose name names the scene, on usenet, so Finished downloads checks
+            the file is the scene before it’s linked. Nothing found: searched again after a day,
+            three days, a week, then monthly.
+          </p>
+          <div class="status-actions">
+            <button
+              type="button"
+              class="btn small"
+              data-testid="find-missing-search-now"
+              [disabled]="!!info.blocked || searching()"
+              (click)="searchNow()"
+            >
+              {{ searching() ? 'Searching…' : 'Search one now' }}
+            </button>
+            @if (info.lastSearchAt) {
+              <span class="muted small">Last search {{ when(info.lastSearchAt) }}</span>
+            }
+          </div>
+        </section>
 
-    <section class="block" aria-labelledby="find-missing-recent">
-      <h2 id="find-missing-recent" class="section-title">Searched</h2>
-      @if (history().length === 0) {
-        <p class="muted small">No searches yet.</p>
-      } @else {
-        <ul class="searched">
-          @for (row of history(); track row.sceneId) {
-            <li data-testid="find-missing-searched">
-              <div class="searched-head">
-                <a [routerLink]="['/scene', row.sceneId]">{{ row.title }}</a>
-                <span class="badge" [attr.data-outcome]="row.outcome">{{
-                  outcomeLabel(row.outcome)
-                }}</span>
-              </div>
-              @if (row.detail) {
-                <p class="muted small">{{ row.detail }}</p>
+        @if (info.searching; as now) {
+          <div class="panel now" data-testid="find-missing-searching">
+            <ng-container *ngTemplateOutlet="thumb; context: { $implicit: now }" />
+            <div class="now-copy">
+              <span class="eyebrow"
+                ><i class="pi pi-spin pi-spinner" aria-hidden="true"></i> Searching now</span
+              >
+              <a class="scene-title" [routerLink]="['/scene', now.sceneId]">{{ now.title }}</a>
+              @if (now.studio) {
+                <span class="muted small">{{ now.studio }}</span>
               }
-              <p class="muted small">
-                Searched {{ when(row.searchedAt) }}
-                @if (row.nextSearchAt) {
-                  · next {{ when(row.nextSearchAt) }}
-                } @else {
-                  · no longer wanted
-                }
-              </p>
-            </li>
-          }
-        </ul>
-      }
-    </section>
+            </div>
+          </div>
+        }
 
-    @if (form; as f) {
-      <form class="panel group settings" (ngSubmit)="save()" data-testid="find-missing-settings">
-        <h2 class="section-title">Settings</h2>
-        <div class="switch-row">
-          <span>
-            <strong>Grab matches by itself</strong>
-            <small>Off: each match waits above for you to look at first.</small>
-          </span>
-          <input
-            type="checkbox"
-            class="app-switch"
-            role="switch"
-            aria-label="Grab matches by itself"
-            name="autoGrab"
-            [(ngModel)]="f.autoGrab"
-          />
-        </div>
-        <div class="pair">
-          <label class="field">
-            <span class="field-label">Searches an hour</span>
-            <input
-              class="text-input"
-              type="number"
-              min="1"
-              max="30"
-              name="scenesPerHour"
-              [(ngModel)]="f.scenesPerHour"
-            />
-          </label>
-          <label class="field">
-            <span class="field-label">Downloads on their way, at most</span>
-            <input
-              class="text-input"
-              type="number"
-              min="1"
-              max="10"
-              name="maxOnTheWay"
-              [(ngModel)]="f.maxOnTheWay"
-            />
-          </label>
-        </div>
-        <div class="pair">
-          <label class="field">
-            <span class="field-label">Only from</span>
-            <select class="text-input" name="activeFromHour" [(ngModel)]="f.activeFromHour">
-              <option [ngValue]="null">Any time</option>
-              @for (hour of hours; track hour) {
-                <option [ngValue]="hour">{{ hourLabel(hour) }}</option>
-              }
-            </select>
-          </label>
-          <label class="field">
-            <span class="field-label">Until</span>
-            <select class="text-input" name="activeToHour" [(ngModel)]="f.activeToHour">
-              <option [ngValue]="null">Any time</option>
-              @for (hour of hours; track hour) {
-                <option [ngValue]="hour">{{ hourLabel(hour) }}</option>
-              }
-            </select>
-          </label>
-        </div>
-        <div class="form-actions">
-          <button type="submit" class="btn primary" [disabled]="saving()">
-            {{ saving() ? 'Saving…' : 'Save' }}
+        <div class="tiles" data-testid="find-missing-tiles">
+          <button type="button" class="tile" (click)="tab.set('queue')">
+            <strong>{{ info.wanted }}</strong>
+            <span>Still missing</span>
+          </button>
+          <button type="button" class="tile" (click)="tab.set('queue')">
+            <strong>{{ info.due }}</strong>
+            <span>Left to search now</span>
+          </button>
+          <button type="button" class="tile" (click)="tab.set('searched')">
+            <strong>{{ info.searched ?? info.recent.length }}</strong>
+            <span>Searched</span>
+          </button>
+          <button type="button" class="tile" (click)="tab.set('matches')">
+            <strong>{{ info.found.length }}</strong>
+            <span>Matches waiting</span>
+          </button>
+          <button type="button" class="tile" (click)="tab.set('grabbed')">
+            <strong>{{ info.grabbed ?? 0 }}</strong>
+            <span>Grabbed</span>
+          </button>
+          <button
+            type="button"
+            class="tile"
+            [class.bad]="(info.wrongScene ?? 0) > 0"
+            (click)="grabFilter.set('wrong-scene'); tab.set('grabbed')"
+          >
+            <strong>{{ info.wrongScene ?? 0 }}</strong>
+            <span>Wrong scene</span>
           </button>
         </div>
-      </form>
+      }
+
+      @case ('queue') {
+        <p class="muted lede">
+          Wanted scenes Whisparr hasn’t found, in the order they’re searched. One with nothing found
+          waits a day, three days, a week, then a month before it’s searched again.
+        </p>
+        @if (queue().length === 0) {
+          <p class="muted">Nothing missing: every wanted scene is in, or on its way.</p>
+        } @else {
+          <ul class="scenes">
+            @for (row of queue(); track row.sceneId) {
+              <li class="scene-row" [attr.data-state]="row.state" data-testid="find-missing-queued">
+                <ng-container *ngTemplateOutlet="thumb; context: { $implicit: row }" />
+                <div class="scene-copy">
+                  <div class="scene-head">
+                    <a class="scene-title" [routerLink]="['/scene', row.sceneId]">{{
+                      row.title
+                    }}</a>
+                    <span class="badge" [attr.data-state]="row.state">{{
+                      queueLabel(row.state)
+                    }}</span>
+                  </div>
+                  <p class="muted small">
+                    @if (row.studio) {
+                      {{ row.studio }} ·
+                    }
+                    @if (row.lastSearchedAt) {
+                      Searched {{ when(row.lastSearchedAt) }}:
+                      {{ outcomeLabel(row.lastOutcome ?? '') }}
+                    } @else {
+                      Not searched yet
+                    }
+                    @if (row.nextSearchAt) {
+                      · next {{ when(row.nextSearchAt) }}
+                    }
+                  </p>
+                  @if (row.lastDetail && row.state !== 'due') {
+                    <p class="muted small">{{ row.lastDetail }}</p>
+                  }
+                </div>
+              </li>
+            }
+          </ul>
+          @if (info.wanted > queue().length) {
+            <p class="muted small">Showing the first {{ queue().length }} of {{ info.wanted }}.</p>
+          }
+        }
+      }
+
+      @case ('matches') {
+        @if (info.found.length === 0) {
+          <p class="muted">
+            @if (info.settings.autoGrab) {
+              Sure matches are grabbed by themselves, so none wait here. See Grabbed.
+            } @else {
+              Nothing waiting. Each sure match found waits here for you to grab or skip.
+            }
+          </p>
+        } @else {
+          <ul class="scenes">
+            @for (row of info.found; track row.sceneId) {
+              <li class="scene-row" data-testid="find-missing-match">
+                <ng-container *ngTemplateOutlet="thumb; context: { $implicit: row }" />
+                <div class="scene-copy">
+                  <div class="scene-head">
+                    <a class="scene-title" [routerLink]="['/scene', row.sceneId]">{{
+                      row.title
+                    }}</a>
+                    <span class="badge" [attr.data-outcome]="row.outcome">{{
+                      outcomeLabel(row.outcome)
+                    }}</span>
+                  </div>
+                  @if (row.releaseTitle) {
+                    <p class="release">{{ row.releaseTitle }}</p>
+                  }
+                  <p class="muted small">
+                    Found {{ when(row.searchedAt) }}
+                    @if (row.releaseSize) {
+                      · {{ gb(row.releaseSize) }}
+                    }
+                  </p>
+                  <div class="match-actions">
+                    <button
+                      type="button"
+                      class="btn small primary"
+                      data-testid="find-missing-grab"
+                      [disabled]="busy() === row.sceneId"
+                      (click)="grab(row)"
+                    >
+                      {{ busy() === row.sceneId ? 'Working…' : 'Grab' }}
+                    </button>
+                    <button
+                      type="button"
+                      class="btn small"
+                      data-testid="find-missing-skip"
+                      [disabled]="busy() === row.sceneId"
+                      (click)="skip(row)"
+                    >
+                      Not this one
+                    </button>
+                  </div>
+                </div>
+              </li>
+            }
+          </ul>
+        }
+      }
+
+      @case ('grabbed') {
+        <p class="muted lede">
+          Every download it grabbed. Each is checked against the catalog before it’s linked: one
+          that turns out to be another scene is linked as that one, and the scene you wanted stays
+          wanted.
+        </p>
+        <div class="tried-filters" role="group" aria-label="Show">
+          @for (filter of grabFilters; track filter.id) {
+            <button
+              type="button"
+              class="chip"
+              [class.active]="grabFilter() === filter.id"
+              [attr.aria-pressed]="grabFilter() === filter.id"
+              [attr.data-testid]="'grab-filter-' + filter.id"
+              (click)="grabFilter.set(filter.id)"
+            >
+              {{ filter.label }} <span class="count">{{ grabCount(filter.id) }}</span>
+            </button>
+          }
+        </div>
+        @if (shownGrabs().length === 0) {
+          <p class="muted">Nothing here yet.</p>
+        } @else {
+          <ul class="grabs">
+            @for (row of shownGrabs(); track row.id) {
+              <li
+                class="panel grab"
+                [attr.data-state]="row.state"
+                data-testid="find-missing-grab-row"
+              >
+                <div class="scene-head">
+                  <span class="scene-title">{{ row.wanted?.title ?? row.releaseTitle }}</span>
+                  <span class="badge" [attr.data-state]="row.state">{{
+                    grabLabel(row.state)
+                  }}</span>
+                </div>
+                @if (row.state === 'wrong-scene') {
+                  <div class="compare" data-testid="find-missing-wrong">
+                    <figure>
+                      <figcaption>Grabbed for</figcaption>
+                      <ng-container *ngTemplateOutlet="thumb; context: { $implicit: row.wanted }" />
+                      @if (row.wanted; as wanted) {
+                        <a [routerLink]="['/scene', wanted.sceneId]">{{ wanted.title }}</a>
+                      }
+                    </figure>
+                    <i class="pi pi-arrow-right compare-arrow" aria-hidden="true"></i>
+                    <figure>
+                      <figcaption>It’s actually</figcaption>
+                      @if (row.actual?.imageUrl) {
+                        <ng-container
+                          *ngTemplateOutlet="thumb; context: { $implicit: row.actual }"
+                        />
+                      } @else {
+                        <div class="thumb">
+                          @if (row.arrivedImageUrl) {
+                            <img
+                              [src]="row.arrivedImageUrl"
+                              alt="A frame from the file that arrived"
+                              loading="lazy"
+                            />
+                          }
+                        </div>
+                      }
+                      @if (row.actual; as actual) {
+                        <a
+                          [routerLink]="['/scene', actual.sceneId]"
+                          data-testid="find-missing-actual"
+                          >{{ actual.title }}</a
+                        >
+                      } @else {
+                        <span class="muted small">Another scene the catalog couldn’t name</span>
+                      }
+                    </figure>
+                  </div>
+                } @else {
+                  <div class="compare single">
+                    <ng-container *ngTemplateOutlet="thumb; context: { $implicit: row.wanted }" />
+                    @if (row.arrivedImageUrl && row.state !== 'linked') {
+                      <figure>
+                        <figcaption>What arrived</figcaption>
+                        <div class="thumb">
+                          <img
+                            [src]="row.arrivedImageUrl"
+                            alt="A frame from the file that arrived"
+                            loading="lazy"
+                          />
+                        </div>
+                      </figure>
+                    }
+                  </div>
+                }
+                <p class="release">{{ row.releaseTitle }}</p>
+                @if (row.detail) {
+                  <p class="muted small">{{ row.detail }}</p>
+                }
+                <p class="muted small">
+                  Grabbed {{ when(row.grabbedAt) }}
+                  @if (row.finishedAt) {
+                    · in {{ when(row.finishedAt) }}
+                  }
+                </p>
+                <div class="match-actions">
+                  @if (row.needsCheck) {
+                    <a
+                      class="btn small primary"
+                      routerLink="/processing"
+                      data-testid="find-missing-check"
+                      >Check it on Downloads</a
+                    >
+                  }
+                  @if (row.stashSceneId && row.state !== 'on-the-way') {
+                    <a class="btn small" [routerLink]="['/library/scene', row.stashSceneId]"
+                      >Open in library</a
+                    >
+                  }
+                </div>
+              </li>
+            }
+          </ul>
+        }
+      }
+
+      @case ('searched') {
+        @if (history().length === 0) {
+          <p class="muted">No searches yet.</p>
+        } @else {
+          <ul class="scenes">
+            @for (row of history(); track row.sceneId) {
+              <li class="scene-row" data-testid="find-missing-searched">
+                <ng-container *ngTemplateOutlet="thumb; context: { $implicit: row }" />
+                <div class="scene-copy">
+                  <div class="scene-head">
+                    <a class="scene-title" [routerLink]="['/scene', row.sceneId]">{{
+                      row.title
+                    }}</a>
+                    <span class="badge" [attr.data-outcome]="row.outcome">{{
+                      outcomeLabel(row.outcome)
+                    }}</span>
+                  </div>
+                  @if (row.detail) {
+                    <p class="muted small">{{ row.detail }}</p>
+                  }
+                  <p class="muted small">
+                    Searched {{ when(row.searchedAt) }}
+                    @if (row.nextSearchAt) {
+                      · next {{ when(row.nextSearchAt) }}
+                    } @else {
+                      · no longer wanted
+                    }
+                  </p>
+                </div>
+              </li>
+            }
+          </ul>
+        }
+      }
+
+      @case ('settings') {
+        @if (form; as f) {
+          <form
+            class="panel group settings"
+            (ngSubmit)="save()"
+            data-testid="find-missing-settings"
+          >
+            <h2 class="section-title">Settings</h2>
+            <div class="switch-row">
+              <span>
+                <strong>Grab matches by itself</strong>
+                <small>Off: each match waits under Matches for you to look at first.</small>
+              </span>
+              <input
+                type="checkbox"
+                class="app-switch"
+                role="switch"
+                aria-label="Grab matches by itself"
+                name="autoGrab"
+                [(ngModel)]="f.autoGrab"
+              />
+            </div>
+            <div class="pair">
+              <label class="field">
+                <span class="field-label">Searches an hour</span>
+                <input
+                  class="text-input"
+                  type="number"
+                  min="1"
+                  max="30"
+                  name="scenesPerHour"
+                  [(ngModel)]="f.scenesPerHour"
+                />
+              </label>
+              <label class="field">
+                <span class="field-label">Downloads on their way, at most</span>
+                <input
+                  class="text-input"
+                  type="number"
+                  min="1"
+                  max="10"
+                  name="maxOnTheWay"
+                  [(ngModel)]="f.maxOnTheWay"
+                />
+              </label>
+            </div>
+            <div class="pair">
+              <label class="field">
+                <span class="field-label">Only from</span>
+                <select class="text-input" name="activeFromHour" [(ngModel)]="f.activeFromHour">
+                  <option [ngValue]="null">Any time</option>
+                  @for (hour of hours; track hour) {
+                    <option [ngValue]="hour">{{ hourLabel(hour) }}</option>
+                  }
+                </select>
+              </label>
+              <label class="field">
+                <span class="field-label">Until</span>
+                <select class="text-input" name="activeToHour" [(ngModel)]="f.activeToHour">
+                  <option [ngValue]="null">Any time</option>
+                  @for (hour of hours; track hour) {
+                    <option [ngValue]="hour">{{ hourLabel(hour) }}</option>
+                  }
+                </select>
+              </label>
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn primary" [disabled]="saving()">
+                {{ saving() ? 'Saving…' : 'Save' }}
+              </button>
+            </div>
+          </form>
+        }
+      }
     }
   }
 </main>
+
+<ng-template #thumb let-scene>
+  <div class="thumb" [class.empty]="!scene?.imageUrl">
+    @if (scene?.imageUrl) {
+      <img [src]="scene.imageUrl" alt="" loading="lazy" />
+    }
+  </div>
+</ng-template>

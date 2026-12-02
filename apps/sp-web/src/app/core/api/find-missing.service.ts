@@ -20,6 +20,8 @@ export type FindMissingOutcome = 'found' | 'grabbed' | 'none-found' | 'failed' |
 export interface FindMissingScene {
   sceneId: string;
   title: string;
+  imageUrl?: string | null;
+  studio?: string | null;
   outcome: FindMissingOutcome;
   detail: string | null;
   releaseTitle: string | null;
@@ -43,6 +45,63 @@ export interface FindMissing {
   found: FindMissingScene[];
   /** The latest searches, newest first. */
   recent: FindMissingScene[];
+  /** The scene being searched for right now; null between searches. */
+  searching?: FindMissingPicture | null;
+  /** Scenes searched at least once. */
+  searched?: number;
+  /** Wanted scenes, next to be searched first (up to 200 of `wanted`). */
+  queue?: FindMissingQueueItem[];
+  /** Downloads it grabbed, newest first, and what each turned out to be. */
+  grabs?: FindMissingGrab[];
+  grabbed?: number;
+  /** Of its downloads, how many were another scene. */
+  wrongScene?: number;
+}
+
+/** A scene as the page shows it. */
+export interface FindMissingPicture {
+  sceneId: string;
+  title: string;
+  imageUrl: string | null;
+  studio: string | null;
+  releaseDate: string | null;
+}
+
+/**
+ * Where a wanted scene is in the search: `due` (searched next, in this
+ * order), `later` (again at `nextSearchAt`), `found` (a match waits for
+ * you) or `on-the-way` (a download for it is coming in).
+ */
+export type FindMissingQueueState = 'due' | 'later' | 'found' | 'on-the-way';
+
+export interface FindMissingQueueItem extends FindMissingPicture {
+  state: FindMissingQueueState;
+  lastOutcome: FindMissingOutcome | null;
+  lastSearchedAt: string | null;
+  lastDetail: string | null;
+  nextSearchAt: string | null;
+}
+
+export type FindMissingGrabState =
+  'on-the-way' | 'linked' | 'wrong-scene' | 'held' | 'unconfirmed' | 'failed' | 'ignored';
+
+/** A download it grabbed, and what it turned out to be. */
+export interface FindMissingGrab {
+  id: string;
+  /** The scene it was grabbed for. */
+  wanted: FindMissingPicture | null;
+  releaseTitle: string;
+  state: FindMissingGrabState;
+  detail: string | null;
+  /** The scene it really is, when it's another one. */
+  actual: FindMissingPicture | null;
+  /** A frame from the file that came in, once it's in Stash. */
+  arrivedImageUrl: string | null;
+  stashSceneId: string | null;
+  /** Waiting for you on Downloads. */
+  needsCheck: boolean;
+  grabbedAt: string;
+  finishedAt: string | null;
 }
 
 /** Find missing: searches Prowlarr for wanted scenes, a few an hour. */

@@ -5,6 +5,8 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   FindMissing,
   FindMissingApiService,
+  FindMissingGrab,
+  FindMissingPicture,
   FindMissingScene,
 } from '../../core/api/find-missing.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
@@ -66,7 +68,40 @@ async function render(data: FindMissing) {
   fixture.detectChanges();
   await fixture.whenStable();
   fixture.detectChanges();
-  return { fixture, root: fixture.nativeElement as HTMLElement, api, notifications };
+  const root = fixture.nativeElement as HTMLElement;
+  const open = (tab: string) => {
+    (root.querySelector(`[data-testid="find-missing-tab-${tab}"]`) as HTMLButtonElement).click();
+    fixture.detectChanges();
+  };
+  return { fixture, root, api, notifications, open };
+}
+
+function grab(overrides: Partial<FindMissingGrab> = {}): FindMissingGrab {
+  return {
+    id: 'h1',
+    wanted: picture({ sceneId: 's1', title: 'Beach House' }),
+    releaseTitle: 'Studio.Beach.House.1080p',
+    state: 'linked',
+    detail: 'Its fingerprints match.',
+    actual: null,
+    arrivedImageUrl: '/api/media/stash/scenes/41/screenshot',
+    stashSceneId: '41',
+    needsCheck: false,
+    grabbedAt: '2026-12-01T10:00:00.000Z',
+    finishedAt: '2026-12-01T11:00:00.000Z',
+    ...overrides,
+  };
+}
+
+function picture(overrides: Partial<FindMissingPicture> = {}): FindMissingPicture {
+  return {
+    sceneId: 's1',
+    title: 'Beach House',
+    imageUrl: 'https://cdn/s1.jpg',
+    studio: 'Studio',
+    releaseDate: '2026-01-01',
+    ...overrides,
+  };
 }
 
 describe('FindMissingPageComponent', () => {
@@ -93,7 +128,8 @@ describe('FindMissingPageComponent', () => {
       releaseTitle: 'Studio.Beach.House.1080p',
       releaseSize: 2 * 1024 ** 3,
     });
-    const { root, api } = await render(status({ found: [match], recent: [match] }));
+    const { root, api, open } = await render(status({ found: [match], recent: [match] }));
+    open('matches');
     const card = root.querySelector('[data-testid="find-missing-match"]');
     expect(card?.textContent).toContain('Studio.Beach.House.1080p');
     expect(card?.textContent).toContain('2.0 GB');
@@ -102,19 +138,111 @@ describe('FindMissingPageComponent', () => {
     (root.querySelector('[data-testid="find-missing-skip"]') as HTMLButtonElement).click();
     expect(api.skip).toHaveBeenCalledWith('s1');
     // A waiting match isn't listed again under Searched.
+    open('searched');
     expect(root.querySelectorAll('[data-testid="find-missing-searched"]').length).toBe(0);
   });
 
   it('shows each search with when it’s next looked for', async () => {
-    const { root } = await render(
+    const { root, open } = await render(
       status({
         recent: [scene(), scene({ sceneId: 's2', title: 'Gone', nextSearchAt: null })],
       }),
     );
+    open('searched');
     const rows = root.querySelectorAll('[data-testid="find-missing-searched"]');
     expect(rows.length).toBe(2);
     expect(rows[0].textContent).toContain('next');
     expect(rows[1].textContent).toContain('no longer wanted');
+  });
+
+  it('shows the scene being searched and the counts at a glance', async () => {
+    const { root } = await render(
+      status({ searching: picture(), searched: 30, grabbed: 5, wrongScene: 1 }),
+    );
+    const now = root.querySelector('[data-testid="find-missing-searching"]');
+    expect(now?.textContent).toContain('Searching now');
+    expect(now?.textContent).toContain('Beach House');
+    expect(now?.querySelector('img')?.getAttribute('src')).toBe('https://cdn/s1.jpg');
+    const tiles = [...root.querySelectorAll('[data-testid="find-missing-tiles"] .tile')].map(
+      (tile) => [
+        tile.querySelector('strong')?.textContent?.trim(),
+        tile.querySelector('span')?.textContent?.trim(),
+      ],
+    );
+    expect(tiles).toContainEqual(['30', 'Searched']);
+    expect(tiles).toContainEqual(['1', 'Wrong scene']);
+  });
+
+  it('lists what is still missing, in the order it’s searched', async () => {
+    const { root, open } = await render(
+      status({
+        queue: [
+          {
+            ...picture({ sceneId: 's3', title: 'Lake' }),
+            state: 'due',
+            lastOutcome: null,
+            lastSearchedAt: null,
+            lastDetail: null,
+            nextSearchAt: null,
+          },
+          {
+            ...picture({ sceneId: 's1', title: 'Beach House' }),
+            state: 'later',
+            lastOutcome: 'none-found',
+            lastSearchedAt: '2026-12-01T10:00:00.000Z',
+            lastDetail: 'Nothing found.',
+            nextSearchAt: '2026-12-04T10:00:00.000Z',
+          },
+        ],
+      }),
+    );
+    open('queue');
+    const rows = [...root.querySelectorAll('[data-testid="find-missing-queued"]')];
+    expect(rows.map((row) => row.getAttribute('data-state'))).toEqual(['due', 'later']);
+    expect(rows[0].textContent).toContain('Not searched yet');
+    expect(rows[1].textContent).toContain('Nothing yet');
+    expect(rows[1].textContent).toContain('next');
+    expect(root.textContent).toContain('Showing the first 2 of 12');
+  });
+
+  it('shows a wrong grab beside the scene it really is', async () => {
+    const { root, open, fixture } = await render(
+      status({
+        grabbed: 2,
+        wrongScene: 1,
+        grabs: [
+          grab({
+            id: 'h2',
+            state: 'wrong-scene',
+            needsCheck: true,
+            detail: 'Its fingerprints are another scene’s.',
+            actual: picture({ sceneId: 'other', title: 'Other Scene', imageUrl: null }),
+            arrivedImageUrl: '/api/media/stash/scenes/42/screenshot',
+          }),
+          grab(),
+        ],
+      }),
+    );
+    open('grabbed');
+    const wrong = root.querySelector('[data-testid="find-missing-wrong"]');
+    expect(wrong?.textContent).toContain('Grabbed for');
+    expect(wrong?.textContent).toContain('Beach House');
+    expect(root.querySelector('[data-testid="find-missing-actual"]')?.getAttribute('href')).toBe(
+      '/scene/other',
+    );
+    // No catalog picture: the frame of the file that arrived instead.
+    expect(
+      [...(wrong?.querySelectorAll('img') ?? [])].map((img) => img.getAttribute('src')),
+    ).toEqual(['https://cdn/s1.jpg', '/api/media/stash/scenes/42/screenshot']);
+    expect(root.querySelector('[data-testid="find-missing-check"]')?.getAttribute('href')).toBe(
+      '/processing',
+    );
+
+    (root.querySelector('[data-testid="grab-filter-linked"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    const shown = root.querySelectorAll('[data-testid="find-missing-grab-row"]');
+    expect(shown.length).toBe(1);
+    expect(shown[0].getAttribute('data-state')).toBe('linked');
   });
 
   it('turns it on and off', async () => {

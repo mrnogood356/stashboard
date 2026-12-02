@@ -438,9 +438,141 @@ describe('FindMissingService', () => {
 
   it('counts a scene with a download on its way as not due', async () => {
     const { service, prisma } = setup();
-    prisma.downloadHandoff.findMany.mockResolvedValue([{ sceneId: 's1' }]);
+    prisma.downloadHandoff.findMany.mockImplementation(
+      ({ where }: { where: { status?: unknown } }) =>
+        Promise.resolve(where.status ? [{ sceneId: 's1' }] : []),
+    );
     const status = await service.status();
     expect(status.due).toBe(1);
+    expect(
+      status.queue.map((row) => [row.sceneId, row.state, row.nextSearchAt]),
+    ).toEqual([
+      ['s2', 'due', null],
+      ['s1', 'on-the-way', null],
+    ]);
+  });
+
+  it('lists what is left to search: due first, then by when each is next', async () => {
+    const { service, attempts, prisma: db } = setup();
+    db.sceneIndex.findMany.mockResolvedValue([
+      { stashId: 's1', title: 'Beach House', imageUrl: 'https://cdn/s1.jpg' },
+      { stashId: 's2', title: 'Pool Day' },
+      { stashId: 's3', title: 'Lake' },
+      { stashId: 's4', title: 'Garden' },
+    ]);
+    const searched = (sceneId: string, outcome: string, retry: number) =>
+      attempts.set(sceneId, {
+        sceneId,
+        title: sceneId,
+        outcome,
+        detail: 'Nothing found.',
+        misses: 1,
+        skippedTitles: [],
+        retryAfter: new Date(retry),
+        searchedAt: new Date(NOW - DAY),
+      });
+    searched('s1', 'none-found', NOW + 3 * DAY);
+    searched('s2', 'none-found', NOW - 1000);
+    searched('s4', 'found', NOW + 30 * DAY);
+    const status = await service.status();
+    expect(status.queue.map((row) => [row.sceneId, row.state])).toEqual([
+      // Never searched first, then the longest due.
+      ['s3', 'due'],
+      ['s2', 'due'],
+      ['s4', 'found'],
+      ['s1', 'later'],
+    ]);
+    const later = status.queue[3];
+    expect(later).toMatchObject({
+      title: 'Beach House',
+      lastOutcome: 'none-found',
+      lastDetail: 'Nothing found.',
+      nextSearchAt: new Date(NOW + 3 * DAY).toISOString(),
+    });
+    expect(later.imageUrl).toContain('https://cdn/s1.jpg');
+    expect(status.due).toBe(2);
+  });
+
+  it('shows the scene being searched while the search runs', async () => {
+    const { service, downloads } = setup();
+    let during: unknown = 'unset';
+    downloads.searchReleases.mockImplementation(async () => {
+      during = (await service.status()).searching;
+      return { releases: [], queries: [] };
+    });
+    await service.tick(true);
+    expect(during).toMatchObject({ sceneId: 's1', title: 'Beach House' });
+    expect((await service.status()).searching).toBeNull();
+  });
+
+  it('lists its grabs with the scene each really was', async () => {
+    const { service, prisma: db } = setup();
+    const grab = (overrides: Record<string, unknown>) => ({
+      id: 'h1',
+      sceneId: 's1',
+      releaseTitle: 'Studio.Beach.House',
+      status: 'imported',
+      verdict: 'confirmed',
+      verdictDetail: 'Its fingerprints match.',
+      actualSceneId: null,
+      actualTitle: null,
+      reviewAnswer: null,
+      reviewedAt: null,
+      stashSceneId: '41',
+      error: null,
+      createdAt: new Date(NOW - DAY),
+      finishedAt: new Date(NOW - DAY / 2),
+      ...overrides,
+    });
+    db.downloadHandoff.findMany.mockImplementation(
+      ({ where }: { where: { status?: unknown } }) =>
+        Promise.resolve(
+          where.status
+            ? []
+            : [
+                grab({
+                  id: 'h3',
+                  status: 'downloading',
+                  verdict: null,
+                  stashSceneId: null,
+                  finishedAt: null,
+                }),
+                grab({
+                  id: 'h2',
+                  sceneId: 's2',
+                  verdict: 'different',
+                  verdictDetail: 'Its fingerprints are another scene’s.',
+                  actualSceneId: 'other',
+                  actualTitle: 'Other Scene',
+                  stashSceneId: '42',
+                }),
+                grab({}),
+              ],
+        ),
+    );
+    db.downloadHandoff.count.mockResolvedValue(1);
+    db.sceneIndex.findMany.mockResolvedValue([
+      { stashId: 's1', title: 'Beach House', imageUrl: 'https://cdn/s1.jpg' },
+      { stashId: 's2', title: 'Pool Day' },
+    ]);
+    const status = await service.status();
+    expect(status.grabs.map((row) => [row.id, row.state])).toEqual([
+      ['h3', 'on-the-way'],
+      ['h2', 'wrong-scene'],
+      ['h1', 'linked'],
+    ]);
+    const wrong = status.grabs[1];
+    expect(wrong.wanted).toMatchObject({ sceneId: 's2', title: 'Pool Day' });
+    // Not in the index: still named, from what the check found.
+    expect(wrong.actual).toMatchObject({
+      sceneId: 'other',
+      title: 'Other Scene',
+      imageUrl: null,
+    });
+    expect(wrong.arrivedImageUrl).toContain('scenes/42/screenshot');
+    expect(wrong.needsCheck).toBe(true);
+    expect(status.grabs[2].actual).toBeNull();
+    expect(status.grabs[0].arrivedImageUrl).toBeNull();
   });
 
   it('lists a waiting match however many searches came after it', async () => {

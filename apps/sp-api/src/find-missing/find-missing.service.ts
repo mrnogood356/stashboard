@@ -22,13 +22,24 @@ import {
   DownloadsService,
   type MatchedProwlarrRelease,
 } from '../downloads/downloads.service';
+import { libraryScreenshot } from '../download-handoff/download-processing.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { withStashImageSize } from '../providers/stashdb/stashdb-image-url.util';
 import { CatalogProviderService } from '../providers/catalog/catalog-provider.service';
 import {
   hourIn,
   inActiveHours,
   validTimeZone,
 } from '../smaller-copies/smaller-copies.util';
+import {
+  type FindMissingGrabDto,
+  type FindMissingPictureDto,
+  type FindMissingQueueDto,
+  type FindMissingQueueState,
+  grabNeedsCheck,
+  grabStateOf,
+  queueOrder,
+} from './find-missing-activity';
 import { pickMissingRelease, waitAfterMisses } from './find-missing.util';
 
 const KEY = 'GLOBAL';
@@ -47,6 +58,10 @@ const WANTED: SceneLifecycle[] = [
 ];
 /** Searches shown on the page. */
 const RECENT_SHOWN = 300;
+/** Wanted scenes listed under Up next. */
+const QUEUE_SHOWN = 200;
+/** Its downloads listed under Grabbed. */
+const GRABS_SHOWN = 100;
 
 /** A grab that was sent, but whose record couldn't be written. */
 class GrabbedButNotNoted extends Error {}
@@ -73,6 +88,8 @@ export interface FindMissingSettingsInput {
 export interface FindMissingSceneDto {
   sceneId: string;
   title: string;
+  imageUrl: string | null;
+  studio: string | null;
   /** found | grabbed | none-found | failed | skipped */
   outcome: string;
   detail: string | null;
@@ -99,6 +116,30 @@ export interface FindMissingDto {
   found: FindMissingSceneDto[];
   /** The latest searches, newest first. */
   recent: FindMissingSceneDto[];
+  /** The scene being searched for right now; null between searches. */
+  searching: FindMissingPictureDto | null;
+  /** Scenes searched at least once. */
+  searched: number;
+  /** Wanted scenes, next to be searched first (up to 200 of `wanted`). */
+  queue: FindMissingQueueDto[];
+  /** Downloads it grabbed, newest first, and what each turned out to be. */
+  grabs: FindMissingGrabDto[];
+  /** All its downloads, and how many were another scene. */
+  grabbed: number;
+  wrongScene: number;
+}
+
+/** A wanted scene and where it is in the search. */
+interface PlannedScene {
+  sceneId: string;
+  title: string;
+  imageUrl: string | null;
+  studio: string | null;
+  releaseDate: string | null;
+  /** A download for it is on its way. */
+  busy: boolean;
+  /** When it may be searched again; 0 when never searched. */
+  retryAt: number;
 }
 
 /**
@@ -114,6 +155,8 @@ export interface FindMissingDto {
 export class FindMissingService {
   private readonly logger = new Logger(FindMissingService.name);
   private running = false;
+  /** The scene being searched for right now. */
+  private current: FindMissingPictureDto | null = null;
   private lastSearchAt: number | null = null;
   /** Scenes whose match is being sent right now. */
   private readonly sending = new Set<string>();
@@ -164,31 +207,40 @@ export class FindMissingService {
 
   async status(notice?: string | null): Promise<FindMissingDto> {
     const settings = await this.getSettings();
-    const [wantedIds, attempts, onTheWay, blocked, dueScenes] =
+    const [plan, attempts, onTheWay, blocked, searched, grabs] =
       await Promise.all([
-        this.wantedIds(),
+        this.plan(),
         this.prisma.findMissingAttempt.findMany({
           orderBy: { searchedAt: 'desc' },
           take: RECENT_SHOWN,
         }),
         this.onTheWay(),
         this.blockedBy(settings),
-        this.dueScenes(),
+        this.prisma.findMissingAttempt.count(),
+        this.grabs(),
       ]);
+    const wantedIds = plan.map((scene) => scene.sceneId);
     const wanted = new Set(wantedIds);
-    // Read on their own: a match waiting for you stays listed however
-    // many other scenes were searched since.
-    const waiting =
+    // Read on their own: a match waiting for you, and each wanted scene's
+    // last search, whatever else was searched since.
+    const lastSearch =
       wantedIds.length > 0
         ? await this.prisma.findMissingAttempt.findMany({
-            where: { outcome: 'found', sceneId: { in: wantedIds } },
-            orderBy: { searchedAt: 'desc' },
+            where: { sceneId: { in: wantedIds } },
           })
         : [];
-    const due = dueScenes.length;
+    const lastOf = new Map(lastSearch.map((row) => [row.sceneId, row]));
+    const waiting = lastSearch
+      .filter((row) => row.outcome === 'found')
+      .sort((a, b) => b.searchedAt.getTime() - a.searchedAt.getTime());
+    const now = this.now();
+    const due = plan.filter((scene) => isDue(scene, now)).length;
+    const picture = new Map(plan.map((scene) => [scene.sceneId, scene]));
     const toDto = (row: FindMissingAttempt): FindMissingSceneDto => ({
       sceneId: row.sceneId,
       title: row.title,
+      imageUrl: picture.get(row.sceneId)?.imageUrl ?? null,
+      studio: picture.get(row.sceneId)?.studio ?? null,
       outcome: row.outcome,
       detail: row.detail,
       releaseTitle: row.releaseTitle,
@@ -198,6 +250,38 @@ export class FindMissingService {
         ? row.retryAfter.toISOString()
         : null,
     });
+    const queue = plan
+      .map((scene, order) => {
+        const last = lastOf.get(scene.sceneId);
+        const state: FindMissingQueueState = scene.busy
+          ? 'on-the-way'
+          : isDue(scene, now)
+            ? 'due'
+            : last?.outcome === 'found'
+              ? 'found'
+              : 'later';
+        return {
+          state,
+          // By when each is searched next (due: the search's own order);
+          // ones on their way in the order they were asked for.
+          order: state === 'on-the-way' ? order : scene.retryAt,
+          scene,
+          last,
+        };
+      })
+      .sort(queueOrder)
+      .slice(0, QUEUE_SHOWN)
+      .map(({ state, scene, last }): FindMissingQueueDto => ({
+        ...pictureOf(scene),
+        state,
+        lastOutcome: last?.outcome ?? null,
+        lastSearchedAt: last?.searchedAt.toISOString() ?? null,
+        lastDetail: last?.detail ?? null,
+        nextSearchAt:
+          state === 'later' || state === 'found'
+            ? new Date(scene.retryAt).toISOString()
+            : null,
+      }));
     return {
       settings: {
         enabled: settings.enabled,
@@ -217,6 +301,12 @@ export class FindMissingService {
       // A match for a scene that's since come in some other way is dropped.
       found: waiting.map(toDto),
       recent: attempts.map(toDto),
+      searching: this.current,
+      searched,
+      queue,
+      grabs: grabs.rows,
+      grabbed: grabs.total,
+      wrongScene: grabs.wrong,
     };
   }
 
@@ -374,7 +464,12 @@ export class FindMissingService {
         return 'Nothing is due a search right now.';
       }
       this.lastSearchAt = this.now();
-      await this.searchOne(next, settings);
+      this.current = pictureOf(next);
+      try {
+        await this.searchOne(next, settings);
+      } finally {
+        this.current = null;
+      }
       return null;
     } catch (error) {
       this.logger.warn(`Find missing check failed: ${messageOf(error)}`);
@@ -577,22 +672,28 @@ export class FindMissingService {
   }
 
   /** The next wanted scene due a search: never searched first, then the longest due. */
-  private async nextDue(): Promise<{ sceneId: string; title: string } | null> {
-    const next = (await this.dueScenes())[0];
-    return next ?? null;
+  private async nextDue(): Promise<PlannedScene | null> {
+    const now = this.now();
+    const due = (await this.plan()).filter((scene) => isDue(scene, now));
+    due.sort((a, b) => a.retryAt - b.retryAt);
+    return due[0] ?? null;
   }
 
   /**
-   * Wanted scenes due a search, next first: no download on its way for it
-   * and its wait over. The page's count and the search use the same list.
+   * Every wanted scene, oldest request first: whether a download for it is
+   * on its way (sent by you, Whisparr or this) and when it may be searched
+   * again. The page's counts and the search read the same list.
    */
-  private async dueScenes(): Promise<
-    Array<{ sceneId: string; title: string }>
-  > {
-    const now = new Date(this.now());
+  private async plan(): Promise<PlannedScene[]> {
     const scenes = await this.prisma.sceneIndex.findMany({
       where: { computedLifecycle: { in: WANTED } },
-      select: { stashId: true, title: true },
+      select: {
+        stashId: true,
+        title: true,
+        imageUrl: true,
+        studioName: true,
+        releaseDate: true,
+      },
       orderBy: { requestUpdatedAt: 'asc' },
     });
     if (scenes.length === 0) {
@@ -604,7 +705,6 @@ export class FindMissingService {
         where: { sceneId: { in: ids } },
         select: { sceneId: true, retryAfter: true },
       }),
-      // A download for it already on its way (sent by you, Whisparr or this).
       this.prisma.downloadHandoff.findMany({
         where: { sceneId: { in: ids }, status: { in: OPEN_HANDOFF_STATUSES } },
         select: { sceneId: true },
@@ -614,19 +714,128 @@ export class FindMissingService {
     const retryAt = new Map(
       attempts.map((row) => [row.sceneId, row.retryAfter.getTime()]),
     );
-    const due = scenes
-      .filter(
-        (scene) =>
-          !busy.has(scene.stashId) &&
-          (retryAt.get(scene.stashId) ?? 0) <= now.getTime(),
-      )
-      .sort(
-        (a, b) => (retryAt.get(a.stashId) ?? 0) - (retryAt.get(b.stashId) ?? 0),
-      );
-    return due.map((scene) => ({
+    return scenes.map((scene) => ({
       sceneId: scene.stashId,
       title: scene.title ?? `Scene ${scene.stashId}`,
+      imageUrl: scene.imageUrl ?? null,
+      studio: scene.studioName ?? null,
+      releaseDate: scene.releaseDate ?? null,
+      busy: busy.has(scene.stashId),
+      retryAt: retryAt.get(scene.stashId) ?? 0,
     }));
+  }
+
+  /**
+   * Its downloads, newest first, with what each turned out to be: the
+   * scene it was for, and the one it really is when it's another.
+   */
+  private async grabs(): Promise<{
+    rows: FindMissingGrabDto[];
+    total: number;
+    wrong: number;
+  }> {
+    const noted = await this.prisma.findMissingAttempt.findMany({
+      where: { handoffId: { not: null } },
+      select: { handoffId: true },
+    });
+    const ids = noted
+      .map((row) => row.handoffId)
+      .filter((id): id is string => !!id);
+    const mine = {
+      OR: [{ requestedBy: FIND_MISSING }, { id: { in: ids } }],
+    };
+    const [rows, total, wrong] = await Promise.all([
+      this.prisma.downloadHandoff.findMany({
+        where: mine,
+        orderBy: { createdAt: 'desc' },
+        take: GRABS_SHOWN,
+      }),
+      this.prisma.downloadHandoff.count({ where: mine }),
+      this.prisma.downloadHandoff.count({
+        where: {
+          AND: [
+            mine,
+            {
+              OR: [
+                { verdict: 'different', reviewAnswer: { not: 'right' } },
+                { verdict: 'different', reviewAnswer: null },
+                { reviewAnswer: { in: ['wrong', 'wrong-delete'] } },
+              ],
+            },
+          ],
+        },
+      }),
+    ]);
+    const sceneIds = [
+      ...new Set(
+        rows.flatMap((row) =>
+          [row.sceneId, row.actualSceneId].filter((id): id is string => !!id),
+        ),
+      ),
+    ];
+    const known =
+      sceneIds.length > 0
+        ? await this.prisma.sceneIndex.findMany({
+            where: { stashId: { in: sceneIds } },
+            select: {
+              stashId: true,
+              title: true,
+              imageUrl: true,
+              studioName: true,
+              releaseDate: true,
+            },
+          })
+        : [];
+    const scenes = new Map(known.map((scene) => [scene.stashId, scene]));
+    const picture = (
+      id: string | null,
+      fallbackTitle: string | null,
+    ): FindMissingPictureDto | null => {
+      if (!id) {
+        return null;
+      }
+      const scene = scenes.get(id);
+      return {
+        sceneId: id,
+        title: scene?.title ?? fallbackTitle ?? `Scene ${id}`,
+        imageUrl: scene?.imageUrl
+          ? withStashImageSize(scene.imageUrl, 600)
+          : null,
+        studio: scene?.studioName ?? null,
+        releaseDate: scene?.releaseDate ?? null,
+      };
+    };
+    return {
+      rows: rows.map((row) => {
+        const state = grabStateOf(row);
+        return {
+          id: row.id,
+          wanted: picture(row.sceneId, null),
+          releaseTitle: row.releaseTitle,
+          state,
+          detail:
+            state === 'failed' || state === 'ignored'
+              ? row.error
+              : row.verdictDetail,
+          actual:
+            state === 'wrong-scene'
+              ? picture(row.actualSceneId, row.actualTitle)
+              : null,
+          // The file that came in, once Stash has it (and it wasn't deleted).
+          arrivedImageUrl:
+            row.stashSceneId && row.reviewAnswer !== 'wrong-delete'
+              ? libraryScreenshot(row.stashSceneId)
+              : null,
+          stashSceneId:
+            row.reviewAnswer === 'wrong-delete' ? null : row.stashSceneId,
+          needsCheck: grabNeedsCheck(row),
+          grabbedAt: row.createdAt.toISOString(),
+          finishedAt: row.finishedAt?.toISOString() ?? null,
+        };
+      }),
+      total,
+      wrong,
+    };
   }
 
   /**
@@ -662,4 +871,19 @@ export class FindMissingService {
       },
     });
   }
+}
+
+/** Due a search: no download on its way for it, and its wait over. */
+function isDue(scene: PlannedScene, now: number): boolean {
+  return !scene.busy && scene.retryAt <= now;
+}
+
+function pictureOf(scene: PlannedScene): FindMissingPictureDto {
+  return {
+    sceneId: scene.sceneId,
+    title: scene.title,
+    imageUrl: scene.imageUrl ? withStashImageSize(scene.imageUrl, 600) : null,
+    studio: scene.studio,
+    releaseDate: scene.releaseDate,
+  };
 }
