@@ -1395,32 +1395,34 @@ export class DownloadHandoffService {
     }
     let finalPath = row.finalPath;
     let sceneId: string | undefined;
+    // Moved by an earlier pass that stopped before saving: found again
+    // through the Stash scene that pass saved. That scene is the download
+    // itself, so it comes first: another scene for the catalog entry may be
+    // some other file.
+    const resumed = row.stashSceneId
+      ? await this.resumeFromScene(config, row.stashSceneId, finalPath)
+      : null;
     // Gone from where it was put: moved since (renamed into its own folder,
     // say). If Stash already has the catalog scene, that's it: looking for
     // the old path would only scan the folder again and again.
-    const moved = row.sceneId
-      ? await this.movedInStash(
-          config,
-          row.sceneId,
-          finalPath,
-          row.replacesStashSceneId,
-          row.createdAt,
-        )
-      : null;
+    const moved =
+      !resumed && row.sceneId
+        ? await this.movedInStash(
+            config,
+            row.sceneId,
+            finalPath,
+            row.replacesStashSceneId,
+            row.createdAt,
+          )
+        : null;
     // Found without a file path: where it is can't be saved for a retry.
     const knownPath = !moved || !!moved.path;
-    // Moved by an earlier pass that stopped before saving: found again
-    // through the Stash scene that pass saved.
-    const resumed =
-      !moved && row.stashSceneId
-        ? await this.resumeFromScene(config, row.stashSceneId, finalPath)
-        : null;
-    if (moved) {
-      sceneId = moved.sceneId;
-      finalPath = moved.path ?? finalPath;
-    } else if (resumed) {
+    if (resumed) {
       sceneId = row.stashSceneId!;
       finalPath = resumed;
+    } else if (moved) {
+      sceneId = moved.sceneId;
+      finalPath = moved.path ?? finalPath;
     }
     try {
       sceneId ??= await this.findInStash(config, finalPath);
@@ -1656,20 +1658,24 @@ export class DownloadHandoffService {
     why: string,
   ): Promise<void> {
     const detail = `Not replaced. ${why}`.slice(0, 300);
-    await Promise.all([
-      this.prisma.smallerCopyAttempt
-        .updateMany({
+    // Together or not at all: Smaller copies settles a try left 'grabbed'
+    // along with its attempt, but not an attempt whose try was settled.
+    await this.prisma
+      .$transaction([
+        this.prisma.smallerCopyAttempt.updateMany({
           where: { handoffId: row.id },
           data: { outcome: 'kept-both', detail },
-        })
-        .catch(() => undefined),
-      this.prisma.smallerCopyTry
-        .updateMany({
+        }),
+        this.prisma.smallerCopyTry.updateMany({
           where: { handoffId: row.id },
           data: { outcome: 'kept-both', detail },
-        })
-        .catch(() => undefined),
-    ]);
+        }),
+      ])
+      .catch((error: unknown) =>
+        this.logger.warn(
+          `Couldn't note that “${row.releaseTitle}” kept both copies: ${messageOf(error)}`,
+        ),
+      );
   }
 
   /**

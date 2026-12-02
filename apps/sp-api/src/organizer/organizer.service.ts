@@ -2109,15 +2109,16 @@ export class OrganizerService
     sceneId: string,
     catalog: { provider: CatalogProviderKey; sceneId: string },
   ): Promise<void> {
+    // Read through Stash alone first: a scene with no links has nothing to
+    // take off, and needs no catalog set up.
+    const scene = await this.stash.getOrganizerScene(
+      await this.stashConfig(),
+      sceneId,
+    );
+    if (!scene || scene.stashIds.length === 0) {
+      return;
+    }
     const context = await this.context();
-    const scene = await this.stash.getOrganizerScene(context.config, sceneId);
-    if (!scene) {
-      return;
-    }
-    // No links at all: nothing to take off, and no need to reach the catalog.
-    if (scene.stashIds.length === 0) {
-      return;
-    }
     // Only this catalog's link: another catalog may use the same id.
     const source = await this.sourceForProvider(context, catalog.provider);
     const ids = new Set([catalog.sceneId]);
