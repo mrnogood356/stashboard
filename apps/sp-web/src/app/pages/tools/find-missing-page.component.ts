@@ -121,9 +121,10 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
   protected readonly shownGrabs = computed(() => {
     const filter = this.grabFilter();
     const older = this.older();
+    // The status's copy last, so it wins for a row in both.
     const rows = [
-      ...this.grabs().filter((row) => this.inFilter(row, filter)),
       ...(older?.filter === filter ? older.rows : []),
+      ...this.grabs().filter((row) => this.inFilter(row, filter)),
     ];
     // Once each, newest first: a page can repeat one sent with the status.
     return [...new Map(rows.map((row) => [row.id, row])).values()].sort(
@@ -199,10 +200,12 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
         if (this.grabFilter() !== filter) {
           return;
         }
-        const before = this.older();
+        // Keeps everything shown so far, not just the pages: a refresh moves
+        // the status's newest 100 on, and the ones it lets go of are older
+        // than where these pages start, so they'd be lost from the list.
         this.older.set({
           filter,
-          rows: [...(before?.filter === filter ? before.rows : []), ...page.grabs],
+          rows: [...this.shownGrabs(), ...page.grabs],
           next: page.next,
         });
       },

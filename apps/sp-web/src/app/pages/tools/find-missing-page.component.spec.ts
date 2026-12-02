@@ -356,6 +356,39 @@ describe('FindMissingPageComponent', () => {
     expect(root.querySelector('[data-testid="find-missing-show-older"]')).not.toBeNull();
   });
 
+  it('keeps every row shown after a refresh moves the newest ones on', async () => {
+    const wrong = (id: string, at: string) => grab({ id, state: 'wrong-scene', grabbedAt: at });
+    const h1 = wrong('h1', '2026-12-01T10:00:00.000Z');
+    const h100 = wrong('h100', '2026-11-20T10:00:00.000Z');
+    const { root, api, open, fixture } = await render(
+      status({ grabbed: 300, wrongScene: 3, grabsAfter: 'h100', grabs: [h1, h100] }),
+    );
+    open('grabbed');
+    (root.querySelector('[data-testid="grab-filter-wrong-scene"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    api.moreGrabs.mockReturnValueOnce(
+      of({ grabs: [wrong('h150', '2026-11-01T00:00:00.000Z')], next: null }),
+    );
+    (root.querySelector('[data-testid="find-missing-show-older"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    // A newer one came in: the status's newest 100 no longer reach h100.
+    api.status.mockReturnValueOnce(
+      of(
+        status({
+          grabbed: 301,
+          wrongScene: 4,
+          grabsAfter: 'h99',
+          grabs: [wrong('h0', '2026-12-02T10:00:00.000Z'), h1],
+        }),
+      ),
+    );
+    (fixture.componentInstance as unknown as { refresh(): void }).refresh();
+    fixture.detectChanges();
+    const ids = [...root.querySelectorAll('[data-testid="find-missing-grab-row"]')].length;
+    // h0, h1, h100 and h150: none lost.
+    expect(ids).toBe(4);
+  });
+
   it('turns it on and off', async () => {
     const { root, api } = await render(
       status({ settings: { ...status().settings, enabled: false } }),
