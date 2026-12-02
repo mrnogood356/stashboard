@@ -28,6 +28,7 @@ describe('DownloadHandoffService', () => {
   let settings: Record<string, unknown>;
   let integrations: Record<string, Record<string, unknown> | null>;
   let prisma: Record<string, Record<string, jest.Mock>>;
+  let transaction: jest.Mock;
   let sabnzbd: Record<string, jest.Mock>;
   let stash: Record<string, jest.Mock>;
   let organizer: Record<string, jest.Mock>;
@@ -57,10 +58,16 @@ describe('DownloadHandoffService', () => {
     finalPath: null,
     stashSceneId: null,
     replacesStashSceneId: null,
+    stashFileId: null,
     rematchTriedAt: null,
     placePending: false,
     matchedBy: null,
     stashWaitSince: null,
+    verdict: null,
+    verdictDetail: null,
+    actualSceneId: null,
+    actualTitle: null,
+    reviewedAt: null,
     error: null,
     attempts: 0,
     finishedAt: null,
@@ -209,11 +216,19 @@ describe('DownloadHandoffService', () => {
     };
     organizer = {
       linkDownloadedScene: jest.fn().mockResolvedValue({ title: 'Beach Day' }),
+      unlinkDownloadedScene: jest.fn().mockResolvedValue(undefined),
+      checkDownloadedScene: jest.fn().mockResolvedValue({
+        verdict: 'confirmed',
+        detail: 'FansDB knows this file as the scene it was grabbed for.',
+        actual: null,
+      }),
       placeInSceneFolder: jest.fn((_sceneId: string, file: string) =>
         Promise.resolve({ to: file, reason: null }),
       ),
     };
     activity = { record: jest.fn().mockResolvedValue(undefined) };
+    transaction = jest.fn((ops: Array<Promise<unknown>>) => Promise.all(ops));
+    Object.assign(prisma, { $transaction: transaction });
     service = new DownloadHandoffService(
       prisma as unknown as PrismaService,
       sabnzbd as unknown as SabnzbdAdapter,
@@ -732,6 +747,283 @@ describe('DownloadHandoffService', () => {
       expect(imported?.detail).toContain(`Put in its folder: ${inFolder}`);
       expect(imported?.detail).toContain('Linked to FansDB scene fdb-scene-1.');
     });
+
+    it('links a download that turns out to be another scene as that scene, and remembers it', async () => {
+      rows.push(handoff({ id: 'h1' }));
+      await write(video());
+      sabnzbd.history.mockResolvedValue([historyEntry()]);
+      organizer.checkDownloadedScene.mockResolvedValue({
+        verdict: 'different',
+        detail:
+          'FansDB knows this file as “Pool Day”, not the scene it was grabbed for.',
+        actual: { sceneId: 'fdb-other', title: 'Pool Day' },
+      });
+
+      await service.checkOpen();
+
+      // Filed as what it is, so the scene you wanted isn't shown as yours.
+      expect(organizer.linkDownloadedScene).toHaveBeenCalledWith('77', {
+        provider: 'FANSDB',
+        sceneId: 'fdb-other',
+      });
+      expect(row()).toMatchObject({
+        status: 'imported',
+        verdict: 'different',
+        actualSceneId: 'fdb-other',
+        actualTitle: 'Pool Day',
+      });
+      // The same release is then marked when searching for that scene again.
+      const failed = await service.failedReleases(
+        [row().releaseTitle],
+        'fdb-scene-1',
+      );
+      expect([...failed.values()][0]).toContain('“Pool Day”');
+    });
+
+    it('links nothing when the download’s length is far off and the catalog doesn’t know it', async () => {
+      rows.push(handoff({ id: 'h1' }));
+      await write(video());
+      sabnzbd.history.mockResolvedValue([historyEntry()]);
+      organizer.checkDownloadedScene.mockResolvedValue({
+        verdict: 'held',
+        detail:
+          'FansDB doesn’t know this file yet, and it runs 8 min where the scene runs 34 min.',
+        actual: null,
+      });
+
+      await service.checkOpen();
+
+      // A link to the wanted scene it may already carry comes off.
+      expect(organizer.unlinkDownloadedScene).toHaveBeenCalledWith('77', {
+        provider: expect.any(String),
+        sceneId: expect.any(String),
+      });
+      expect(organizer.linkDownloadedScene).not.toHaveBeenCalled();
+      expect(organizer.placeInSceneFolder).not.toHaveBeenCalled();
+      expect(row()).toMatchObject({
+        status: 'imported',
+        stashSceneId: '77',
+        verdict: 'held',
+      });
+      expect(activity.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: expect.stringContaining('may be the wrong scene') as unknown,
+          status: 'partial',
+        }),
+      );
+    });
+
+    it('finds a download an earlier pass moved, through the Stash scene it saved', async () => {
+      rows.push(
+        handoff({
+          id: 'h1',
+          status: 'completed',
+          stashSceneId: '77',
+          finalPath: path.join(destination, 'gone', 'Old.Name.mkv'),
+        }),
+      );
+      stash.getOrganizerScene.mockResolvedValue({
+        id: '77',
+        files: [{ id: 'f1', path: '/library/Studio/Old.Name.mkv' }],
+      });
+
+      await service.checkOpen();
+
+      expect(organizer.checkDownloadedScene).toHaveBeenCalledWith(
+        '77',
+        expect.anything(),
+        '/library/Studio/Old.Name.mkv',
+      );
+      expect(row()).toMatchObject({ status: 'imported', stashSceneId: '77' });
+    });
+
+    it('finds a moved download by the Stash file it saved, renamed or not', async () => {
+      rows.push(
+        handoff({
+          id: 'h1',
+          status: 'completed',
+          stashSceneId: '77',
+          stashFileId: 'f1',
+          finalPath: path.join(destination, 'gone', 'Old.Name.mkv'),
+        }),
+      );
+      stash.getOrganizerScene.mockResolvedValue({
+        id: '77',
+        files: [{ id: 'f1', path: '/library/Studio/Beach Day (2026).mkv' }],
+      });
+
+      await service.checkOpen();
+
+      expect(organizer.checkDownloadedScene).toHaveBeenCalledWith(
+        '77',
+        expect.anything(),
+        '/library/Studio/Beach Day (2026).mkv',
+      );
+    });
+
+    it('never takes another file, the only one left on the saved scene, for the download', async () => {
+      rows.push(
+        handoff({
+          id: 'h1',
+          status: 'completed',
+          stashSceneId: '77',
+          finalPath: path.join(destination, 'gone', 'Old.Name.mkv'),
+        }),
+      );
+      stash.getOrganizerScene.mockResolvedValue({
+        id: '77',
+        files: [{ id: 'f9', path: '/library/Other/Something.Else.mkv' }],
+      });
+
+      await service.checkOpen();
+
+      expect(organizer.checkDownloadedScene).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        '/library/Other/Something.Else.mkv',
+      );
+    });
+
+    it('takes no other file for a download whose saved file is gone, even the only scene for its catalog entry', async () => {
+      rows.push(
+        handoff({
+          id: 'h1',
+          status: 'completed',
+          stashSceneId: '77',
+          stashFileId: 'f1',
+          finalPath: path.join(destination, 'gone', 'Old.Name.mkv'),
+        }),
+      );
+      stash.findScenesByStashId.mockResolvedValue([{ id: '88' }]);
+      stash.getOrganizerScene.mockImplementation(
+        (_config: unknown, id: string) =>
+          Promise.resolve(
+            id === '77'
+              ? { id: '77', files: [] }
+              : {
+                  id: '88',
+                  createdAt: new Date(Date.now() + 60_000).toISOString(),
+                  files: [{ id: 'f9', path: '/library/Other/Renamed.mkv' }],
+                },
+          ),
+      );
+
+      await service.checkOpen();
+
+      expect(organizer.checkDownloadedScene).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        '/library/Other/Renamed.mkv',
+      );
+    });
+
+    it('follows its saved file, not another file now at its old path', async () => {
+      const oldPath = path.join(destination, 'Old.Name.mkv');
+      // Another file took the old path since.
+      await write(oldPath);
+      rows.push(
+        handoff({
+          id: 'h1',
+          status: 'completed',
+          stashSceneId: '77',
+          stashFileId: 'f1',
+          finalPath: oldPath,
+        }),
+      );
+      stash.getOrganizerScene.mockResolvedValue({
+        id: '77',
+        files: [{ id: 'f1', path: '/library/Studio/Renamed.mkv' }],
+      });
+
+      await service.checkOpen();
+
+      expect(organizer.checkDownloadedScene).toHaveBeenCalledWith(
+        '77',
+        expect.anything(),
+        '/library/Studio/Renamed.mkv',
+      );
+      expect(organizer.checkDownloadedScene).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        oldPath,
+      );
+    });
+
+    it('prefers the Stash scene it saved over another one for the same catalog scene', async () => {
+      rows.push(
+        handoff({
+          id: 'h1',
+          status: 'completed',
+          stashSceneId: '77',
+          finalPath: path.join(destination, 'gone', 'Old.Name.mkv'),
+        }),
+      );
+      // Another, newer scene in Stash is linked to the wanted catalog scene.
+      stash.findScenesByStashId.mockResolvedValue([{ id: '88' }]);
+      stash.getOrganizerScene.mockImplementation(
+        (_config: unknown, id: string) =>
+          Promise.resolve(
+            id === '77'
+              ? {
+                  id: '77',
+                  files: [{ id: 'f1', path: '/library/Studio/Old.Name.mkv' }],
+                }
+              : {
+                  id: '88',
+                  createdAt: new Date(Date.now() + 60_000).toISOString(),
+                  files: [{ id: 'f9', path: '/library/Other/Old.Name.mkv' }],
+                },
+          ),
+      );
+
+      await service.checkOpen();
+
+      expect(organizer.checkDownloadedScene).toHaveBeenCalledWith(
+        '77',
+        expect.anything(),
+        '/library/Studio/Old.Name.mkv',
+      );
+      expect(stash.findScenesByStashId).not.toHaveBeenCalled();
+      expect(row()).toMatchObject({ status: 'imported', stashSceneId: '77' });
+    });
+
+    it.each([
+      ['held', null],
+      ['different', { sceneId: 'fdb-other', title: 'Pool Day' }],
+    ] as const)(
+      'leaves the old copy’s scene alone when a %s replacement lands on it',
+      async (verdict, actual) => {
+        rows.push(handoff({ id: 'h1', replacesStashSceneId: '77' }));
+        prisma.smallerCopyAttempt = {
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        };
+        await write(video());
+        sabnzbd.history.mockResolvedValue([historyEntry()]);
+        organizer.checkDownloadedScene.mockResolvedValue({
+          verdict,
+          detail: 'It may not be the scene.',
+          actual,
+        });
+
+        await service.checkOpen();
+
+        // The old copy's links stay as they are.
+        expect(organizer.unlinkDownloadedScene).not.toHaveBeenCalled();
+        // Kept-both is noted on the attempt and its try together.
+        expect(transaction).toHaveBeenCalledWith([
+          expect.anything(),
+          expect.anything(),
+        ]);
+        expect(organizer.linkDownloadedScene).not.toHaveBeenCalled();
+        // Checked, so it never takes a place on the Downloads cards.
+        expect(row()).toMatchObject({
+          status: 'imported',
+          stashSceneId: '77',
+          verdict,
+          reviewedAt: expect.any(Date) as unknown,
+        });
+      },
+    );
 
     it('says why when it couldn’t go into its own folder, leaving it in place', async () => {
       rows.push(handoff({ id: 'h1' }));

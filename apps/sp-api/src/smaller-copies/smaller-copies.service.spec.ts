@@ -15,6 +15,8 @@ describe('SmallerCopiesService', () => {
     status: string;
     error: string | null;
     replacesStashSceneId?: string;
+    verdict?: string;
+    verdictDetail?: string;
     stashSceneId?: string;
   }>;
   let files: Array<Record<string, unknown>>;
@@ -881,6 +883,23 @@ describe('SmallerCopiesService', () => {
       outcome: 'replaced',
       detail: 'Deleted /lib/old.mkv.',
     });
+  });
+
+  it('takes why both were kept from the download when it wasn’t written down', async () => {
+    await service.tick(true);
+    // Imported, but held as maybe the wrong scene; noting kept-both failed.
+    handoffRows.push({
+      id: 'h9',
+      status: 'imported',
+      error: null,
+      verdict: 'held',
+      verdictDetail: 'It runs 8 min where the scene runs 34 min.',
+    });
+    expect((await service.status()).tries[0]).toMatchObject({
+      outcome: 'kept-both',
+      detail: 'Not replaced. It runs 8 min where the scene runs 34 min.',
+    });
+    expect(attempts.get('2')).toMatchObject({ outcome: 'kept-both' });
   });
 
   it('settles a dropped grab and its scene together, in one transaction', async () => {

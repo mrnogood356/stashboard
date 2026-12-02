@@ -493,7 +493,13 @@ export class SmallerCopiesService {
       (
         await this.prisma.downloadHandoff.findMany({
           where: { id: { in: ids } },
-          select: { id: true, status: true, error: true },
+          select: {
+            id: true,
+            status: true,
+            error: true,
+            verdict: true,
+            verdictDetail: true,
+          },
         })
       ).map((row) => [row.id, row]),
     );
@@ -516,17 +522,35 @@ export class SmallerCopiesService {
         const recorded =
           attempt &&
           (attempt.outcome === 'replaced' || attempt.outcome === 'kept-both');
-        // Only while still on its way: another call may have settled it.
-        await this.prisma.smallerCopyTry.updateMany({
-          where: { id: row.id, outcome: 'grabbed' },
-          data: recorded
-            ? { outcome: attempt.outcome, detail: attempt.detail }
+        // Not written down, but the download says why it wasn't swapped:
+        // it may not be the scene, so both were kept.
+        const doubtful =
+          (handoff.verdict === 'held' || handoff.verdict === 'different') &&
+          handoff.verdictDetail;
+        const settled = recorded
+          ? { outcome: attempt.outcome, detail: attempt.detail }
+          : doubtful
+            ? {
+                outcome: 'kept-both',
+                detail: `Not replaced. ${handoff.verdictDetail}`.slice(0, 300),
+              }
             : {
                 outcome: 'kept-both',
                 detail:
                   'It came in, but how it was swapped wasn’t recorded; check the scene.',
-              },
-        });
+              };
+        // Only while still on its way: another call may have settled it.
+        // The scene's own row too, when writing how it ended failed then.
+        await this.prisma.$transaction([
+          this.prisma.smallerCopyTry.updateMany({
+            where: { id: row.id, outcome: 'grabbed' },
+            data: settled,
+          }),
+          this.prisma.smallerCopyAttempt.updateMany({
+            where: { handoffId: row.handoffId, outcome: 'grabbed' },
+            data: settled,
+          }),
+        ]);
         continue;
       }
       const why =

@@ -547,6 +547,8 @@ model DownloadHandoff {
   /// Where the video was moved to (as Stash and Stashboard see it).
   finalPath            String?
   stashSceneId         String?
+  /// The download's own file in that Stash scene, saved with it: a retry finds it by this, renamed or not.
+  stashFileId          String?
   /// Smaller copies: the Stash scene this download replaces. Once imported,
   /// the new file goes onto that scene and its old file is deleted.
   replacesStashSceneId String?
@@ -562,6 +564,16 @@ model DownloadHandoff {
   matchedBy            String?
   /// When Stash first said it was too busy to scan it; cleared once it does.
   stashWaitSince       DateTime?
+  /// Whether it's the scene it was grabbed for, checked before linking:
+  /// confirmed | different | unconfirmed | held (see DownloadVerdict).
+  verdict              String?
+  /// The check in plain words.
+  verdictDetail        String?
+  /// The catalog scene it really is, when `different`.
+  actualSceneId        String?
+  actualTitle          String?
+  /// When you looked at it and said whether it's right.
+  reviewedAt           DateTime?
   /// Cleared from Downloads by you. Kept, so it's never brought in twice.
   clearedAt            DateTime?
   createdAt            DateTime  @default(now())

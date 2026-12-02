@@ -317,3 +317,22 @@ export const IDLE_RUN: OrganizerRunDto = {
  * video fingerprint first, then by file name), and renames files into tidy
  * folders through Stash, with undo.
  */
+
+/**
+ * Whether a download is the scene it was grabbed for, judged before it's
+ * linked. `confirmed`: the catalog knows the file's fingerprint as that
+ * scene. `different`: the catalog knows it as another scene (`actual`).
+ * `unconfirmed`: the catalog doesn't know the file yet, and its length fits.
+ * `held`: unknown to the catalog and its length is far off, so it isn't
+ * linked to anything until you look.
+ */
+export type DownloadVerdict =
+  'confirmed' | 'different' | 'unconfirmed' | 'held';
+
+export interface DownloadCheck {
+  verdict: DownloadVerdict;
+  /** In plain words, for Downloads and the log. */
+  detail: string;
+  /** The scene it really is, when `different`. */
+  actual: { sceneId: string; title: string | null } | null;
+}

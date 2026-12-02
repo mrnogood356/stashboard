@@ -19,6 +19,7 @@ import {
 import {
   StashAdapter,
   StashAdapterBaseConfig,
+  StashOrganizerFile,
   StashOrganizerScene,
 } from '../providers/stash/stash.adapter';
 import {
@@ -50,6 +51,7 @@ import {
   type Context,
   type MatchCandidateDto,
   type MatchProposalDto,
+  type DownloadCheck,
   type MatchSource,
   type OrganizerRunDto,
   type SceneMatchesDto,
@@ -58,6 +60,7 @@ import {
   type WaitingScene,
   type WhisparrSyncResult,
 } from './organizer.model';
+import { judgeDownload } from './download-check.util';
 import {
   cacheKey,
   candidateId,
@@ -2005,6 +2008,147 @@ export class OrganizerService
   }
 
   /**
+   * Whether a downloaded file really is the catalog scene it was grabbed
+   * for, before it's linked: a release's name can say one scene and hold
+   * another. The catalog's fingerprints decide when it knows the file;
+   * otherwise the length has to be close. Never throws: a check that
+   * couldn't be made holds the download back.
+   */
+  async checkDownloadedScene(
+    sceneId: string,
+    catalog: { provider: CatalogProviderKey; sceneId: string },
+    filePath?: string | null,
+  ): Promise<DownloadCheck> {
+    try {
+      const context = await this.context();
+      const source = await this.sourceForProvider(context, catalog.provider);
+      const scene = await this.stash.getOrganizerScene(context.config, sceneId);
+      if (!scene) {
+        return {
+          verdict: 'held',
+          detail: 'Stash no longer has the file, so it couldn’t be checked.',
+          actual: null,
+        };
+      }
+      // Only the downloaded file counts: the Stash scene can hold other
+      // files, and theirs would vouch for a download that isn't the scene.
+      const file = downloadedFile(scene.files, filePath);
+      if (!file) {
+        return {
+          verdict: 'held',
+          detail:
+            'Stash couldn’t tell which file on this scene is the download, so it wasn’t linked.',
+          actual: null,
+        };
+      }
+      const prints = fingerprintGroup([file]);
+      // The two lookups fail separately: losing the scene's own details must
+      // not throw away what the fingerprints said, and a failed fingerprint
+      // lookup must not pass for "the catalog doesn't know this file".
+      const [found, wanted] = await Promise.all([
+        prints.length > 0
+          ? this.stashdb
+              .findScenesByFingerprints(source.api, [prints], source.primary)
+              .then((lists) => lists[0] ?? [])
+              .catch((error: unknown) => ({ failed: messageOf(error) }))
+          : Promise.resolve([] as StashdbMatchScene[]),
+        this.stashdb
+          .getMatchScenesById(source.api, [catalog.sceneId])
+          .then((answers) => answers.get(catalog.sceneId) ?? null)
+          .catch((error: unknown) => ({ failed: messageOf(error) })),
+      ]);
+      if (!Array.isArray(found)) {
+        return {
+          verdict: 'held',
+          detail: `Couldn’t look the file up in ${source.name} (${found.failed}), so it wasn’t linked.`,
+          actual: null,
+        };
+      }
+      if (wanted && 'failed' in wanted) {
+        // The fingerprints name the scene itself: that's enough. Anything
+        // else may be the same scene under a merged id, which only the
+        // failed lookup could say: held, not called another scene.
+        if (found.some((match) => match.id === catalog.sceneId)) {
+          return judgeDownload(
+            file.duration ?? null,
+            catalog.sceneId,
+            found,
+            null,
+            source.name,
+          );
+        }
+        return {
+          verdict: 'held',
+          detail: `Couldn’t look up the scene it was grabbed for in ${source.name} (${wanted.failed}), so it wasn’t linked.`,
+          actual: null,
+        };
+      }
+      return judgeDownload(
+        file.duration ?? null,
+        catalog.sceneId,
+        found,
+        wanted,
+        source.name,
+      );
+    } catch (error) {
+      return {
+        verdict: 'held',
+        detail: `Couldn’t check it against the catalog: ${messageOf(error)}`,
+        actual: null,
+      };
+    }
+  }
+
+  /**
+   * Takes a catalog scene's link off a Stash scene: a download you said
+   * isn't that scene, so the scene shows as still wanted again. A scene the
+   * catalog has since merged into another is linked under the new id, so
+   * that one comes off too.
+   */
+  async unlinkDownloadedScene(
+    sceneId: string,
+    catalog: { provider: CatalogProviderKey; sceneId: string },
+  ): Promise<void> {
+    // Read through Stash alone first: a scene with no links has nothing to
+    // take off, and needs no catalog set up.
+    const scene = await this.stash.getOrganizerScene(
+      await this.stashConfig(),
+      sceneId,
+    );
+    if (!scene || scene.stashIds.length === 0) {
+      return;
+    }
+    const context = await this.context();
+    // Only this catalog's link: another catalog may use the same id.
+    const source = await this.sourceForProvider(context, catalog.provider);
+    const ids = new Set([catalog.sceneId]);
+    const ours = (link: { endpoint: string; stashId: string }) =>
+      link.endpoint === source.endpoint && ids.has(link.stashId);
+    // No link to this catalog at all: nothing to take off, and no need to
+    // ask it about merged scenes.
+    if (!scene.stashIds.some((link) => link.endpoint === source.endpoint)) {
+      return;
+    }
+    if (!scene.stashIds.some(ours)) {
+      const current = (
+        await this.stashdb.getMatchScenesById(source.api, [catalog.sceneId])
+      ).get(catalog.sceneId);
+      if (current) {
+        ids.add(current.id);
+      }
+    }
+    const kept = scene.stashIds.filter((link) => !ours(link));
+    if (kept.length === scene.stashIds.length) {
+      return;
+    }
+    await this.stash.setSceneStashIds(context.config, sceneId, kept);
+    this.logger.log(
+      `Unlinked Stash scene ${sceneId} from catalog scene ${catalog.sceneId}.`,
+    );
+    this.scheduleRefresh();
+  }
+
+  /**
    * StashDB or FansDB as a match source: with Stashboard's own address and key,
    * and the endpoint Stash knows it by, so the link lines up with Stash's.
    */
@@ -2246,4 +2390,27 @@ function describeMatch(match: MatchCandidateDto): string {
 function sameFile(left: string, right: string): boolean {
   const normalize = (value: string) => value.replace(/\\/g, '/').toLowerCase();
   return normalize(left) === normalize(right);
+}
+
+/**
+ * The downloaded file among a Stash scene's files: the one at its path (or
+ * with its name, when Stash sees the folder under another path), or the only
+ * file there is. Null when it can't be told apart.
+ */
+export function downloadedFile(
+  files: StashOrganizerFile[],
+  filePath?: string | null,
+): StashOrganizerFile | null {
+  if (filePath) {
+    const exact = files.find((file) => file.path === filePath);
+    if (exact) {
+      return exact;
+    }
+    const name = filePath.split(/[\\/]/).pop();
+    const named = files.filter((file) => file.basename === name);
+    // Known by its path or name, or not at all: the scene's only file may
+    // be another one (the download gone from it since).
+    return named.length === 1 ? named[0] : null;
+  }
+  return files.length === 1 ? files[0] : null;
 }
