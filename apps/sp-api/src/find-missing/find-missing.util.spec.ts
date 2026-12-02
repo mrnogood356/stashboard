@@ -1,6 +1,6 @@
 import type { MatchedProwlarrRelease } from '../downloads/downloads.service';
 import {
-  gbPerHour,
+  gbOf,
   withinSize,
   pickMissingRelease,
   waitAfterMisses,
@@ -86,24 +86,19 @@ describe('pickMissingRelease', () => {
 
 describe('size limits', () => {
   const GB = 1024 ** 3;
-  it('measures GB per hour of the scene', () => {
-    expect(gbPerHour(2 * GB, 1800)).toBe(4);
-    expect(gbPerHour(2 * GB, null)).toBeNull();
-    expect(gbPerHour(null, 1800)).toBeNull();
+  it('measures a release in GB', () => {
+    expect(gbOf(2 * GB)).toBe(2);
+    expect(gbOf(null)).toBeNull();
+    expect(gbOf(0)).toBeNull();
   });
 
   it('keeps a release within the limits, and any when none are set', () => {
-    const limits = { minGbPerHour: 1, maxGbPerHour: 4 };
-    expect(withinSize({ size: 1 * GB }, 1800, limits)).toBe(true);
-    expect(withinSize({ size: 3 * GB }, 1800, limits)).toBe(false);
-    expect(withinSize({ size: 0.4 * GB }, 1800, limits)).toBe(false);
-    // Unknown length with limits set: not taken.
-    expect(withinSize({ size: 1 * GB }, null, limits)).toBe(false);
-    expect(
-      withinSize({ size: 99 * GB }, null, {
-        minGbPerHour: null,
-        maxGbPerHour: null,
-      }),
-    ).toBe(true);
+    const limits = { minGb: 0.5, maxGb: 6 };
+    expect(withinSize({ size: 6 * GB }, limits)).toBe(true);
+    expect(withinSize({ size: 6.1 * GB }, limits)).toBe(false);
+    expect(withinSize({ size: 0.4 * GB }, limits)).toBe(false);
+    // A size not known with limits set: not taken.
+    expect(withinSize({ size: null }, limits)).toBe(false);
+    expect(withinSize({ size: 99 * GB }, {})).toBe(true);
   });
 });

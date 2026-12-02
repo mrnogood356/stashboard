@@ -70,14 +70,14 @@ export class FindMissingSettingsDto implements FindMissingSettingsInput {
   @IsNumber()
   @Min(0)
   @Max(500)
-  minGbPerHour?: number | null;
+  minGb?: number | null;
 
   @Transform(toNumberOrNull)
   @IsOptional()
   @IsNumber()
   @Min(0)
   @Max(500)
-  maxGbPerHour?: number | null;
+  maxGb?: number | null;
 
   @IsOptional()
   @IsString()

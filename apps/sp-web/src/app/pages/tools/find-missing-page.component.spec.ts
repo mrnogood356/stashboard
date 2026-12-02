@@ -478,9 +478,7 @@ describe('FindMissingPageComponent', () => {
     (root.querySelector('[data-testid="find-missing-settings"]') as HTMLFormElement).dispatchEvent(
       new Event('submit'),
     );
-    expect(api.save).toHaveBeenCalledWith(
-      expect.objectContaining({ minGbPerHour: 1, maxGbPerHour: 4 }),
-    );
+    expect(api.save).toHaveBeenCalledWith(expect.objectContaining({ minGb: 1, maxGb: 4 }));
   });
 
   it('turns it on and off', async () => {

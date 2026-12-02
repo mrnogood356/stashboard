@@ -510,38 +510,34 @@
             </div>
             <div class="pair">
               <label class="field">
-                <span class="field-label">Release at least (GB an hour)</span>
+                <span class="field-label">Release at least (GB)</span>
                 <input
                   class="text-input"
                   type="number"
                   min="0"
-                  step="0.5"
-                  name="minGbPerHour"
+                  step="0.1"
+                  name="minGb"
                   placeholder="Any"
                   data-testid="find-missing-min-size"
-                  [(ngModel)]="f.minGbPerHour"
+                  [(ngModel)]="f.minGb"
                 />
-                <span class="muted small">Lighter is too squeezed to want.</span>
+                <span class="muted small">Smaller is usually a squeezed re-encode.</span>
               </label>
               <label class="field">
-                <span class="field-label">Release at most (GB an hour)</span>
+                <span class="field-label">Release at most (GB)</span>
                 <input
                   class="text-input"
                   type="number"
                   min="0"
                   step="0.5"
-                  name="maxGbPerHour"
+                  name="maxGb"
                   placeholder="No limit"
                   data-testid="find-missing-max-size"
-                  [(ngModel)]="f.maxGbPerHour"
+                  [(ngModel)]="f.maxGb"
                 />
+                <span class="muted small">Nothing bigger is ever grabbed.</span>
               </label>
             </div>
-            <p class="muted small">
-              Per hour of the scene, so a limit means the same at any length: 4 GB an hour is 2 GB
-              for a half-hour scene. With a limit set, a scene whose length the catalog doesn’t know
-              isn’t grabbed.
-            </p>
             <div class="pair">
               <label class="field">
                 <span class="field-label">Searches an hour</span>

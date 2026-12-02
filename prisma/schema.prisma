@@ -935,11 +935,10 @@ model FindMissingSettings {
   scenesPerHour  Int      @default(6)
   /// Downloads it has sent that may be on their way at once.
   maxOnTheWay    Int      @default(2)
-  /// The release must be at most this heavy, in GB per hour of the scene's
-  /// length. Null: any.
-  maxGbPerHour   Float?
-  /// The release must be at least this heavy: lighter is too squeezed. Null: any.
-  minGbPerHour   Float?
+  /// The release must be at most this big, in GB. Null: any.
+  maxGb          Float?
+  /// The release must be at least this big: smaller is too squeezed. Null: any.
+  minGb          Float?
   activeFromHour Int?
   activeToHour   Int?
   /// The time zone the hours are in; null: the server's.
