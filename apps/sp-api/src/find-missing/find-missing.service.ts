@@ -228,17 +228,18 @@ export class FindMissingService {
 
   /** Grabs the match listed for a scene. */
   async grab(sceneId: string): Promise<FindMissingDto> {
-    const row = await this.prisma.findMissingAttempt.findUnique({
-      where: { sceneId },
-    });
-    if (!row || row.outcome !== 'found' || !row.releaseTitle) {
-      throw new NotFoundException('There’s no match waiting for this scene.');
-    }
+    // Held before anything is read, and by Skip too: one or the other.
     if (this.sending.has(sceneId)) {
-      throw new ConflictException('It’s already being sent.');
+      throw new ConflictException('It’s already being sent or skipped.');
     }
     this.sending.add(sceneId);
     try {
+      const row = await this.prisma.findMissingAttempt.findUnique({
+        where: { sceneId },
+      });
+      if (!row || row.outcome !== 'found' || !row.releaseTitle) {
+        throw new NotFoundException('There’s no match waiting for this scene.');
+      }
       const provider = (await this.catalog.getInstanceCatalogProvider())
         .providerKey;
       // Searched again: Prowlarr only remembers a search for a while, and
@@ -290,15 +291,26 @@ export class FindMissingService {
 
   /** Not this release: left out from now on, and the scene searched again in a week. */
   async skip(sceneId: string): Promise<FindMissingDto> {
+    // Not while it's being grabbed (or skipped): one or the other, held
+    // from before the read until the skip is written.
+    if (this.sending.has(sceneId)) {
+      throw new ConflictException('It’s being grabbed right now.');
+    }
+    this.sending.add(sceneId);
+    try {
+      await this.skipNow(sceneId);
+    } finally {
+      this.sending.delete(sceneId);
+    }
+    return this.status();
+  }
+
+  private async skipNow(sceneId: string): Promise<void> {
     const row = await this.prisma.findMissingAttempt.findUnique({
       where: { sceneId },
     });
     if (!row || row.outcome !== 'found') {
       throw new NotFoundException('There’s no match waiting for this scene.');
-    }
-    // Not while it's being grabbed: one or the other.
-    if (this.sending.has(sceneId)) {
-      throw new ConflictException('It’s being grabbed right now.');
     }
     await this.prisma.findMissingAttempt.update({
       where: { sceneId },
@@ -311,7 +323,6 @@ export class FindMissingService {
         retryAfter: new Date(this.now() + SKIPPED_WAIT),
       },
     });
-    return this.status();
   }
 
   /** Once a minute; searches only when the pace, the hours and the cap allow. */

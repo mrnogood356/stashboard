@@ -339,6 +339,25 @@ describe('FindMissingService', () => {
     expect(downloads.grabRelease).toHaveBeenCalled();
   });
 
+  it('won’t grab a match while it’s being skipped', async () => {
+    const { service, prisma, downloads } = setup();
+    await service.tick(false);
+    let finish!: () => void;
+    const real = prisma.findMissingAttempt.update.getMockImplementation()!;
+    prisma.findMissingAttempt.update.mockImplementationOnce(
+      (args: Parameters<typeof real>[0]) =>
+        new Promise((resolve) => {
+          finish = () => resolve(real(args));
+        }),
+    );
+    const skipping = service.skip('s1');
+    await new Promise((resolve) => setImmediate(resolve));
+    await expect(service.grab('s1')).rejects.toThrow('being sent or skipped');
+    finish();
+    await skipping;
+    expect(downloads.grabRelease).not.toHaveBeenCalled();
+  });
+
   it('says so when a listed match is gone', async () => {
     const { service, downloads, attempts } = setup();
     await service.tick(false);
