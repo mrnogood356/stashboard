@@ -168,6 +168,14 @@ export const routes: Routes = [
           ),
       },
       {
+        // Searches Prowlarr for wanted scenes Whisparr hasn't found.
+        path: 'tools/find-missing',
+        loadComponent: () =>
+          import('./pages/tools/find-missing-page.component').then(
+            (m) => m.FindMissingPageComponent,
+          ),
+      },
+      {
         path: 'tools/schedules',
         loadComponent: () =>
           import('./pages/tools/schedules-page.component').then((m) => m.SchedulesPageComponent),
@@ -239,12 +247,10 @@ export const routes: Routes = [
           ),
       },
       {
-        // Searches Prowlarr for wanted scenes Whisparr hasn't found.
+        // Find missing moved from Queue to Tools.
         path: 'find-missing',
-        loadComponent: () =>
-          import('./pages/find-missing/find-missing-page.component').then(
-            (m) => m.FindMissingPageComponent,
-          ),
+        redirectTo: 'tools/find-missing',
+        pathMatch: 'full',
       },
       {
         // A scene in your own Stash library: details and a Play button.

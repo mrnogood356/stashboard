@@ -25,11 +25,10 @@ export const BROWSE_TABS: readonly PageTab[] = [
   { label: 'Studios', route: '/studios', testId: 'browse-tab-studios' },
 ];
 
-/** Queue: Wanted (what you requested), the downloads they turn into, and the search for ones not found. */
+/** Queue: Wanted (what you requested) and the downloads they turn into. */
 export const REQUESTS_TABS: readonly PageTab[] = [
   { label: 'Wanted', route: '/acquisition', testId: 'requests-tab-requests' },
   { label: 'Downloads', route: '/processing', testId: 'requests-tab-downloads' },
-  { label: 'Find missing', route: '/find-missing', testId: 'requests-tab-find-missing' },
 ];
 
 /**

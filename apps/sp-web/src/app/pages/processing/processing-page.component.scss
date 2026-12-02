@@ -314,6 +314,11 @@ app-stage-track {
   font-weight: 500;
 }
 
+a.source-tag {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .pill {
   border: 1px solid var(--badge-requested-border);
   background: var(--badge-requested-bg);

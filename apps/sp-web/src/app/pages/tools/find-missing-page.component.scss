@@ -1,0 +1,287 @@
+/* Find missing: Better copies' panels and switches, plus its own lists. */
+
+.app-page-shell {
+  display: grid;
+  gap: 1rem;
+  align-content: start;
+}
+
+.block {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.section-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.section-title .count,
+.app-tabs .count {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.match-actions,
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.searched {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.searched li {
+  display: grid;
+  gap: 0.2rem;
+  padding: 0.65rem 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.searched-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.75rem;
+  min-width: 0;
+}
+
+.searched-head a {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.settings {
+  display: grid;
+  gap: 0.85rem;
+}
+
+/* ---- Activity: tiles, the scene being searched, and picture rows ---- */
+
+.lede {
+  margin: 0;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+  gap: 0.6rem;
+}
+
+.tile {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.tile strong {
+  font-size: 1.35rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.tile span {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.tile.bad strong,
+.app-tabs .count.bad {
+  color: var(--danger-text);
+}
+
+.now {
+  display: flex;
+  gap: 0.85rem;
+  align-items: center;
+  padding: 0.6rem;
+}
+
+.now .thumb {
+  flex: 0 0 9rem;
+}
+
+.now-copy {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.eyebrow {
+  display: inline-flex;
+  gap: 0.35rem;
+  align-items: center;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.thumb {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.scenes,
+.grabs {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.scene-row {
+  display: grid;
+  grid-template-columns: 8rem minmax(0, 1fr);
+  gap: 0.75rem;
+  align-items: start;
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.scene-copy {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.scene-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.3rem 0.75rem;
+  min-width: 0;
+}
+
+.scene-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.scene-copy p,
+.grab p {
+  margin: 0;
+}
+
+.grab {
+  display: grid;
+  gap: 0.45rem;
+  padding: 0.85rem 1rem;
+}
+
+.compare {
+  display: grid;
+  grid-template-columns: minmax(0, 14rem) auto minmax(0, 14rem);
+  justify-content: start;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+.compare.single {
+  grid-template-columns: repeat(2, minmax(0, 12rem));
+  justify-content: start;
+  align-items: end;
+}
+
+.compare figure {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0;
+  min-width: 0;
+}
+
+.compare figcaption {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.compare a {
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.compare a:hover,
+.scene-title:hover {
+  text-decoration: underline;
+}
+
+.compare-arrow {
+  color: var(--text-muted);
+}
+
+.badge[data-state='wrong-scene'],
+.badge[data-state='failed'] {
+  color: var(--danger-text);
+}
+
+.badge[data-state='held'],
+.badge[data-state='unconfirmed'] {
+  color: var(--warning-text);
+}
+
+.grab[data-state='wrong-scene'] {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border-subtle));
+}
+
+@media (max-width: 560px) {
+  .scene-row {
+    grid-template-columns: 6rem minmax(0, 1fr);
+  }
+
+  .now .thumb {
+    flex-basis: 6.5rem;
+  }
+
+  .compare,
+  .compare.single {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+
+  .compare.single {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.show-older {
+  display: flex;
+  justify-content: center;
+  padding-top: 0.25rem;
+}

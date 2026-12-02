@@ -1,0 +1,410 @@
+import {
+  Component,
+  OnDestroy,
+  OnInit,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+} from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
+import { Observable } from 'rxjs';
+import {
+  FindMissing,
+  FindMissingApiService,
+  FindMissingGrab,
+  FindMissingGrabFilter,
+  FindMissingGrabState,
+  FindMissingQueueState,
+  FindMissingScene,
+  FindMissingSettings,
+} from '../../core/api/find-missing.service';
+import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
+
+const OUTCOMES: Record<string, string> = {
+  found: 'Match found',
+  grabbed: 'Grabbed',
+  'none-found': 'Nothing yet',
+  failed: 'Search failed',
+  skipped: 'Skipped',
+};
+
+const QUEUE_STATES: Record<FindMissingQueueState, string> = {
+  due: 'Due now',
+  found: 'Match waiting',
+  later: 'Waiting',
+  'on-the-way': 'On its way',
+};
+
+const GRAB_STATES: Record<FindMissingGrabState, string> = {
+  'on-the-way': 'On its way',
+  linked: 'Linked',
+  'wrong-scene': 'Wrong scene',
+  held: 'Held back',
+  unconfirmed: 'Couldn’t confirm',
+  failed: 'Failed',
+  ignored: 'Ignored',
+};
+
+/** Read again while the page is open, so a search running shows. */
+const REFRESH_MS = 20_000;
+
+export type FindMissingTab = 'overview' | 'queue' | 'matches' | 'grabbed' | 'searched' | 'settings';
+
+type GrabFilter = FindMissingGrabFilter;
+
+/** Held back or not confirmed: worth a look on Downloads. */
+const TO_LOOK_AT: ReadonlySet<FindMissingGrabState> = new Set(['held', 'unconfirmed']);
+
+/**
+ * Find missing: searches Prowlarr for wanted scenes Whisparr hasn't found, a
+ * few an hour. Sure matches wait here for you to grab or skip (or are
+ * grabbed by themselves when you allow it), and every search shows when the
+ * scene is looked for again.
+ */
+@Component({
+  selector: 'app-find-missing-page',
+  imports: [FormsModule, NgTemplateOutlet, RouterLink],
+  templateUrl: './find-missing-page.component.html',
+  styleUrls: [
+    './tools-shared.scss',
+    './smaller-copies-page.component.scss',
+    './find-missing-page.component.scss',
+  ],
+})
+export class FindMissingPageComponent implements OnInit, OnDestroy {
+  private readonly api = inject(FindMissingApiService);
+  private readonly notifications = inject(AppNotificationsService);
+
+  protected readonly data = signal<FindMissing | null>(null);
+  protected readonly loadError = signal(false);
+  protected readonly saving = signal(false);
+  protected readonly searching = signal(false);
+  /** The scene whose Grab or Skip is being sent. */
+  protected readonly busy = signal<string | null>(null);
+  protected form: FindMissingSettings | null = null;
+  protected readonly hours = Array.from({ length: 24 }, (_, hour) => hour);
+
+  protected readonly tab = signal<FindMissingTab>('overview');
+  protected readonly grabFilter = signal<GrabFilter>('all');
+  protected readonly grabFilters: Array<{ id: GrabFilter; label: string }> = [
+    { id: 'all', label: 'All' },
+    { id: 'on-the-way', label: 'On its way' },
+    { id: 'linked', label: 'Linked' },
+    { id: 'wrong-scene', label: 'Wrong scene' },
+    { id: 'look', label: 'Needs a look' },
+    { id: 'failed', label: 'Failed' },
+  ];
+
+  /** Searches other than the matches waiting for you. */
+  protected readonly history = computed(
+    () => this.data()?.recent.filter((row) => row.outcome !== 'found' || !row.nextSearchAt) ?? [],
+  );
+  protected readonly queue = computed(() => this.data()?.queue ?? []);
+  protected readonly grabs = computed(() => this.data()?.grabs ?? []);
+  /** Older pages read with Show more, for the filter they were read for. */
+  protected readonly older = signal<{
+    filter: GrabFilter;
+    rows: FindMissingGrab[];
+    next: string | null;
+  } | null>(null);
+  protected readonly loadingOlder = signal(false);
+  /** Picking another filter starts its older pages afresh. */
+  private readonly forgetOlder = effect(() => {
+    this.grabFilter();
+    untracked(() => this.older.set(null));
+  });
+  /** Its downloads, narrowed to the filter picked, with any older pages read. */
+  protected readonly shownGrabs = computed(() => {
+    const filter = this.grabFilter();
+    const older = this.older();
+    // Once each, the status's copy last so it wins for a row in both, and
+    // only then the filter: a row answered since leaves the filter it was in.
+    const rows = [...(older?.filter === filter ? older.rows : []), ...this.grabs()];
+    return [...new Map(rows.map((row) => [row.id, row])).values()]
+      .filter((row) => this.inFilter(row, filter))
+      .sort((a, b) => Date.parse(b.grabbedAt) - Date.parse(a.grabbedAt));
+  });
+  /** Where Show more reads from next; null when there's nothing older. */
+  protected readonly olderFrom = computed(() => {
+    const older = this.older();
+    if (older && older.filter === this.grabFilter()) {
+      return older.next;
+    }
+    return this.data()?.grabsAfter ?? null;
+  });
+  private refreshTimer: ReturnType<typeof setInterval> | null = null;
+  /**
+   * Bumped when a change made from the page starts and when any answer
+   * lands: a refresh read before then is dropped, not shown over it.
+   */
+  private version = 0;
+  /** Numbers each status read, so only the latest one is shown. */
+  private reads = 0;
+
+  ngOnInit(): void {
+    const read = ++this.reads;
+    this.api.status().subscribe({
+      next: (data) => {
+        // A refresh read after this one may have landed first.
+        if (read === this.reads) {
+          this.apply(data, 'all');
+        }
+      },
+      error: () => {
+        if (!this.data()) {
+          this.loadError.set(true);
+        }
+      },
+    });
+    this.refreshTimer = setInterval(() => this.refresh(), REFRESH_MS);
+  }
+
+  ngOnDestroy(): void {
+    if (this.refreshTimer) {
+      clearInterval(this.refreshTimer);
+    }
+  }
+
+  /**
+   * How many there are in all under the filter, when that's more than the
+   * page was sent (the newest 100 of each kind): null when all are shown.
+   */
+  protected readonly grabsLeftOut = computed(() => {
+    const info = this.data();
+    const filter = this.grabFilter();
+    const total =
+      filter === 'all' ? info?.grabbed : filter === 'wrong-scene' ? info?.wrongScene : undefined;
+    const shown = this.shownGrabs().length;
+    return total !== undefined && total > shown ? total : null;
+  });
+
+  /** Reads the next 100 older downloads under the filter picked. */
+  protected showOlder(): void {
+    const filter = this.grabFilter();
+    const after = this.olderFrom();
+    if (!after || this.loadingOlder()) {
+      return;
+    }
+    // What's shown as it's asked for: a refresh landing before the page
+    // can let go of rows just newer than where it starts.
+    const shown = this.shownGrabs();
+    this.loadingOlder.set(true);
+    this.api.moreGrabs(filter, after).subscribe({
+      next: (page) => {
+        this.loadingOlder.set(false);
+        // Not if the filter changed meanwhile.
+        if (this.grabFilter() !== filter) {
+          return;
+        }
+        // Keeps everything shown so far, not just the pages: a refresh moves
+        // the status's newest 100 on, and the ones it lets go of are older
+        // than where these pages start, so they'd be lost from the list.
+        this.older.set({
+          filter,
+          rows: [...shown, ...this.shownGrabs(), ...page.grabs],
+          next: page.next,
+        });
+      },
+      error: (error: { error?: { message?: string } }) => {
+        this.loadingOlder.set(false);
+        this.notifications.error('Couldn’t load older ones', error?.error?.message ?? 'Try again.');
+      },
+    });
+  }
+
+  protected grabCount(filter: GrabFilter): number {
+    return this.grabs().filter((row) => this.inFilter(row, filter)).length;
+  }
+
+  protected queueLabel(state: FindMissingQueueState): string {
+    return QUEUE_STATES[state];
+  }
+
+  protected grabLabel(state: FindMissingGrabState): string {
+    return GRAB_STATES[state];
+  }
+
+  protected toggleEnabled(enabled: boolean): void {
+    const current = this.data()?.settings;
+    if (!current) {
+      return;
+    }
+    // The saved settings with just this switch changed: unsaved edits below
+    // stay in the form, unsent.
+    this.store(
+      { ...current, enabled },
+      enabled ? 'Find missing is on' : 'Find missing is off',
+      'enabled',
+    );
+  }
+
+  protected save(): void {
+    if (this.form) {
+      this.store({ ...this.form }, 'Saved', 'all');
+    }
+  }
+
+  protected searchNow(): void {
+    this.version += 1;
+    this.searching.set(true);
+    this.api.searchNow().subscribe({
+      next: (data) => {
+        this.searching.set(false);
+        this.apply(data);
+        if (data.notice) {
+          this.notifications.info(data.notice);
+        }
+      },
+      error: (error: { error?: { message?: string } }) => {
+        this.searching.set(false);
+        this.notifications.error('Couldn’t search', error?.error?.message ?? 'Try again.');
+      },
+    });
+  }
+
+  protected grab(row: FindMissingScene): void {
+    this.act(row, this.api.grab(row.sceneId), `Grabbed “${row.title}”`, 'Couldn’t grab it');
+  }
+
+  protected skip(row: FindMissingScene): void {
+    this.act(
+      row,
+      this.api.skip(row.sceneId),
+      'Skipped; that release won’t be offered again',
+      'Couldn’t skip it',
+    );
+  }
+
+  protected outcomeLabel(outcome: string): string {
+    return OUTCOMES[outcome] ?? outcome;
+  }
+
+  protected hourLabel(hour: number): string {
+    return `${String(hour).padStart(2, '0')}:00`;
+  }
+
+  protected gb(bytes: number | null): string {
+    return bytes ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : '';
+  }
+
+  protected when(iso: string | null): string {
+    if (!iso) {
+      return '';
+    }
+    const date = new Date(iso);
+    return Number.isNaN(date.getTime())
+      ? iso
+      : date.toLocaleString([], {
+          month: 'short',
+          day: 'numeric',
+          hour: 'numeric',
+          minute: '2-digit',
+        });
+  }
+
+  private inFilter(row: FindMissingGrab, filter: GrabFilter): boolean {
+    switch (filter) {
+      case 'all':
+        return true;
+      case 'look':
+        return TO_LOOK_AT.has(row.state) || row.needsCheck;
+      case 'failed':
+        return row.state === 'failed' || row.state === 'ignored';
+      default:
+        return row.state === filter;
+    }
+  }
+
+  /**
+   * Reads the lists again, leaving the settings form as it is. Skipped
+   * while something you did is on its way, so its answer isn't overtaken.
+   */
+  private refresh(): void {
+    if (this.saving() || this.searching() || this.busy()) {
+      return;
+    }
+    const seen = this.version;
+    const read = ++this.reads;
+    this.api.status().subscribe({
+      next: (data) => {
+        // Not if you changed something since, or a later read landed first.
+        if (seen === this.version && read === this.reads) {
+          this.show(data, 'none');
+        }
+      },
+      error: () => undefined,
+    });
+  }
+
+  private act(
+    row: FindMissingScene,
+    request: Observable<FindMissing>,
+    success: string,
+    failed: string,
+  ): void {
+    this.version += 1;
+    this.busy.set(row.sceneId);
+    request.subscribe({
+      next: (data) => {
+        this.busy.set(null);
+        this.apply(data);
+        this.notifications.success(success);
+      },
+      error: (error: { error?: { message?: string } }) => {
+        this.busy.set(null);
+        this.notifications.error(failed, error?.error?.message ?? 'Try again.');
+        // Shows what's true now. Like a refresh: not over something you did
+        // since, nor over a later read.
+        const seen = this.version;
+        const read = ++this.reads;
+        this.api.status().subscribe({
+          next: (data) => {
+            if (seen === this.version && read === this.reads) {
+              this.apply(data);
+            }
+          },
+        });
+      },
+    });
+  }
+
+  private store(settings: FindMissingSettings, success: string, sync: 'all' | 'enabled'): void {
+    this.version += 1;
+    this.saving.set(true);
+    this.api.save(settings).subscribe({
+      next: (data) => {
+        this.saving.set(false);
+        this.apply(data, sync);
+        this.notifications.success(success);
+      },
+      error: (error: { error?: { message?: string } }) => {
+        this.saving.set(false);
+        this.notifications.error('Couldn’t save', error?.error?.message ?? 'Try again.');
+      },
+    });
+  }
+
+  /**
+   * Shows a new status. The settings form is refilled only when asked:
+   * after loading or saving it ('all'), or just its switch ('enabled').
+   * Searches, grabs and skips leave edits in it alone.
+   */
+  private apply(data: FindMissing, sync: 'all' | 'enabled' | 'none' = 'none'): void {
+    this.version += 1;
+    this.show(data, sync);
+  }
+
+  private show(data: FindMissing, sync: 'all' | 'enabled' | 'none'): void {
+    this.loadError.set(false);
+    this.data.set(data);
+    if (sync === 'all' || !this.form) {
+      this.form = { ...data.settings };
+    } else if (sync === 'enabled') {
+      this.form = { ...this.form, enabled: data.settings.enabled };
+    }
+  }
+}

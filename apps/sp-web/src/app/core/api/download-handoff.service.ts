@@ -92,6 +92,8 @@ export interface DownloadHandoff {
   actualSceneId?: string | null;
   actualTitle?: string | null;
   reviewedAt?: string | null;
+  /** What sent it, when not you: `find-missing`; null otherwise. */
+  requestedBy?: string | null;
   /** When it was brought in (or gave up); null while still on its way. */
   finishedAt?: string | null;
   createdAt: string;

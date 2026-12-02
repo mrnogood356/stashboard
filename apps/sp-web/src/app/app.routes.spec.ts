@@ -48,6 +48,7 @@ describe('app routes', () => {
       'tools/merge',
       'tools/smaller-copies',
       'tools/better-copies',
+      'tools/find-missing',
       'tools/schedules',
       'tools/duplicates',
       'search',

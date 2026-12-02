@@ -601,7 +601,8 @@ function libraryScene(
     : null;
 }
 
-function libraryScreenshot(stashSceneId: string): string {
+/** A frame of a library scene, from Stash. */
+export function libraryScreenshot(stashSceneId: string): string {
   return stashMediaUrl(
     `scenes/${encodeURIComponent(stashSceneId)}/screenshot`,
     null,

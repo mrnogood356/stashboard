@@ -3020,6 +3020,7 @@ export function toDto(row: DownloadHandoff): DownloadHandoffDto {
     actualSceneId: row.actualSceneId,
     actualTitle: row.actualTitle,
     reviewedAt: row.reviewedAt?.toISOString() ?? null,
+    requestedBy: row.requestedBy,
     finishedAt: row.finishedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

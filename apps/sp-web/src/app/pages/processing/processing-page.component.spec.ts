@@ -504,6 +504,33 @@ describe('ProcessingPageComponent', () => {
     expect(api.ignore).toHaveBeenCalledWith('h1');
   });
 
+  it('links downloads Find missing sent to its page in Tools', async () => {
+    const { root } = await render(
+      processing({
+        handoffs: [handoff({ id: 'f1', requestedBy: 'find-missing' }), handoff({ id: 'h1' })],
+        recentHandoffs: [
+          handoff({
+            id: 'f2',
+            requestedBy: 'find-missing',
+            status: 'imported',
+            stage: 'done',
+            progress: null,
+          }),
+        ],
+      }),
+    );
+
+    const [found, mine] = [...root.querySelectorAll('[data-testid="handoff"]')];
+    const tag = found.querySelector('[data-testid="from-find-missing"]');
+    expect(text(tag)).toBe('Found by Find missing');
+    expect(tag?.getAttribute('href')).toBe('/tools/find-missing');
+    expect(mine.querySelector('[data-testid="from-find-missing"]')).toBeNull();
+    const finished = root.querySelector('[data-testid="recent-handoff"]');
+    expect(text(finished?.querySelector('[data-testid="from-find-missing"]'))).toBe(
+      'Found by Find missing',
+    );
+  });
+
   it('labels downloads added in SABnzbd by hand, with the same steps and retry', async () => {
     const { root, api, fixture } = await render(
       processing({
