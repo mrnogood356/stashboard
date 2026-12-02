@@ -505,6 +505,47 @@ describe('FindMissingService', () => {
     expect((await service.status()).searching).toBeNull();
   });
 
+  it('keeps an old wrong grab listed however many came in since', async () => {
+    const { service, prisma: db } = setup();
+    const row = (id: string, at: number, verdict: string) => ({
+      id,
+      sceneId: 's1',
+      releaseTitle: id,
+      status: 'imported',
+      verdict,
+      verdictDetail: null,
+      actualSceneId: null,
+      actualTitle: null,
+      reviewAnswer: null,
+      reviewedAt: null,
+      stashSceneId: null,
+      error: null,
+      createdAt: new Date(at),
+      finishedAt: null,
+    });
+    const recent = Array.from({ length: 100 }, (_, i) =>
+      row(`new${i}`, NOW - i * 1000, 'confirmed'),
+    );
+    db.downloadHandoff.findMany.mockImplementation(
+      ({ where }: { where: { status?: unknown; AND?: unknown } }) =>
+        Promise.resolve(
+          where.status
+            ? []
+            : where.AND
+              ? [row('old', NOW - 30 * DAY, 'different'), recent[0]]
+              : recent,
+        ),
+    );
+    const status = await service.status();
+    expect(status.grabs).toHaveLength(101);
+    expect(status.grabs[0].id).toBe('new0');
+    // Newest first, the old one last.
+    expect(status.grabs[100]).toMatchObject({
+      id: 'old',
+      state: 'wrong-scene',
+    });
+  });
+
   it('lists its grabs with the scene each really was', async () => {
     const { service, prisma: db } = setup();
     const grab = (overrides: Record<string, unknown>) => ({

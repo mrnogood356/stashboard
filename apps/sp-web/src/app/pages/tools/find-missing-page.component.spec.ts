@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { of } from 'rxjs';
+import { Subject, of } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import {
   FindMissing,
@@ -243,6 +243,22 @@ describe('FindMissingPageComponent', () => {
     const shown = root.querySelectorAll('[data-testid="find-missing-grab-row"]');
     expect(shown.length).toBe(1);
     expect(shown[0].getAttribute('data-state')).toBe('linked');
+  });
+
+  it('shows the latest refresh when an older one lands after it', async () => {
+    const { api, fixture } = await render(status());
+    const first = new Subject<FindMissing>();
+    const second = new Subject<FindMissing>();
+    api.status.mockReturnValueOnce(first).mockReturnValueOnce(second);
+    const page = fixture.componentInstance as unknown as {
+      refresh(): void;
+      data(): FindMissing | null;
+    };
+    page.refresh();
+    page.refresh();
+    second.next(status({ wanted: 9 }));
+    first.next(status({ wanted: 3 }));
+    expect(page.data()?.wanted).toBe(9);
   });
 
   it('turns it on and off', async () => {

@@ -744,28 +744,43 @@ export class FindMissingService {
     const mine = {
       OR: [{ requestedBy: FIND_MISSING }, { id: { in: ids } }],
     };
-    const [rows, total, wrong] = await Promise.all([
+    const wrongScene = {
+      OR: [
+        { verdict: 'different', reviewAnswer: { not: 'right' } },
+        { verdict: 'different', reviewAnswer: null },
+        { reviewAnswer: { in: ['wrong', 'wrong-delete'] } },
+      ],
+    };
+    // Ones waiting for you to look at them on Downloads.
+    const toCheck = {
+      status: 'imported',
+      reviewedAt: null,
+      verdict: { in: ['different', 'held', 'unconfirmed'] },
+    };
+    const [newest, notable, total, wrong] = await Promise.all([
       this.prisma.downloadHandoff.findMany({
         where: mine,
         orderBy: { createdAt: 'desc' },
         take: GRABS_SHOWN,
       }),
+      // Read on their own: a wrong scene, or one still to check, stays
+      // listed however many came in since, so the filters show what the
+      // counts say.
+      this.prisma.downloadHandoff.findMany({
+        where: { AND: [mine, { OR: [wrongScene, toCheck] }] },
+        orderBy: { createdAt: 'desc' },
+        take: GRABS_SHOWN,
+      }),
       this.prisma.downloadHandoff.count({ where: mine }),
       this.prisma.downloadHandoff.count({
-        where: {
-          AND: [
-            mine,
-            {
-              OR: [
-                { verdict: 'different', reviewAnswer: { not: 'right' } },
-                { verdict: 'different', reviewAnswer: null },
-                { reviewAnswer: { in: ['wrong', 'wrong-delete'] } },
-              ],
-            },
-          ],
-        },
+        where: { AND: [mine, wrongScene] },
       }),
     ]);
+    const seen = new Set(newest.map((row) => row.id));
+    const rows = [
+      ...newest,
+      ...notable.filter((row) => !seen.has(row.id)),
+    ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
     const sceneIds = [
       ...new Set(
         rows.flatMap((row) =>

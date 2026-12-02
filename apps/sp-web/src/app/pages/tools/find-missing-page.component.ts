@@ -106,11 +106,23 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
    * lands: a refresh read before then is dropped, not shown over it.
    */
   private version = 0;
+  /** Numbers each status read, so only the latest one is shown. */
+  private reads = 0;
 
   ngOnInit(): void {
+    const read = ++this.reads;
     this.api.status().subscribe({
-      next: (data) => this.apply(data, 'all'),
-      error: () => this.loadError.set(true),
+      next: (data) => {
+        // A refresh read after this one may have landed first.
+        if (read === this.reads) {
+          this.apply(data, 'all');
+        }
+      },
+      error: () => {
+        if (!this.data()) {
+          this.loadError.set(true);
+        }
+      },
     });
     this.refreshTimer = setInterval(() => this.refresh(), REFRESH_MS);
   }
@@ -233,9 +245,11 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
       return;
     }
     const seen = this.version;
+    const read = ++this.reads;
     this.api.status().subscribe({
       next: (data) => {
-        if (seen === this.version) {
+        // Not if you changed something since, or a later read landed first.
+        if (seen === this.version && read === this.reads) {
           this.show(data, 'none');
         }
       },
