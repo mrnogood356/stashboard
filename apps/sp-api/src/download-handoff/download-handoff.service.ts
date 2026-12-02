@@ -602,20 +602,10 @@ export class DownloadHandoffService {
     }
 
     const deleting = answer === 'wrong-delete';
-    // An earlier try already set out to delete it (read before this one
-    // notes the same).
-    const resuming = row.reviewAnswer === 'wrong-delete';
-    if (deleting && !resuming) {
-      // Noted before anything is deleted: should this stop partway, a retry
-      // finishes the delete instead of taking another answer.
-      await this.ownClaim(row.id, now, { reviewAnswer: 'wrong-delete' });
-    }
     // Checked again right before Stash is changed, so an answer whose claim
     // lapsed (and was taken over) stops here.
     await this.ownClaim(row.id, now, { reviewClaimedAt: now });
-    const deleted = deleting
-      ? await this.deleteDownloadedFile(row, resuming)
-      : null;
+    const deleted = deleting ? await this.deleteDownloadedFile(row, now) : null;
     const gone = deleted === 'scene';
     // Whatever the verdict says, the wanted scene's link comes off a file
     // you keep (nothing happens when it isn't there): an earlier answer that
@@ -696,9 +686,10 @@ export class DownloadHandoffService {
    */
   private async deleteDownloadedFile(
     row: DownloadHandoff,
-    /** An earlier try set out to delete it and may have got that far. */
-    resuming: boolean,
+    claimedAt: Date,
   ): Promise<'scene' | 'file'> {
+    // The file an earlier try picked and set out to delete.
+    const noted = row.reviewAnswer === 'wrong-delete' ? row.reviewFileId : null;
     const config = await this.stashConfig();
     if (!config) {
       throw new ConflictException(
@@ -710,39 +701,43 @@ export class DownloadHandoffService {
       // Already gone after an earlier try set out to delete it: nothing
       // left to do. Gone otherwise (merged away in Stash, say): it can't be
       // told what became of the file, so nothing is deleted.
-      if (resuming) {
+      if (noted) {
         return 'scene';
       }
       throw new ConflictException(
         'Its Stash scene isn’t there any more, so nothing was deleted. Delete it in Stash.',
       );
     }
-    // Only a file that is surely the download is deleted: the one at its
-    // path, and only one. Anything else (moved since, renamed): nothing is.
-    const matches = row.finalPath
-      ? scene.files.filter((candidate) =>
-          exactSamePath(candidate.path, row.finalPath!),
-        )
-      : [];
-    if (matches.length === 0 && row.finalPath && resuming) {
-      // Gone from the scene and from disk, after an earlier try set out to
-      // delete it and stopped before writing that down: nothing left to
-      // delete. Not when a file of the same name is still on the scene
-      // (moved, not deleted), nor when the disk can't be read.
-      const name = path.basename(row.finalPath);
-      const sameName = scene.files.some(
-        (candidate) => path.basename(candidate.path) === name,
-      );
-      if (!sameName && (await missingOnDisk(row.finalPath))) {
+    let file: (typeof scene.files)[number] | undefined;
+    if (noted) {
+      // The same file, by its Stash id: still there (renamed or moved
+      // since, say), it's deleted now; gone, the earlier try deleted it.
+      file = scene.files.find((candidate) => candidate.id === noted);
+      if (!file) {
         return 'file';
       }
+    } else {
+      // Only a file that is surely the download is deleted: the one at its
+      // path, and only one. Anything else (moved since, renamed): nothing.
+      const matches = row.finalPath
+        ? scene.files.filter((candidate) =>
+            exactSamePath(candidate.path, row.finalPath!),
+          )
+        : [];
+      if (matches.length !== 1) {
+        throw new ConflictException(
+          'The download couldn’t be found on its Stash scene by its path, so nothing was deleted. Delete it in Stash.',
+        );
+      }
+      file = matches[0];
+      // Noted, with which file, before anything is deleted: should this
+      // stop partway, a retry finishes deleting that same file instead of
+      // taking another answer.
+      await this.ownClaim(row.id, claimedAt, {
+        reviewAnswer: 'wrong-delete',
+        reviewFileId: file.id,
+      });
     }
-    if (matches.length !== 1) {
-      throw new ConflictException(
-        'The download couldn’t be found on its Stash scene by its path, so nothing was deleted. Delete it in Stash.',
-      );
-    }
-    const file = matches[0];
     if (scene.files.length === 1) {
       await this.stash.deleteScene(config, row.stashSceneId!, true);
       return 'scene';
@@ -2886,19 +2881,6 @@ function messageOf(error: unknown): string {
  * The same file, letter case included (only the slashes may differ): for
  * deleting, where a file differing only in case is another file.
  */
-/** True only when the path surely isn't there (ENOENT); other errors throw. */
-async function missingOnDisk(file: string): Promise<boolean> {
-  try {
-    await fs.stat(file);
-    return false;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return true;
-    }
-    throw error;
-  }
-}
-
 function exactSamePath(a: string, b: string): boolean {
   const flat = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '');
   return flat(a) === flat(b);
