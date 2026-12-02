@@ -192,6 +192,7 @@ describe('FindMissingService', () => {
       {
         expectedTitle: 'Studio.Beach.House.1080p',
         requestedBy: 'find-missing',
+        requireHandoff: true,
       },
     );
     expect(attempts.get('s1')).toMatchObject({
@@ -301,6 +302,41 @@ describe('FindMissingService', () => {
     expect(downloads.searchReleases).toHaveBeenCalledTimes(2);
     expect(downloads.grabRelease).toHaveBeenCalled();
     expect(attempts.get('s1')).toMatchObject({ outcome: 'grabbed' });
+  });
+
+  it('sends nothing you skipped while its grab was searching again', async () => {
+    const { service, downloads, attempts } = setup();
+    await service.tick(false);
+    downloads.searchReleases.mockImplementationOnce(async () => {
+      // Skipped meanwhile (as from another tab, before this one's guard).
+      attempts.set('s1', {
+        ...attempts.get('s1'),
+        outcome: 'skipped',
+        skippedTitles: [releaseKeyOf('Studio.Beach.House.1080p')],
+      });
+      return { releases: [release()], queries: [] };
+    });
+    await expect(service.grab('s1')).rejects.toThrow('nothing was sent');
+    expect(downloads.grabRelease).not.toHaveBeenCalled();
+    expect(attempts.get('s1')).toMatchObject({ outcome: 'skipped' });
+  });
+
+  it('won’t skip a match while it’s being grabbed', async () => {
+    const { service, downloads } = setup();
+    await service.tick(false);
+    let finish!: () => void;
+    downloads.searchReleases.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ releases: [release()], queries: [] });
+        }),
+    );
+    const grabbing = service.grab('s1');
+    await new Promise((resolve) => setImmediate(resolve));
+    await expect(service.skip('s1')).rejects.toThrow('being grabbed');
+    finish();
+    await grabbing;
+    expect(downloads.grabRelease).toHaveBeenCalled();
   });
 
   it('says so when a listed match is gone', async () => {

@@ -255,7 +255,16 @@ export class FindMissingService {
         sceneId,
         true,
       );
-      const skipped = new Set(row.skippedTitles);
+      // Read again after the search: what's been skipped since counts.
+      const current = await this.prisma.findMissingAttempt.findUnique({
+        where: { sceneId },
+      });
+      if (!current || current.outcome !== 'found') {
+        throw new ConflictException(
+          'That match was skipped or changed meanwhile, so nothing was sent.',
+        );
+      }
+      const skipped = new Set(current.skippedTitles);
       const release = pickMissingRelease(sameName, (candidate) => {
         const key = releaseKeyOf(candidate.title);
         return failed.has(key) || skipped.has(key);
@@ -286,6 +295,10 @@ export class FindMissingService {
     });
     if (!row || row.outcome !== 'found') {
       throw new NotFoundException('There’s no match waiting for this scene.');
+    }
+    // Not while it's being grabbed: one or the other.
+    if (this.sending.has(sceneId)) {
+      throw new ConflictException('It’s being grabbed right now.');
     }
     await this.prisma.findMissingAttempt.update({
       where: { sceneId },
@@ -450,7 +463,11 @@ export class FindMissingService {
         indexer: release.indexer,
       },
       provider,
-      { expectedTitle: release.title, requestedBy: FIND_MISSING },
+      {
+        expectedTitle: release.title,
+        requestedBy: FIND_MISSING,
+        requireHandoff: true,
+      },
     );
     // Sent: from here a failure to write it down mustn't read as a failed
     // search (that would lose the download). The open download keeps the
