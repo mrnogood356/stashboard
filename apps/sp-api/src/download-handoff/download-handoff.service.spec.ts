@@ -58,6 +58,7 @@ describe('DownloadHandoffService', () => {
     finalPath: null,
     stashSceneId: null,
     replacesStashSceneId: null,
+    stashFileId: null,
     rematchTriedAt: null,
     placePending: false,
     matchedBy: null,
@@ -847,6 +848,53 @@ describe('DownloadHandoffService', () => {
           title: expect.stringContaining('may be the wrong scene') as unknown,
           status: 'partial',
         }),
+      );
+    });
+
+    it('finds a moved download by the Stash file it saved, renamed or not', async () => {
+      rows.push(
+        handoff({
+          id: 'h1',
+          status: 'completed',
+          stashSceneId: '77',
+          stashFileId: 'f1',
+          finalPath: path.join(destination, 'gone', 'Old.Name.mkv'),
+        }),
+      );
+      stash.getOrganizerScene.mockResolvedValue({
+        id: '77',
+        files: [{ id: 'f1', path: '/library/Studio/Beach Day (2026).mkv' }],
+      });
+
+      await service.checkOpen();
+
+      expect(organizer.checkDownloadedScene).toHaveBeenCalledWith(
+        '77',
+        expect.anything(),
+        '/library/Studio/Beach Day (2026).mkv',
+      );
+    });
+
+    it('never takes another file, the only one left on the saved scene, for the download', async () => {
+      rows.push(
+        handoff({
+          id: 'h1',
+          status: 'completed',
+          stashSceneId: '77',
+          finalPath: path.join(destination, 'gone', 'Old.Name.mkv'),
+        }),
+      );
+      stash.getOrganizerScene.mockResolvedValue({
+        id: '77',
+        files: [{ id: 'f9', path: '/library/Other/Something.Else.mkv' }],
+      });
+
+      await service.checkOpen();
+
+      expect(organizer.checkDownloadedScene).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        '/library/Other/Something.Else.mkv',
       );
     });
 

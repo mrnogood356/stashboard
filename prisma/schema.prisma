@@ -547,6 +547,8 @@ model DownloadHandoff {
   /// Where the video was moved to (as Stash and Stashboard see it).
   finalPath            String?
   stashSceneId         String?
+  /// The download's own file in that Stash scene, saved with it: a retry finds it by this, renamed or not.
+  stashFileId          String?
   /// Smaller copies: the Stash scene this download replaces. Once imported,
   /// the new file goes onto that scene and its old file is deleted.
   replacesStashSceneId String?

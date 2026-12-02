@@ -33,10 +33,28 @@ export function judgeDownload(
   if (found.length > 0) {
     // Several scenes can share a fingerprint (a compilation, a re-release):
     // the one closest in length is the likeliest.
-    const closest = [...found].sort(
+    const ranked = [...found].sort(
       (a, b) =>
         lengthGap(fileSeconds, a.duration) - lengthGap(fileSeconds, b.duration),
-    )[0];
+    );
+    const closest = ranked[0];
+    // Two just as close (or no length to tell them apart): which one it is
+    // can't be told, so neither is linked and it waits for you.
+    if (
+      ranked.length > 1 &&
+      lengthGap(fileSeconds, ranked[1].duration) ===
+        lengthGap(fileSeconds, closest.duration)
+    ) {
+      const names = ranked
+        .slice(0, 3)
+        .map((scene) => `“${scene.title ?? scene.id}”`)
+        .join(', ');
+      return {
+        verdict: 'held',
+        detail: `${catalogName} knows this file as more than one scene (${names}), none of them the one it was grabbed for, so it wasn’t linked.`,
+        actual: null,
+      };
+    }
     return {
       verdict: 'different',
       detail: `${catalogName} knows this file as “${closest.title ?? closest.id}”, not the scene it was grabbed for.`,
