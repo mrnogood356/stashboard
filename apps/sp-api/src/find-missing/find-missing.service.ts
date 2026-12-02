@@ -51,6 +51,9 @@ const RECENT_SHOWN = 300;
 /** A grab that was sent, but whose record couldn't be written. */
 class GrabbedButNotNoted extends Error {}
 
+/** Kept on the downloads Find missing grabs. */
+const FIND_MISSING = 'find-missing';
+
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -114,11 +117,6 @@ export class FindMissingService {
   private lastSearchAt: number | null = null;
   /** Scenes whose match is being sent right now. */
   private readonly sending = new Set<string>();
-  /**
-   * Downloads sent whose attempt couldn't be written down: counted as on
-   * their way (while open) all the same.
-   */
-  private readonly unnoted = new Set<string>();
   /** Swapped in tests. */
   now: () => number = Date.now;
 
@@ -452,7 +450,7 @@ export class FindMissingService {
         indexer: release.indexer,
       },
       provider,
-      { expectedTitle: release.title },
+      { expectedTitle: release.title, requestedBy: FIND_MISSING },
     );
     // Sent: from here a failure to write it down mustn't read as a failed
     // search (that would lose the download). The open download keeps the
@@ -475,12 +473,8 @@ export class FindMissingService {
     try {
       await record;
     } catch (error) {
-      // Still counted towards the cap, whatever becomes of the scene
-      // meanwhile (Whisparr may start its own download and move it out of
-      // the wanted list), until the download is done.
-      if (sent.handoffId) {
-        this.unnoted.add(sent.handoffId);
-      }
+      // Still counted towards the cap: the download itself says Find
+      // missing asked for it, whatever becomes of the scene meanwhile.
       throw new GrabbedButNotNoted(
         `Grabbed “${release.title}” for ${title}, but couldn't note it: ${messageOf(error)}`,
       );
@@ -620,17 +614,16 @@ export class FindMissingService {
       }),
       this.wantedIds(),
     ]);
-    const ids = [
-      ...grabbed.map((row) => row.handoffId),
-      ...this.unnoted,
-    ].filter((id): id is string => !!id);
-    if (ids.length === 0 && wantedIds.length === 0) {
-      return 0;
-    }
+    const ids = grabbed
+      .map((row) => row.handoffId)
+      .filter((id): id is string => !!id);
     return this.prisma.downloadHandoff.count({
       where: {
         status: { in: OPEN_HANDOFF_STATUSES },
         OR: [
+          // Its own, kept on the download: counted whatever became of the
+          // scene, and whether or not its attempt was written down.
+          { requestedBy: FIND_MISSING },
           { id: { in: ids } },
           {
             sceneId: { in: wantedIds },

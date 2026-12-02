@@ -578,6 +578,8 @@ model DownloadHandoff {
   reviewAnswer         String?
   /// The Stash file that Wrong-and-delete picked, so a retry deletes that same file.
   reviewFileId         String?
+  /// What asked for it: 'find-missing' for Find missing's own grabs (null otherwise).
+  requestedBy          String?
   /// Cleared from Downloads by you. Kept, so it's never brought in twice.
   clearedAt            DateTime?
   createdAt            DateTime  @default(now())

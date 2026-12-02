@@ -189,7 +189,10 @@ describe('FindMissingService', () => {
       's1',
       expect.objectContaining({ guid: 'g1', indexerId: 3 }),
       'STASHDB',
-      { expectedTitle: 'Studio.Beach.House.1080p' },
+      {
+        expectedTitle: 'Studio.Beach.House.1080p',
+        requestedBy: 'find-missing',
+      },
     );
     expect(attempts.get('s1')).toMatchObject({
       outcome: 'grabbed',
@@ -332,20 +335,36 @@ describe('FindMissingService', () => {
     expect(attempts.get('s1')).toBeUndefined();
   });
 
-  it('counts a grab it couldn’t note as on its way, whatever the scene is now', async () => {
-    const { service, prisma } = setup({
+  it('counts its own grabs as on their way from the download itself, after a restart too', async () => {
+    const { service, prisma, downloads } = setup({
       settings: { autoGrab: true },
     });
     prisma.findMissingAttempt.upsert.mockRejectedValueOnce(
       new Error('database went away'),
     );
     await service.tick(false);
-    // Whisparr started its own download: the scene isn't wanted any more.
+    // The download says Find missing asked for it.
+    expect(downloads.grabRelease).toHaveBeenCalledWith(
+      's1',
+      expect.anything(),
+      'STASHDB',
+      expect.objectContaining({ requestedBy: 'find-missing' }),
+    );
+    // Restarted, and Whisparr started its own download meanwhile: the
+    // scene isn't wanted any more, and nothing is remembered in memory.
+    const restarted = new FindMissingService(
+      prisma as never,
+      downloads as never,
+      { isActive: jest.fn(), failedReleases: jest.fn() } as never,
+      { getInstanceCatalogProvider: jest.fn() } as never,
+    );
     prisma.sceneIndex.findMany.mockResolvedValue([]);
-    await service.status();
+    await restarted.status();
     expect(prisma.downloadHandoff.count).toHaveBeenLastCalledWith({
       where: expect.objectContaining({
-        OR: expect.arrayContaining([{ id: { in: ['h1'] } }]) as unknown,
+        OR: expect.arrayContaining([
+          { requestedBy: 'find-missing' },
+        ]) as unknown,
       }) as unknown,
     });
   });

@@ -313,6 +313,8 @@ export class DownloadHandoffService {
     scene: { id: string; provider: CatalogProviderKey; title: string | null };
     /** Smaller copies: the Stash scene whose file this download replaces. */
     replacesStashSceneId?: string;
+    /** What asked for it, kept with it (Find missing counts its own). */
+    requestedBy?: string;
   }): Promise<DownloadHandoffDto> {
     const [settings, config] = await Promise.all([
       this.getSettings(),
@@ -341,6 +343,7 @@ export class DownloadHandoffService {
       releaseTitle,
       status: 'sent',
       replacesStashSceneId: input.replacesStashSceneId ?? null,
+      requestedBy: input.requestedBy ?? null,
     };
     let row: DownloadHandoff | undefined;
     for (let attempt = 1; !row; attempt += 1) {

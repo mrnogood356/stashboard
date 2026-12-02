@@ -216,6 +216,8 @@ export class DownloadsService {
        * what was checked.
        */
       expectedTitle?: string;
+      /** What asked for it, kept with the Finished downloads entry. */
+      requestedBy?: string;
     } = {},
   ): Promise<{
     accepted: true;
@@ -264,6 +266,7 @@ export class DownloadsService {
           releaseTitle: found.title,
           scene: { id: scene.id, provider: scene.provider, title: scene.title },
           replacesStashSceneId: options.replacesStashSceneId,
+          requestedBy: options.requestedBy,
         });
         this.logger.log(
           `Sent “${found.title}”${found.indexer ? ` from ${found.indexer}` : ''} to SABnzbd for “${scene.title ?? scene.id}”.`,

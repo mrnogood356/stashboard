@@ -70,6 +70,7 @@ describe('DownloadHandoffService', () => {
     reviewClaimedAt: null,
     reviewAnswer: null,
     reviewFileId: null,
+    requestedBy: null,
     error: null,
     attempts: 0,
     finishedAt: null,
@@ -2347,6 +2348,7 @@ describe('DownloadHandoffService', () => {
         ...row(),
         reviewAnswer: null,
         reviewFileId: null,
+        requestedBy: null,
       });
       await expect(service.review('h1', 'right')).rejects.toThrow(
         'being checked',
@@ -2420,6 +2422,7 @@ describe('DownloadHandoffService', () => {
         reviewClaimedAt: null,
         reviewAnswer: null,
         reviewFileId: null,
+        requestedBy: null,
         reviewedAt: expect.any(Date) as unknown,
       });
     });
