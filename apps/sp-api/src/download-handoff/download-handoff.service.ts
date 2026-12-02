@@ -1411,20 +1411,24 @@ export class DownloadHandoffService {
     sceneId: string,
     finalPath: string,
   ): Promise<void> {
-    const stashFile = await this.stash
+    const files = await this.stash
       .getOrganizerScene(config, sceneId)
-      .then(
-        (scene) =>
-          scene?.files.find((candidate) => candidate.path === finalPath) ??
-          null,
-      )
-      .catch(() => null);
+      .then((scene) => scene?.files ?? [])
+      .catch(() => []);
+    // A file id saved before, still on this scene, stays: whatever is at
+    // the path now may be another file. Otherwise, the file at the path.
+    const kept =
+      row.stashFileId &&
+      files.some((candidate) => candidate.id === row.stashFileId);
+    const atPath = files.find((candidate) => candidate.path === finalPath);
     await this.prisma.downloadHandoff.update({
       where: { id: row.id },
       data: {
         stashSceneId: sceneId,
         finalPath,
-        stashFileId: stashFile?.id ?? row.stashFileId ?? null,
+        stashFileId: kept
+          ? row.stashFileId
+          : (atPath?.id ?? row.stashFileId ?? null),
       },
     });
   }
