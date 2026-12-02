@@ -541,6 +541,23 @@ export class DownloadHandoffService {
         'It already took the old copy’s place in Better copies; look at it there.',
       );
     }
+    // Held here until it's done, however long Stash takes, and taken before
+    // anything is awaited: the claim in the database can lapse, but neither
+    // another answer nor Better copies can take over while this one may
+    // still be changing Stash. (The database claim covers a restart.)
+    this.answering.add(id);
+    try {
+      return await this.claimAndApply(row, answer);
+    } finally {
+      this.answering.delete(id);
+    }
+  }
+
+  private async claimAndApply(
+    row: DownloadHandoff,
+    answer: DownloadReviewAnswer,
+  ): Promise<DownloadHandoffDto> {
+    const id = row.id;
     // Claimed before anything in Stash changes, so two answers at once
     // (two tabs) can't both run; given back if the change fails.
     // A claim is held apart from the answer itself, and lapses: should
@@ -563,10 +580,6 @@ export class DownloadHandoffService {
         'This download was just checked, or is being checked.',
       );
     }
-    // Held here too until it's done, however long Stash takes: the claim
-    // in the database can lapse, but another answer can't take over while
-    // this one may still be changing Stash. (The claim covers a restart.)
-    this.answering.add(id);
     try {
       return await this.applyReview(row, answer, now);
     } catch (error) {
@@ -577,8 +590,6 @@ export class DownloadHandoffService {
         })
         .catch(() => undefined);
       throw error;
-    } finally {
-      this.answering.delete(id);
     }
   }
 
@@ -1884,6 +1895,7 @@ export class DownloadHandoffService {
     // Set once the download is claimed; given back if the merge never ran.
     let claimedAt: Date | null = null;
     let didMerge = false;
+    let holding = false;
     try {
       const [fresh, old] = await Promise.all([
         this.stash.getOrganizerScene(config, newSceneId),
@@ -1928,6 +1940,19 @@ export class DownloadHandoffService {
         );
         return;
       }
+      // An answer on Downloads being applied right now: left be (it may
+      // still be changing Stash, whatever its claim says).
+      if (this.answering.has(row.id)) {
+        await record(
+          'kept-both',
+          'You were answering for it on Downloads, so the old copy was kept.',
+          newFile.size,
+        );
+        return;
+      }
+      // Held until the swap is done, like an answer on Downloads.
+      this.answering.add(row.id);
+      holding = true;
       // Claimed like an answer on Downloads, so you can't say it's the wrong
       // scene while it takes the old copy's place; already answered: left be.
       claimedAt = new Date();
@@ -2070,6 +2095,10 @@ export class DownloadHandoffService {
         'kept-both',
         `Couldn’t replace the old file: ${messageOf(error)}. Both are kept.`,
       );
+    } finally {
+      if (holding) {
+        this.answering.delete(row.id);
+      }
     }
   }
 

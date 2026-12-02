@@ -666,7 +666,11 @@ describe('DownloadProcessingService clearing', () => {
         id: 'h1',
         status: { notIn: OPEN_HANDOFF_STATUSES },
         clearedAt: null,
-        NOT: { reviewAnswer: 'wrong-delete', reviewedAt: null },
+        OR: [
+          { reviewAnswer: null },
+          { reviewAnswer: { not: 'wrong-delete' } },
+          { reviewedAt: { not: null } },
+        ],
       },
       data: { clearedAt: expect.any(Date) },
     });
@@ -682,7 +686,11 @@ describe('DownloadProcessingService clearing', () => {
         where: {
           status: { notIn: OPEN_HANDOFF_STATUSES },
           clearedAt: null,
-          NOT: { reviewAnswer: 'wrong-delete', reviewedAt: null },
+          OR: [
+            { reviewAnswer: null },
+            { reviewAnswer: { not: 'wrong-delete' } },
+            { reviewedAt: { not: null } },
+          ],
         },
       }),
     );
