@@ -280,6 +280,23 @@ describe('FindMissingPageComponent', () => {
     expect(page.data()?.wanted).toBe(9);
   });
 
+  it('keeps what you did after a failed grab over the read that followed it', async () => {
+    const match = scene({ outcome: 'found', releaseTitle: 'Studio.Beach.House' });
+    const { root, api, fixture, open } = await render(status({ found: [match] }));
+    open('matches');
+    const after = new Subject<FindMissing>();
+    api.grab.mockReturnValue(throwError(() => ({ error: { message: 'No' } })));
+    api.status.mockReturnValueOnce(after);
+    (root.querySelector('[data-testid="find-missing-grab"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    // Skipped while that read is still on its way.
+    api.skip.mockReturnValue(of(status({ wanted: 9 })));
+    (root.querySelector('[data-testid="find-missing-skip"]') as HTMLButtonElement).click();
+    after.next(status({ wanted: 3 }));
+    const page = fixture.componentInstance as unknown as { data(): FindMissing | null };
+    expect(page.data()?.wanted).toBe(9);
+  });
+
   it('turns it on and off', async () => {
     const { root, api } = await render(
       status({ settings: { ...status().settings, enabled: false } }),
