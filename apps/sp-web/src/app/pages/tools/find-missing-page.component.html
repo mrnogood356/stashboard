@@ -325,6 +325,11 @@
             </button>
           }
         </div>
+        @if (grabsLeftOut(); as total) {
+          <p class="muted small" data-testid="find-missing-grabs-left-out">
+            Showing the newest {{ shownGrabs().length }} of {{ total }}.
+          </p>
+        }
         @if (shownGrabs().length === 0) {
           <p class="muted">Nothing here yet.</p>
         } @else {

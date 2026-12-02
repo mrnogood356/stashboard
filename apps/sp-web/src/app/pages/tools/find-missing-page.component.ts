@@ -133,6 +133,19 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
     }
   }
 
+  /**
+   * How many there are in all under the filter, when that's more than the
+   * page was sent (the newest 100 of each kind): null when all are shown.
+   */
+  protected readonly grabsLeftOut = computed(() => {
+    const info = this.data();
+    const filter = this.grabFilter();
+    const total =
+      filter === 'all' ? info?.grabbed : filter === 'wrong-scene' ? info?.wrongScene : undefined;
+    const shown = this.shownGrabs().length;
+    return total !== undefined && total > shown ? total : null;
+  });
+
   protected grabCount(filter: GrabFilter): number {
     return this.grabs().filter((row) => this.inFilter(row, filter)).length;
   }

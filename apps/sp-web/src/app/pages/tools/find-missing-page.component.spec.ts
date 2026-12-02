@@ -238,6 +238,8 @@ describe('FindMissingPageComponent', () => {
       '/processing',
     );
 
+    // All of them are here: no note that some were left out.
+    expect(root.querySelector('[data-testid="find-missing-grabs-left-out"]')).toBeNull();
     (root.querySelector('[data-testid="grab-filter-linked"]') as HTMLButtonElement).click();
     fixture.detectChanges();
     const shown = root.querySelectorAll('[data-testid="find-missing-grab-row"]');
@@ -295,6 +297,18 @@ describe('FindMissingPageComponent', () => {
     after.next(status({ wanted: 3 }));
     const page = fixture.componentInstance as unknown as { data(): FindMissing | null };
     expect(page.data()?.wanted).toBe(9);
+  });
+
+  it('says when there are more wrong grabs than it was sent', async () => {
+    const { root, open, fixture } = await render(
+      status({ grabbed: 300, wrongScene: 101, grabs: [grab({ state: 'wrong-scene' })] }),
+    );
+    open('grabbed');
+    (root.querySelector('[data-testid="grab-filter-wrong-scene"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(
+      root.querySelector('[data-testid="find-missing-grabs-left-out"]')?.textContent?.trim(),
+    ).toBe('Showing the newest 1 of 101.');
   });
 
   it('turns it on and off', async () => {
