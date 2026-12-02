@@ -49,6 +49,7 @@ import {
   type MissingSizeLimits,
   pickMissingRelease,
   waitAfterMisses,
+  withinSize,
 } from './find-missing.util';
 
 const KEY = 'GLOBAL';
@@ -233,6 +234,7 @@ export class FindMissingService {
       create: { key: KEY, ...data },
       update: data,
     });
+    await this.dropMatchesOutsideLimits(data);
     this.logger.log(
       `Find missing settings saved: ${data.enabled ? 'on' : 'off'}, ${data.autoGrab ? 'grabs by itself' : 'lists matches for you'}, ${data.scenesPerHour} an hour, ${data.maxOnTheWay} on the way at most, ${sizeRule(data)}.`,
     );
@@ -512,7 +514,7 @@ export class FindMissingService {
       this.lastSearchAt = this.now();
       this.current = pictureOf(next);
       try {
-        await this.searchOne(next, settings);
+        await this.searchOne(next);
       } finally {
         this.current = null;
       }
@@ -525,10 +527,11 @@ export class FindMissingService {
     }
   }
 
-  private async searchOne(
-    scene: { sceneId: string; title: string; duration?: number | null },
-    settings: FindMissingSettings,
-  ): Promise<void> {
+  private async searchOne(scene: {
+    sceneId: string;
+    title: string;
+    duration?: number | null;
+  }): Promise<void> {
     const before = await this.prisma.findMissingAttempt.findUnique({
       where: { sceneId: scene.sceneId },
     });
@@ -553,6 +556,9 @@ export class FindMissingService {
         return failed.has(key) || skipped.has(key);
       };
       const seconds = scene.duration ?? null;
+      // Read now, after the search: limits or Grab by itself changed while
+      // it ran count.
+      const settings = await this.getSettings();
       const release = pickMissingRelease(
         found.releases,
         leaveOut,
@@ -696,6 +702,61 @@ export class FindMissingService {
       create: { sceneId, ...row },
       update: row,
     });
+  }
+
+  /**
+   * Matches waiting for you that the size limits now leave out: taken off
+   * the list, and their scenes searched again as soon as they're next.
+   */
+  private async dropMatchesOutsideLimits(
+    limits: MissingSizeLimits,
+  ): Promise<void> {
+    if (
+      (limits.minGbPerHour ?? null) === null &&
+      (limits.maxGbPerHour ?? null) === null
+    ) {
+      return;
+    }
+    const waiting = await this.prisma.findMissingAttempt.findMany({
+      where: { outcome: 'found' },
+      select: { sceneId: true, releaseTitle: true, releaseSize: true },
+    });
+    if (waiting.length === 0) {
+      return;
+    }
+    const lengths = await this.prisma.sceneIndex.findMany({
+      where: { stashId: { in: waiting.map((row) => row.sceneId) } },
+      select: { stashId: true, duration: true },
+    });
+    const lengthOf = new Map(
+      lengths.map((scene) => [scene.stashId, scene.duration]),
+    );
+    const outside = waiting.filter(
+      (row) =>
+        !withinSize(
+          { size: row.releaseSize },
+          lengthOf.get(row.sceneId) ?? null,
+          limits,
+        ),
+    );
+    if (outside.length === 0) {
+      return;
+    }
+    // Only while still a match: one grabbed or skipped meanwhile is left be.
+    await this.prisma.findMissingAttempt.updateMany({
+      where: {
+        sceneId: { in: outside.map((row) => row.sceneId) },
+        outcome: 'found',
+      },
+      data: {
+        outcome: 'none-found',
+        detail: `The match was outside your new size limits (${sizeRule(limits)}), so it was taken off; searched again next.`,
+        retryAfter: new Date(this.now()),
+      },
+    });
+    this.logger.log(
+      `Find missing: ${outside.length} waiting match${outside.length === 1 ? '' : 'es'} outside the new size limits taken off.`,
+    );
   }
 
   /** A wanted scene's length in seconds, from the catalog; null when not known. */
