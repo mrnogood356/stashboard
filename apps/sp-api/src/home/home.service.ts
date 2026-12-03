@@ -661,9 +661,7 @@ export class HomeService {
       case HomeRailKey.LIBRARY_4K:
         return this.getPickedLibraryRowContent(rail, rail.key);
       case HomeRailKey.COMING_SOON:
-        return this.getComingSoonRowContent(rail).then((content) =>
-          this.withoutLinked(content),
-        );
+        return this.getComingSoonRowContent(rail);
       case HomeRailKey.YOU_MAY_ENJOY:
         return this.getYouMayEnjoyRowContent(rail);
       case HomeRailKey.FOLLOWING:
@@ -934,14 +932,24 @@ export class HomeService {
             'Set up Whisparr in Settings → Integrations to fill this row.',
         };
       }
-      const items = calendar.items
+      const upcoming = calendar.items
         // What Whisparr is still waiting for: a scene already in the
         // library (it came out today and was downloaded) has arrived.
         .filter(
           (item) =>
             (item.releaseDate ?? '') >= from &&
             item.status.state !== 'AVAILABLE',
-        )
+        );
+      // Also one linked in Stash that Whisparr still calls wanted; left out
+      // before the limit, so later ones fill the row.
+      const linked =
+        upcoming.length > 0
+          ? await this.sceneStatusService
+              .resolveLocalSceneIds(upcoming.map((item) => item.id))
+              .catch(() => new Map<string, string>())
+          : new Map<string, string>();
+      const items = upcoming
+        .filter((item) => !linked.has(item.id))
         .sort((a, b) =>
           (a.releaseDate ?? '').localeCompare(b.releaseDate ?? ''),
         )

@@ -965,6 +965,15 @@ describe('HomeService', () => {
       }),
     );
     const today = new Date().toISOString().slice(0, 10);
+    findUniqueMock.mockResolvedValue(
+      buildRail({
+        id: 'coming-soon',
+        key: HomeRailKey.COMING_SOON,
+        kind: HomeRailKind.BUILTIN,
+        title: 'Coming Soon',
+        config: { limit: 12 },
+      }),
+    );
     const scene = (id: string) => ({
       id,
       title: `Scene ${id}`,
@@ -982,12 +991,22 @@ describe('HomeService', () => {
       requestable: false,
     });
     const getCalendar = jest.fn().mockResolvedValue({
-      items: [scene('waiting'), scene('linked')],
+      // More linked ones than the row holds, ahead of the one still wanted.
+      items: [
+        ...Array.from({ length: 30 }, (_, i) => scene(`linked${i}`)),
+        scene('waiting'),
+      ],
       complete: true,
       whisparr: 'ok',
     });
     // Its file was brought in by Stashboard and linked in Stash.
-    sceneStatusResolveLocalMock.mockResolvedValue(new Map([['linked', '42']]));
+    sceneStatusResolveLocalMock.mockImplementation((ids: string[]) =>
+      Promise.resolve(
+        new Map(
+          ids.filter((id) => id.startsWith('linked')).map((id) => [id, '42']),
+        ),
+      ),
+    );
     service = new HomeService(
       prismaService,
       libraryService,
