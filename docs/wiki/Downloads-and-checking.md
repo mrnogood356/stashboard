@@ -15,18 +15,20 @@ Only the downloaded file is checked, not other files that happen to be on the sa
 
 ## The four results
 
-| Result                           | When                                                                                                                                                                                                                  | What happens                                                                                         |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| **Confirmed**                    | The catalog knows the file's fingerprint as the scene it was grabbed for.                                                                                                                                             | Linked. Nothing for you to do.                                                                       |
-| **Couldn't confirm**             | The catalog doesn't know the file yet, but its length fits.                                                                                                                                                           | Linked to the scene you wanted, and listed under **Check these downloads** so you can take a look.   |
-| **Different scene** (Wrong)      | The catalog knows the fingerprint as **another** scene.                                                                                                                                                               | Linked as **that** scene instead. The scene you wanted stays **wanted**, so it's searched for again. |
-| **Held back, not linked** (Held) | Stashboard can't tell: the length is far off, the catalog knows the file as several scenes and none of them is the one you wanted, or the check couldn't be made (the catalog didn't answer, or Stash lost the file). | Left in Stash as it is, **linked to nothing**, until you decide.                                     |
+| Result                           | When                                                                                                                                                                                                                                              | What happens                                                                                         |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| **Confirmed**                    | The catalog knows the file's fingerprint as the scene it was grabbed for.                                                                                                                                                                         | Linked. Nothing for you to do.                                                                       |
+| **Couldn't confirm**             | The catalog doesn't know the file yet, but its length fits.                                                                                                                                                                                       | Linked to the scene you wanted, and listed under **Check these downloads** so you can take a look.   |
+| **Different scene** (Wrong)      | The catalog knows the fingerprint as **another** scene. If it knows it as several, the one closest in length is taken.                                                                                                                            | Linked as **that** scene instead. The scene you wanted stays **wanted**, so it's searched for again. |
+| **Held back, not linked** (Held) | Stashboard can't tell: the length is far off, the catalog knows the file as several scenes that are just as close in length (none of them the one you wanted), or the check couldn't be made (the catalog didn't answer, or Stash lost the file). | Left in Stash as it is, **linked to nothing**, until you decide.                                     |
 
 A check that fails for any reason always holds the download back. It never guesses.
 
 ## Check these downloads
 
-On **Queue → Downloads**, **Check these downloads** lists every download that was **Different**, **Held** or **Couldn't confirm** and that you haven't answered yet. Different and Held come first.
+On **Queue → Downloads**, **Check these downloads** lists downloads that were **Different**, **Held** or **Couldn't confirm** and that you haven't answered yet, Different and Held first. It shows **up to 10 at a time**; answer some and the next ones appear.
+
+**Answer them before you tap Clear or Clear history.** Clearing a finished download also takes its card off this list, even if you haven't answered it.
 
 Each card shows:
 

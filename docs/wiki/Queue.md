@@ -34,7 +34,7 @@ From there you can:
 
 ### Stuck on "Waiting for Stash"
 
-If something stays in **Waiting for Stash**, tap **Check these** on that section. Stashboard looks at each one and either fixes it (it says how many are no longer waiting) or tells you why it's still waiting, with a fix:
+If something stays in **Waiting for Stash**, pick the **Waiting for Stash** filter at the top and tap **Check these**. (When **All** is sorted by date or title, the list isn't split into sections, so the button isn't there.) Stashboard looks at each one and either fixes it (it says how many are no longer waiting) or tells you why it's still waiting, with a fix:
 
 - **It's the same scene / Link the file to this scene:** Stash has the file but it isn't linked to the scene you wanted. Confirm it and Stashboard links it.
 - **Pick a different match:** opens [Match scenes](Match-scenes.md).

@@ -13,6 +13,6 @@
 
 Each job can run every day or only on the days you pick, and shows its next and last run.
 
-If a job couldn't run at its minute (another job was still going, or the server was restarting), it still runs within the next hour.
+If a job couldn't run at its minute (another job was still going, or the server was restarting), it still runs, as long as it gets the chance within an hour of its time. If the server is down for longer than that, the job waits for its next time.
 
 > **Careful with Clean in Stash.** If a drive isn't mounted when it runs, Stash removes that drive's scenes too. Leave it off unless every library folder is always there.

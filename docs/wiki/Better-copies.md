@@ -17,7 +17,7 @@ Then **Aim for** 2160p, 1080p or 720p, and fine-tune:
 - **Which files:** replace copies above your resolution, upgrade copies below it, replace files over a size (GB an hour), leave files under a size.
 - **What counts as a better copy:** codec (any, prefer HEVC/AV1, only HEVC/AV1), how much it must save (%), the biggest or the smallest of those that fit, a size range (lighter than the minimum is usually a squeezed re-encode), and how strongly the release name must match the scene.
 - **Studios:** every studio, only some, or all but some.
-- **Grabbing and replacing:** **Grab matches by itself** (off: matches wait for you), what to do once the new copy is in Stash (**keep both files on the scene** or **delete the old file**), searches an hour, and the hours it may run.
+- **Grabbing and replacing:** **Grab matches by itself** (off: matches wait for you), what to do once the new copy is in Stash (**keep both files on the scene** or **delete the old file**; deleting removes **every other file** on that scene, not just one), searches an hour, and the hours it may run.
 
 Only usenet releases are grabbed, so Finished downloads can bring them in.
 
@@ -25,11 +25,13 @@ Only usenet releases are grabbed, so Finished downloads can bring them in.
 
 The new file joins the old scene, so plays, tags and markers stay. Before the old file is deleted, the new one is checked:
 
-- it's the same video, by its picture fingerprint,
+- it's the same video, by its picture fingerprint (and its length, within 20 seconds or 3%),
 - at the resolution its name promised,
 - and really smaller (or really better).
 
 If not, both are kept. The download is also checked against the catalog like every download (see [Downloads & checking](Downloads-and-checking.md)); if it turns out to be another scene, both are kept too.
+
+If either file has no picture fingerprint yet, the length alone stands in for it. To be sure every replacement is matched by picture, run **Generate** in [Stash jobs](Stash-jobs.md) first, or choose **Keep both files on the scene**.
 
 ## Tabs
 

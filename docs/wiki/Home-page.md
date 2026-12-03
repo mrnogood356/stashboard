@@ -17,7 +17,7 @@ Scenes already in your library are left out of catalog rows by default. Change t
 Tap **Customize** to change Home:
 
 - **Add a row** from the ready-made gallery, or choose **Build your own**.
-- For each row, set its **name**, **card size** (small, regular, large), **card style** (wide, poster, spotlight), what's on each card (studio, date, buttons), **where it shows** (everywhere, phone or desktop), how many scenes it holds, and whether it has a **See all** link.
+- For each row, set its **name**, **card size** (small, regular, large), **card style** (wide, poster, spotlight), what's on each card (studio, date, buttons), **where it shows** (everywhere, phone or desktop), how many scenes it holds, and, for rows that have one, whether it shows a **See all** link. Some built-in rows, like **Continue watching**, don't have it.
 - **Edit filters** to change which scenes a row shows:
   - **Catalog rows:** sort and direction, tags (match any or all), studios, and only favourite performers, studios or tags.
   - **Library rows:** title search, tags, studios, and favourite performers, studios or tags.

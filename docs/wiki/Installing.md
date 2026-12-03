@@ -20,7 +20,7 @@ Then start it:
 docker compose up -d
 ```
 
-Open `http://<your-server>:3000`.
+Open `http://<your-server>:3000`, or the host port you chose if you changed it (with `"3001:3000"`, open port 3001).
 
 ## Unraid
 

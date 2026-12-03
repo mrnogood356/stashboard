@@ -43,11 +43,11 @@ What's coming out this month: releases from the studios and performers you starr
 
 Follow a performer or studio from their page, and their new scenes show up here and on Home.
 
-- **New:** scenes found since you last looked. **Not interested** clears one.
+- **New:** scenes waiting for you to look at, including ones an automatic request couldn't add. A scene stays here until you request it (here or anywhere else) or tap **Not interested**; just opening it doesn't clear it.
 - **Recent:** the last 90 days.
 - **Following:** who you follow, and when each was last checked.
 
-For each follow you can choose a start date, limit it to scenes with certain tags, and turn on **Want new scenes automatically** to send new scenes straight to Whisparr. Automatic requests use Whisparr's first root folder and quality profile.
+For each follow you can choose a start date, limit it to scenes with certain tags, and turn on **Want new scenes automatically** to send new scenes straight to Whisparr. Automatic requests use the first Whisparr root folder that Whisparr can reach, and Whisparr's first quality profile.
 
 Follows are checked once a day at the time set in [Schedules](Schedules.md) (6:15 by default), or straight away with **Check now**. You can also get a [notification](Settings.md#notifications) when someone you follow has new scenes.
 
