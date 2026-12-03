@@ -543,6 +543,28 @@ describe('HomePageComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('Discovery Scene');
   });
 
+  it('drops last visit’s scenes when a row now loads empty with a note', async () => {
+    // First visit: the row had a scene, and it was saved.
+    await renderPage({ username: 'admin' });
+    TestBed.resetTestingModule();
+
+    // Next visit: that scene has come in, so the row is empty with a note.
+    const { fixture } = await renderPage({
+      username: 'admin',
+      homeRailItemsById: {
+        'rail-stash': { items: [], message: 'Nothing Whisparr is waiting for comes out soon.' },
+      },
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).not.toContain('Library Scene');
+    TestBed.resetTestingModule();
+
+    // And it isn't brought back from the old copy on the visit after.
+    const later = await renderPage({ username: 'admin', rails$: new Subject() });
+    expect(later.fixture.nativeElement.textContent).not.toContain('Library Scene');
+  });
+
   it('checks for news when you come back to it after a while, not straight away', async () => {
     const { homeService } = await renderPage();
     expect(homeService.getRails).toHaveBeenCalledTimes(1);
