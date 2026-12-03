@@ -138,6 +138,10 @@
 
 .thumb {
   position: relative;
+  /* Its column's width, picture or not: without one, an empty box would
+     take its width from the row's height and cover the title. */
+  width: 100%;
+  min-width: 0;
   aspect-ratio: 16 / 9;
   overflow: hidden;
   border-radius: var(--radius-sm);
@@ -177,11 +181,20 @@
 
 .scene-head {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 0.3rem 0.75rem;
   min-width: 0;
+}
+
+/* A long title wraps beside its label, which stays on the right. */
+.scene-head > :first-child {
+  flex: 1 1 auto;
+}
+
+.scene-head > .badge {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .scene-title {

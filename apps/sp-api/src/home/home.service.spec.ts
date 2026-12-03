@@ -158,8 +158,10 @@ describe('HomeService', () => {
     getScenesBySort: stashdbGetScenesBySortMock,
   } as unknown as StashdbAdapter;
 
+  const sceneStatusResolveLocalMock = jest.fn().mockResolvedValue(new Map());
   const sceneStatusService = {
     resolveForScenes: sceneStatusResolveForScenesMock,
+    resolveLocalSceneIds: sceneStatusResolveLocalMock,
   } as unknown as SceneStatusService;
   const catalogProviderService = {
     getConfiguredCatalogProvider: jest.fn(),
@@ -949,6 +951,61 @@ describe('HomeService', () => {
     const second = await service.getRailContent('coming-soon');
     expect(second.items).toEqual([]);
     expect(second.message).toContain('Nothing Whisparr is waiting for');
+  });
+
+  it('leaves out of Coming Soon a scene linked in Stash that Whisparr still calls wanted', async () => {
+    upsertMock.mockResolvedValue({});
+    findUniqueMock.mockResolvedValue(
+      buildRail({
+        id: 'coming-soon',
+        key: HomeRailKey.COMING_SOON,
+        kind: HomeRailKind.BUILTIN,
+        title: 'Coming Soon',
+        config: { limit: 12 },
+      }),
+    );
+    const today = new Date().toISOString().slice(0, 10);
+    const scene = (id: string) => ({
+      id,
+      title: `Scene ${id}`,
+      description: null,
+      imageUrl: null,
+      cardImageUrl: null,
+      studioId: null,
+      studio: 'Studio',
+      studioImageUrl: null,
+      releaseDate: today,
+      duration: null,
+      type: 'SCENE',
+      source: 'STASHDB',
+      status: { state: 'REQUESTED' },
+      requestable: false,
+    });
+    const getCalendar = jest.fn().mockResolvedValue({
+      items: [scene('waiting'), scene('linked')],
+      complete: true,
+      whisparr: 'ok',
+    });
+    // Its file was brought in by Stashboard and linked in Stash.
+    sceneStatusResolveLocalMock.mockResolvedValue(new Map([['linked', '42']]));
+    service = new HomeService(
+      prismaService,
+      libraryService,
+      catalogProviderService,
+      sceneStatusService,
+      hybridScenesService,
+      acquisitionService,
+      stashAdapter,
+      undefined,
+      { getCalendar } as unknown as ScenesService,
+    );
+
+    const first = await service.getRailContent('coming-soon');
+    expect(first.items.map((item) => item.id)).toEqual(['waiting']);
+    // And from the kept row too.
+    const second = await service.getRailContent('coming-soon');
+    expect(second.items.map((item) => item.id)).toEqual(['waiting']);
+    sceneStatusResolveLocalMock.mockResolvedValue(new Map());
   });
 
   it('returns projection-backed rail items for the recently added library built-in', async () => {
