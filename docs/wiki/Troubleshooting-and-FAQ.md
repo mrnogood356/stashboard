@@ -21,11 +21,11 @@ The server isn't answering. It may be restarting or updating; the page checks ag
 
 ### A scene stays on "Waiting for Stash"
 
-Whisparr downloaded it but Stash hasn't shown it yet. On **Queue**, tap **Check these** on that section. Stashboard tells you why each one is waiting and offers a fix. Common causes:
+Whisparr downloaded it but Stash hasn't shown it yet. On **Queue**, pick the **Waiting for Stash** filter at the top and tap **Check these**. Stashboard tells you why each one is waiting and offers a fix. Common causes:
 
 - Stash hasn't scanned yet. Turn on **Scan Stash for new scenes** in [Settings → Automation](Settings.md#automation), and add the [Whisparr webhook](Settings.md#automation) to make it instant.
 - Stash and Whisparr see your media under different paths. Set the [folder mapping](Settings.md#folder-mapping).
-- Stash has the file but it isn't linked to the scene. Use **It's the same scene** or [Match scenes](Match-scenes.md).
+- Stash has the file but it's linked to another scene, or to none. See [Stuck on "Waiting for Stash"](Queue.md#stuck-on-waiting-for-stash) for which button to pick.
 
 ### Renames, cleanup or deletes fail with "permission denied"
 

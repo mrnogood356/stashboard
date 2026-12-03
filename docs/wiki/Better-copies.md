@@ -25,13 +25,13 @@ Only usenet releases are grabbed, so Finished downloads can bring them in.
 
 The new file joins the old scene, so plays, tags and markers stay. Before the old file is deleted, the new one is checked:
 
-- it's the same video, by its picture fingerprint (and its length, within 20 seconds or 3%),
+- it's the same video, by its picture fingerprint, and its length is within 20 seconds or 3% of the old one's (when the old file's length is known),
 - at the resolution its name promised,
 - and really smaller (or really better).
 
 If not, both are kept. The download is also checked against the catalog like every download (see [Downloads & checking](Downloads-and-checking.md)); if it turns out to be another scene, both are kept too.
 
-If either file has no picture fingerprint yet, the length alone stands in for it. To be sure every replacement is matched by picture, run **Generate** in [Stash jobs](Stash-jobs.md) first, or choose **Keep both files on the scene**.
+If either file has no picture fingerprint yet, the length alone stands in for it, so a file can be replaced without a picture match. To never delete a file that wasn't matched by picture, choose **Keep both files on the scene**.
 
 ## Tabs
 
