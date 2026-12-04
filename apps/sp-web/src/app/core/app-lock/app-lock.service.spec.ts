@@ -485,7 +485,10 @@ describe('AppLockService', () => {
     await load(status({ timeoutSeconds: 0 }));
 
     expect(service.locked()).toBe(true);
+    // Kept until the server has the lock.
+    expect(localStorage.getItem('stashboard.appLock.leftAt')).not.toBeNull();
     http.expectOne('/api/app-lock/lock').flush(null);
+    await Promise.resolve();
     expect(localStorage.getItem('stashboard.appLock.leftAt')).toBeNull();
   });
 
@@ -523,5 +526,54 @@ describe('AppLockService', () => {
 
     expect(service.locked()).toBe(false);
     http.expectNone('/api/app-lock/lock');
+  });
+
+  it('locks again at the next start when the lock it sends on reopening fails too', async () => {
+    await load(status({ timeoutSeconds: 0 }));
+    setVisibility('hidden');
+    reopen(3_000);
+    await load(status({ timeoutSeconds: 0 }));
+    http
+      .expectOne('/api/app-lock/lock')
+      .flush(null, { status: 503, statusText: 'Service Unavailable' });
+    await Promise.resolve();
+    expect(localStorage.getItem('stashboard.appLock.leftAt')).not.toBeNull();
+
+    // Closed again from the lock screen; the server still never got the lock.
+    reopen(3_000);
+    await load(status({ timeoutSeconds: 0 }));
+
+    expect(service.locked()).toBe(true);
+    http.expectOne('/api/app-lock/lock').flush(null);
+    await Promise.resolve();
+    expect(localStorage.getItem('stashboard.appLock.leftAt')).toBeNull();
+  });
+
+  it('counts the exact time away, not rounded up to the timeout', async () => {
+    await load(status({ timeoutSeconds: 60 }));
+    setVisibility('hidden');
+    reopen(59_500);
+    await load(status({ timeoutSeconds: 60 }));
+
+    expect(service.locked()).toBe(false);
+    http.expectNone('/api/app-lock/lock');
+  });
+
+  it('doesn’t let a status read that was already on its way undo the lock', async () => {
+    await load(status({ timeoutSeconds: 0 }));
+    setVisibility('hidden');
+    reopen(3_000);
+    // Two pages ask at once as the app starts.
+    const first = service.refresh();
+    const second = service.refresh();
+    const [one, two] = http.match('/api/app-lock/status');
+    one.flush(status({ timeoutSeconds: 0 }));
+    await first;
+    expect(service.locked()).toBe(true);
+    two.flush(status({ timeoutSeconds: 0 }));
+    await second;
+
+    expect(service.locked()).toBe(true);
+    http.expectOne('/api/app-lock/lock').flush(null);
   });
 });
