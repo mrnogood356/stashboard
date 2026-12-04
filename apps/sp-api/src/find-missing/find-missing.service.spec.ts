@@ -141,6 +141,7 @@ function setup(
     downloadHandoff: {
       findMany: jest.fn().mockResolvedValue([]),
       count: jest.fn().mockResolvedValue(options.openHandoffs ?? 0),
+      aggregate: jest.fn().mockResolvedValue({ _sum: { releaseSize: null } }),
     },
   };
   const downloads = {
@@ -216,6 +217,25 @@ describe('FindMissingService', () => {
     expect(attempts.get('s1')).toMatchObject({
       outcome: 'grabbed',
       handoffId: 'h1',
+    });
+  });
+
+  it('adds up the space its grabs that came in added, not wrong scenes', async () => {
+    const { service, prisma } = setup();
+    expect((await service.status()).spaceAdded).toBe(0);
+    prisma.downloadHandoff.aggregate.mockResolvedValue({
+      _sum: { releaseSize: 6 * 1024 ** 3 },
+    });
+    expect((await service.status()).spaceAdded).toBe(6 * 1024 ** 3);
+    expect(prisma.downloadHandoff.aggregate).toHaveBeenCalledWith({
+      where: {
+        AND: [
+          expect.objectContaining({ OR: expect.any(Array) }),
+          { status: 'imported' },
+          { NOT: expect.objectContaining({ OR: expect.any(Array) }) },
+        ],
+      },
+      _sum: { releaseSize: true },
     });
   });
 

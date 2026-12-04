@@ -191,4 +191,78 @@ describe('matchRelease', () => {
       )?.strength,
     ).toBe('strong');
   });
+
+  it('is only partial for a performer and the studio: they made many scenes there', () => {
+    // Another of her OnlyFans videos.
+    expect(
+      matchRelease('OnlyFans.2025.Kelsey.Grey.And.BaddiesOnlyPov.XXX.2160p', {
+        title: 'Alex Blair comes to visit for pt 2 and I use all her holes',
+        studio: 'OnlyFans',
+        releaseDate: '2025-04-02',
+        performers: ['Kelsey Grey', 'Alex Blair'],
+      })?.strength,
+    ).toBe('partial');
+  });
+
+  it('doesn’t count a performer whose name is the studio’s', () => {
+    // Lancelot is in every Lancelot Styles scene: this is Heily Millek’s.
+    expect(
+      matchRelease(
+        'PornBox.Lancelot.Styles.Evolution.Destroying.the.fiery.ass.of.the.beautiful.Heily.Millek.Ls.26.11.04.1080p',
+        {
+          title:
+            'Opening the hole of the ass of the small and hot Lisa Rouse Ls in a face to face encounter',
+          studio: 'Lancelot Styles Evolution',
+          releaseDate: '2026-11-04',
+          performers: ['Lisa Rouse', 'Lancelot'],
+        },
+      )?.strength,
+    ).toBe('partial');
+  });
+
+  it('doesn’t take filler words for the title', () => {
+    // "Black" and "guy" fit any of her scenes; this one is the wet version.
+    expect(
+      matchRelease('Monika.Fox_Monika.Fox.And.Black.Guy.Wet..12', {
+        title: 'Monika Fox and black guy (dry)',
+        studio: null,
+        releaseDate: null,
+        performers: ['Monika Fox'],
+      })?.strength,
+    ).toBe('partial');
+    // A title of filler counts when the name has all of it.
+    expect(
+      matchRelease('Selena.Paige.Hard.anal.BBC.1080p.', {
+        title: 'SELENA PAIGE HARD ANAL BBC',
+        studio: null,
+        releaseDate: null,
+        performers: ['Selena Paige'],
+      })?.strength,
+    ).toBe('strong');
+  });
+
+  it('wants all of the title when none of its performers is named', () => {
+    expect(
+      matchRelease(
+        'Ersties.com.Masturbation.May.2026.Split.Screen.Edition.Tabby.1080p',
+        {
+          title: 'Masturbation May 2026: Split Screen Edition: Peche Action',
+          studio: 'Ersties',
+          releaseDate: null,
+          performers: ['Peche'],
+        },
+      )?.strength,
+    ).not.toBe('strong');
+  });
+
+  it('is still strong for a performer on the scene’s date', () => {
+    expect(
+      matchRelease('BrokenLatinaWhores.26.01.21.Sofia.C.XXX.480p.MP4-XXX', {
+        title: 'Down The Hatch',
+        studio: 'Broken Latina Whores',
+        releaseDate: '2026-01-21',
+        performers: ['Sofia C'],
+      })?.strength,
+    ).toBe('strong');
+  });
 });

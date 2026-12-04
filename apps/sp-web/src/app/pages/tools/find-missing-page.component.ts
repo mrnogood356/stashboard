@@ -287,6 +287,15 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
     return `${String(hour).padStart(2, '0')}:00`;
   }
 
+  /** Space added, in GB, or TB from 1000 GB. */
+  protected space(bytes: number): string {
+    const gb = bytes / 1024 ** 3;
+    if (gb >= 1000) {
+      return `${(gb / 1024).toFixed(2)} TB`;
+    }
+    return `${gb.toFixed(gb >= 100 ? 0 : 1)} GB`;
+  }
+
   protected gb(bytes: number | null): string {
     return bytes ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : '';
   }

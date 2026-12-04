@@ -51,10 +51,24 @@ export function withinSize(
 }
 
 /**
+ * A pack or site rip: many scenes in one ("MegaPACK", "SiteRip", "Part 1
+ * of 2"). Never the one scene, so never taken.
+ */
+export function isPack(title: string): boolean {
+  const words = title.toLowerCase().split(/[^a-z0-9]+/);
+  return (
+    words.some(
+      (word) =>
+        word.endsWith('pack') || word === 'siterip' || word === 'collection',
+    ) || /\bpart\W+\d+\W+of\W+\d+\b/i.test(title)
+  );
+}
+
+/**
  * The release to take for a wanted scene, or null. Only a strong match (its
  * name names the scene) on usenet, so it goes through Finished downloads,
  * which checks the file is the scene before it's linked, and within your
- * size limits. Ones that failed or turned out to be
+ * size limits, and not a pack. Ones that failed or turned out to be
  * another scene before, or that you skipped, are left out. Of the rest: the
  * most recent post, then the largest.
  */
@@ -68,6 +82,7 @@ export function pickMissingRelease(
       release.match?.strength === 'strong' &&
       release.protocol === 'usenet' &&
       !release.failedBefore &&
+      !isPack(release.title) &&
       !leaveOut(release) &&
       withinSize(release, limits),
   );

@@ -72,6 +72,7 @@ describe('DownloadHandoffService', () => {
     reviewAnswer: null,
     reviewFileId: null,
     requestedBy: null,
+    releaseSize: null,
     error: null,
     attempts: 0,
     finishedAt: null,
@@ -358,10 +359,12 @@ describe('DownloadHandoffService', () => {
         releaseTitle: 'Jane.Doe.Beach.Day',
         scene: { id: 'fdb-scene-1', provider: 'FANSDB', title: null },
         replacesStashSceneId: '12',
+        releaseSize: 2048,
       });
       expect(rows[0]).toMatchObject({
         nzoId: 'SABnzbd_nzo_new',
         replacesStashSceneId: '12',
+        releaseSize: 2048,
       });
     });
 

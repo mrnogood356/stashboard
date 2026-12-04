@@ -195,6 +195,15 @@
             <strong>{{ info.wrongScene ?? 0 }}</strong>
             <span>Wrong scene</span>
           </button>
+          <button
+            type="button"
+            class="tile"
+            data-testid="find-missing-space"
+            (click)="grabFilter.set('linked'); tab.set('grabbed')"
+          >
+            <strong>{{ space(info.spaceAdded ?? 0) }}</strong>
+            <span>Added to library</span>
+          </button>
         </div>
       }
 
