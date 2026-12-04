@@ -509,6 +509,32 @@ describe('AppLockService', () => {
     }
   });
 
+  it('sends the notes kept from a start while hidden once the app is on screen', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const traced = () =>
+        fetchMock.mock.calls.map(
+          ([, init]) =>
+            (JSON.parse(String((init as RequestInit).body)) as { message: string }).message,
+        );
+      service.ngOnDestroy();
+      TestBed.resetTestingModule();
+      // Opened in the background (iOS restoring the page), App Lock off.
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => 'hidden',
+      });
+      startApp();
+      expect(traced()).toEqual([]);
+      setVisibility('visible');
+      await Promise.resolve();
+      expect(traced()).toEqual(['App Lock on the phone: watching the home-screen app.']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('locks when opened again after being closed, set to "Immediately"', async () => {
     await load(status({ timeoutSeconds: 0 }));
     setVisibility('hidden');

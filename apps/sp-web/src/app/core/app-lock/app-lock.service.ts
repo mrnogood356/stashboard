@@ -496,6 +496,9 @@ export class AppLockService implements OnDestroy {
               : 'not locked'
         }`,
       );
+    } else {
+      // Started while hidden: notes kept since then go now.
+      this.sendHeldTraces();
     }
     if (status?.enabled && this.hiddenAt !== null && !this.locked()) {
       const awaySeconds = (Date.now() - this.hiddenAt) / 1000;
