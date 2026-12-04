@@ -39,26 +39,46 @@ export function reportToServer(
       sent += 1;
       lastSent.set(text, now);
     }
+    void deliverToServer(level, text, error);
+  } catch {
+    // Logging must never break the app.
+  }
+}
+
+/**
+ * Sends one entry to the server log; true once the server took it. A
+ * keepalive request (one that outlives the page) only while the app is
+ * being hidden or closed: on an iPhone, those can keep a connection to the
+ * server tied up after they're answered, and with a handful of them the
+ * app can't reach Stashboard for minutes.
+ */
+export async function deliverToServer(
+  level: Level,
+  message: string,
+  error?: unknown,
+): Promise<boolean> {
+  try {
     const standalone =
       window.matchMedia?.('(display-mode: standalone)').matches ||
       (navigator as Navigator & { standalone?: boolean }).standalone === true;
-    void fetch('/api/client-log', {
+    const response = await fetch('/api/client-log', {
       method: 'POST',
       credentials: 'same-origin',
-      keepalive: true,
+      keepalive: document.visibilityState === 'hidden',
       headers: {
         'Content-Type': 'application/json',
         ...(standalone ? { 'X-Stashboard-App': 'phone' } : {}),
       },
       body: JSON.stringify({
         level,
-        message: text,
+        message: message.slice(0, 2000),
         detail: describe(error)?.slice(0, 8000),
         page: window.location.pathname.slice(0, 500),
       }),
-    }).catch(() => undefined);
+    });
+    return response.ok;
   } catch {
-    // Logging must never break the app.
+    return false;
   }
 }
 

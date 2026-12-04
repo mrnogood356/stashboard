@@ -285,6 +285,12 @@ describe('AppLockService', () => {
         'App Lock on the phone: back after 12s: locked.',
       ]);
       expect(fetchMock.mock.calls[0][0]).toBe('/api/client-log');
+      // Held while away and sent on return, as plain requests: on an iPhone a
+      // keepalive one can tie up a connection after it's answered.
+      expect(fetchMock.mock.calls.map(([, init]) => (init as RequestInit).keepalive)).toEqual([
+        false,
+        false,
+      ]);
     } finally {
       vi.unstubAllGlobals();
     }

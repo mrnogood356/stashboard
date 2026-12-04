@@ -65,4 +65,21 @@ describe('client log', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     vi.unstubAllGlobals();
   });
+
+  it('only sends a keepalive request while the app is hidden', () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetchMock);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+
+    reportToServer('warn', 'Unlock with PIN failed: Wrong PIN.', undefined, { every: true });
+    visibility.mockReturnValue('hidden');
+    reportToServer('warn', 'Leaving with an error.', undefined, { every: true });
+
+    expect(fetchMock.mock.calls.map(([, init]) => (init as RequestInit).keepalive)).toEqual([
+      false,
+      true,
+    ]);
+    vi.unstubAllGlobals();
+  });
 });

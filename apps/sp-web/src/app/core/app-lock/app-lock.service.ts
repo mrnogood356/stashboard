@@ -30,6 +30,8 @@ const SHIELD_PREF_KEY = 'stashboard.hideInSwitcher';
 const SHIELD_CLASS = 'app-shielded';
 /** The strip at the bottom of the screen where iOS's home swipe starts. */
 const HOME_SWIPE_STRIP_PX = 24;
+/** Notes kept while the app is away; older ones are dropped. */
+const MAX_HELD_TRACES = 10;
 /**
  * How long each unlock try waits for the server. Back from the background,
  * iOS can send the first try down a connection that died meanwhile, which
@@ -62,6 +64,8 @@ export class AppLockService implements OnDestroy {
   );
 
   private hiddenAt: number | null = null;
+  /** App Lock notes made while the app was away, sent once it's back. */
+  private readonly heldTraces: string[] = [];
   /** When the app last came back to the screen. */
   private lastBackAt: number | null = null;
   private started = false;
@@ -391,8 +395,23 @@ export class AppLockService implements OnDestroy {
    * for tracing a problem, not for every day.
    */
   private trace(what: string): void {
+    const line = `App Lock on the phone: ${what}.`;
+    // Leaving the app: kept until it's back, rather than sent as the app
+    // goes, which on an iPhone can tie up a connection (see deliverToServer).
+    if (document.visibilityState === 'hidden') {
+      this.heldTraces.push(line);
+      this.heldTraces.splice(0, this.heldTraces.length - MAX_HELD_TRACES);
+      return;
+    }
+    this.sendHeldTraces();
     // Every time: leaving twice within a minute is two lines, not one.
-    reportToServer('debug', `App Lock on the phone: ${what}.`, undefined, { every: true });
+    reportToServer('debug', line, undefined, { every: true });
+  }
+
+  private sendHeldTraces(): void {
+    for (const line of this.heldTraces.splice(0)) {
+      reportToServer('debug', line, undefined, { every: true });
+    }
   }
 
   private isStandalone(): boolean {

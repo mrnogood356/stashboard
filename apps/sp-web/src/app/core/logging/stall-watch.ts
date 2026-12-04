@@ -1,8 +1,8 @@
-import { HttpInterceptorFn } from '@angular/common/http';
+import { HttpErrorResponse, HttpEventType, HttpInterceptorFn } from '@angular/common/http';
 import { Injectable, OnDestroy, inject } from '@angular/core';
-import { finalize } from 'rxjs';
+import { finalize, tap } from 'rxjs';
 import { AppLockService } from '../app-lock/app-lock.service';
-import { reportToServer } from './client-log';
+import { deliverToServer } from './client-log';
 
 /** A request open this long, with no answer, counts as the app being stuck. */
 export const STALL_AFTER_MS = 10_000;
@@ -10,6 +10,8 @@ export const STALL_AFTER_MS = 10_000;
 const CHECK_EVERY_MS = 2_000;
 /** A stall the app didn't get to send (it was closed) waits here for the next start. */
 const PENDING_KEY = 'stashboard.stall';
+/** How often a report that couldn't be sent is tried again. */
+const RESEND_EVERY_MS = 30_000;
 /** Requests named in one report. */
 const LISTED = 5;
 
@@ -33,15 +35,25 @@ export const stallWatchInterceptor: HttpInterceptorFn = (request, next) => {
     path: request.url.split('?')[0],
     startedAt: Date.now(),
   });
+  // Only an answer from the server counts: the page giving up on a request
+  // (a timeout, moving on) or the phone failing to send it is no answer.
+  const answered = () => {
+    lastAnswerAt = Date.now();
+  };
   return next(request).pipe(
-    finalize(() => {
-      const open = openRequests.get(id);
-      openRequests.delete(id);
-      // A request cancelled by the page (it moved on) isn't an answer.
-      if (open) {
-        lastAnswerAt = Date.now();
-      }
+    tap({
+      next: (event) => {
+        if (event.type === HttpEventType.Response) {
+          answered();
+        }
+      },
+      error: (error: unknown) => {
+        if (error instanceof HttpErrorResponse && error.status !== 0) {
+          answered();
+        }
+      },
     }),
+    finalize(() => openRequests.delete(id)),
   );
 };
 
@@ -71,17 +83,18 @@ export class StallWatchService implements OnDestroy {
   private readonly appLock = inject(AppLockService);
   private timer: ReturnType<typeof setInterval> | null = null;
   private stall: StallRecord | null = null;
+  /** Over, but not yet taken by the server; kept on the device too. */
+  private unsent: StallRecord | null = null;
+  private sending = false;
+  private lastSendAt = 0;
 
   start(): void {
     if (this.timer || typeof window === 'undefined') {
       return;
     }
-    // One the app was closed during: sent now.
-    const saved = this.readSaved();
-    if (saved) {
-      this.forget();
-      this.send(saved, 'the app was closed before it came back');
-    }
+    // One the app was closed during, or couldn't send: sent now.
+    this.unsent = this.readSaved();
+    this.sendUnsent();
     this.timer = setInterval(() => this.check(), CHECK_EVERY_MS);
   }
 
@@ -98,6 +111,9 @@ export class StallWatchService implements OnDestroy {
     if (document.visibilityState !== 'visible') {
       return;
     }
+    if (this.unsent && now - this.lastSendAt >= RESEND_EVERY_MS) {
+      this.sendUnsent(now);
+    }
     const stuck = [...openRequests.values()]
       .filter((request) => now - request.startedAt >= STALL_AFTER_MS)
       .sort((left, right) => left.startedAt - right.startedAt);
@@ -110,10 +126,10 @@ export class StallWatchService implements OnDestroy {
     }
     // Over once something has answered since and nothing is left waiting.
     if (stuck.length === 0 && lastAnswerAt > this.stall.startedAt) {
-      const stall = { ...this.stall, endedAt: now };
+      this.unsent = { ...this.stall, endedAt: now };
       this.stall = null;
-      this.forget();
-      this.send(stall);
+      this.save(this.unsent);
+      this.sendUnsent(now);
     }
   }
 
@@ -139,20 +155,21 @@ export class StallWatchService implements OnDestroy {
     };
   }
 
-  private send(stall: StallRecord, ending?: string): void {
-    const lasted = stall.endedAt
-      ? `${Math.round((stall.endedAt - stall.startedAt) / 1000)}s`
-      : 'an unknown time';
-    reportToServer(
-      'warn',
-      `The app got no answers for ${lasted}, from ${new Date(stall.startedAt).toLocaleTimeString()}` +
-        `${ending ? ` (${ending})` : ''}. Waiting on: ${stall.waiting.join('; ')}. ` +
-        `Videos downloading: ${stall.videosLoading} of ${stall.videos}. ` +
-        `Locked: ${stall.locked ? 'yes' : 'no'}. Online: ${stall.online ? 'yes' : 'no'}. ` +
-        `Back in the app ${stall.sinceBack === null ? 'since it opened' : `${stall.sinceBack}s before`}.`,
-      undefined,
-      { every: true },
-    );
+  /** Sends the finished stall; it stays kept until the server has it. */
+  private sendUnsent(now = Date.now()): void {
+    const stall = this.unsent;
+    if (!stall || this.sending) {
+      return;
+    }
+    this.sending = true;
+    this.lastSendAt = now;
+    void deliverToServer('warn', describeStall(stall)).then((taken) => {
+      this.sending = false;
+      if (taken && this.unsent === stall) {
+        this.unsent = null;
+        this.forget();
+      }
+    });
   }
 
   private save(stall: StallRecord): void {
@@ -179,6 +196,20 @@ export class StallWatchService implements OnDestroy {
       // ignore
     }
   }
+}
+
+/** The stall as one log line. */
+export function describeStall(stall: StallRecord): string {
+  const lasted = stall.endedAt
+    ? `${Math.round((stall.endedAt - stall.startedAt) / 1000)}s`
+    : 'an unknown time (the app was closed before it came back)';
+  return (
+    `The app got no answers for ${lasted}, from ${new Date(stall.startedAt).toLocaleTimeString()}. ` +
+    `Waiting on: ${stall.waiting.join('; ')}. ` +
+    `Videos downloading: ${stall.videosLoading} of ${stall.videos}. ` +
+    `Locked: ${stall.locked ? 'yes' : 'no'}. Online: ${stall.online ? 'yes' : 'no'}. ` +
+    `Back in the app ${stall.sinceBack === null ? 'since it opened' : `${stall.sinceBack}s before`}.`
+  );
 }
 
 /** For tests: start from nothing open. */
