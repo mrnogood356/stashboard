@@ -39,6 +39,11 @@ describe('AppLockService', () => {
     });
     vi.useFakeTimers({ toFake: ['Date'] });
     Object.defineProperty(navigator, 'sendBeacon', { configurable: true, value: beacon });
+    startApp();
+  });
+
+  /** A fresh start of the app, as when it's opened. */
+  function startApp(): void {
     TestBed.configureTestingModule({
       providers: [
         provideHttpClient(withInterceptors([appLockInterceptor])),
@@ -48,11 +53,12 @@ describe('AppLockService', () => {
     service = TestBed.inject(AppLockService);
     http = TestBed.inject(HttpTestingController);
     service.start();
-  });
+  }
 
   afterEach(() => {
     vi.useRealTimers();
     beacon.mockClear();
+    localStorage.removeItem('stashboard.appLock.leftAt');
     document.documentElement.classList.remove('app-shielded');
     setVisibility('visible');
     http.match(() => true).forEach((req) => req.flush(status()));
@@ -461,5 +467,119 @@ describe('AppLockService', () => {
     expect(service.locked()).toBe(false);
     expect(beacon).not.toHaveBeenCalled();
     Object.defineProperty(window, 'location', { configurable: true, value: original });
+  });
+
+  /** The app swiped off in the switcher while away, then opened again later. */
+  function reopen(afterMs: number): void {
+    // Closed: nothing of the old page is left but what it kept on the device.
+    http.match(() => true).forEach((req) => req.flush(null));
+    service.ngOnDestroy();
+    TestBed.resetTestingModule();
+    vi.setSystemTime(Date.now() + afterMs);
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => 'visible',
+    });
+    startApp();
+  }
+
+  it('locks when opened again after being closed, set to "Immediately"', async () => {
+    await load(status({ timeoutSeconds: 0 }));
+    setVisibility('hidden');
+    // Closed before the lock it sent got out: the server never locked.
+    reopen(3_000);
+    await load(status({ timeoutSeconds: 0 }));
+
+    expect(service.locked()).toBe(true);
+    // Kept until the server has the lock.
+    expect(localStorage.getItem('stashboard.appLock.leftAt')).not.toBeNull();
+    http.expectOne('/api/app-lock/lock').flush(null);
+    await Promise.resolve();
+    expect(localStorage.getItem('stashboard.appLock.leftAt')).toBeNull();
+  });
+
+  it('locks when opened again after being closed for longer than the timeout', async () => {
+    await load(status({ timeoutSeconds: 60 }));
+    setVisibility('hidden');
+    reopen(90_000);
+    await load(status({ timeoutSeconds: 60 }));
+
+    expect(service.locked()).toBe(true);
+    http.expectOne('/api/app-lock/lock').flush(null);
+  });
+
+  it('stays unlocked when opened again soon after being closed, within the timeout', async () => {
+    await load(status({ timeoutSeconds: 300 }));
+    setVisibility('hidden');
+    reopen(20_000);
+    await load(status({ timeoutSeconds: 300 }));
+
+    expect(service.locked()).toBe(false);
+    http.expectNone('/api/app-lock/lock');
+  });
+
+  it('doesn’t lock a fresh start after coming back and reloading', async () => {
+    await load(status({ timeoutSeconds: 0 }));
+    setVisibility('hidden');
+    setVisibility('visible');
+    http.match('/api/app-lock/lock').forEach((req) => req.flush(null));
+    const pending = service.unlockWithPin('1234');
+    http.expectOne('/api/app-lock/unlock/pin').flush(null);
+    await pending;
+    // A reload later is a fresh start with nothing left behind.
+    reopen(60_000);
+    await load(status({ timeoutSeconds: 0 }));
+
+    expect(service.locked()).toBe(false);
+    http.expectNone('/api/app-lock/lock');
+  });
+
+  it('locks again at the next start when the lock it sends on reopening fails too', async () => {
+    await load(status({ timeoutSeconds: 0 }));
+    setVisibility('hidden');
+    reopen(3_000);
+    await load(status({ timeoutSeconds: 0 }));
+    http
+      .expectOne('/api/app-lock/lock')
+      .flush(null, { status: 503, statusText: 'Service Unavailable' });
+    await Promise.resolve();
+    expect(localStorage.getItem('stashboard.appLock.leftAt')).not.toBeNull();
+
+    // Closed again from the lock screen; the server still never got the lock.
+    reopen(3_000);
+    await load(status({ timeoutSeconds: 0 }));
+
+    expect(service.locked()).toBe(true);
+    http.expectOne('/api/app-lock/lock').flush(null);
+    await Promise.resolve();
+    expect(localStorage.getItem('stashboard.appLock.leftAt')).toBeNull();
+  });
+
+  it('counts the exact time away, not rounded up to the timeout', async () => {
+    await load(status({ timeoutSeconds: 60 }));
+    setVisibility('hidden');
+    reopen(59_500);
+    await load(status({ timeoutSeconds: 60 }));
+
+    expect(service.locked()).toBe(false);
+    http.expectNone('/api/app-lock/lock');
+  });
+
+  it('doesn’t let a status read that was already on its way undo the lock', async () => {
+    await load(status({ timeoutSeconds: 0 }));
+    setVisibility('hidden');
+    reopen(3_000);
+    // Two pages ask at once as the app starts.
+    const first = service.refresh();
+    const second = service.refresh();
+    const [one, two] = http.match('/api/app-lock/status');
+    one.flush(status({ timeoutSeconds: 0 }));
+    await first;
+    expect(service.locked()).toBe(true);
+    two.flush(status({ timeoutSeconds: 0 }));
+    await second;
+
+    expect(service.locked()).toBe(true);
+    http.expectOne('/api/app-lock/lock').flush(null);
   });
 });

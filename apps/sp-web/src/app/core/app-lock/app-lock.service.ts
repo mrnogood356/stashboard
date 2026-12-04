@@ -25,6 +25,12 @@ export interface AppLockSettingsInput {
 /** How often the open app tells the server it's still in use. */
 const ACTIVE_EVERY_MS = 10_000;
 
+/**
+ * When the app left the screen, kept on the device. Swiping the app away in
+ * the switcher closes it within milliseconds, often before the lock sent on
+ * leaving gets out: the next start finds this and locks then instead.
+ */
+const LEFT_AT_KEY = 'stashboard.appLock.leftAt';
 /** Remembered on the device so the app-switcher cover works before the first request. */
 const SHIELD_PREF_KEY = 'stashboard.hideInSwitcher';
 const SHIELD_CLASS = 'app-shielded';
@@ -66,6 +72,12 @@ export class AppLockService implements OnDestroy {
   private hiddenAt: number | null = null;
   /** App Lock notes made while the app was away, sent once it's back. */
   private readonly heldTraces: string[] = [];
+  /** When the app was closed while away, found at start; settled once the status is read. */
+  private closedAt: number | null = null;
+  /** Status reads asked for so far, numbered. */
+  private statusReads = 0;
+  /** Reads asked for up to here were on their way when the app locked itself. */
+  private readsBeforeLock = 0;
   /** When the app last came back to the screen. */
   private lastBackAt: number | null = null;
   private started = false;
@@ -93,6 +105,7 @@ export class AppLockService implements OnDestroy {
       return;
     }
     this.started = true;
+    this.closedAt = this.readLeftAt();
     this.trace('watching the home-screen app');
 
     const listen = (target: Document | Window, type: string, handler: () => void) => {
@@ -192,9 +205,14 @@ export class AppLockService implements OnDestroy {
 
   async refresh(): Promise<AppLockStatus | null> {
     try {
+      const read = ++this.statusReads;
       const status = await firstValueFrom(this.http.get<AppLockStatus>('/api/app-lock/status'));
-      this.applyStatus(status);
-      return status;
+      // Asked before the app locked itself, it may not know of the lock yet:
+      // it can't unlock the screen.
+      const stale = read <= this.readsBeforeLock && this.locked() && !status.locked;
+      this.applyStatus(stale ? { ...status, locked: true } : status);
+      this.lockIfClosedWhileAway(status);
+      return this.status();
     } catch {
       return null;
     }
@@ -364,6 +382,9 @@ export class AppLockService implements OnDestroy {
     this.raiseShield();
     this.hiddenAt ??= Date.now();
     const status = this.status();
+    if (status?.enabled && !this.locked()) {
+      this.rememberLeftAt(this.hiddenAt);
+    }
     if (status?.enabled && status.timeoutSeconds === 0 && !this.locked()) {
       // Lock on the server as the app leaves; beacons survive the app closing.
       let sent = false;
@@ -372,7 +393,7 @@ export class AppLockService implements OnDestroy {
       } catch {
         // The server's idle timeout still locks it.
       }
-      this.locked.set(true);
+      this.lockHere();
       this.trace(`left the app: locked now (lock sent to the server: ${sent ? 'yes' : 'no'})`);
     } else if (first) {
       this.trace(
@@ -446,12 +467,18 @@ export class AppLockService implements OnDestroy {
     if (status?.enabled && this.hiddenAt !== null && !this.locked()) {
       const awaySeconds = (Date.now() - this.hiddenAt) / 1000;
       if (awaySeconds >= status.timeoutSeconds) {
-        this.locked.set(true);
+        this.lockHere();
         void firstValueFrom(this.http.post<void>('/api/app-lock/lock', {})).catch(() => undefined);
       }
     }
     const cameBack = this.hiddenAt !== null;
     this.hiddenAt = null;
+    // Back without being closed: handled here, nothing for the next start.
+    // While locked it stays until unlocked, in case the lock never reached
+    // the server and the app is closed again from the lock screen.
+    if (!this.locked()) {
+      this.forgetLeftAt();
+    }
     // On iOS, focus can come back mid-swipe while the switcher is still
     // opening, before it has taken its picture: taking the cover down then
     // shows the page in the switcher. There it comes down only once the app
@@ -472,12 +499,79 @@ export class AppLockService implements OnDestroy {
   private unlocked(): void {
     this.locked.set(false);
     this.hiddenAt = null;
+    this.closedAt = null;
+    this.forgetLeftAt();
     const status = this.status();
     if (status) {
       this.status.set({ ...status, locked: false });
     }
     // Requests refused while locked go through now.
     this.unlockWaiters.splice(0).forEach((resolve) => resolve());
+  }
+
+  /**
+   * The app was closed while away (swiped off in the switcher, or iOS ended
+   * it): lock now if it was away long enough, as it would have on return.
+   */
+  private lockIfClosedWhileAway(status: AppLockStatus): void {
+    const closedAt = this.closedAt;
+    if (closedAt === null) {
+      return;
+    }
+    this.closedAt = null;
+    if (!status.enabled || status.locked) {
+      // Off, or the server has the lock: nothing left to do.
+      this.forgetLeftAt();
+      return;
+    }
+    const awaySeconds = Math.max(0, (Date.now() - closedAt) / 1000);
+    const lock = awaySeconds >= status.timeoutSeconds;
+    this.trace(
+      `opened again ${Math.round(awaySeconds)}s after it was closed: ${lock ? 'locking now' : 'not locked'}`,
+    );
+    if (!lock) {
+      this.forgetLeftAt();
+      return;
+    }
+    this.lockHere();
+    this.status.set({ ...status, locked: true });
+    // Kept until the server has the lock (or it's unlocked), so closing the
+    // app again before then still locks it at the next start.
+    void firstValueFrom(this.http.post<void>('/api/app-lock/lock', {})).then(
+      () => this.forgetLeftAt(),
+      () => this.trace('the lock didn’t reach the server; it locks again at the next start'),
+    );
+  }
+
+  /** Locks the screen here; status reads already on their way can't undo it. */
+  private lockHere(): void {
+    this.readsBeforeLock = this.statusReads;
+    this.locked.set(true);
+  }
+
+  private rememberLeftAt(at: number): void {
+    try {
+      localStorage.setItem(LEFT_AT_KEY, String(at));
+    } catch {
+      // Then only the lock sent on leaving counts.
+    }
+  }
+
+  private readLeftAt(): number | null {
+    try {
+      const at = Number(localStorage.getItem(LEFT_AT_KEY));
+      return Number.isFinite(at) && at > 0 ? at : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private forgetLeftAt(): void {
+    try {
+      localStorage.removeItem(LEFT_AT_KEY);
+    } catch {
+      // ignore
+    }
   }
 
   private applyStatus(status: AppLockStatus): void {
