@@ -68,6 +68,8 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
   protected readonly checking = signal(false);
   protected readonly busy = signal<string | null>(null);
   protected readonly now = signal(Date.now());
+  /** Review cards whose file name is shown in full (tapped open). */
+  protected readonly openFiles = signal(new Set<string>());
   protected readonly whisparr = signal<WhisparrImports | null>(null);
   /** The queue entry whose Remove is waiting for a second tap. */
   protected readonly confirmRemove = signal<number | null>(null);
@@ -418,5 +420,16 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
       clearTimeout(this.timer);
       this.timer = null;
     }
+  }
+
+  /** Shows a review card's whole file name, or trails it off again. */
+  protected toggleFile(id: string): void {
+    this.openFiles.update((open) => {
+      const next = new Set(open);
+      if (!next.delete(id)) {
+        next.add(id);
+      }
+      return next;
+    });
   }
 }

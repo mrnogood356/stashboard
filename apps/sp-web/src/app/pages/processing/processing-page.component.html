@@ -111,9 +111,17 @@
                         <span>{{ review.arrived.resolution }}</span>
                       }
                       @if (review.arrived.fileName) {
-                        <span class="review-file" tabindex="0" [title]="review.arrived.fileName">{{
-                          review.arrived.fileName
-                        }}</span>
+                        <button
+                          type="button"
+                          class="review-file"
+                          data-testid="review-file"
+                          [class.open]="openFiles().has(entry.id)"
+                          [attr.aria-expanded]="openFiles().has(entry.id)"
+                          [title]="review.arrived.fileName"
+                          (click)="toggleFile(entry.id)"
+                        >
+                          {{ review.arrived.fileName }}
+                        </button>
                       }
                     </p>
                     @if (review.actual) {

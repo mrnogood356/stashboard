@@ -814,8 +814,19 @@ a.source-tag {
   white-space: nowrap;
 }
 
-/* Tapped or tabbed to: the whole name, wrapped. */
-.review-file:focus {
+/* A button, so a tap or a key shows the whole name; looks like the text. */
+button.review-file {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+/* Tapped open: the whole name, wrapped. */
+.review-file.open {
   overflow: visible;
   white-space: normal;
   overflow-wrap: anywhere;
