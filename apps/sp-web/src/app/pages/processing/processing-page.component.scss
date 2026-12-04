@@ -669,6 +669,10 @@ a.source-tag {
 
 .review-list {
   display: grid;
+  /* One column no wider than the page: a long file name must not widen a
+     card past a phone's screen. */
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 0.75rem;
   margin: 0;
   padding: 0;
@@ -677,6 +681,8 @@ a.source-tag {
 
 .review-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 0.6rem;
   padding: 0.9rem;
   border: 1px solid var(--border-subtle, var(--soft-fill));
@@ -712,6 +718,7 @@ a.source-tag {
 }
 
 .review-why {
+  overflow-wrap: anywhere;
   color: var(--text-muted);
   font-size: 0.85rem;
   line-height: 1.4;
@@ -781,6 +788,7 @@ a.source-tag {
 }
 
 .review-title {
+  overflow-wrap: anywhere;
   font-size: 0.9rem;
   font-weight: 600;
   line-height: 1.3;
@@ -797,6 +805,9 @@ a.source-tag {
 }
 
 .review-file {
+  /* Shrinks to its row and trails off, rather than widening the card. */
+  flex: 1 1 100%;
+  min-width: 0;
   overflow: hidden;
   max-width: 100%;
   text-overflow: ellipsis;
@@ -847,5 +858,13 @@ a.source-tag {
   .review-actions .btn {
     flex: 1 1 100%;
     justify-content: center;
+    /* A long scene name in the label wraps rather than running off. */
+    min-width: 0;
+    height: auto;
+    min-height: 2.5rem;
+    padding-block: 0.45rem;
+    white-space: normal;
+    text-align: center;
+    overflow-wrap: anywhere;
   }
 }
