@@ -62,6 +62,8 @@ export class AppLockService implements OnDestroy {
   );
 
   private hiddenAt: number | null = null;
+  /** When the app last came back to the screen. */
+  private lastBackAt: number | null = null;
   private started = false;
   /** The app is reloading itself; the page going away isn't leaving the app. */
   private reloading = false;
@@ -400,7 +402,15 @@ export class AppLockService implements OnDestroy {
     );
   }
 
+  /** When the app last came back to the screen; null if it hasn't left. */
+  backAt(): number | null {
+    return this.lastBackAt;
+  }
+
   private async onForeground(): Promise<void> {
+    if (this.hiddenAt !== null) {
+      this.lastBackAt = Date.now();
+    }
     const status = this.status();
     if (this.hiddenAt !== null) {
       const away = Math.round((Date.now() - this.hiddenAt) / 1000);
