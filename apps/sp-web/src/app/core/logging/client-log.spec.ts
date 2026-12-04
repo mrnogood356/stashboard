@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ReportingErrorHandler, reportToServer } from './client-log';
+import {
+  DELIVER_TIMEOUT_MS,
+  ReportingErrorHandler,
+  deliverToServer,
+  reportToServer,
+} from './client-log';
 
 describe('client log', () => {
   afterEach(() => vi.restoreAllMocks());
@@ -64,6 +69,26 @@ describe('client log', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     vi.unstubAllGlobals();
+  });
+
+  it('gives up on a send the server never answers, so nothing waits on it for ever', async () => {
+    vi.useFakeTimers();
+    let signal: AbortSignal | undefined;
+    const fetchMock = vi.fn((_url: string, init: RequestInit) => {
+      signal = init.signal ?? undefined;
+      return new Promise<Response>(() => undefined);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const sent = deliverToServer('warn', 'The app got no answers.');
+      await vi.advanceTimersByTimeAsync(DELIVER_TIMEOUT_MS);
+      await expect(sent).resolves.toBe(false);
+      // The request itself is closed too, not left open.
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('only sends a keepalive request while the app is hidden', () => {

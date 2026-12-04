@@ -2,6 +2,8 @@ import { ErrorHandler, Injectable } from '@angular/core';
 
 type Level = 'error' | 'warn' | 'info' | 'debug';
 
+/** A send the server hasn't answered by then is given up, so it can't hold things up. */
+export const DELIVER_TIMEOUT_MS = 15_000;
 /** At most this many entries a page load, and the same one not again within a minute. */
 const MAX_PER_LOAD = 25;
 const REPEAT_MS = 60_000;
@@ -50,19 +52,23 @@ export function reportToServer(
  * keepalive request (one that outlives the page) only while the app is
  * being hidden or closed: on an iPhone, those can keep a connection to the
  * server tied up after they're answered, and with a handful of them the
- * app can't reach Stashboard for minutes.
+ * app can't reach Stashboard for minutes. Given up (false) after
+ * DELIVER_TIMEOUT_MS with no answer.
  */
 export async function deliverToServer(
   level: Level,
   message: string,
   error?: unknown,
 ): Promise<boolean> {
+  const abort = typeof AbortController === 'undefined' ? null : new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const standalone =
       window.matchMedia?.('(display-mode: standalone)').matches ||
       (navigator as Navigator & { standalone?: boolean }).standalone === true;
-    const response = await fetch('/api/client-log', {
+    const sending = fetch('/api/client-log', {
       method: 'POST',
+      signal: abort?.signal,
       credentials: 'same-origin',
       keepalive: document.visibilityState === 'hidden',
       headers: {
@@ -76,9 +82,18 @@ export async function deliverToServer(
         page: window.location.pathname.slice(0, 500),
       }),
     });
-    return response.ok;
+    const timedOut = new Promise<null>((resolve) => {
+      timer = setTimeout(() => {
+        abort?.abort();
+        resolve(null);
+      }, DELIVER_TIMEOUT_MS);
+    });
+    const response = await Promise.race([sending, timedOut]);
+    return response?.ok ?? false;
   } catch {
     return false;
+  } finally {
+    clearTimeout(timer);
   }
 }
 

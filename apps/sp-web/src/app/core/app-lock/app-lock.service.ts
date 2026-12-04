@@ -38,6 +38,8 @@ const SHIELD_CLASS = 'app-shielded';
 const HOME_SWIPE_STRIP_PX = 24;
 /** Notes kept while the app is away; older ones are dropped. */
 const MAX_HELD_TRACES = 10;
+/** Those notes, kept on the device too, so closing the app doesn't lose them. */
+const HELD_TRACES_KEY = 'stashboard.appLock.heldNotes';
 /**
  * How long each unlock try waits for the server. Back from the background,
  * iOS can send the first try down a connection that died meanwhile, which
@@ -71,7 +73,7 @@ export class AppLockService implements OnDestroy {
 
   private hiddenAt: number | null = null;
   /** App Lock notes made while the app was away, sent once it's back. */
-  private readonly heldTraces: string[] = [];
+  private heldTraces: string[] = [];
   /** When the app was closed while away, found at start; settled once the status is read. */
   private closedAt: number | null = null;
   /** Status reads asked for so far, numbered. */
@@ -94,6 +96,8 @@ export class AppLockService implements OnDestroy {
     if (this.started || typeof document === 'undefined') {
       return;
     }
+    // Notes from a time the app was closed while away: sent with the next one.
+    this.heldTraces = this.readHeldTraces();
     // A browser on a computer, or a phone's browser tab, never locks.
     if (!this.isPhoneApp()) {
       // On an iPhone or iPad that's worth knowing: the lock is off there.
@@ -422,6 +426,7 @@ export class AppLockService implements OnDestroy {
     if (document.visibilityState === 'hidden') {
       this.heldTraces.push(line);
       this.heldTraces.splice(0, this.heldTraces.length - MAX_HELD_TRACES);
+      this.keepHeldTraces();
       return;
     }
     this.sendHeldTraces();
@@ -430,8 +435,36 @@ export class AppLockService implements OnDestroy {
   }
 
   private sendHeldTraces(): void {
-    for (const line of this.heldTraces.splice(0)) {
+    if (this.heldTraces.length === 0) {
+      return;
+    }
+    const lines = this.heldTraces.splice(0);
+    this.keepHeldTraces();
+    for (const line of lines) {
       reportToServer('debug', line, undefined, { every: true });
+    }
+  }
+
+  private keepHeldTraces(): void {
+    try {
+      if (this.heldTraces.length === 0) {
+        localStorage.removeItem(HELD_TRACES_KEY);
+      } else {
+        localStorage.setItem(HELD_TRACES_KEY, JSON.stringify(this.heldTraces));
+      }
+    } catch {
+      // Then they're only lost if the app is closed while away.
+    }
+  }
+
+  private readHeldTraces(): string[] {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(HELD_TRACES_KEY) ?? '[]');
+      return Array.isArray(saved)
+        ? saved.filter((line): line is string => typeof line === 'string').slice(-MAX_HELD_TRACES)
+        : [];
+    } catch {
+      return [];
     }
   }
 

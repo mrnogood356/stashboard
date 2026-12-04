@@ -59,6 +59,7 @@ describe('AppLockService', () => {
     vi.useRealTimers();
     beacon.mockClear();
     localStorage.removeItem('stashboard.appLock.leftAt');
+    localStorage.removeItem('stashboard.appLock.heldNotes');
     document.documentElement.classList.remove('app-shielded');
     setVisibility('visible');
     http.match(() => true).forEach((req) => req.flush(status()));
@@ -482,6 +483,31 @@ describe('AppLockService', () => {
     });
     startApp();
   }
+
+  it('sends the notes from leaving at the next start when the app was closed while away', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const traced = () =>
+        fetchMock.mock.calls.map(
+          ([, init]) =>
+            (JSON.parse(String((init as RequestInit).body)) as { message: string }).message,
+        );
+      await load(status({ timeoutSeconds: 0 }));
+      fetchMock.mockClear();
+      setVisibility('hidden');
+      expect(traced()).toEqual([]);
+      // Swiped away while hidden: the page is gone before it's back.
+      reopen(5_000);
+      expect(traced()).toEqual([
+        'App Lock on the phone: left the app: locked now (lock sent to the server: yes).',
+        'App Lock on the phone: watching the home-screen app.',
+      ]);
+      expect(localStorage.getItem('stashboard.appLock.heldNotes')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
   it('locks when opened again after being closed, set to "Immediately"', async () => {
     await load(status({ timeoutSeconds: 0 }));
