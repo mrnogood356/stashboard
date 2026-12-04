@@ -384,9 +384,38 @@ describe('AppLockService', () => {
 
     const pending = service.unlockWithPin('2468').catch((error: unknown) => error);
     http.expectOne('/api/app-lock/unlock/pin');
+    await vi.advanceTimersByTimeAsync(6_000);
+    http.expectOne('/api/app-lock/unlock/pin');
     await vi.advanceTimersByTimeAsync(15_000);
 
     expect(service.describeError(await pending)).toMatch(/didn’t answer/);
+    expect(service.locked()).toBe(true);
+  });
+
+  it('tries the unlock once more when the first try gets no answer', async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers();
+    await load(status({ locked: true }));
+
+    const pending = service.unlockWithPin('2468');
+    http.expectOne('/api/app-lock/unlock/pin');
+    await vi.advanceTimersByTimeAsync(6_000);
+    http.expectOne('/api/app-lock/unlock/pin').flush(null);
+    await pending;
+
+    expect(service.locked()).toBe(false);
+  });
+
+  it('doesn’t try a wrong PIN again', async () => {
+    await load(status({ locked: true }));
+
+    const pending = service.unlockWithPin('1111').catch((error: unknown) => error);
+    http
+      .expectOne('/api/app-lock/unlock/pin')
+      .flush({ message: 'Wrong PIN.' }, { status: 403, statusText: 'Forbidden' });
+
+    expect(service.describeError(await pending)).toBe('Wrong PIN.');
+    http.expectNone('/api/app-lock/unlock/pin');
     expect(service.locked()).toBe(true);
   });
 

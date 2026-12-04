@@ -30,8 +30,12 @@ const SHIELD_PREF_KEY = 'stashboard.hideInSwitcher';
 const SHIELD_CLASS = 'app-shielded';
 /** The strip at the bottom of the screen where iOS's home swipe starts. */
 const HOME_SWIPE_STRIP_PX = 24;
-/** How long an unlock waits for the server before saying so. */
-const UNLOCK_TIMEOUT_MS = 15_000;
+/**
+ * How long each unlock try waits for the server. Back from the background,
+ * iOS can send the first try down a connection that died meanwhile, which
+ * never answers: a short wait, then one more try on a fresh connection.
+ */
+const UNLOCK_TRIES_MS = [6_000, 15_000];
 
 /**
  * App Lock on the device: tracks whether Stashboard is locked, unlocks with a PIN
@@ -227,11 +231,30 @@ export class AppLockService implements OnDestroy {
   }
 
   async unlockWithPin(pin: string): Promise<void> {
-    // Never left waiting: an answer that doesn't come is an error to retry.
-    await firstValueFrom(
-      this.http.post<void>('/api/app-lock/unlock/pin', { pin }).pipe(timeout(UNLOCK_TIMEOUT_MS)),
-    );
+    for (const [index, waitMs] of UNLOCK_TRIES_MS.entries()) {
+      try {
+        // Never left waiting: an answer that doesn't come is an error to retry.
+        await firstValueFrom(
+          this.http.post<void>('/api/app-lock/unlock/pin', { pin }).pipe(timeout(waitMs)),
+        );
+        break;
+      } catch (error) {
+        // Only a try that got no answer goes again; a wrong PIN doesn't.
+        if (index === UNLOCK_TRIES_MS.length - 1 || !this.gotNoAnswer(error)) {
+          throw error;
+        }
+        this.trace('the unlock got no answer, so trying once more');
+      }
+    }
     this.unlocked();
+  }
+
+  /** The request timed out or never reached the server (no status). */
+  private gotNoAnswer(error: unknown): boolean {
+    return (
+      (error instanceof Error && error.name === 'TimeoutError') ||
+      (error instanceof HttpErrorResponse && error.status === 0)
+    );
   }
 
   async unlockWithFaceId(): Promise<void> {
