@@ -169,6 +169,9 @@ describe('refuseCrossSiteWrites', () => {
   app.all('/api/thing', (_req, res) => {
     res.send('done');
   });
+  app.post('/api/app-lock/lock', (_req, res) => {
+    res.send('locked');
+  });
 
   it('refuses a change sent from another app on the same host or site', async () => {
     for (const site of ['same-site', 'cross-site']) {
@@ -246,6 +249,25 @@ describe('refuseCrossSiteWrites', () => {
       .set('Host', 'stashboard:3000')
       .set('X-Forwarded-Host', 'stash.example.com:443')
       .set('Origin', 'http://stash.example.com')
+      .expect(403);
+  });
+
+  it('always lets the app lock itself, whatever Origin the phone sends', async () => {
+    // An iPhone sends the lock as the app leaves, without the page's Origin.
+    await request(app)
+      .post('/api/app-lock/lock')
+      .set('Host', '192.168.1.50:3005')
+      .set('Origin', 'null')
+      .expect(200);
+    await request(app)
+      .post('/api/app-lock/lock?x=1')
+      .set('Sec-Fetch-Site', 'cross-site')
+      .expect(200);
+    // Nothing else on that path's neighbours.
+    await request(app)
+      .post('/api/thing')
+      .set('Host', '192.168.1.50:3005')
+      .set('Origin', 'null')
       .expect(403);
   });
 });

@@ -52,6 +52,15 @@ export function configureApp(app: NestExpressApplication): void {
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /**
+ * Changes let through from anywhere, because they can only make things
+ * safer: locking the app. The phone sends the lock as it leaves, and an
+ * iPhone can send that without the page's own Origin, so checking it left
+ * the app unlocked.
+ */
+const ALWAYS_ALLOWED = new Set(['POST /api/app-lock/lock']);
+const crossSiteLogger = new Logger('Security');
+
+/**
  * Refuses a change (POST, PATCH, DELETE…) a browser sent from another
  * origin. The session cookie is SameSite=Lax, which keeps other websites
  * out, but every app on the same host (another port, as on Unraid) or a
@@ -67,10 +76,19 @@ const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
  */
 export function refuseCrossSiteWrites(): RequestHandler {
   return (req, res, next) => {
-    if (READ_METHODS.has(req.method.toUpperCase()) || isOwnOrigin(req)) {
+    const method = req.method.toUpperCase();
+    const path = (req.originalUrl ?? req.url).split('?')[0];
+    if (
+      READ_METHODS.has(method) ||
+      ALWAYS_ALLOWED.has(`${method} ${path}`) ||
+      isOwnOrigin(req)
+    ) {
       next();
       return;
     }
+    crossSiteLogger.warn(
+      `Refused ${method} ${path} as sent from another site or app (Origin: ${String(req.headers.origin ?? 'none')}, address: ${String(req.headers.host ?? 'none')}, Sec-Fetch-Site: ${String(req.headers['sec-fetch-site'] ?? 'none')}).`,
+    );
     res.status(403).json({
       statusCode: 403,
       message: 'Refused a change sent from another site or app.',

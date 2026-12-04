@@ -1,5 +1,6 @@
 // Before anything reads its settings: the names from before the rename.
 import './legacy-env';
+import { ConnectionMonitor } from './logging/connection-monitor';
 import { StallWatchdog } from './logging/stall-watchdog';
 import { existsSync } from 'node:fs';
 import { extname, join } from 'node:path';
@@ -76,6 +77,8 @@ async function bootstrap() {
   await app.listen(port, host);
   // Says in the logs when the server stops answering, with what it was doing.
   new StallWatchdog().start();
+  // Who holds connections open, so a pile-up that stops new ones shows.
+  new ConnectionMonitor(app.getHttpServer()).start();
   new Logger('Stashboard').log(
     `Stashboard ${resolveBuildInfo().version} listening on ${host}:${port}` +
       ` · log level ${appLogger.level}` +
