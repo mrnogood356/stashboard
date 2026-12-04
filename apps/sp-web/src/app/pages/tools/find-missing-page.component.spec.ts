@@ -158,7 +158,13 @@ describe('FindMissingPageComponent', () => {
 
   it('shows the scene being searched and the counts at a glance', async () => {
     const { root } = await render(
-      status({ searching: picture(), searched: 30, grabbed: 5, wrongScene: 1 }),
+      status({
+        searching: picture(),
+        searched: 30,
+        grabbed: 5,
+        wrongScene: 1,
+        spaceAdded: 12.5 * 1024 ** 3,
+      }),
     );
     const now = root.querySelector('[data-testid="find-missing-searching"]');
     expect(now?.textContent).toContain('Searching now');
@@ -172,6 +178,7 @@ describe('FindMissingPageComponent', () => {
     );
     expect(tiles).toContainEqual(['30', 'Searched']);
     expect(tiles).toContainEqual(['1', 'Wrong scene']);
+    expect(tiles).toContainEqual(['12.5 GB', 'Added to library']);
   });
 
   it('lists what is still missing, in the order it’s searched', async () => {

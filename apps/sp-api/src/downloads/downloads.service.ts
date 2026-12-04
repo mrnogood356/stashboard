@@ -277,6 +277,7 @@ export class DownloadsService {
           scene: { id: scene.id, provider: scene.provider, title: scene.title },
           replacesStashSceneId: options.replacesStashSceneId,
           requestedBy: options.requestedBy,
+          releaseSize: found.size,
         });
         this.logger.log(
           `Sent “${found.title}”${found.indexer ? ` from ${found.indexer}` : ''} to SABnzbd for “${scene.title ?? scene.id}”.`,

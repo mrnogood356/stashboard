@@ -317,6 +317,8 @@ export class DownloadHandoffService {
     replacesStashSceneId?: string;
     /** What asked for it, kept with it (Find missing counts its own). */
     requestedBy?: string;
+    /** The release's size in bytes, as the search listed it. */
+    releaseSize?: number | null;
   }): Promise<DownloadHandoffDto> {
     const [settings, config] = await Promise.all([
       this.getSettings(),
@@ -346,6 +348,7 @@ export class DownloadHandoffService {
       status: 'sent',
       replacesStashSceneId: input.replacesStashSceneId ?? null,
       requestedBy: input.requestedBy ?? null,
+      releaseSize: input.releaseSize ?? null,
     };
     let row: DownloadHandoff | undefined;
     for (let attempt = 1; !row; attempt += 1) {

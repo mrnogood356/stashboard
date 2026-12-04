@@ -582,6 +582,8 @@ model DownloadHandoff {
   reviewFileId         String?
   /// What asked for it: 'find-missing' for Find missing's own grabs (null otherwise).
   requestedBy          String?
+  /// The release's size in bytes, as the search listed it (null when not known).
+  releaseSize          Float?
   /// Cleared from Downloads by you. Kept, so it's never brought in twice.
   clearedAt            DateTime?
   createdAt            DateTime  @default(now())

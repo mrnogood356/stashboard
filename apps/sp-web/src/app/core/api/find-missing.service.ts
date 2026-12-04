@@ -59,6 +59,8 @@ export interface FindMissing {
   grabbed?: number;
   /** Of its downloads, how many were another scene. */
   wrongScene?: number;
+  /** Bytes its grabs that came in (not another scene) added to the library. */
+  spaceAdded?: number;
   /** Older ones exist: Show more reads from after this download. */
   grabsAfter?: string | null;
 }

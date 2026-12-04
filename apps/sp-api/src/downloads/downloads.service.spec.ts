@@ -317,6 +317,7 @@ describe('DownloadsService', () => {
         nzb: { content: new Uint8Array([1]), fileName: 'x.nzb' },
         releaseTitle: 'Jane.Doe.24.03.15.Beach.Day.1080p',
         scene: { id: 'scene-1', provider: 'FANSDB', title: 'Beach Day' },
+        releaseSize: 1000,
       });
       expect(grab).not.toHaveBeenCalled();
     });

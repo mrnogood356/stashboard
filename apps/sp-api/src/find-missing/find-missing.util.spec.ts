@@ -2,6 +2,7 @@ import type { MatchedProwlarrRelease } from '../downloads/downloads.service';
 import {
   gbOf,
   withinSize,
+  isPack,
   pickMissingRelease,
   waitAfterMisses,
 } from './find-missing.util';
@@ -100,5 +101,34 @@ describe('size limits', () => {
     // A size not known with limits set: not taken.
     expect(withinSize({ size: null }, limits)).toBe(false);
     expect(withinSize({ size: 99 * GB }, {})).toBe(true);
+  });
+});
+
+describe('isPack', () => {
+  it('knows packs and site rips', () => {
+    for (const title of [
+      'DreddXXX.OF.PART.1,.2024.MegaPACK.by.SoreForDays..OF.DreddXXX.24.Sasha.Beart.Anal.',
+      'Logan.Long.MegaFuckPack.Part.57.ODE.TrueAnal.Inside.Isabel.Moon.s.Ass-logan.ODE.720p',
+      'Tru Kait pack.Alex Legend,Tommy Wood,Tru Kait - Horny Girl Gets Creampied  07.23.20.720p',
+      'SisLovesMe-TeamSkeet-2017-SiteRip--AniBros.sislovesme.17.12.26.sarah.banks',
+      'AnalVids.April.2024.HD.WEB.DL.Part.1.of.2.Anna.De.Ville.extreme.anal',
+      'TeamSkeet.2017.Site-Rip.1080p',
+      'TeamSkeet.2017.Site.Rip.1080p',
+    ]) {
+      expect(isPack(title)).toBe(true);
+    }
+  });
+
+  it('leaves single scenes alone', () => {
+    for (const title of [
+      'EvilAngel.26.06.26.Dragon.Fruit.And.Lexi.Star.XXX.720p.MP4-P2P',
+      'OnlyFans.2026.Skylar.Snow.Pt.4.Anal.Squirt.Getting.Wet.Holes.Fucked.XXX.720p',
+      'Kiittenymph.Petite.Tattooed.Teen.Anal.Sex.Tape.1080p.XXX',
+      'Studio.26.12.01.My.Backpack.1080p',
+      'Studio.26.12.01.Sixpack.And.Wolfpack.Unpack.1080p',
+      'Studio.26.12.01.Website.Rip.Curl.1080p',
+    ]) {
+      expect(isPack(title)).toBe(false);
+    }
   });
 });

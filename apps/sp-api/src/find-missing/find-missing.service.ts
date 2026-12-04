@@ -47,6 +47,7 @@ import {
 import {
   gbOf,
   type MissingSizeLimits,
+  isPack,
   pickMissingRelease,
   waitAfterMisses,
   withinSize,
@@ -144,6 +145,11 @@ export interface FindMissingDto {
   /** All its downloads, and how many were another scene. */
   grabbed: number;
   wrongScene: number;
+  /**
+   * Bytes its grabs added to the library: those brought in and not another
+   * scene, by the size the search listed (ones of unknown size count 0).
+   */
+  spaceAdded: number;
   /**
    * Older ones exist: Show more under Grabbed reads from after this
    * download. Null when every one of them was sent.
@@ -343,6 +349,7 @@ export class FindMissingService {
       grabs: grabs.rows,
       grabbed: grabs.total,
       wrongScene: grabs.wrong,
+      spaceAdded: grabs.added,
       grabsAfter: grabs.after,
     };
   }
@@ -816,6 +823,7 @@ export class FindMissingService {
     rows: FindMissingGrabDto[];
     total: number;
     wrong: number;
+    added: number;
     after: string | null;
   }> {
     const noted = await this.prisma.findMissingAttempt.findMany({
@@ -835,18 +843,23 @@ export class FindMissingService {
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: GRABS_SHOWN,
       });
-    const [newest, wrongOnes, toCheckOnes, total, wrong] = await Promise.all([
-      newestOf(mine),
-      // Read on their own, each with its own limit: a wrong scene, or one
-      // still to check, stays listed however many came in since, so each
-      // filter shows what its count says.
-      newestOf({ AND: [mine, wrongScene] }),
-      newestOf({ AND: [mine, toCheck] }),
-      this.prisma.downloadHandoff.count({ where: mine }),
-      this.prisma.downloadHandoff.count({
-        where: { AND: [mine, wrongScene] },
-      }),
-    ]);
+    const [newest, wrongOnes, toCheckOnes, total, wrong, added] =
+      await Promise.all([
+        newestOf(mine),
+        // Read on their own, each with its own limit: a wrong scene, or one
+        // still to check, stays listed however many came in since, so each
+        // filter shows what its count says.
+        newestOf({ AND: [mine, wrongScene] }),
+        newestOf({ AND: [mine, toCheck] }),
+        this.prisma.downloadHandoff.count({ where: mine }),
+        this.prisma.downloadHandoff.count({
+          where: { AND: [mine, wrongScene] },
+        }),
+        this.prisma.downloadHandoff.aggregate({
+          where: { AND: [mine, { status: 'imported' }, NOT_WRONG_SCENE] },
+          _sum: { releaseSize: true },
+        }),
+      ]);
     const rows = [
       ...new Map(
         [...newest, ...wrongOnes, ...toCheckOnes].map((row) => [row.id, row]),
@@ -856,6 +869,7 @@ export class FindMissingService {
       rows: await this.toGrabDtos(rows),
       total,
       wrong,
+      added: added._sum.releaseSize ?? 0,
       // Every download newer than this one is among the rows: Show more
       // starts after it, whatever the filter.
       after:
@@ -1028,11 +1042,34 @@ function mineWhere(handoffIds: string[]) {
 }
 
 /** Another scene, by the check (unless you said Right) or by you. */
-const WRONG_SCENE = {
+export const WRONG_SCENE = {
   OR: [
     { verdict: 'different', reviewAnswer: { not: 'right' } },
     { verdict: 'different', reviewAnswer: null },
     { reviewAnswer: { in: ['wrong', 'wrong-delete'] } },
+  ],
+};
+
+/**
+ * Not another scene: the opposite of WRONG_SCENE, spelled out. (A NOT over
+ * it would also leave out rows with no answer: in SQL, a null answer is
+ * neither in nor out of a list.)
+ */
+export const NOT_WRONG_SCENE = {
+  AND: [
+    {
+      OR: [
+        { verdict: null },
+        { verdict: { not: 'different' } },
+        { reviewAnswer: 'right' },
+      ],
+    },
+    {
+      OR: [
+        { reviewAnswer: null },
+        { reviewAnswer: { notIn: ['wrong', 'wrong-delete'] } },
+      ],
+    },
   ],
 };
 
@@ -1070,6 +1107,7 @@ function noMatchDetail(
       release.match?.strength === 'strong' &&
       release.protocol === 'usenet' &&
       !release.failedBefore &&
+      !isPack(release.title) &&
       !leaveOut(release),
   );
   const head = `No sure match on usenet (${releases.length} found`;
@@ -1077,7 +1115,7 @@ function noMatchDetail(
     const strong = releases.filter(
       (release) => release.match?.strength === 'strong',
     ).length;
-    return `${head}, ${strong} naming the scene${strong > 0 ? ', but failed, skipped or not on usenet' : ''}).`;
+    return `${head}, ${strong} naming the scene${strong > 0 ? ', but packs, failed, skipped or not on usenet' : ''}).`;
   }
   // Every sure match fell outside the size limits.
   const sizes = sure

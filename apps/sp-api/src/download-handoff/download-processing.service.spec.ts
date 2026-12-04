@@ -47,6 +47,7 @@ function handoff(overrides: Partial<DownloadHandoff> = {}): DownloadHandoff {
     reviewAnswer: null,
     reviewFileId: null,
     requestedBy: null,
+    releaseSize: null,
     clearedAt: null,
     createdAt: at,
     updatedAt: at,
