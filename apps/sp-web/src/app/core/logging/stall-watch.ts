@@ -8,8 +8,13 @@ import { deliverToServer } from './client-log';
 export const STALL_AFTER_MS = 10_000;
 /** How often the watch looks. */
 const CHECK_EVERY_MS = 2_000;
-/** A stall the app didn't get to send (it was closed) waits here for the next start. */
+/**
+ * Stalls not yet taken by the server (and the one going on, if any) wait
+ * here, so one the app was closed during is sent at the next start.
+ */
 const PENDING_KEY = 'stashboard.stall';
+/** Reports kept waiting at most; the oldest go first. */
+const MAX_UNSENT = 5;
 /** How often a report that couldn't be sent is tried again. */
 const RESEND_EVERY_MS = 30_000;
 /** Requests named in one report. */
@@ -83,8 +88,8 @@ export class StallWatchService implements OnDestroy {
   private readonly appLock = inject(AppLockService);
   private timer: ReturnType<typeof setInterval> | null = null;
   private stall: StallRecord | null = null;
-  /** Over, but not yet taken by the server; kept on the device too. */
-  private unsent: StallRecord | null = null;
+  /** Over, but not yet taken by the server, oldest first; kept on the device too. */
+  private unsent: StallRecord[] = [];
   private sending = false;
   private lastSendAt = 0;
 
@@ -94,6 +99,7 @@ export class StallWatchService implements OnDestroy {
     }
     // One the app was closed during, or couldn't send: sent now.
     this.unsent = this.readSaved();
+    this.persist();
     this.sendUnsent();
     this.timer = setInterval(() => this.check(), CHECK_EVERY_MS);
   }
@@ -111,7 +117,7 @@ export class StallWatchService implements OnDestroy {
     if (document.visibilityState !== 'visible') {
       return;
     }
-    if (this.unsent && now - this.lastSendAt >= RESEND_EVERY_MS) {
+    if (this.unsent.length > 0 && now - this.lastSendAt >= RESEND_EVERY_MS) {
       this.sendUnsent(now);
     }
     const stuck = [...openRequests.values()]
@@ -120,15 +126,15 @@ export class StallWatchService implements OnDestroy {
     if (!this.stall) {
       if (stuck.length > 0) {
         this.stall = this.describe(stuck, now);
-        this.save(this.stall);
+        this.persist();
       }
       return;
     }
     // Over once something has answered since and nothing is left waiting.
     if (stuck.length === 0 && lastAnswerAt > this.stall.startedAt) {
-      this.unsent = { ...this.stall, endedAt: now };
+      this.unsent = [...this.unsent, { ...this.stall, endedAt: now }].slice(-MAX_UNSENT);
       this.stall = null;
-      this.save(this.unsent);
+      this.persist();
       this.sendUnsent(now);
     }
   }
@@ -155,9 +161,12 @@ export class StallWatchService implements OnDestroy {
     };
   }
 
-  /** Sends the finished stall; it stays kept until the server has it. */
+  /**
+   * Sends the oldest finished stall, then the next once the server has it.
+   * Each stays kept until the server has it.
+   */
   private sendUnsent(now = Date.now()): void {
-    const stall = this.unsent;
+    const stall = this.unsent[0];
     if (!stall || this.sending) {
       return;
     }
@@ -165,35 +174,41 @@ export class StallWatchService implements OnDestroy {
     this.lastSendAt = now;
     void deliverToServer('warn', describeStall(stall)).then((taken) => {
       this.sending = false;
-      if (taken && this.unsent === stall) {
-        this.unsent = null;
-        this.forget();
+      if (!taken) {
+        return;
       }
+      // Only the one sent goes: a stall going on now stays kept.
+      this.unsent = this.unsent.filter((kept) => kept !== stall);
+      this.persist();
+      this.sendUnsent();
     });
   }
 
-  private save(stall: StallRecord): void {
+  /** Keeps the waiting reports and the stall going on, if any, on the device. */
+  private persist(): void {
+    const kept = this.stall ? [...this.unsent, this.stall] : this.unsent;
     try {
-      localStorage.setItem(PENDING_KEY, JSON.stringify(stall));
+      if (kept.length === 0) {
+        localStorage.removeItem(PENDING_KEY);
+      } else {
+        localStorage.setItem(PENDING_KEY, JSON.stringify(kept));
+      }
     } catch {
       // Only lost if the app is closed before it comes back.
     }
   }
 
-  private readSaved(): StallRecord | null {
+  private readSaved(): StallRecord[] {
     try {
       const raw = localStorage.getItem(PENDING_KEY);
-      return raw ? (JSON.parse(raw) as StallRecord) : null;
+      if (!raw) {
+        return [];
+      }
+      // Older versions kept a single stall.
+      const saved = JSON.parse(raw) as StallRecord | StallRecord[];
+      return (Array.isArray(saved) ? saved : [saved]).slice(-MAX_UNSENT);
     } catch {
-      return null;
-    }
-  }
-
-  private forget(): void {
-    try {
-      localStorage.removeItem(PENDING_KEY);
-    } catch {
-      // ignore
+      return [];
     }
   }
 }

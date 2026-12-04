@@ -135,4 +135,49 @@ describe('StallWatchService', () => {
     expect(deliver.mock.calls[0][1]).toContain('Videos downloading: 6 of 8');
     expect(localStorage.getItem('stashboard.stall')).toBeNull();
   });
+
+  /** One stall on GET path: stuck, then answered. */
+  async function stallOn(path: string): Promise<void> {
+    http.get(path).subscribe();
+    vi.advanceTimersByTime(STALL_AFTER_MS);
+    watch.check();
+    backend.expectOne(path).flush({});
+    watch.check();
+    await vi.advanceTimersByTimeAsync(0);
+  }
+
+  it('keeps an unsent report when another stall ends before it is resent', async () => {
+    deliver.mockResolvedValue(false);
+    await stallOn('/api/first');
+    await stallOn('/api/second');
+    expect(localStorage.getItem('stashboard.stall')).toContain('/api/first');
+    expect(localStorage.getItem('stashboard.stall')).toContain('/api/second');
+
+    deliver.mockResolvedValue(true);
+    await vi.advanceTimersByTimeAsync(30_000);
+    watch.check();
+    await vi.advanceTimersByTimeAsync(0);
+
+    const sent = deliver.mock.calls.map((call: unknown[]) => call[1] as string);
+    expect(sent.some((line: string) => line.includes('/api/first'))).toBe(true);
+    expect(sent.some((line: string) => line.includes('/api/second'))).toBe(true);
+    expect(localStorage.getItem('stashboard.stall')).toBeNull();
+  });
+
+  it('doesn’t forget a stall going on when an older report is taken', async () => {
+    let take: (taken: boolean) => void = () => undefined;
+    deliver.mockImplementationOnce(() => new Promise<boolean>((resolve) => (take = resolve)));
+    await stallOn('/api/first');
+
+    // A new stall starts while the first report is still on its way.
+    http.get('/api/second').subscribe();
+    vi.advanceTimersByTime(STALL_AFTER_MS);
+    watch.check();
+    take(true);
+    await vi.advanceTimersByTimeAsync(0);
+
+    const kept = localStorage.getItem('stashboard.stall');
+    expect(kept).toContain('/api/second');
+    expect(kept).not.toContain('/api/first');
+  });
 });
