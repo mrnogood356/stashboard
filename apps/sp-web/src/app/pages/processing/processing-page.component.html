@@ -111,7 +111,7 @@
                         <span>{{ review.arrived.resolution }}</span>
                       }
                       @if (review.arrived.fileName) {
-                        <span class="review-file" [title]="review.arrived.fileName">{{
+                        <span class="review-file" tabindex="0" [title]="review.arrived.fileName">{{
                           review.arrived.fileName
                         }}</span>
                       }

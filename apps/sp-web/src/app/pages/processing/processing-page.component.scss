@@ -814,6 +814,13 @@ a.source-tag {
   white-space: nowrap;
 }
 
+/* Tapped or tabbed to: the whole name, wrapped. */
+.review-file:focus {
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .review-actual {
   display: grid;
   gap: 0.3rem;
@@ -838,6 +845,16 @@ a.source-tag {
   gap: 0.5rem;
 }
 
+/* A long scene name in a label wraps rather than running off, at any width. */
+.review-actions .btn {
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
 .btn.danger {
   color: var(--danger-text, var(--danger));
 }
@@ -858,13 +875,7 @@ a.source-tag {
   .review-actions .btn {
     flex: 1 1 100%;
     justify-content: center;
-    /* A long scene name in the label wraps rather than running off. */
-    min-width: 0;
-    height: auto;
     min-height: 2.5rem;
     padding-block: 0.45rem;
-    white-space: normal;
-    text-align: center;
-    overflow-wrap: anywhere;
   }
 }
