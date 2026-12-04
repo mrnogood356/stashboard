@@ -220,6 +220,23 @@ describe('matchRelease', () => {
     ).toBe('partial');
   });
 
+  it('wants all of the title when its only performer is the studio’s', () => {
+    const lancelot = {
+      title: 'Sunset Rendezvous Pool',
+      studio: 'Lancelot Styles',
+      releaseDate: null,
+      performers: ['Lancelot'],
+    };
+    expect(
+      matchRelease('Lancelot.Styles.Sunset.Rendezvous.Garden.1080p', lancelot)
+        ?.strength,
+    ).not.toBe('strong');
+    expect(
+      matchRelease('Lancelot.Styles.Sunset.Rendezvous.Pool.1080p', lancelot)
+        ?.strength,
+    ).toBe('strong');
+  });
+
   it('doesn’t take filler words for the title', () => {
     // "Black" and "guy" fit any of her scenes; this one is the wet version.
     expect(

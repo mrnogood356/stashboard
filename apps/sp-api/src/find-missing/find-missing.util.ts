@@ -58,8 +58,15 @@ export function isPack(title: string): boolean {
   const words = title.toLowerCase().split(/[^a-z0-9]+/);
   return (
     words.some(
-      (word) =>
-        word.endsWith('pack') || word === 'siterip' || word === 'collection',
+      (word, index) =>
+        word === 'pack' ||
+        word === 'packs' ||
+        // "MegaPACK", "MegaFuckPack"; not "backpack" or "sixpack".
+        /^mega[a-z]*pack$/.test(word) ||
+        word === 'siterip' ||
+        // "Site-Rip", "Site.Rip".
+        (word === 'site' && words[index + 1] === 'rip') ||
+        word === 'collection',
     ) || /\bpart\W+\d+\W+of\W+\d+\b/i.test(title)
   );
 }

@@ -1,6 +1,6 @@
 import type { MatchedProwlarrRelease } from '../downloads/downloads.service';
 import { releaseKeyOf } from '../download-handoff/download-handoff.service';
-import { FindMissingService } from './find-missing.service';
+import { FindMissingService, NOT_WRONG_SCENE } from './find-missing.service';
 
 const NOW = Date.parse('2026-12-01T12:00:00Z');
 const DAY = 24 * 60 * 60_000;
@@ -232,7 +232,7 @@ describe('FindMissingService', () => {
         AND: [
           expect.objectContaining({ OR: expect.any(Array) }),
           { status: 'imported' },
-          { NOT: expect.objectContaining({ OR: expect.any(Array) }) },
+          NOT_WRONG_SCENE,
         ],
       },
       _sum: { releaseSize: true },

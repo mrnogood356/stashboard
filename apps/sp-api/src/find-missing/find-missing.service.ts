@@ -856,7 +856,7 @@ export class FindMissingService {
           where: { AND: [mine, wrongScene] },
         }),
         this.prisma.downloadHandoff.aggregate({
-          where: { AND: [mine, { status: 'imported' }, { NOT: wrongScene }] },
+          where: { AND: [mine, { status: 'imported' }, NOT_WRONG_SCENE] },
           _sum: { releaseSize: true },
         }),
       ]);
@@ -1042,11 +1042,34 @@ function mineWhere(handoffIds: string[]) {
 }
 
 /** Another scene, by the check (unless you said Right) or by you. */
-const WRONG_SCENE = {
+export const WRONG_SCENE = {
   OR: [
     { verdict: 'different', reviewAnswer: { not: 'right' } },
     { verdict: 'different', reviewAnswer: null },
     { reviewAnswer: { in: ['wrong', 'wrong-delete'] } },
+  ],
+};
+
+/**
+ * Not another scene: the opposite of WRONG_SCENE, spelled out. (A NOT over
+ * it would also leave out rows with no answer: in SQL, a null answer is
+ * neither in nor out of a list.)
+ */
+export const NOT_WRONG_SCENE = {
+  AND: [
+    {
+      OR: [
+        { verdict: null },
+        { verdict: { not: 'different' } },
+        { reviewAnswer: 'right' },
+      ],
+    },
+    {
+      OR: [
+        { reviewAnswer: null },
+        { reviewAnswer: { notIn: ['wrong', 'wrong-delete'] } },
+      ],
+    },
   ],
 };
 

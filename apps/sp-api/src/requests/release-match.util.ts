@@ -208,8 +208,9 @@ export function matchRelease(
     titleWords.length > 0 &&
     titleHits / titleWords.length >= (titleWords.length <= 2 ? 1 : 0.6) &&
     (tellingHits > 0 || (allOfTitle && titleWords.length >= 3)) &&
-    // Its performers are known and none is named: only all of the title.
-    (performerHits > 0 || telling.length === 0 || allOfTitle);
+    // Its performers are known and none is named (or only the studio's
+    // own): only all of the title.
+    (performerHits > 0 || performers.length === 0 || allOfTitle);
   if (titleMatch) {
     matched.push('title');
   }
