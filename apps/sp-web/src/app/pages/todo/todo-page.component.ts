@@ -9,7 +9,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { Observable, catchError, filter, of, switchMap, take, timeout, timer } from 'rxjs';
+import { Observable, catchError, of } from 'rxjs';
 import { AcquisitionService } from '../../core/api/acquisition.service';
 import { AcquisitionSceneItem } from '../../core/api/acquisition.types';
 import {
@@ -27,7 +27,7 @@ import { LocalLibraryService } from '../../core/api/local-library.service';
 import { MatchProposal, OrganizerApiService, OrganizerRun } from '../../core/api/organizer.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import { ReleaseSearchService } from '../../core/releases/release-search.service';
-import { DataChangesService } from '../../core/todo/data-changes';
+import { OrganizerRunWatch } from '../../core/todo/organizer-run-watch';
 import { TodoCountsStore } from '../../core/todo/todo-counts.store';
 import { failureReason } from '../acquisition/failure-reason';
 
@@ -46,9 +46,6 @@ interface Cleanup {
 
 /** Stuck downloads read at once; more are on Queue. */
 const STUCK_SHOWN = 50;
-/** How often to look at a background save, and how long to keep looking. */
-const RUN_POLL_MS = 1500;
-const RUN_WAIT_MS = 5 * 60_000;
 
 const KIND_NAMES: Record<TodoKind, string> = {
   'wrong-scene': 'downloads to check',
@@ -78,7 +75,7 @@ export class TodoPageComponent implements OnInit {
   private readonly releaseSearch = inject(ReleaseSearchService);
   private readonly notifications = inject(AppNotificationsService);
   private readonly todoCounts = inject(TodoCountsStore);
-  private readonly dataChanges = inject(DataChangesService);
+  private readonly runWatch = inject(OrganizerRunWatch);
   private readonly route = inject(ActivatedRoute);
 
   protected readonly filter = signal<Filter>('all');
@@ -286,38 +283,32 @@ export class TodoPageComponent implements OnInit {
   }
 
   /**
-   * Saving a match runs in the background. Once it ends, the counts are read
-   * again; when it failed, the match comes back to answer again.
+   * Saving a match runs in the background. The run watch follows it to its
+   * end (and reads the counts again then, even after you leave); while here,
+   * a match whose save failed comes back to answer again.
    */
   private followSave(key: string, run: OrganizerRun): void {
-    const finished: Observable<OrganizerRun> = run?.running
-      ? timer(RUN_POLL_MS, RUN_POLL_MS).pipe(
-          switchMap(() => this.organizer.status().pipe(catchError(() => of(null)))),
-          filter((status): status is OrganizerRun => !!status && !status.running),
-          take(1),
-          timeout(RUN_WAIT_MS),
-        )
-      : of(run);
-    finished.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      next: (status) => {
-        if ((status?.failed ?? 0) > 0) {
+    this.runWatch
+      .follow(run)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (status) => {
+          if ((status?.failed ?? 0) > 0) {
+            this.answered.delete(key);
+            this.notifications.error(
+              'Couldn’t save the match',
+              status?.message ?? 'It’s back on the list to try again.',
+            );
+            this.readProposals();
+          }
+        },
+        // Still going after a long wait: whether it worked isn't known, so the
+        // list follows the server; a match still waiting there comes back.
+        error: () => {
           this.answered.delete(key);
-          this.notifications.error(
-            'Couldn’t save the match',
-            status?.message ?? 'It’s back on the list to try again.',
-          );
           this.readProposals();
-        }
-        this.dataChanges.notify();
-      },
-      // Still going after a long wait: whether it worked isn't known, so the
-      // list follows the server; a match still waiting there comes back.
-      error: () => {
-        this.answered.delete(key);
-        this.readProposals();
-        this.dataChanges.notify();
-      },
-    });
+        },
+      });
   }
 
   protected rejectMatch(proposal: MatchProposal): void {

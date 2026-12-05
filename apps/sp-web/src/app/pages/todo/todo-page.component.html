@@ -23,7 +23,7 @@
 
   @if (!loaded()) {
     <p class="muted" data-testid="todo-loading">Looking for what needs you…</p>
-  } @else if (total() === 0 && unread().size === 0) {
+  } @else if (total() === 0 && stuckTotal() === 0 && unread().size === 0) {
     <div class="todo-empty" data-testid="todo-empty">
       <i class="pi pi-check-circle" aria-hidden="true"></i>
       <p>Nothing is waiting on you.</p>
@@ -257,7 +257,7 @@
   }
 
   <!-- Stuck downloads -->
-  @if (shows('stuck') && stuck()?.length) {
+  @if (shows('stuck') && (stuck()?.length || stuckTotal() > 0)) {
     <section class="todo-group" aria-labelledby="todo-stuck" data-testid="todo-stuck">
       <div class="todo-group-head">
         <h2 id="todo-stuck">

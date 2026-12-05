@@ -467,4 +467,37 @@ describe('TodoPageComponent', () => {
     expect(changes).toHaveBeenCalled();
     expect(all('[data-testid="todo-proposal-item"]').length).toBe(1);
   });
+
+  it('reads the counts again when a save ends, even after leaving the page', async () => {
+    const { fixture, click, organizer, changes } = await render({ proposals: [proposal('p1')] });
+    organizer.saveProposals.mockReturnValue(of({ running: true, failed: 0 }));
+    organizer.status.mockReturnValue(of({ running: false, failed: 0 }));
+    vi.useFakeTimers();
+    try {
+      click('[data-testid="todo-accept"]');
+      changes.mockClear();
+      fixture.destroy();
+
+      vi.advanceTimersByTime(1500);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(changes).toHaveBeenCalled();
+  });
+
+  it('keeps the stuck section and its Queue link while the next ones load', async () => {
+    const { click, acquisition, root } = await render({
+      failed: [stuck('f1')],
+      stuckTotal: 2,
+    });
+    const next = new Subject<{ items: AcquisitionSceneItem[]; total: number }>();
+    acquisition.getScenesFeed.mockReturnValue(next);
+
+    click('[data-testid="todo-search-again"]');
+
+    expect(root.querySelector('[data-testid="todo-stuck"]')).not.toBeNull();
+    expect(root.textContent).toContain('1 more on Queue');
+    expect(root.querySelector('[data-testid="todo-empty"]')).toBeNull();
+  });
 });
