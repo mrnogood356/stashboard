@@ -310,7 +310,13 @@ export class TodoPageComponent implements OnInit {
         }
         this.dataChanges.notify();
       },
-      error: () => undefined,
+      // Still going after a long wait: whether it worked isn't known, so the
+      // list follows the server; a match still waiting there comes back.
+      error: () => {
+        this.answered.delete(key);
+        this.readProposals();
+        this.dataChanges.notify();
+      },
     });
   }
 

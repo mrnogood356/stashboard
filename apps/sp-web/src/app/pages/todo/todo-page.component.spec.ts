@@ -445,4 +445,26 @@ describe('TodoPageComponent', () => {
     expect(root.querySelector('[data-testid="todo-unread"]')).toBeNull();
     expect(root.querySelectorAll('[data-testid="todo-wrong-scene-item"]').length).toBe(1);
   });
+
+  it('lists a match again when its save is still going after a long wait and the server has it', async () => {
+    const { fixture, click, all, organizer, changes } = await render({
+      proposals: [proposal('p1')],
+    });
+    organizer.saveProposals.mockReturnValue(of({ running: true, failed: 0 }));
+    organizer.status.mockReturnValue(of({ running: true, failed: 0 }));
+    vi.useFakeTimers();
+    try {
+      click('[data-testid="todo-accept"]');
+      expect(all('[data-testid="todo-proposal-item"]').length).toBe(0);
+      changes.mockClear();
+
+      vi.advanceTimersByTime(5 * 60_000 + 1500);
+      fixture.detectChanges();
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(changes).toHaveBeenCalled();
+    expect(all('[data-testid="todo-proposal-item"]').length).toBe(1);
+  });
 });
