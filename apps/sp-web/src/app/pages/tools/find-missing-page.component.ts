@@ -22,6 +22,10 @@ import {
   FindMissingScene,
   FindMissingSettings,
 } from '../../core/api/find-missing.service';
+import {
+  DownloadHandoffApiService,
+  DownloadReviewAnswer,
+} from '../../core/api/download-handoff.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 
 const OUTCOMES: Record<string, string> = {
@@ -56,7 +60,7 @@ export type FindMissingTab = 'overview' | 'queue' | 'matches' | 'grabbed' | 'sea
 
 type GrabFilter = FindMissingGrabFilter;
 
-/** Held back or not confirmed: worth a look on Downloads. */
+/** Held back or not confirmed: worth a look. */
 const TO_LOOK_AT: ReadonlySet<FindMissingGrabState> = new Set(['held', 'unconfirmed']);
 
 /**
@@ -78,13 +82,16 @@ const TO_LOOK_AT: ReadonlySet<FindMissingGrabState> = new Set(['held', 'unconfir
 export class FindMissingPageComponent implements OnInit, OnDestroy {
   private readonly api = inject(FindMissingApiService);
   private readonly notifications = inject(AppNotificationsService);
+  private readonly downloads = inject(DownloadHandoffApiService);
 
   protected readonly data = signal<FindMissing | null>(null);
   protected readonly loadError = signal(false);
   protected readonly saving = signal(false);
   protected readonly searching = signal(false);
-  /** The scene whose Grab or Skip is being sent. */
+  /** The scene whose Grab or Skip, or the download whose answer, is being sent. */
   protected readonly busy = signal<string | null>(null);
+  /** The download whose Delete was tapped once: a second tap deletes it. */
+  protected readonly confirmDelete = signal<string | null>(null);
   protected form: FindMissingSettings | null = null;
   protected readonly hours = Array.from({ length: 24 }, (_, hour) => hour);
 
@@ -279,6 +286,71 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
     );
   }
 
+  /**
+   * Your answer on a download that may be the wrong scene, given here
+   * rather than on Downloads. Deleting asks first: the first tap arms it,
+   * the second deletes the file.
+   */
+  protected review(row: FindMissingGrab, answer: DownloadReviewAnswer): void {
+    if (this.busy()) {
+      return;
+    }
+    if (answer === 'wrong-delete' && this.confirmDelete() !== row.id) {
+      this.confirmDelete.set(row.id);
+      return;
+    }
+    this.confirmDelete.set(null);
+    this.version += 1;
+    this.busy.set(row.id);
+    const wanted = row.wanted?.title ?? 'the scene';
+    const success =
+      answer === 'right'
+        ? `Linked to “${wanted}”`
+        : answer === 'wrong-delete'
+          ? `Deleted it; “${wanted}” is still wanted`
+          : `Kept it; “${wanted}” is still wanted`;
+    this.downloads.reviewHandoff(row.id, answer).subscribe({
+      next: () => {
+        // An older page's copy of it is answered too; the status read
+        // below brings the rest.
+        this.older.update((older) =>
+          older
+            ? {
+                ...older,
+                rows: older.rows.map((kept) =>
+                  kept.id === row.id ? answered(kept, answer) : kept,
+                ),
+              }
+            : older,
+        );
+        this.notifications.success(success);
+        this.readAfterAnswer();
+      },
+      error: (error: { error?: { message?: string } }) => {
+        this.notifications.error(
+          'Couldn’t save your answer',
+          error?.error?.message ?? 'Try again.',
+        );
+        this.readAfterAnswer();
+      },
+    });
+  }
+
+  /** Reads the lists again once an answer is in, then lets refreshes go on. */
+  private readAfterAnswer(): void {
+    const seen = ++this.version;
+    const read = ++this.reads;
+    this.api.status().subscribe({
+      next: (data) => {
+        this.busy.set(null);
+        if (seen === this.version && read === this.reads) {
+          this.apply(data);
+        }
+      },
+      error: () => this.busy.set(null),
+    });
+  }
+
   protected outcomeLabel(outcome: string): string {
     return OUTCOMES[outcome] ?? outcome;
   }
@@ -416,4 +488,15 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
       this.form = { ...this.form, enabled: data.settings.enabled };
     }
   }
+}
+
+/** A download as it is once answered, until the next read shows it. */
+function answered(row: FindMissingGrab, answer: DownloadReviewAnswer): FindMissingGrab {
+  if (answer === 'right') {
+    return { ...row, needsCheck: false, state: 'linked', actual: null };
+  }
+  if (answer === 'wrong-delete') {
+    return { ...row, needsCheck: false, stashSceneId: null, arrivedImageUrl: null };
+  }
+  return { ...row, needsCheck: false };
 }
