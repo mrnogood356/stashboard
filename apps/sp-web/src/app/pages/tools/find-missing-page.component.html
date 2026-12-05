@@ -5,7 +5,7 @@
       <h1>Find missing</h1>
       <p>
         Searches Prowlarr for wanted scenes Whisparr hasn’t found, a few an hour. Each download is
-        checked on Downloads before it’s linked.
+        checked when it arrives, before it’s linked.
       </p>
     </div>
   </header>
@@ -428,12 +428,41 @@
                 </p>
                 <div class="match-actions">
                   @if (row.needsCheck) {
-                    <a
-                      class="btn small primary"
-                      routerLink="/processing"
-                      data-testid="find-missing-check"
-                      >Check it on Downloads</a
+                    <button
+                      type="button"
+                      class="btn small"
+                      data-testid="find-missing-right"
+                      [disabled]="!!answering()"
+                      (click)="review(row, 'right')"
                     >
+                      It’s the right scene
+                    </button>
+                    <button
+                      type="button"
+                      class="btn small"
+                      data-testid="find-missing-keep"
+                      [disabled]="!!answering()"
+                      (click)="review(row, 'wrong')"
+                    >
+                      @if (row.state === 'wrong-scene' && row.actual?.title) {
+                        Keep it as “{{ row.actual?.title }}”
+                      } @else {
+                        Wrong scene, keep the file
+                      }
+                    </button>
+                    <button
+                      type="button"
+                      class="btn small danger"
+                      data-testid="find-missing-delete"
+                      [disabled]="!!answering()"
+                      (click)="review(row, 'wrong-delete')"
+                    >
+                      {{
+                        confirmDelete() === row.id
+                          ? 'Tap again to delete the file'
+                          : 'Wrong scene, delete it'
+                      }}
+                    </button>
                   }
                   @if (row.stashSceneId && row.state !== 'on-the-way') {
                     <a class="btn small" [routerLink]="['/library/scene', row.stashSceneId]"
