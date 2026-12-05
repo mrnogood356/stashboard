@@ -46,6 +46,19 @@ a.btn {
   }
 }
 
+.todo-unread {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0 0 1.25rem;
+  color: var(--text-muted);
+
+  i {
+    color: var(--warning-text);
+  }
+}
+
 .todo-group {
   margin-bottom: 1.75rem;
 }

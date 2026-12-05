@@ -9,7 +9,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { Observable, catchError, of } from 'rxjs';
+import { Observable, catchError, filter, of, switchMap, take, timeout, timer } from 'rxjs';
 import { AcquisitionService } from '../../core/api/acquisition.service';
 import { AcquisitionSceneItem } from '../../core/api/acquisition.types';
 import {
@@ -24,9 +24,10 @@ import {
   FindMissingApiService,
 } from '../../core/api/find-missing.service';
 import { LocalLibraryService } from '../../core/api/local-library.service';
-import { MatchProposal, OrganizerApiService } from '../../core/api/organizer.service';
+import { MatchProposal, OrganizerApiService, OrganizerRun } from '../../core/api/organizer.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import { ReleaseSearchService } from '../../core/releases/release-search.service';
+import { DataChangesService } from '../../core/todo/data-changes';
 import { TodoCountsStore } from '../../core/todo/todo-counts.store';
 import { failureReason } from '../acquisition/failure-reason';
 
@@ -45,6 +46,16 @@ interface Cleanup {
 
 /** Stuck downloads read at once; more are on Queue. */
 const STUCK_SHOWN = 50;
+/** How often to look at a background save, and how long to keep looking. */
+const RUN_POLL_MS = 1500;
+const RUN_WAIT_MS = 5 * 60_000;
+
+const KIND_NAMES: Record<TodoKind, string> = {
+  'wrong-scene': 'downloads to check',
+  'grab-or-skip': 'matches to grab',
+  'check-match': 'matches to check',
+  stuck: 'stuck downloads',
+};
 
 /**
  * To do: everything waiting on you, answered right here, with a link to
@@ -67,6 +78,7 @@ export class TodoPageComponent implements OnInit {
   private readonly releaseSearch = inject(ReleaseSearchService);
   private readonly notifications = inject(AppNotificationsService);
   private readonly todoCounts = inject(TodoCountsStore);
+  private readonly dataChanges = inject(DataChangesService);
   private readonly route = inject(ActivatedRoute);
 
   protected readonly filter = signal<Filter>('all');
@@ -78,6 +90,11 @@ export class TodoPageComponent implements OnInit {
   protected readonly stuck = signal<AcquisitionSceneItem[] | null>(null);
   /** Stuck downloads in all, when more than are shown. */
   protected readonly stuckTotal = signal(0);
+  /** Kinds whose last read failed: no all-clear while any did. */
+  protected readonly unread = signal<ReadonlySet<TodoKind>>(new Set());
+  protected readonly unreadNames = computed(() =>
+    [...this.unread()].map((kind) => KIND_NAMES[kind]).join(', '),
+  );
   protected readonly cleanup = signal<Cleanup[]>([
     {
       id: 'duplicates',
@@ -258,13 +275,43 @@ export class TodoPageComponent implements OnInit {
     this.answer(
       key,
       this.organizer.saveProposals([proposal.scene.id]),
-      () => {
+      (run) => {
         this.dropAnswered(key, this.proposals, (row) => row.scene.id);
         this.notifications.success(`Matching it to “${proposal.match.title ?? 'that scene'}”`);
+        this.followSave(key, run);
       },
       'Couldn’t save the match',
       () => this.readProposals(),
     );
+  }
+
+  /**
+   * Saving a match runs in the background. Once it ends, the counts are read
+   * again; when it failed, the match comes back to answer again.
+   */
+  private followSave(key: string, run: OrganizerRun): void {
+    const finished: Observable<OrganizerRun> = run?.running
+      ? timer(RUN_POLL_MS, RUN_POLL_MS).pipe(
+          switchMap(() => this.organizer.status().pipe(catchError(() => of(null)))),
+          filter((status): status is OrganizerRun => !!status && !status.running),
+          take(1),
+          timeout(RUN_WAIT_MS),
+        )
+      : of(run);
+    finished.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: (status) => {
+        if ((status?.failed ?? 0) > 0) {
+          this.answered.delete(key);
+          this.notifications.error(
+            'Couldn’t save the match',
+            status?.message ?? 'It’s back on the list to try again.',
+          );
+          this.readProposals();
+        }
+        this.dataChanges.notify();
+      },
+      error: () => undefined,
+    });
   }
 
   protected rejectMatch(proposal: MatchProposal): void {
@@ -332,6 +379,11 @@ export class TodoPageComponent implements OnInit {
           return;
         }
         this.dropAnswered(key, this.stuck, (row) => row.id);
+        this.stuckTotal.update((total) => Math.max(0, total - 1));
+        // The shown ones are done but more are waiting: show the next ones.
+        if (this.stuck()?.length === 0 && this.stuckTotal() > 0) {
+          this.readStuck();
+        }
         this.notifications.success(
           action === 'search'
             ? `Searching again for “${item.title}”`
@@ -439,43 +491,80 @@ export class TodoPageComponent implements OnInit {
     this.readStuck();
   }
 
+  /** Reads again the kinds whose last read failed. */
+  protected retryUnread(): void {
+    const readers: Record<TodoKind, () => void> = {
+      'wrong-scene': () => this.readWrongScenes(),
+      'grab-or-skip': () => this.readMatches(),
+      'check-match': () => this.readProposals(),
+      stuck: () => this.readStuck(),
+    };
+    for (const kind of this.unread()) {
+      readers[kind]();
+    }
+  }
+
   private readWrongScenes(): void {
-    this.read(
-      this.downloads.processing(),
-      (data) => this.wrongScenes.set(this.toReview(data)),
-      () => this.wrongScenes.update((rows) => rows ?? []),
+    this.read('wrong-scene', this.wrongScenes, this.downloads.processing(), (data) =>
+      this.wrongScenes.set(this.toReview(data)),
     );
   }
 
   private readMatches(): void {
-    this.read(
-      this.findMissing.status(),
-      (data) => this.matches.set(this.keep('grab-or-skip', data.found, (row) => row.sceneId)),
-      () => this.matches.update((rows) => rows ?? []),
+    this.read('grab-or-skip', this.matches, this.findMissing.status(), (data) =>
+      this.matches.set(this.keep('grab-or-skip', data.found, (row) => row.sceneId)),
     );
   }
 
   private readProposals(): void {
-    this.read(
-      this.organizer.proposals(),
-      (rows) => this.proposals.set(this.keep('check-match', rows, (row) => row.scene.id)),
-      () => this.proposals.update((rows) => rows ?? []),
+    this.read('check-match', this.proposals, this.organizer.proposals(), (rows) =>
+      this.proposals.set(this.keep('check-match', rows, (row) => row.scene.id)),
     );
   }
 
   private readStuck(): void {
     this.read(
+      'stuck',
+      this.stuck,
       this.acquisition.getScenesFeed(1, STUCK_SHOWN, 'FAILED'),
       (page) => {
         this.stuck.set(this.keep('stuck', page.items, (row) => row.id));
         this.stuckTotal.set(page.total);
       },
-      () => this.stuck.update((rows) => rows ?? []),
     );
   }
 
-  private read<T>(request: Observable<T>, apply: (value: T) => void, failed: () => void): void {
-    request.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({ next: apply, error: failed });
+  /**
+   * A list's read. When it fails, what was shown stays (an empty list on
+   * the first read) and the kind is marked unread, so the page can say so
+   * rather than say nothing waits.
+   */
+  private read<T, R>(
+    kind: TodoKind,
+    list: WritableSignal<R[] | null>,
+    request: Observable<T>,
+    apply: (value: T) => void,
+  ): void {
+    const mark = (failed: boolean) =>
+      this.unread.update((kinds) => {
+        const next = new Set(kinds);
+        if (failed) {
+          next.add(kind);
+        } else {
+          next.delete(kind);
+        }
+        return next;
+      });
+    request.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: (value) => {
+        mark(false);
+        apply(value);
+      },
+      error: () => {
+        mark(true);
+        list.update((rows) => rows ?? []);
+      },
+    });
   }
 
   /** The cleanup lines' counts, each read on its own: some take a while. */

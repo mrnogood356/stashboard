@@ -17,6 +17,7 @@ import { LocalLibraryService } from '../../core/api/local-library.service';
 import { MatchProposal, OrganizerApiService } from '../../core/api/organizer.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import { ReleaseSearchService } from '../../core/releases/release-search.service';
+import { DataChangesService } from '../../core/todo/data-changes';
 import { TodoPageComponent } from './todo-page.component';
 
 function handoff(id: string, overrides: Partial<ProcessingHandoff> = {}): ProcessingHandoff {
@@ -142,6 +143,7 @@ async function render(
     failed?: AcquisitionSceneItem[];
     show?: string;
     duplicates?: number;
+    stuckTotal?: number;
   } = {},
 ) {
   const downloads = {
@@ -156,11 +158,14 @@ async function render(
   const organizer = {
     proposals: vi.fn().mockReturnValue(of(options.proposals ?? [])),
     saveProposals: vi.fn().mockReturnValue(of({})),
+    status: vi.fn().mockReturnValue(of({ running: false, failed: 0 })),
     dismissProposals: vi.fn().mockReturnValue(of({ left: 0 })),
   };
   const failed = options.failed ?? [];
   const acquisition = {
-    getScenesFeed: vi.fn().mockReturnValue(of({ items: failed, total: failed.length })),
+    getScenesFeed: vi
+      .fn()
+      .mockReturnValue(of({ items: failed, total: options.stuckTotal ?? failed.length })),
     bulk: vi.fn().mockReturnValue(of({ action: 'search', done: 1, failed: [] })),
   };
   const library = {
@@ -194,6 +199,7 @@ async function render(
       },
     ],
   }).compileComponents();
+  const changes = vi.spyOn(TestBed.inject(DataChangesService), 'notify');
   const fixture = TestBed.createComponent(TodoPageComponent);
   fixture.detectChanges();
   await fixture.whenStable();
@@ -215,6 +221,7 @@ async function render(
     acquisition,
     releaseSearch,
     notifications,
+    changes,
   };
 }
 
@@ -372,5 +379,70 @@ describe('TodoPageComponent', () => {
 
     expect(notifications.error).toHaveBeenCalledWith('Couldn’t search again', 'Whisparr is down');
     expect(all('[data-testid="todo-stuck-item"]').length).toBe(1);
+  });
+
+  it('follows a match being saved: counts again when it ends, back on the list if it failed', async () => {
+    const { fixture, click, all, organizer, notifications, changes } = await render({
+      proposals: [proposal('p1')],
+    });
+    organizer.saveProposals.mockReturnValue(of({ running: true, failed: 0 }));
+    organizer.status.mockReturnValue(of({ running: false, failed: 1, message: 'Stash is down' }));
+    vi.useFakeTimers();
+    try {
+      click('[data-testid="todo-accept"]');
+      expect(all('[data-testid="todo-proposal-item"]').length).toBe(0);
+      changes.mockClear();
+
+      vi.advanceTimersByTime(1500);
+      fixture.detectChanges();
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(notifications.error).toHaveBeenCalledWith('Couldn’t save the match', 'Stash is down');
+    expect(changes).toHaveBeenCalled();
+    expect(all('[data-testid="todo-proposal-item"]').length).toBe(1);
+  });
+
+  it('shows the next stuck downloads once the shown ones are done', async () => {
+    const { click, all, acquisition, root } = await render({
+      failed: [stuck('f1'), stuck('f2')],
+      stuckTotal: 3,
+    });
+    expect(root.textContent).toContain('1 more on Queue');
+
+    click('[data-testid="todo-search-again"]');
+    expect(root.textContent).toContain('1 more on Queue');
+    expect(acquisition.getScenesFeed).toHaveBeenCalledTimes(1);
+
+    acquisition.getScenesFeed.mockReturnValue(of({ items: [stuck('f3')], total: 1 }));
+    click('[data-testid="todo-search-again"]');
+
+    expect(acquisition.getScenesFeed).toHaveBeenCalledTimes(2);
+    expect(all('[data-testid="todo-stuck-item"]').length).toBe(1);
+    expect(root.textContent).not.toContain('more on Queue');
+  });
+
+  it('says what it couldn’t read instead of saying nothing waits', async () => {
+    TestBed.overrideProvider(DownloadHandoffApiService, {
+      useValue: {
+        processing: vi
+          .fn()
+          .mockReturnValueOnce(throwError(() => new Error('down')))
+          .mockReturnValue(of(processing([handoff('h1')]))),
+        reviewHandoff: vi.fn(),
+      },
+    });
+    const { fixture, root, click } = await render();
+
+    expect(root.querySelector('[data-testid="todo-empty"]')).toBeNull();
+    expect(root.querySelector('[data-testid="todo-unread"]')?.textContent).toContain(
+      'downloads to check',
+    );
+
+    click('[data-testid="todo-retry"]');
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="todo-unread"]')).toBeNull();
+    expect(root.querySelectorAll('[data-testid="todo-wrong-scene-item"]').length).toBe(1);
   });
 });

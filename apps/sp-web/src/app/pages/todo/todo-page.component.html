@@ -23,11 +23,21 @@
 
   @if (!loaded()) {
     <p class="muted" data-testid="todo-loading">Looking for what needs you…</p>
-  } @else if (total() === 0) {
+  } @else if (total() === 0 && unread().size === 0) {
     <div class="todo-empty" data-testid="todo-empty">
       <i class="pi pi-check-circle" aria-hidden="true"></i>
       <p>Nothing is waiting on you.</p>
     </div>
+  }
+
+  @if (unread().size > 0) {
+    <p class="todo-unread" data-testid="todo-unread">
+      <i class="pi pi-exclamation-circle" aria-hidden="true"></i>
+      Couldn’t read {{ unreadNames() }}.
+      <button type="button" class="btn small" data-testid="todo-retry" (click)="retryUnread()">
+        Try again
+      </button>
+    </p>
   }
 
   <!-- Wrong scene? -->
