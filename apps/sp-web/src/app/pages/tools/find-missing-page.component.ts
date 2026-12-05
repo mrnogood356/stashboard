@@ -138,14 +138,21 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
     // Once each, the status's copy last so it wins for a row in both, and
     // only then the filter: a row answered since leaves the filter it was in.
     const rows = [...(older?.filter === filter ? older.rows : []), ...this.grabs()];
-    const answers = this.answers();
     return [...new Map(rows.map((row) => [row.id, row])).values()]
-      .map((row) => {
-        const answer = row.needsCheck ? answers.get(row.id) : undefined;
-        return answer ? answered(row, answer) : row;
-      })
+      .map((row) => this.withAnswer(row))
       .filter((row) => this.inFilter(row, filter))
       .sort((a, b) => Date.parse(b.grabbedAt) - Date.parse(a.grabbedAt));
+  });
+  /**
+   * Wrong scenes still waiting for your answer: the server's count, less
+   * the ones answered here that it hadn't seen answered when it was read.
+   */
+  protected readonly wrongLeft = computed(() => {
+    const answers = this.answers();
+    const answeredHere = this.grabs().filter(
+      (row) => answers.has(row.id) && this.inFilter(row, 'wrong-scene'),
+    ).length;
+    return Math.max(0, (this.data()?.wrongScene ?? 0) - answeredHere);
   });
   /** Where Show more reads from next; null when there's nothing older. */
   protected readonly olderFrom = computed(() => {
@@ -196,7 +203,7 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
     const info = this.data();
     const filter = this.grabFilter();
     const total =
-      filter === 'all' ? info?.grabbed : filter === 'wrong-scene' ? info?.wrongScene : undefined;
+      filter === 'all' ? info?.grabbed : filter === 'wrong-scene' ? this.wrongLeft() : undefined;
     const shown = this.shownGrabs().length;
     return total !== undefined && total > shown ? total : null;
   });
@@ -236,7 +243,13 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
   }
 
   protected grabCount(filter: GrabFilter): number {
-    return this.grabs().filter((row) => this.inFilter(row, filter)).length;
+    return this.grabs().filter((row) => this.inFilter(this.withAnswer(row), filter)).length;
+  }
+
+  /** A download as answered here, until a read shows the answer. */
+  private withAnswer(row: FindMissingGrab): FindMissingGrab {
+    const answer = row.needsCheck ? this.answers().get(row.id) : undefined;
+    return answer ? answered(row, answer) : row;
   }
 
   protected queueLabel(state: FindMissingQueueState): string {
@@ -396,6 +409,10 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
         return TO_LOOK_AT.has(row.state) || row.needsCheck;
       case 'failed':
         return row.state === 'failed' || row.state === 'ignored';
+      case 'wrong-scene':
+        // Only ones still waiting for your answer: answered, it leaves this
+        // list and its count, and stays under All.
+        return row.state === 'wrong-scene' && row.needsCheck;
       default:
         return row.state === filter;
     }
