@@ -269,13 +269,14 @@ export class TodoPageComponent implements OnInit {
     if (this.busy().has(key)) {
       return;
     }
+    const save = this.runWatch.saveProposals([proposal.scene.id]);
     this.answer(
       key,
-      this.organizer.saveProposals([proposal.scene.id]),
-      (run) => {
+      save.accepted,
+      () => {
         this.dropAnswered(key, this.proposals, (row) => row.scene.id);
         this.notifications.success(`Matching it to “${proposal.match.title ?? 'that scene'}”`);
-        this.followSave(key, run);
+        this.followSave(key, save.ended);
       },
       'Couldn’t save the match',
       () => this.readProposals(),
@@ -287,28 +288,25 @@ export class TodoPageComponent implements OnInit {
    * end (and reads the counts again then, even after you leave); while here,
    * a match whose save failed comes back to answer again.
    */
-  private followSave(key: string, run: OrganizerRun): void {
-    this.runWatch
-      .follow(run)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: (status) => {
-          if ((status?.failed ?? 0) > 0) {
-            this.answered.delete(key);
-            this.notifications.error(
-              'Couldn’t save the match',
-              status?.message ?? 'It’s back on the list to try again.',
-            );
-            this.readProposals();
-          }
-        },
-        // Still going after a long wait: whether it worked isn't known, so the
-        // list follows the server; a match still waiting there comes back.
-        error: () => {
+  private followSave(key: string, ended: Observable<OrganizerRun>): void {
+    ended.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: (status) => {
+        if ((status?.failed ?? 0) > 0) {
           this.answered.delete(key);
+          this.notifications.error(
+            'Couldn’t save the match',
+            status?.message ?? 'It’s back on the list to try again.',
+          );
           this.readProposals();
-        },
-      });
+        }
+      },
+      // Still going after a long wait: whether it worked isn't known, so the
+      // list follows the server; a match still waiting there comes back.
+      error: () => {
+        this.answered.delete(key);
+        this.readProposals();
+      },
+    });
   }
 
   protected rejectMatch(proposal: MatchProposal): void {

@@ -500,4 +500,18 @@ describe('TodoPageComponent', () => {
     expect(root.textContent).toContain('1 more on Queue');
     expect(root.querySelector('[data-testid="todo-empty"]')).toBeNull();
   });
+
+  it('still follows a save when the page is left before the server answers', async () => {
+    const { fixture, click, organizer, changes } = await render({ proposals: [proposal('p1')] });
+    const answer = new Subject<{ running: boolean; failed: number }>();
+    organizer.saveProposals.mockReturnValue(answer);
+
+    click('[data-testid="todo-accept"]');
+    changes.mockClear();
+    fixture.destroy();
+    answer.next({ running: false, failed: 0 });
+    answer.complete();
+
+    expect(changes).toHaveBeenCalled();
+  });
 });

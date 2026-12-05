@@ -17,15 +17,52 @@ import { DataChangesService } from './data-changes';
 export const RUN_POLL_MS = 1500;
 export const RUN_WAIT_MS = 5 * 60_000;
 
+/** A save sent by the watch: its answer, and the run as it ended. */
+export interface WatchedSave {
+  /** The server's answer to the save (the run it started). */
+  accepted: Observable<OrganizerRun>;
+  /**
+   * The run as it ended. Errors when it is still going after a long wait,
+   * so whether it worked isn't known; completes empty if the save was
+   * refused.
+   */
+  ended: Observable<OrganizerRun>;
+}
+
 /**
- * Follows a background organizer run (saving matches, say) to its end and
- * then says something changed, so counts are read again. It lives with the
- * app, not a page: leaving the page that started the run doesn't stop it.
+ * Sends background organizer runs (saving matches, say) and follows them
+ * to their end, then says something changed, so counts are read again. It
+ * lives with the app, not a page: leaving the page that asked, even before
+ * the server answers, cuts neither the request nor the following short.
  */
 @Injectable({ providedIn: 'root' })
 export class OrganizerRunWatch {
   private readonly organizer = inject(OrganizerApiService);
   private readonly dataChanges = inject(DataChangesService);
+
+  /** Saves these matches in the background and follows the save. */
+  saveProposals(sceneIds: string[]): WatchedSave {
+    const accepted = new ReplaySubject<OrganizerRun>(1);
+    const ended = new ReplaySubject<OrganizerRun>(1);
+    this.organizer.saveProposals(sceneIds).subscribe({
+      next: (run) => {
+        accepted.next(run);
+        accepted.complete();
+        this.follow(run).subscribe({
+          next: (status) => {
+            ended.next(status);
+            ended.complete();
+          },
+          error: (error: unknown) => ended.error(error),
+        });
+      },
+      error: (error: unknown) => {
+        accepted.error(error);
+        ended.complete();
+      },
+    });
+    return { accepted: accepted.asObservable(), ended: ended.asObservable() };
+  }
 
   /**
    * The run as it ended. Errors when it is still going after a long wait,
