@@ -1,0 +1,350 @@
+<main class="app-page-shell">
+  <header class="page-head-compact">
+    <div class="page-head-compact__title">
+      <h1>To do</h1>
+      <p>Everything waiting on you, in one place. Answer here, or open it where it lives.</p>
+    </div>
+  </header>
+
+  <div class="todo-filters" role="group" aria-label="Show">
+    @for (option of filters; track option.id) {
+      <button
+        type="button"
+        class="chip"
+        [class.active]="filter() === option.id"
+        [attr.aria-pressed]="filter() === option.id"
+        [attr.data-testid]="'todo-filter-' + option.id"
+        (click)="filter.set(option.id)"
+      >
+        {{ option.label }} <span class="count">{{ chipCount(option.id) }}</span>
+      </button>
+    }
+  </div>
+
+  @if (!loaded()) {
+    <p class="muted" data-testid="todo-loading">Looking for what needs you…</p>
+  } @else if (total() === 0) {
+    <div class="todo-empty" data-testid="todo-empty">
+      <i class="pi pi-check-circle" aria-hidden="true"></i>
+      <p>Nothing is waiting on you.</p>
+    </div>
+  }
+
+  <!-- Wrong scene? -->
+  @if (shows('wrong-scene') && wrongScenes()?.length) {
+    <section class="todo-group" aria-labelledby="todo-wrong-scene" data-testid="todo-wrong-scene">
+      <div class="todo-group-head">
+        <h2 id="todo-wrong-scene">
+          Wrong scene? <span class="n">{{ count()['wrong-scene'] + moreWrongScenes() }}</span>
+        </h2>
+        <a routerLink="/processing">Downloads ›</a>
+      </div>
+      <p class="todo-why">These downloads may not be the scene they were grabbed for.</p>
+      <ul class="todo-list">
+        @for (entry of wrongScenes(); track entry.id) {
+          <li class="todo-item" data-testid="todo-wrong-scene-item">
+            <div class="todo-pictures">
+              <div class="thumb">
+                @if (entry.review?.wanted?.imageUrl; as image) {
+                  <img [src]="image" [alt]="'The scene it was grabbed for'" loading="lazy" />
+                }
+              </div>
+              <i class="pi pi-arrow-right todo-arrow" aria-hidden="true"></i>
+              <div class="thumb">
+                @if (entry.review?.actual?.imageUrl ?? entry.review?.arrived?.imageUrl; as image) {
+                  <img [src]="image" alt="What arrived" loading="lazy" />
+                }
+              </div>
+            </div>
+            <div class="todo-body">
+              <p class="todo-title">
+                <span>{{
+                  entry.review?.wanted?.title ?? entry.scene?.title ?? entry.releaseTitle
+                }}</span>
+                <span class="todo-tag" [attr.data-verdict]="entry.verdict">
+                  @switch (entry.verdict) {
+                    @case ('different') {
+                      Different scene
+                    }
+                    @case ('held') {
+                      Held back
+                    }
+                    @default {
+                      Couldn’t confirm
+                    }
+                  }
+                </span>
+              </p>
+              @if (entry.verdictDetail) {
+                <p class="todo-detail">{{ entry.verdictDetail }}</p>
+              }
+              <div class="todo-actions">
+                <button
+                  type="button"
+                  class="btn small"
+                  data-testid="todo-right"
+                  [disabled]="isBusy('wrong-scene', entry.id)"
+                  (click)="review(entry, 'right')"
+                >
+                  It’s the right scene
+                </button>
+                <button
+                  type="button"
+                  class="btn small"
+                  data-testid="todo-keep"
+                  [disabled]="isBusy('wrong-scene', entry.id)"
+                  (click)="review(entry, 'wrong')"
+                >
+                  {{ keepLabel(entry) }}
+                </button>
+                <button
+                  type="button"
+                  class="btn small danger"
+                  data-testid="todo-delete"
+                  [disabled]="isBusy('wrong-scene', entry.id)"
+                  (click)="review(entry, 'wrong-delete')"
+                >
+                  {{
+                    isConfirming('wrong-scene', entry.id)
+                      ? 'Tap again to delete the file'
+                      : 'Wrong scene, delete it'
+                  }}
+                </button>
+              </div>
+            </div>
+          </li>
+        }
+      </ul>
+      @if (moreWrongScenes() > 0) {
+        <p class="todo-more">
+          <a routerLink="/processing">{{ moreWrongScenes() }} more on Downloads ›</a>
+        </p>
+      }
+    </section>
+  }
+
+  <!-- Grab or skip -->
+  @if (shows('grab-or-skip') && matches()?.length) {
+    <section class="todo-group" aria-labelledby="todo-grab" data-testid="todo-grab-or-skip">
+      <div class="todo-group-head">
+        <h2 id="todo-grab">
+          Grab or skip <span class="n">{{ count()['grab-or-skip'] }}</span>
+        </h2>
+        <a routerLink="/tools/find-missing">Find missing ›</a>
+      </div>
+      <p class="todo-why">Sure matches Find missing found for scenes you want.</p>
+      <ul class="todo-list">
+        @for (scene of matches(); track scene.sceneId) {
+          <li class="todo-item" data-testid="todo-match-item">
+            <div class="todo-pictures">
+              <a
+                class="thumb"
+                [routerLink]="['/scene', scene.sceneId]"
+                [attr.aria-label]="'Open ' + scene.title"
+              >
+                @if (scene.imageUrl) {
+                  <img [src]="scene.imageUrl" alt="" loading="lazy" />
+                }
+              </a>
+            </div>
+            <div class="todo-body">
+              <p class="todo-title">
+                <span>{{ scene.title }}</span>
+              </p>
+              @if (scene.studio) {
+                <p class="todo-detail">{{ scene.studio }}</p>
+              }
+              @if (scene.releaseTitle) {
+                <p class="todo-release">{{ scene.releaseTitle }}</p>
+              }
+              <div class="todo-actions">
+                <button
+                  type="button"
+                  class="btn small primary"
+                  data-testid="todo-grab"
+                  [disabled]="isBusy('grab-or-skip', scene.sceneId)"
+                  (click)="grab(scene)"
+                >
+                  Grab
+                </button>
+                <button
+                  type="button"
+                  class="btn small"
+                  data-testid="todo-skip"
+                  [disabled]="isBusy('grab-or-skip', scene.sceneId)"
+                  (click)="skip(scene)"
+                >
+                  Skip
+                </button>
+              </div>
+            </div>
+          </li>
+        }
+      </ul>
+    </section>
+  }
+
+  <!-- Check the match -->
+  @if (shows('check-match') && proposals()?.length) {
+    <section class="todo-group" aria-labelledby="todo-match" data-testid="todo-check-match">
+      <div class="todo-group-head">
+        <h2 id="todo-match">
+          Check the match <span class="n">{{ count()['check-match'] }}</span>
+        </h2>
+        <a routerLink="/tools/match">Match scenes ›</a>
+      </div>
+      <p class="todo-why">Files in your library matched to a scene, but not surely.</p>
+      <ul class="todo-list">
+        @for (proposal of proposals(); track proposal.scene.id) {
+          <li class="todo-item" data-testid="todo-proposal-item">
+            <div class="todo-pictures">
+              <div class="thumb">
+                @if (proposal.scene.imageUrl) {
+                  <img [src]="proposal.scene.imageUrl" alt="Your file" loading="lazy" />
+                }
+              </div>
+              <i class="pi pi-arrow-right todo-arrow" aria-hidden="true"></i>
+              <div class="thumb">
+                @if (proposal.match.imageUrl) {
+                  <img [src]="proposal.match.imageUrl" alt="The scene it matched" loading="lazy" />
+                }
+              </div>
+            </div>
+            <div class="todo-body">
+              <p class="todo-title">
+                <span class="todo-file">{{ fileName(proposal) }}</span>
+                <span>→ {{ proposal.match.title ?? 'Untitled scene' }}</span>
+              </p>
+              @if (why(proposal); as reasons) {
+                <p class="todo-detail">{{ reasons }}</p>
+              }
+              <div class="todo-actions">
+                <button
+                  type="button"
+                  class="btn small primary"
+                  data-testid="todo-accept"
+                  [disabled]="isBusy('check-match', proposal.scene.id)"
+                  (click)="acceptMatch(proposal)"
+                >
+                  Yes, that’s it
+                </button>
+                <button
+                  type="button"
+                  class="btn small"
+                  data-testid="todo-reject"
+                  [disabled]="isBusy('check-match', proposal.scene.id)"
+                  (click)="rejectMatch(proposal)"
+                >
+                  Not this one
+                </button>
+                <a class="btn small" routerLink="/tools/match">Pick another…</a>
+              </div>
+            </div>
+          </li>
+        }
+      </ul>
+    </section>
+  }
+
+  <!-- Stuck downloads -->
+  @if (shows('stuck') && stuck()?.length) {
+    <section class="todo-group" aria-labelledby="todo-stuck" data-testid="todo-stuck">
+      <div class="todo-group-head">
+        <h2 id="todo-stuck">
+          Stuck downloads <span class="n">{{ count().stuck }}</span>
+        </h2>
+        <a routerLink="/acquisition" [queryParams]="{ lifecycle: 'FAILED' }">Queue ›</a>
+      </div>
+      <ul class="todo-list">
+        @for (item of stuck(); track item.id) {
+          <li class="todo-item" data-testid="todo-stuck-item">
+            <div class="todo-pictures">
+              <a
+                class="thumb"
+                [routerLink]="['/scene', item.id]"
+                [attr.aria-label]="'Open ' + item.title"
+              >
+                @if (item.imageUrl) {
+                  <img [src]="item.imageUrl" alt="" loading="lazy" />
+                }
+              </a>
+            </div>
+            <div class="todo-body">
+              <p class="todo-title">
+                <span>{{ item.title }}</span>
+                <span class="todo-tag" data-verdict="different">Failed</span>
+              </p>
+              <p class="todo-detail">{{ stuckReason(item) }}</p>
+              <div class="todo-actions">
+                <button
+                  type="button"
+                  class="btn small primary"
+                  data-testid="todo-pick-release"
+                  [disabled]="isBusy('stuck', item.id)"
+                  (click)="pickRelease(item)"
+                >
+                  Pick another release
+                </button>
+                <button
+                  type="button"
+                  class="btn small"
+                  data-testid="todo-search-again"
+                  [disabled]="isBusy('stuck', item.id)"
+                  (click)="searchAgain(item)"
+                >
+                  Search again
+                </button>
+                <button
+                  type="button"
+                  class="btn small danger"
+                  data-testid="todo-remove"
+                  [disabled]="isBusy('stuck', item.id)"
+                  (click)="removeStuck(item)"
+                >
+                  {{
+                    isConfirming('stuck', item.id) ? 'Tap again to remove' : 'Remove from Whisparr'
+                  }}
+                </button>
+              </div>
+            </div>
+          </li>
+        }
+      </ul>
+      @if (stuckTotal() > (stuck()?.length ?? 0)) {
+        <p class="todo-more">
+          <a routerLink="/acquisition" [queryParams]="{ lifecycle: 'FAILED' }"
+            >{{ stuckTotal() - (stuck()?.length ?? 0) }} more on Queue ›</a
+          >
+        </p>
+      }
+    </section>
+  }
+
+  <!-- Cleanup -->
+  @if (filter() === 'all' && shownCleanup().length) {
+    <section class="todo-group" aria-labelledby="todo-cleanup" data-testid="todo-cleanup">
+      <div class="todo-group-head">
+        <h2 id="todo-cleanup">Cleanup</h2>
+      </div>
+      <p class="todo-why">Tidying you can do whenever you like. Nothing is waiting on these.</p>
+      <ul class="todo-cleanup">
+        @for (line of shownCleanup(); track line.id) {
+          <li>
+            <a [routerLink]="line.path" [attr.data-testid]="'todo-cleanup-' + line.id">
+              <i [class]="line.icon" aria-hidden="true"></i>
+              <span class="label">{{ line.label }}</span>
+              <span class="value">
+                @if (line.count === undefined) {
+                  …
+                } @else {
+                  {{ line.count }}{{ line.unit ? ' ' + line.unit : '' }}
+                }
+              </span>
+              <i class="pi pi-chevron-right chevron" aria-hidden="true"></i>
+            </a>
+          </li>
+        }
+      </ul>
+    </section>
+  }
+</main>

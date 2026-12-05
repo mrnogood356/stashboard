@@ -1,4 +1,5 @@
-import { AcquisitionService } from '../../core/api/acquisition.service';
+import { DataChangesService } from '../../core/todo/data-changes';
+import { TodoCounts, TodoCountsStore } from '../../core/todo/todo-counts.store';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
@@ -128,15 +129,21 @@ describe('AppShellLayoutComponent', () => {
     runtimeHealth = buildRuntimeHealth(),
     isPhone = false,
     feedEnabled = true,
-    failed = 0,
+    waiting = 0,
   }: {
     setupStatus?: SetupStatusResponse;
     runtimeHealth?: RuntimeHealthResponse;
     isPhone?: boolean;
     feedEnabled?: boolean;
-    failed?: number;
+    waiting?: number;
   } = {}) {
-    const acquisitionService = { attention: vi.fn(() => of({ failed })) };
+    const counts = (stuck: number): TodoCounts => ({
+      wrongScene: 0,
+      grabOrSkip: 0,
+      checkMatch: 0,
+      stuck,
+    });
+    const loadTodo = vi.fn(() => of(counts(waiting)));
     const viewport = installMatchMedia(isPhone);
     const runtimeHealthState = signal(runtimeHealth);
     const authStatus = signal({
@@ -197,7 +204,14 @@ describe('AppShellLayoutComponent', () => {
           provide: PlaybackSettingsService,
           useValue: playbackSettings,
         },
-        { provide: AcquisitionService, useValue: acquisitionService },
+        {
+          provide: TodoCountsStore,
+          useFactory: () => {
+            const store = new TodoCountsStore();
+            store.load = loadTodo;
+            return store;
+          },
+        },
         // The shell's "What's new" note; not what these tests are about.
         { provide: AboutApiService, useValue: { changes: () => NEVER } },
       ],
@@ -211,6 +225,8 @@ describe('AppShellLayoutComponent', () => {
 
     return {
       fixture,
+      loadTodo,
+      counts,
       authService,
       notifications,
       router,
@@ -250,6 +266,7 @@ describe('AppShellLayoutComponent', () => {
       'Library',
       'Swipe feed',
       'Tools',
+      'To do',
       'Queue',
       'Settings',
     ]);
@@ -299,7 +316,7 @@ describe('AppShellLayoutComponent', () => {
 
     expect(desktopSidebar).toBeNull();
     expect(bottomNav).toBeTruthy();
-    expect(bottomNavItems).toEqual(['Home', 'Browse', 'Library', 'Queue', 'More']);
+    expect(bottomNavItems).toEqual(['Home', 'Browse', 'Library', 'To do', 'Queue', 'More']);
 
     moreTrigger?.click();
     fixture.detectChanges();
@@ -532,23 +549,51 @@ describe('AppShellLayoutComponent', () => {
     expect(banner?.textContent).not.toContain('Stash is currently unavailable.');
   });
 
-  it('counts failed requests on Requests, in the sidebar and the phone tab bar', async () => {
-    const desktop = await renderComponent({ failed: 3 });
+  it('counts what waits on you on To do, in the sidebar and the phone tab bar', async () => {
+    const desktop = await renderComponent({ waiting: 3 });
     const sidebarCount = desktop.fixture.nativeElement.querySelector(
-      '[data-testid="requests-nav-count"]',
+      '[data-testid="todo-nav-count"]',
     ) as HTMLElement | null;
     expect(sidebarCount?.textContent?.trim()).toBe('3');
+    expect(sidebarCount?.closest('a')?.getAttribute('href')).toBe('/todo');
     TestBed.resetTestingModule();
 
-    const phone = await renderComponent({ failed: 12, isPhone: true });
+    const phone = await renderComponent({ waiting: 12, isPhone: true });
     const tabCount = phone.fixture.nativeElement.querySelector(
-      '[data-testid="mobile-requests-count"]',
+      '[data-testid="mobile-todo-count"]',
     ) as HTMLElement | null;
     expect(tabCount?.textContent?.trim()).toBe('9+');
+    expect(tabCount?.closest('a')?.getAttribute('href')).toBe('/todo');
   });
 
-  it('shows no count when nothing failed', async () => {
+  it('reads the count again right after something changes, not on the next page', async () => {
+    const { fixture, loadTodo, counts } = await renderComponent({ waiting: 2 });
+    vi.useFakeTimers();
+    try {
+      const badge = () =>
+        (
+          fixture.nativeElement.querySelector(
+            '[data-testid="todo-nav-count"]',
+          ) as HTMLElement | null
+        )?.textContent?.trim() ?? null;
+      expect(badge()).toBe('2');
+      const reads = loadTodo.mock.calls.length;
+
+      // The download it counted was dealt with.
+      loadTodo.mockImplementation(() => of(counts(0)));
+      TestBed.inject(DataChangesService).notify();
+      vi.advanceTimersByTime(300);
+      fixture.detectChanges();
+
+      expect(loadTodo.mock.calls.length).toBe(reads + 1);
+      expect(badge()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows no count when nothing waits on you', async () => {
     const { fixture } = await renderComponent();
-    expect(fixture.nativeElement.querySelector('[data-testid="requests-nav-count"]')).toBeNull();
+    expect(fixture.nativeElement.querySelector('[data-testid="todo-nav-count"]')).toBeNull();
   });
 });

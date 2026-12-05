@@ -23,7 +23,7 @@ import {
   UpdateHomeRowDisplayDto,
 } from './dto/home-row-display.dto';
 import { UpdateHomeRailsDto } from './dto/update-home-rails.dto';
-import { HomeAttentionDto } from './dto/home-attention.dto';
+import { HomeAttentionDto, TodoCountsDto } from './dto/home-attention.dto';
 import { HomeAttentionService } from './home-attention.service';
 import { HomeService } from './home.service';
 import { SceneTagOptionDto } from '../scenes/dto/scene-tag-option.dto';
@@ -40,6 +40,12 @@ export class HomeController {
   @Get('attention')
   getAttention(): Promise<HomeAttentionDto> {
     return this.attention.getAttention();
+  }
+
+  /** Counts for To do's badge; a count is null when its source is down. */
+  @Get('todo')
+  getTodoCounts(): Promise<TodoCountsDto> {
+    return this.attention.getTodoCounts();
   }
 
   @Get('rails')

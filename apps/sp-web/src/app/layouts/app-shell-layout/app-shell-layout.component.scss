@@ -504,7 +504,7 @@
   right: 0;
   bottom: 0;
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   padding: 0.2rem 0.35rem env(safe-area-inset-bottom, 0px);
   border-top: 0.5px solid var(--glass-border);
   background: var(--glass-bg);

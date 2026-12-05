@@ -59,6 +59,7 @@ describe('app routes', () => {
       'history',
       'you-may-enjoy',
       'following',
+      'todo',
       'acquisition',
       'processing',
       'find-missing',

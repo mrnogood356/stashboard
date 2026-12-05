@@ -232,6 +232,12 @@ export const routes: Routes = [
           ),
       },
       {
+        // Everything waiting on you, in one place.
+        path: 'todo',
+        loadComponent: () =>
+          import('./pages/todo/todo-page.component').then((m) => m.TodoPageComponent),
+      },
+      {
         path: 'acquisition',
         loadComponent: () =>
           import('./pages/acquisition/acquisition-page.component').then(

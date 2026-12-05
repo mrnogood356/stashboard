@@ -1,0 +1,511 @@
+import {
+  Component,
+  DestroyRef,
+  OnInit,
+  WritableSignal,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import { Observable, catchError, of } from 'rxjs';
+import { AcquisitionService } from '../../core/api/acquisition.service';
+import { AcquisitionSceneItem } from '../../core/api/acquisition.types';
+import {
+  DownloadHandoffApiService,
+  DownloadReviewAnswer,
+  Processing,
+  ProcessingHandoff,
+} from '../../core/api/download-handoff.service';
+import {
+  FindMissing,
+  FindMissingScene,
+  FindMissingApiService,
+} from '../../core/api/find-missing.service';
+import { LocalLibraryService } from '../../core/api/local-library.service';
+import { MatchProposal, OrganizerApiService } from '../../core/api/organizer.service';
+import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
+import { ReleaseSearchService } from '../../core/releases/release-search.service';
+import { TodoCountsStore } from '../../core/todo/todo-counts.store';
+import { failureReason } from '../acquisition/failure-reason';
+
+export type TodoKind = 'wrong-scene' | 'grab-or-skip' | 'check-match' | 'stuck';
+type Filter = 'all' | TodoKind;
+
+interface Cleanup {
+  id: 'duplicates' | 'broken' | 'unmatched';
+  label: string;
+  icon: string;
+  path: string;
+  /** Undefined while being counted; null when it couldn't be. */
+  count: number | null | undefined;
+  unit: string;
+}
+
+/** Stuck downloads read at once; more are on Queue. */
+const STUCK_SHOWN = 50;
+
+/**
+ * To do: everything waiting on you, answered right here, with a link to
+ * where each kind lives. Under it, the cleanup lists (duplicates, broken
+ * files, unmatched scenes) as one line each: tidying, not decisions.
+ */
+@Component({
+  selector: 'app-todo-page',
+  imports: [RouterLink],
+  templateUrl: './todo-page.component.html',
+  styleUrls: ['../tools/tools-shared.scss', './todo-page.component.scss'],
+})
+export class TodoPageComponent implements OnInit {
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly downloads = inject(DownloadHandoffApiService);
+  private readonly findMissing = inject(FindMissingApiService);
+  private readonly organizer = inject(OrganizerApiService);
+  private readonly acquisition = inject(AcquisitionService);
+  private readonly library = inject(LocalLibraryService);
+  private readonly releaseSearch = inject(ReleaseSearchService);
+  private readonly notifications = inject(AppNotificationsService);
+  private readonly todoCounts = inject(TodoCountsStore);
+  private readonly route = inject(ActivatedRoute);
+
+  protected readonly filter = signal<Filter>('all');
+
+  /** Each list is null until read, and stays as it was when a read fails. */
+  protected readonly wrongScenes = signal<ProcessingHandoff[] | null>(null);
+  protected readonly matches = signal<FindMissingScene[] | null>(null);
+  protected readonly proposals = signal<MatchProposal[] | null>(null);
+  protected readonly stuck = signal<AcquisitionSceneItem[] | null>(null);
+  /** Stuck downloads in all, when more than are shown. */
+  protected readonly stuckTotal = signal(0);
+  protected readonly cleanup = signal<Cleanup[]>([
+    {
+      id: 'duplicates',
+      label: 'Duplicates',
+      icon: 'pi pi-clone',
+      path: '/tools/duplicates',
+      count: undefined,
+      unit: 'sets',
+    },
+    {
+      id: 'broken',
+      label: 'Broken files',
+      icon: 'pi pi-exclamation-triangle',
+      path: '/tools/broken',
+      count: undefined,
+      unit: '',
+    },
+    {
+      id: 'unmatched',
+      label: 'Not matched',
+      icon: 'pi pi-link',
+      path: '/tools/match',
+      count: undefined,
+      unit: '',
+    },
+  ]);
+
+  /** Items whose answer is on its way, by kind and id. */
+  private readonly busy = signal<ReadonlySet<string>>(new Set());
+  /**
+   * Items answered here: left off the list even when a read started before
+   * the answer brings them back (a match being saved, say).
+   */
+  private readonly answered = new Set<string>();
+  /** The item whose delete or remove waits for a second tap. */
+  protected readonly confirming = signal<string | null>(null);
+
+  protected readonly loaded = computed(
+    () =>
+      this.wrongScenes() !== null &&
+      this.matches() !== null &&
+      this.proposals() !== null &&
+      this.stuck() !== null,
+  );
+
+  protected readonly count = computed<Record<TodoKind, number>>(() => ({
+    'wrong-scene': this.wrongScenes()?.length ?? 0,
+    'grab-or-skip': this.matches()?.length ?? 0,
+    'check-match': this.proposals()?.length ?? 0,
+    stuck: this.stuck()?.length ?? 0,
+  }));
+
+  protected readonly total = computed(() =>
+    Object.values(this.count()).reduce((sum, value) => sum + value, 0),
+  );
+
+  /** More downloads to check than are shown here: the rest are on Downloads. */
+  protected readonly moreWrongScenes = computed(() =>
+    Math.max(0, (this.todoCounts.counts()?.wrongScene ?? 0) - this.count()['wrong-scene']),
+  );
+
+  protected readonly filters: ReadonlyArray<{ id: Filter; label: string }> = [
+    { id: 'all', label: 'All' },
+    { id: 'wrong-scene', label: 'Wrong scene?' },
+    { id: 'grab-or-skip', label: 'Grab or skip' },
+    { id: 'check-match', label: 'Check the match' },
+    { id: 'stuck', label: 'Stuck downloads' },
+  ];
+
+  protected readonly shownCleanup = computed(() =>
+    this.cleanup().filter((line) => line.count === undefined || (line.count ?? 0) > 0),
+  );
+
+  ngOnInit(): void {
+    // Opened on one kind (from Home's Needs you, say).
+    const show = this.route.snapshot.queryParamMap.get('show');
+    if (show && this.filters.some((option) => option.id === show)) {
+      this.filter.set(show as Filter);
+    }
+    this.readAll();
+    this.readCleanup();
+    // A release picked from here (Stuck downloads) takes that scene off.
+    this.releaseSearch.grabbed
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => this.readStuck());
+  }
+
+  protected shows(kind: TodoKind): boolean {
+    const filter = this.filter();
+    return filter === 'all' || filter === kind;
+  }
+
+  protected chipCount(id: Filter): number {
+    return id === 'all' ? this.total() : this.count()[id];
+  }
+
+  protected isBusy(kind: TodoKind, id: string): boolean {
+    return this.busy().has(`${kind}:${id}`);
+  }
+
+  // Wrong scene?
+
+  protected review(entry: ProcessingHandoff, answer: DownloadReviewAnswer): void {
+    const key = `wrong-scene:${entry.id}`;
+    if (this.busy().has(key) || !this.armed(key, answer === 'wrong-delete')) {
+      return;
+    }
+    const wanted = entry.review?.wanted?.title ?? entry.scene?.title ?? 'the scene';
+    this.answer(
+      key,
+      this.downloads.reviewHandoff(entry.id, answer),
+      (data: Processing) => {
+        this.answered.add(key);
+        this.wrongScenes.set(this.toReview(data));
+        this.notifications.success(
+          answer === 'right'
+            ? `Linked to “${wanted}”`
+            : answer === 'wrong-delete'
+              ? `Deleted it; “${wanted}” is still wanted`
+              : `Kept it; “${wanted}” is still wanted`,
+        );
+      },
+      'Couldn’t save your answer',
+      () => this.readWrongScenes(),
+    );
+  }
+
+  protected keepLabel(entry: ProcessingHandoff): string {
+    const actual = entry.review?.actual?.title;
+    return entry.verdict === 'different' && actual
+      ? `Keep it as “${actual}”`
+      : 'Wrong scene, keep the file';
+  }
+
+  // Grab or skip
+
+  protected grab(scene: FindMissingScene): void {
+    this.decideMatch(scene, 'grab');
+  }
+
+  protected skip(scene: FindMissingScene): void {
+    this.decideMatch(scene, 'skip');
+  }
+
+  private decideMatch(scene: FindMissingScene, how: 'grab' | 'skip'): void {
+    const key = `grab-or-skip:${scene.sceneId}`;
+    if (this.busy().has(key)) {
+      return;
+    }
+    this.answer(
+      key,
+      how === 'grab' ? this.findMissing.grab(scene.sceneId) : this.findMissing.skip(scene.sceneId),
+      (data: FindMissing) => {
+        this.answered.add(key);
+        this.matches.set(this.keep('grab-or-skip', data.found, (row) => row.sceneId));
+        if (data.notice) {
+          this.notifications.info(data.notice);
+        } else {
+          this.notifications.success(
+            how === 'grab'
+              ? `Grabbed “${scene.title}”`
+              : `Skipped it; “${scene.title}” is still wanted`,
+          );
+        }
+      },
+      how === 'grab' ? 'Couldn’t grab it' : 'Couldn’t skip it',
+      () => this.readMatches(),
+    );
+  }
+
+  // Check the match
+
+  protected acceptMatch(proposal: MatchProposal): void {
+    const key = `check-match:${proposal.scene.id}`;
+    if (this.busy().has(key)) {
+      return;
+    }
+    this.answer(
+      key,
+      this.organizer.saveProposals([proposal.scene.id]),
+      () => {
+        this.dropAnswered(key, this.proposals, (row) => row.scene.id);
+        this.notifications.success(`Matching it to “${proposal.match.title ?? 'that scene'}”`);
+      },
+      'Couldn’t save the match',
+      () => this.readProposals(),
+    );
+  }
+
+  protected rejectMatch(proposal: MatchProposal): void {
+    const key = `check-match:${proposal.scene.id}`;
+    if (this.busy().has(key)) {
+      return;
+    }
+    this.answer(
+      key,
+      this.organizer.dismissProposals([proposal.scene.id]),
+      () => {
+        this.dropAnswered(key, this.proposals, (row) => row.scene.id);
+        this.notifications.success('Left it unmatched');
+      },
+      'Couldn’t dismiss it',
+      () => this.readProposals(),
+    );
+  }
+
+  protected fileName(proposal: MatchProposal): string {
+    return proposal.scene.fileName || proposal.scene.title || 'This file';
+  }
+
+  protected why(proposal: MatchProposal): string {
+    return proposal.match.reasons.slice(0, 3).join('; ');
+  }
+
+  // Stuck downloads
+
+  protected searchAgain(item: AcquisitionSceneItem): void {
+    this.runStuck(item, 'search');
+  }
+
+  protected removeStuck(item: AcquisitionSceneItem): void {
+    this.runStuck(item, 'remove');
+  }
+
+  protected pickRelease(item: AcquisitionSceneItem): void {
+    this.releaseSearch.open({ stashId: item.id, title: item.title, source: 'whisparr' });
+  }
+
+  protected stuckReason(item: AcquisitionSceneItem): string {
+    const message = item.errorMessage?.trim();
+    if (!message) {
+      return 'This stopped and needs a look.';
+    }
+    const plain = failureReason(message);
+    return plain ? `${plain.reason} ${plain.next}` : `Whisparr reported: ${message}`;
+  }
+
+  private runStuck(item: AcquisitionSceneItem, action: 'search' | 'remove'): void {
+    const key = `stuck:${item.id}`;
+    if (this.busy().has(key) || !this.armed(key, action === 'remove')) {
+      return;
+    }
+    this.answer(
+      key,
+      this.acquisition.bulk(action, [item.id]),
+      (result) => {
+        if (result.failed.length > 0) {
+          this.notifications.error(
+            action === 'search' ? 'Couldn’t search again' : 'Couldn’t remove it',
+            result.failed[0].reason,
+          );
+          return;
+        }
+        this.dropAnswered(key, this.stuck, (row) => row.id);
+        this.notifications.success(
+          action === 'search'
+            ? `Searching again for “${item.title}”`
+            : `Removed “${item.title}” from Whisparr`,
+        );
+      },
+      action === 'search' ? 'Couldn’t search again' : 'Couldn’t remove it',
+      () => this.readStuck(),
+    );
+  }
+
+  // Shared
+
+  /**
+   * Deleting or removing asks first: the first tap arms it (for a few
+   * seconds), the second goes ahead. Anything else goes ahead at once.
+   */
+  private armed(key: string, needsConfirm: boolean): boolean {
+    if (!needsConfirm) {
+      this.confirming.set(null);
+      return true;
+    }
+    if (this.confirming() === key) {
+      this.confirming.set(null);
+      return true;
+    }
+    this.confirming.set(key);
+    setTimeout(() => {
+      if (this.confirming() === key) {
+        this.confirming.set(null);
+      }
+    }, 5000);
+    return false;
+  }
+
+  protected isConfirming(kind: TodoKind, id: string): boolean {
+    return this.confirming() === `${kind}:${id}`;
+  }
+
+  private answer<T>(
+    key: string,
+    request: Observable<T>,
+    done: (result: T) => void,
+    failed: string,
+    reread: () => void,
+  ): void {
+    this.setBusy(key, true);
+    request.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: (result) => {
+        this.setBusy(key, false);
+        done(result);
+      },
+      error: (error: { error?: { message?: string } }) => {
+        this.setBusy(key, false);
+        this.notifications.error(failed, error?.error?.message ?? 'Try again.');
+        reread();
+      },
+    });
+  }
+
+  private setBusy(key: string, on: boolean): void {
+    this.busy.update((keys) => {
+      const next = new Set(keys);
+      if (on) {
+        next.add(key);
+      } else {
+        next.delete(key);
+      }
+      return next;
+    });
+  }
+
+  private dropAnswered<T>(
+    key: string,
+    list: WritableSignal<T[] | null>,
+    id: (row: T) => string,
+  ): void {
+    this.answered.add(key);
+    const kind = key.slice(0, key.indexOf(':'));
+    list.update((rows) => rows?.filter((row) => `${kind}:${id(row)}` !== key) ?? null);
+  }
+
+  /** A list as read, less what was answered here meanwhile. */
+  private keep<T>(kind: TodoKind, rows: T[], id: (row: T) => string): T[] {
+    return rows.filter((row) => !this.answered.has(`${kind}:${id(row)}`));
+  }
+
+  private toReview(data: Processing): ProcessingHandoff[] {
+    const all = this.keep(
+      'wrong-scene',
+      data.recentHandoffs.filter((entry) => !!entry.review),
+      (entry) => entry.id,
+    );
+    // The ones it caught first, then the ones it couldn't check.
+    return [
+      ...all.filter((entry) => entry.verdict === 'different' || entry.verdict === 'held'),
+      ...all.filter((entry) => entry.verdict !== 'different' && entry.verdict !== 'held'),
+    ];
+  }
+
+  private readAll(): void {
+    this.readWrongScenes();
+    this.readMatches();
+    this.readProposals();
+    this.readStuck();
+  }
+
+  private readWrongScenes(): void {
+    this.read(
+      this.downloads.processing(),
+      (data) => this.wrongScenes.set(this.toReview(data)),
+      () => this.wrongScenes.update((rows) => rows ?? []),
+    );
+  }
+
+  private readMatches(): void {
+    this.read(
+      this.findMissing.status(),
+      (data) => this.matches.set(this.keep('grab-or-skip', data.found, (row) => row.sceneId)),
+      () => this.matches.update((rows) => rows ?? []),
+    );
+  }
+
+  private readProposals(): void {
+    this.read(
+      this.organizer.proposals(),
+      (rows) => this.proposals.set(this.keep('check-match', rows, (row) => row.scene.id)),
+      () => this.proposals.update((rows) => rows ?? []),
+    );
+  }
+
+  private readStuck(): void {
+    this.read(
+      this.acquisition.getScenesFeed(1, STUCK_SHOWN, 'FAILED'),
+      (page) => {
+        this.stuck.set(this.keep('stuck', page.items, (row) => row.id));
+        this.stuckTotal.set(page.total);
+      },
+      () => this.stuck.update((rows) => rows ?? []),
+    );
+  }
+
+  private read<T>(request: Observable<T>, apply: (value: T) => void, failed: () => void): void {
+    request.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({ next: apply, error: failed });
+  }
+
+  /** The cleanup lines' counts, each read on its own: some take a while. */
+  private readCleanup(): void {
+    const set = (id: Cleanup['id'], count: number | null) =>
+      this.cleanup.update((lines) =>
+        lines.map((line) => (line.id === id ? { ...line, count } : line)),
+      );
+    this.library
+      .duplicates('exact')
+      .pipe(
+        catchError(() => of(null)),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe((groups) => set('duplicates', groups ? groups.length : null));
+    this.library
+      .problems()
+      .pipe(
+        catchError(() => of(null)),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe((lists) =>
+        set('broken', lists ? lists.reduce((sum, list) => sum + (list.count ?? 0), 0) : null),
+      );
+    this.library
+      .fixCounts()
+      .pipe(
+        catchError(() => of(null)),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe((counts) => set('unmatched', counts ? counts.unmatched : null));
+  }
+}

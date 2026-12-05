@@ -1,10 +1,11 @@
 import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { Subscription } from 'rxjs';
+import { Subscription, catchError, debounceTime, of, startWith, switchMap } from 'rxjs';
 import { AuthStateStore } from '../../core/api/auth-state.store';
 import { HomeService } from '../../core/api/home.service';
 import { HomeAttention } from '../../core/api/home.types';
 import { readUserCache, writeUserCache } from '../../core/cache/user-cache';
+import { DataChangesService } from '../../core/todo/data-changes';
 
 /** Last visit's counts are shown while fresh ones load, if not older than this. */
 const ATTENTION_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -33,6 +34,7 @@ export interface NeedsYouRow {
 export class NeedsYouCardComponent implements OnInit, OnDestroy {
   private readonly homeService = inject(HomeService);
   private readonly authState = inject(AuthStateStore);
+  private readonly dataChanges = inject(DataChangesService);
   private subscription: Subscription | null = null;
 
   protected readonly attention = signal<HomeAttention | null>(null);
@@ -42,22 +44,39 @@ export class NeedsYouCardComponent implements OnInit, OnDestroy {
     if (!attention) {
       return [];
     }
-    const rows: Array<Omit<NeedsYouRow, 'count'> & { count: number | null }> = [
+    // What To do lists opens there, on that kind; the rest where it lives.
+    const rows: Array<Omit<NeedsYouRow, 'count'> & { count: number | null | undefined }> = [
+      {
+        id: 'wrongScene',
+        icon: 'pi pi-question-circle',
+        label: 'Downloads to check',
+        count: attention.wrongScene,
+        path: '/todo',
+        queryParams: { show: 'wrong-scene' },
+      },
+      {
+        id: 'grabOrSkip',
+        icon: 'pi pi-download',
+        label: 'Matches to grab',
+        count: attention.grabOrSkip,
+        path: '/todo',
+        queryParams: { show: 'grab-or-skip' },
+      },
       {
         id: 'matchesToCheck',
         icon: 'pi pi-check-circle',
         label: 'Matches to check',
         count: attention.matchesToCheck,
-        path: '/tools/match',
-        queryParams: null,
+        path: '/todo',
+        queryParams: { show: 'check-match' },
       },
       {
         id: 'failed',
         icon: 'pi pi-exclamation-triangle',
         label: 'Stuck downloads',
         count: attention.failed,
-        path: '/acquisition',
-        queryParams: { lifecycle: 'FAILED' },
+        path: '/todo',
+        queryParams: { show: 'stuck' },
       },
       {
         id: 'waitingForImport',
@@ -88,14 +107,21 @@ export class NeedsYouCardComponent implements OnInit, OnDestroy {
     if (cached && typeof cached === 'object') {
       this.attention.set(cached);
     }
-    this.subscription = this.homeService.getAttention().subscribe({
-      next: (attention) => {
+    // Read again whenever something changes, so a row goes the moment
+    // what it was for is dealt with.
+    this.subscription = this.dataChanges.changed$
+      .pipe(
+        debounceTime(300),
+        startWith(null),
+        // Home never breaks over this card: without fresh counts it just hides.
+        switchMap(() => this.homeService.getAttention().pipe(catchError(() => of(null)))),
+      )
+      .subscribe((attention) => {
         this.attention.set(attention);
-        writeUserCache(this.cacheUser(), ATTENTION_CACHE_KEY, attention);
-      },
-      // Home never breaks over this card: without fresh counts it just hides.
-      error: () => this.attention.set(null),
-    });
+        if (attention) {
+          writeUserCache(this.cacheUser(), ATTENTION_CACHE_KEY, attention);
+        }
+      });
   }
 
   ngOnDestroy(): void {
