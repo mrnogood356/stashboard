@@ -363,6 +363,60 @@ describe('FindMissingPageComponent', () => {
     expect(rows()).toBe(2);
   });
 
+  it('counts an answer to an older row from Show more straight away', async () => {
+    const { root, fixture, api, open } = await render(
+      status({
+        grabs: [grab({ id: 'h1', state: 'wrong-scene', needsCheck: true })],
+        grabbed: 2,
+        wrongScene: 2,
+        grabsAfter: 'h1',
+      }),
+    );
+    open('grabbed');
+    (root.querySelector('[data-testid="grab-filter-wrong-scene"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    api.moreGrabs.mockReturnValueOnce(
+      of({
+        grabs: [
+          grab({
+            id: 'h0',
+            state: 'wrong-scene',
+            needsCheck: true,
+            grabbedAt: '2026-10-01T00:00:00.000Z',
+          }),
+        ],
+        next: null,
+      }),
+    );
+    (root.querySelector('[data-testid="find-missing-show-older"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    // The read after the answer hasn't come back yet.
+    const read = new Subject<FindMissing>();
+    api.status.mockReturnValue(read);
+    const rows = () => [...root.querySelectorAll('[data-testid="find-missing-grab-row"]')];
+    expect(rows()).toHaveLength(2);
+    // The older one is listed last.
+    (rows()[1].querySelector('[data-testid="find-missing-keep"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    const tab = () =>
+      root
+        .querySelector('[data-testid="find-missing-tab-grabbed"] .count.bad')
+        ?.textContent?.trim();
+    expect(rows()).toHaveLength(1);
+    expect(tab()).toBe('1 wrong');
+    // The next read already counts the answer: not taken off twice.
+    read.next(
+      status({
+        grabs: [grab({ id: 'h1', state: 'wrong-scene', needsCheck: true })],
+        grabbed: 2,
+        wrongScene: 1,
+      }),
+    );
+    read.complete();
+    fixture.detectChanges();
+    expect(tab()).toBe('1 wrong');
+  });
+
   it('leaves out of Wrong scene one the server says was answered', async () => {
     const answered = grab({ id: 'h1', state: 'wrong-scene', needsCheck: false });
     const { root, fixture, open } = await render(

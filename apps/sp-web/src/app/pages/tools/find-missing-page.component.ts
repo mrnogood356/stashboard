@@ -144,15 +144,18 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
       .sort((a, b) => Date.parse(b.grabbedAt) - Date.parse(a.grabbedAt));
   });
   /**
+   * Wrong scenes answered here, each with the status read it was answered
+   * against: that read's count still holds it, the next one doesn't.
+   */
+  private readonly wrongAnswered = signal<ReadonlyArray<FindMissing | null>>([]);
+  /**
    * Wrong scenes still waiting for your answer: the server's count, less
-   * the ones answered here that it hadn't seen answered when it was read.
+   * the ones answered here since it was read (older rows from Show more too).
    */
   protected readonly wrongLeft = computed(() => {
-    const answers = this.answers();
-    const answeredHere = this.grabs().filter(
-      (row) => answers.has(row.id) && this.inFilter(row, 'wrong-scene'),
-    ).length;
-    return Math.max(0, (this.data()?.wrongScene ?? 0) - answeredHere);
+    const read = this.data();
+    const answeredHere = this.wrongAnswered().filter((seen) => seen === read).length;
+    return Math.max(0, (read?.wrongScene ?? 0) - answeredHere);
   });
   /** Where Show more reads from next; null when there's nothing older. */
   protected readonly olderFrom = computed(() => {
@@ -337,6 +340,10 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
     this.downloads.reviewHandoff(row.id, answer).subscribe({
       next: () => {
         this.answers.update((answers) => new Map(answers).set(row.id, answer));
+        if (this.inFilter(row, 'wrong-scene')) {
+          const read = this.data();
+          this.wrongAnswered.update((seen) => [...seen.filter((each) => each === read), read]);
+        }
         this.notifications.success(success);
         this.readAfterAnswer();
       },
