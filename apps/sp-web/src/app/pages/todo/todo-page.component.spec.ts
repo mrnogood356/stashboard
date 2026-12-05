@@ -402,7 +402,10 @@ describe('TodoPageComponent', () => {
       vi.useRealTimers();
     }
 
-    expect(notifications.error).toHaveBeenCalledWith('Couldn’t save the match', 'Stash is down');
+    expect(notifications.error).toHaveBeenCalledWith(
+      'Couldn’t save the match',
+      'It’s back on the list to try again.',
+    );
     expect(changes).toHaveBeenCalled();
     expect(all('[data-testid="todo-proposal-item"]').length).toBe(1);
   });

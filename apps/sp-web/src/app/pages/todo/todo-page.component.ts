@@ -300,7 +300,8 @@ export class TodoPageComponent implements OnInit {
         if (status && rows.some((row) => row.scene.id === sceneId)) {
           this.notifications.error(
             'Couldn’t save the match',
-            ((status.failed ?? 0) > 0 && status.message) || 'It’s back on the list to try again.',
+            // The status may be another save's, so its message isn't used.
+            'It’s back on the list to try again.',
           );
         }
       });
