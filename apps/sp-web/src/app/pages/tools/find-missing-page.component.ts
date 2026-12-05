@@ -88,8 +88,15 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
   protected readonly loadError = signal(false);
   protected readonly saving = signal(false);
   protected readonly searching = signal(false);
-  /** The scene whose Grab or Skip, or the download whose answer, is being sent. */
+  /** The scene whose Grab or Skip is being sent. */
   protected readonly busy = signal<string | null>(null);
+  /** The download whose answer is being sent (and read back). */
+  protected readonly answering = signal<string | null>(null);
+  /**
+   * Answers the server took, by download: a copy of one read before the
+   * answer (an older page, or one on its way) shows as answered all the same.
+   */
+  private readonly answers = signal<ReadonlyMap<string, DownloadReviewAnswer>>(new Map());
   /** The download whose Delete was tapped once: a second tap deletes it. */
   protected readonly confirmDelete = signal<string | null>(null);
   protected form: FindMissingSettings | null = null;
@@ -131,7 +138,12 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
     // Once each, the status's copy last so it wins for a row in both, and
     // only then the filter: a row answered since leaves the filter it was in.
     const rows = [...(older?.filter === filter ? older.rows : []), ...this.grabs()];
+    const answers = this.answers();
     return [...new Map(rows.map((row) => [row.id, row])).values()]
+      .map((row) => {
+        const answer = row.needsCheck ? answers.get(row.id) : undefined;
+        return answer ? answered(row, answer) : row;
+      })
       .filter((row) => this.inFilter(row, filter))
       .sort((a, b) => Date.parse(b.grabbedAt) - Date.parse(a.grabbedAt));
   });
@@ -292,7 +304,7 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
    * the second deletes the file.
    */
   protected review(row: FindMissingGrab, answer: DownloadReviewAnswer): void {
-    if (this.busy()) {
+    if (this.answering()) {
       return;
     }
     if (answer === 'wrong-delete' && this.confirmDelete() !== row.id) {
@@ -301,7 +313,7 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
     }
     this.confirmDelete.set(null);
     this.version += 1;
-    this.busy.set(row.id);
+    this.answering.set(row.id);
     const wanted = row.wanted?.title ?? 'the scene';
     const success =
       answer === 'right'
@@ -311,18 +323,7 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
           : `Kept it; “${wanted}” is still wanted`;
     this.downloads.reviewHandoff(row.id, answer).subscribe({
       next: () => {
-        // An older page's copy of it is answered too; the status read
-        // below brings the rest.
-        this.older.update((older) =>
-          older
-            ? {
-                ...older,
-                rows: older.rows.map((kept) =>
-                  kept.id === row.id ? answered(kept, answer) : kept,
-                ),
-              }
-            : older,
-        );
+        this.answers.update((answers) => new Map(answers).set(row.id, answer));
         this.notifications.success(success);
         this.readAfterAnswer();
       },
@@ -342,12 +343,12 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
     const read = ++this.reads;
     this.api.status().subscribe({
       next: (data) => {
-        this.busy.set(null);
+        this.answering.set(null);
         if (seen === this.version && read === this.reads) {
           this.apply(data);
         }
       },
-      error: () => this.busy.set(null),
+      error: () => this.answering.set(null),
     });
   }
 
@@ -405,7 +406,7 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
    * while something you did is on its way, so its answer isn't overtaken.
    */
   private refresh(): void {
-    if (this.saving() || this.searching() || this.busy()) {
+    if (this.saving() || this.searching() || this.busy() || this.answering()) {
       return;
     }
     const seen = this.version;
@@ -495,8 +496,15 @@ function answered(row: FindMissingGrab, answer: DownloadReviewAnswer): FindMissi
   if (answer === 'right') {
     return { ...row, needsCheck: false, state: 'linked', actual: null };
   }
+  // Either wrong answer makes it a wrong scene, as the server has it.
   if (answer === 'wrong-delete') {
-    return { ...row, needsCheck: false, stashSceneId: null, arrivedImageUrl: null };
+    return {
+      ...row,
+      needsCheck: false,
+      state: 'wrong-scene',
+      stashSceneId: null,
+      arrivedImageUrl: null,
+    };
   }
-  return { ...row, needsCheck: false };
+  return { ...row, needsCheck: false, state: 'wrong-scene' };
 }

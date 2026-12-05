@@ -290,21 +290,68 @@ describe('FindMissingPageComponent', () => {
 
   it('keeps the file or links it as the scene wanted', async () => {
     const held = grab({ id: 'h2', state: 'held', needsCheck: true });
+    const other = grab({ id: 'h3', state: 'unconfirmed', needsCheck: true });
     const { root, fixture, downloads, notifications, open } = await render(
-      status({ grabs: [held], grabbed: 1 }),
+      status({ grabs: [held, other], grabbed: 2 }),
     );
     open('grabbed');
-    const button = (id: string) =>
-      root.querySelector(`[data-testid="find-missing-${id}"]`) as HTMLButtonElement;
-    expect(button('keep').textContent?.trim()).toBe('Wrong scene, keep the file');
+    const buttons = (id: string) =>
+      root.querySelectorAll(`[data-testid="find-missing-${id}"]`) as NodeListOf<HTMLButtonElement>;
+    expect(buttons('keep')[0].textContent?.trim()).toBe('Wrong scene, keep the file');
 
-    button('right').click();
+    buttons('right')[0].click();
     fixture.detectChanges();
     expect(downloads.reviewHandoff).toHaveBeenCalledWith('h2', 'right');
     expect(notifications.success).toHaveBeenCalledWith('Linked to “Beach House”');
+    // Answered: its choices go, the other's stay.
+    expect(buttons('keep').length).toBe(1);
 
-    button('keep').click();
-    expect(downloads.reviewHandoff).toHaveBeenLastCalledWith('h2', 'wrong');
+    buttons('keep')[0].click();
+    expect(downloads.reviewHandoff).toHaveBeenLastCalledWith('h3', 'wrong');
+  });
+
+  it('keeps an answer when an older page read before it lands after it', async () => {
+    const held = grab({ id: 'h2', state: 'held', needsCheck: true });
+    const { root, fixture, api, open } = await render(
+      status({ grabs: [held], grabbed: 150, grabsAfter: 'h2' }),
+    );
+    open('grabbed');
+    const page = new Subject<{ grabs: FindMissingGrab[]; next: string | null }>();
+    api.moreGrabs.mockReturnValue(page);
+    (root.querySelector('[data-testid="find-missing-show-older"]') as HTMLButtonElement).click();
+    // Answered meanwhile; the status read after it no longer has it (newer ones came in).
+    api.status.mockReturnValue(of(status({ grabs: [], grabbed: 150, grabsAfter: null })));
+    (root.querySelector('[data-testid="find-missing-keep"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    page.next({ grabs: [], next: null });
+    page.complete();
+    fixture.detectChanges();
+    const row = root.querySelector('[data-testid="find-missing-grab-row"]');
+    // Still answered, and a wrong scene now, as the server has it.
+    expect(row?.getAttribute('data-state')).toBe('wrong-scene');
+    expect(root.querySelector('[data-testid="find-missing-keep"]')).toBeNull();
+  });
+
+  it('doesn’t free a Grab on its way when an answer’s read lands', async () => {
+    const match = scene({ outcome: 'found', releaseTitle: 'Studio.Beach.House.1080p' });
+    const wrong = grab({ state: 'wrong-scene', needsCheck: true });
+    const { root, fixture, api, open } = await render(
+      status({ found: [match], grabs: [wrong], grabbed: 1 }),
+    );
+    const read = new Subject<FindMissing>();
+    api.status.mockReturnValue(read);
+    api.grab.mockReturnValue(new Subject<FindMissing>());
+    open('grabbed');
+    (root.querySelector('[data-testid="find-missing-right"]') as HTMLButtonElement).click();
+    open('matches');
+    (root.querySelector('[data-testid="find-missing-grab"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    read.next(status({ found: [match] }));
+    read.complete();
+    fixture.detectChanges();
+    expect(
+      (root.querySelector('[data-testid="find-missing-grab"]') as HTMLButtonElement).disabled,
+    ).toBe(true);
   });
 
   it('says when an answer couldn’t be saved and shows what’s true now', async () => {
