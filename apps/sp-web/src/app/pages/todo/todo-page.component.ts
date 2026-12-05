@@ -46,6 +46,8 @@ interface Cleanup {
 
 /** Stuck downloads read at once; more are on Queue. */
 const STUCK_SHOWN = 50;
+/** Pages of stuck downloads looked through for ones not yet answered. */
+const STUCK_PAGES = 4;
 
 const KIND_NAMES: Record<TodoKind, string> = {
   'wrong-scene': 'downloads to check',
@@ -289,23 +291,25 @@ export class TodoPageComponent implements OnInit {
    * a match whose save failed comes back to answer again.
    */
   private followSave(key: string, ended: Observable<OrganizerRun>): void {
-    ended.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      next: (status) => {
-        if ((status?.failed ?? 0) > 0) {
-          this.answered.delete(key);
+    // The run status may be a later save's, so the proposals say whether
+    // this one was saved: a match still there wasn't, and comes back.
+    const reconcile = (status: OrganizerRun | null) => {
+      this.answered.delete(key);
+      const sceneId = key.slice(key.indexOf(':') + 1);
+      this.readProposals((rows) => {
+        if (status && rows.some((row) => row.scene.id === sceneId)) {
           this.notifications.error(
             'Couldn’t save the match',
-            status?.message ?? 'It’s back on the list to try again.',
+            ((status.failed ?? 0) > 0 && status.message) || 'It’s back on the list to try again.',
           );
-          this.readProposals();
         }
-      },
+      });
+    };
+    ended.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: (status) => reconcile(status),
       // Still going after a long wait: whether it worked isn't known, so the
-      // list follows the server; a match still waiting there comes back.
-      error: () => {
-        this.answered.delete(key);
-        this.readProposals();
-      },
+      // list follows the server.
+      error: () => reconcile(null),
     });
   }
 
@@ -511,20 +515,36 @@ export class TodoPageComponent implements OnInit {
     );
   }
 
-  private readProposals(): void {
-    this.read('check-match', this.proposals, this.organizer.proposals(), (rows) =>
-      this.proposals.set(this.keep('check-match', rows, (row) => row.scene.id)),
-    );
+  private readProposals(then?: (rows: MatchProposal[]) => void): void {
+    this.read('check-match', this.proposals, this.organizer.proposals(), (rows) => {
+      this.proposals.set(this.keep('check-match', rows, (row) => row.scene.id));
+      then?.(rows);
+    });
   }
 
-  private readStuck(): void {
+  /**
+   * The stuck downloads to show. Ones answered here can still be listed for
+   * a while (the queue catches up in the background), so when a page holds
+   * only those, the next one is read, a few pages at most.
+   */
+  private readStuck(page = 1): void {
     this.read(
       'stuck',
       this.stuck,
-      this.acquisition.getScenesFeed(1, STUCK_SHOWN, 'FAILED'),
-      (page) => {
-        this.stuck.set(this.keep('stuck', page.items, (row) => row.id));
-        this.stuckTotal.set(page.total);
+      this.acquisition.getScenesFeed(page, STUCK_SHOWN, 'FAILED'),
+      (result) => {
+        const shown = this.keep('stuck', result.items, (row) => row.id);
+        this.stuckTotal.set(result.total);
+        if (
+          shown.length === 0 &&
+          result.items.length > 0 &&
+          page * STUCK_SHOWN < result.total &&
+          page < STUCK_PAGES
+        ) {
+          this.readStuck(page + 1);
+          return;
+        }
+        this.stuck.set(shown);
       },
     );
   }

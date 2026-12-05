@@ -325,6 +325,9 @@ describe('TodoPageComponent', () => {
     const { click, all, organizer, notifications } = await render({
       proposals: [proposal('p1'), proposal('p2')],
     });
+    // The save is still going while the reads below happen.
+    organizer.saveProposals.mockReturnValue(of({ running: true, failed: 0 }));
+    organizer.status.mockReturnValue(of({ running: true, failed: 0 }));
 
     click('[data-testid="todo-accept"]');
     expect(organizer.saveProposals).toHaveBeenCalledWith(['p1']);
@@ -513,5 +516,66 @@ describe('TodoPageComponent', () => {
     answer.complete();
 
     expect(changes).toHaveBeenCalled();
+  });
+
+  it('brings a match back when its save ended but another run’s status says all is well', async () => {
+    const { fixture, click, all, organizer, notifications } = await render({
+      proposals: [proposal('p1')],
+    });
+    organizer.saveProposals.mockReturnValue(of({ running: true, failed: 0 }));
+    // A later run's status: nothing failed. The server still has p1.
+    organizer.status.mockReturnValue(of({ running: false, failed: 0 }));
+    vi.useFakeTimers();
+    try {
+      click('[data-testid="todo-accept"]');
+      expect(all('[data-testid="todo-proposal-item"]').length).toBe(0);
+      vi.advanceTimersByTime(1500);
+      fixture.detectChanges();
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(all('[data-testid="todo-proposal-item"]').length).toBe(1);
+    expect(notifications.error).toHaveBeenCalledWith(
+      'Couldn’t save the match',
+      'It’s back on the list to try again.',
+    );
+  });
+
+  it('keeps a saved match off the list once its save ends', async () => {
+    const { fixture, click, all, organizer, notifications } = await render({
+      proposals: [proposal('p1')],
+    });
+    organizer.saveProposals.mockReturnValue(of({ running: true, failed: 0 }));
+    organizer.status.mockReturnValue(of({ running: false, failed: 0 }));
+    organizer.proposals.mockReturnValue(of([]));
+    vi.useFakeTimers();
+    try {
+      click('[data-testid="todo-accept"]');
+      vi.advanceTimersByTime(1500);
+      fixture.detectChanges();
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(all('[data-testid="todo-proposal-item"]').length).toBe(0);
+    expect(notifications.error).not.toHaveBeenCalled();
+  });
+
+  it('looks past stuck downloads answered here that the queue still lists', async () => {
+    const page1 = [stuck('f1'), stuck('f2')];
+    const { click, all, acquisition } = await render({ failed: page1, stuckTotal: 51 });
+    click('[data-testid="todo-search-again"]');
+    // The queue hasn't caught up: page 1 still has both, the next page has f3.
+    acquisition.getScenesFeed.mockImplementation((page: number) =>
+      of(page === 1 ? { items: page1, total: 51 } : { items: [stuck('f3')], total: 51 }),
+    );
+    click('[data-testid="todo-search-again"]');
+
+    expect(acquisition.getScenesFeed).toHaveBeenLastCalledWith(2, 50, 'FAILED');
+    const shown = Array.from(all('[data-testid="todo-stuck-item"]')).map((item) =>
+      item.textContent?.includes('Stuck f3'),
+    );
+    expect(shown).toEqual([true]);
   });
 });
