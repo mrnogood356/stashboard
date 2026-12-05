@@ -834,7 +834,8 @@ export class FindMissingService {
       .map((row) => row.handoffId)
       .filter((id): id is string => !!id);
     const mine = mineWhere(ids);
-    const wrongScene = WRONG_SCENE;
+    // Wrong scenes still waiting for your answer, as the filter has them.
+    const wrongScene = { AND: [mine, WRONG_SCENE, TO_CHECK] };
     const toCheck = TO_CHECK;
     const newestOf = (where: object) =>
       this.prisma.downloadHandoff.findMany({
@@ -849,11 +850,11 @@ export class FindMissingService {
         // Read on their own, each with its own limit: a wrong scene, or one
         // still to check, stays listed however many came in since, so each
         // filter shows what its count says.
-        newestOf({ AND: [mine, wrongScene] }),
+        newestOf(wrongScene),
         newestOf({ AND: [mine, toCheck] }),
         this.prisma.downloadHandoff.count({ where: mine }),
         this.prisma.downloadHandoff.count({
-          where: { AND: [mine, wrongScene] },
+          where: wrongScene,
         }),
         this.prisma.downloadHandoff.aggregate({
           where: { AND: [mine, { status: 'imported' }, NOT_WRONG_SCENE] },

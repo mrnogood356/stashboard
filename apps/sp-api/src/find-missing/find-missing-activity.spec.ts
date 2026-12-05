@@ -66,4 +66,16 @@ describe('inGrabFilter', () => {
     );
     expect(inGrabFilter(row() as never, 'linked')).toBe(true);
   });
+
+  it('leaves an answered wrong scene out of Wrong scene, under All', () => {
+    for (const answer of ['wrong', 'wrong-delete']) {
+      const answered = row({
+        verdict: 'different',
+        reviewAnswer: answer,
+        reviewedAt: new Date(),
+      }) as never;
+      expect(inGrabFilter(answered, 'wrong-scene')).toBe(false);
+      expect(inGrabFilter(answered, 'all')).toBe(true);
+    }
+  });
 });

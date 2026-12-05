@@ -67,8 +67,8 @@
         @if (info.grabbed ?? 0 > 0) {
           <span class="count">{{ info.grabbed ?? 0 }}</span>
         }
-        @if ((info.wrongScene ?? 0) > 0) {
-          <span class="count bad">{{ info.wrongScene }} wrong</span>
+        @if (wrongLeft() > 0) {
+          <span class="count bad">{{ wrongLeft() }} wrong</span>
         }
       </button>
       <button
@@ -189,10 +189,10 @@
           <button
             type="button"
             class="tile"
-            [class.bad]="(info.wrongScene ?? 0) > 0"
+            [class.bad]="wrongLeft() > 0"
             (click)="grabFilter.set('wrong-scene'); tab.set('grabbed')"
           >
-            <strong>{{ info.wrongScene ?? 0 }}</strong>
+            <strong>{{ wrongLeft() }}</strong>
             <span>Wrong scene</span>
           </button>
           <button
