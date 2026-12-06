@@ -51,6 +51,7 @@
   font-weight: 650;
   line-height: 1.35;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 /* Before a lookup, the only action sits beside the file info. */
@@ -120,6 +121,7 @@
 .examples code {
   font-size: 0.8rem;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .examples {

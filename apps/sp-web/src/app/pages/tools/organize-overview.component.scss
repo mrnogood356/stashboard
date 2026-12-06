@@ -41,6 +41,7 @@
   font-size: 0.76rem;
   line-height: 1.4;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .from {
@@ -90,6 +91,7 @@
   font-size: 0.72rem;
   line-height: 1.4;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .skipped-toggle {
@@ -161,6 +163,7 @@
 
 .skip-files .path {
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .skip-files code {
@@ -195,6 +198,7 @@
   font-size: 0.76rem;
   line-height: 1.4;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .repair-scenes {
@@ -305,6 +309,7 @@
   font-size: 0.82rem;
   line-height: 1.35;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .todo-copy small .link {
@@ -382,6 +387,7 @@
 .missing-reason {
   color: var(--text-muted);
   overflow-wrap: anywhere;
+  word-break: break-word;
 
   &.warn {
     color: var(--warning-text, var(--text-muted));

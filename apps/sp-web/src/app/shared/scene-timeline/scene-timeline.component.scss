@@ -177,6 +177,7 @@
   line-height: 1.4;
   // Release names and paths are long; wrap rather than push the page sideways.
   overflow-wrap: anywhere;
+  word-break: break-word;
 
   [data-status='failed'] & {
     color: var(--danger);

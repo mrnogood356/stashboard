@@ -105,6 +105,7 @@ p {
 .mapping-section code {
   font-size: 0.78rem;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 @media (max-width: 560px) {

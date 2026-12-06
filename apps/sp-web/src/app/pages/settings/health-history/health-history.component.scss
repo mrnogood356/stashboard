@@ -103,6 +103,7 @@
 .problems summary {
   cursor: pointer;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .problems summary i {

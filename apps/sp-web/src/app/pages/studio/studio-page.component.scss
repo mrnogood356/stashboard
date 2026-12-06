@@ -152,6 +152,7 @@ ul {
   /* Long studio names wrap instead of pushing the star off the screen. */
   min-width: 0;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .favorite-indicator {
@@ -175,6 +176,7 @@ ul {
 .aliases {
   font-size: 0.9rem;
   overflow-wrap: anywhere;
+  word-break: break-word;
   color: color-mix(in srgb, var(--text-on-media) 85%, #c8d8ea);
 }
 
@@ -222,6 +224,7 @@ ul {
 .metadata-item .value {
   font-size: 0.86rem;
   overflow-wrap: anywhere;
+  word-break: break-word;
   color: var(--text-on-media);
 }
 

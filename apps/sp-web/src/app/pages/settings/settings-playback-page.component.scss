@@ -42,6 +42,7 @@ p {
   display: grid;
   gap: 0.15rem;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .switch-row small {

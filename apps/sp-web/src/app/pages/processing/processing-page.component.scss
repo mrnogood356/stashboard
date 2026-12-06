@@ -216,6 +216,7 @@ button.head-action:disabled {
   font-weight: 700;
   line-height: 1.25;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .release {
@@ -230,6 +231,7 @@ button.head-action:disabled {
 .release.release-full {
   white-space: normal;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 app-stage-track {
@@ -439,6 +441,7 @@ a.source-tag {
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 0.78rem;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 /* ---- Drop-in folder facts ---- */
@@ -719,6 +722,7 @@ a.source-tag {
 
 .review-why {
   overflow-wrap: anywhere;
+  word-break: break-word;
   color: var(--text-muted);
   font-size: 0.85rem;
   line-height: 1.4;
@@ -789,6 +793,7 @@ a.source-tag {
 
 .review-title {
   overflow-wrap: anywhere;
+  word-break: break-word;
   font-size: 0.9rem;
   font-weight: 600;
   line-height: 1.3;
@@ -830,6 +835,7 @@ button.review-file {
   overflow: visible;
   white-space: normal;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .review-actual {
@@ -864,6 +870,7 @@ button.review-file {
   white-space: normal;
   text-align: center;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .btn.danger {

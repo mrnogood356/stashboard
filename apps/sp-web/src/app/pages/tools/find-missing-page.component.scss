@@ -63,6 +63,7 @@
 .searched-head a {
   min-width: 0;
   overflow-wrap: anywhere;
+  word-break: break-word;
   color: var(--text-primary);
   font-weight: 600;
   text-decoration: none;
@@ -205,6 +206,7 @@
 .scene-title {
   min-width: 0;
   overflow-wrap: anywhere;
+  word-break: break-word;
   color: var(--text-primary);
   font-weight: 600;
   text-decoration: none;
@@ -251,6 +253,7 @@
 
 .compare a {
   overflow-wrap: anywhere;
+  word-break: break-word;
   color: var(--text-primary);
   font-size: 0.85rem;
   font-weight: 600;

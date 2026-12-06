@@ -1620,9 +1620,24 @@ body {
   min-width: 0;
 }
 
+/*
+ * A page made a grid gets one column no wider than the screen, so nothing
+ * in it can stretch the page past the edge (where the shell cuts it off and
+ * tab and chip rows can't scroll to their last items). :where() keeps it at
+ * zero specificity, so a page's own columns still win.
+ *
+ * Long names wrap with word-break: break-word beside overflow-wrap:
+ * anywhere throughout: iPhone's WebKit can size a column to a release name
+ * as if it couldn't break, and break-word is what it honours there.
+ */
+:where(.app-page-shell, .settings-shell) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 /* Text with no spaces to wrap at: release names, file paths, URLs, ids. */
 .app-break-anywhere {
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 /* iOS zooms in on any focused field under 16px, and stays zoomed. */
@@ -1646,11 +1661,13 @@ body {
 :is(.p-message-content-wrapper, .p-message-content, .p-message-text) {
   min-width: 0;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 :is(.p-select-option, .p-multiselect-option, .p-autocomplete-option) {
   white-space: normal;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .p-dialog {

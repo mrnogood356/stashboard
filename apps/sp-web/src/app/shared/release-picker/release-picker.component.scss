@@ -61,6 +61,7 @@ p {
 
 .searched-for {
   overflow-wrap: anywhere;
+  word-break: break-word;
   margin: 0;
   padding: 0 1rem 0.6rem;
   color: var(--text-muted);
@@ -222,6 +223,7 @@ div.release {
   grid-template-columns: minmax(0, 1fr);
   gap: 0.4rem;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .release-title {
@@ -229,6 +231,7 @@ div.release {
   font-weight: 600;
   line-height: 1.35;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .chips {

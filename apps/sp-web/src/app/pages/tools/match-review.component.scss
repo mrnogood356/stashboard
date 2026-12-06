@@ -216,10 +216,12 @@
   font-size: 0.92rem;
   line-height: 1.3;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .path {
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .arrow {
