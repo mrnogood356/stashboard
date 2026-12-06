@@ -2,12 +2,16 @@
 
 .app-page-shell {
   display: grid;
+  /* One column, never wider than the screen: a release name with no
+     spaces (on Safari, say) can't stretch the page past the edge. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
   align-content: start;
 }
 
 .block {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.6rem;
 }
 
@@ -158,6 +162,7 @@
 .scenes,
 .grabs {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.6rem;
   margin: 0;
   padding: 0;
@@ -212,6 +217,7 @@
 
 .grab {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.45rem;
   padding: 0.85rem 1rem;
 }

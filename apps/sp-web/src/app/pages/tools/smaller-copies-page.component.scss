@@ -167,6 +167,8 @@
   font-size: 0.82rem;
   font-family: var(--font-mono, ui-monospace, monospace);
   overflow-wrap: anywhere;
+  /* Breaks anywhere on every browser, Safari included. */
+  word-break: break-all;
 }
 
 .badge {
