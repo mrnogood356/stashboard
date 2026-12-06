@@ -721,6 +721,16 @@ describe('FindMissingService', () => {
     expect(status.grabs[0].arrivedImageUrl).toBeNull();
   });
 
+  it('counts only wrong scenes still waiting for your answer', async () => {
+    const { service, prisma } = setup();
+    await service.status();
+    const wrongCount = prisma.downloadHandoff.count.mock.calls
+      .map(([args]: [{ where: unknown }]) => args.where)
+      .find((where: unknown) => JSON.stringify(where).includes('different'));
+    // Answered (reviewed), it's no longer counted as wrong.
+    expect(JSON.stringify(wrongCount)).toContain('"reviewedAt":null');
+  });
+
   it('lists a waiting match however many searches came after it', async () => {
     const { service, attempts } = setup();
     await service.tick(false);

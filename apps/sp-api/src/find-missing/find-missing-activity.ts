@@ -159,6 +159,10 @@ export function inGrabFilter(
       return state === 'held' || state === 'unconfirmed' || grabNeedsCheck(row);
     case 'failed':
       return state === 'failed' || state === 'ignored';
+    case 'wrong-scene':
+      // Only ones still waiting for your answer: answered, it leaves the
+      // filter (and its count) and stays under All.
+      return state === 'wrong-scene' && grabNeedsCheck(row);
     default:
       return state === filter;
   }
