@@ -48,31 +48,24 @@ export abstract class StashFilesApi extends StashJobsApi {
         const scenes = Array.isArray(group) ? group : [];
         const hashes = scenes.map(phashesOf);
         return scenes.flatMap((scene, index) => {
-          // Of a scene's files, the one that made it a copy: nearest by
-          // fingerprint to any other copy's file.
+          // Of a scene's files, the one that made it a copy: its only file
+          // within the asked-for closeness of another copy's file. When more
+          // than one of its files matches, which one is the copy can't be
+          // told, so none is picked.
           const others = hashes.flatMap((list, at) =>
             at === index
               ? []
               : list.filter((hash): hash is bigint => hash !== null),
           );
-          let pick: number | null = null;
-          let best = Infinity;
-          hashes[index].forEach((hash, at) => {
-            if (hash === null) {
-              return;
-            }
-            for (const other of others) {
-              const distance = hammingDistance(hash, other);
-              if (distance < best) {
-                best = distance;
-                pick = at;
-              }
-            }
-          });
-          // Only a file within the asked-for closeness counts as the match.
+          const matching = hashes[index].flatMap((hash, at) =>
+            hash !== null &&
+            others.some((other) => hammingDistance(hash, other) <= distance)
+              ? [at]
+              : [],
+          );
           const parsed = this.toDuplicateScene(
             scene,
-            best <= distance ? pick : null,
+            matching.length === 1 ? matching[0] : null,
           );
           return parsed ? [parsed] : [];
         });
@@ -123,7 +116,11 @@ export abstract class StashFilesApi extends StashJobsApi {
         )) as unknown as {
           data?: { findScenes?: { scenes?: Array<{ id?: unknown }> } };
         };
-        for (const scene of payload.data?.findScenes?.scenes ?? []) {
+        const found = payload.data?.findScenes?.scenes;
+        if (strict && !Array.isArray(found)) {
+          throw new BadGatewayException('Stash gave no answer about the path.');
+        }
+        for (const scene of found ?? []) {
           const id =
             typeof scene.id === 'string' || typeof scene.id === 'number'
               ? this.normalizeEntityId(String(scene.id))
@@ -307,8 +304,16 @@ export abstract class StashFilesApi extends StashJobsApi {
         { id },
         false,
       )) as unknown as { data?: { findFile?: { path?: unknown } | null } };
+      // Only Stash saying "no such file" counts as gone; an answer without
+      // the file at all is no answer.
+      if (payload.data?.findFile === null) {
+        return null;
+      }
       const found = payload.data?.findFile?.path;
-      return typeof found === 'string' && found.length > 0 ? found : null;
+      if (typeof found === 'string' && found.length > 0) {
+        return found;
+      }
+      throw new BadGatewayException('Stash gave no answer about the file.');
     } catch (error) {
       // Stash answers a missing file with an error saying so.
       if (error instanceof Error && /not found|no rows/i.test(error.message)) {

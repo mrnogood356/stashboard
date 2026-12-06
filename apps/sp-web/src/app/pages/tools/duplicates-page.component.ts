@@ -204,6 +204,8 @@ export class DuplicatesPageComponent implements OnInit {
       }),
     );
     const removed = new Set<string>();
+    // Scenes that lost only a file stay, maybe still copies of each other.
+    let filesOnly = 0;
     const skipped = deleteFile ? this.cantDelete(scenes) : [];
     // A scene with more files loses only this copy's file and stays, so
     // there's nothing to carry over from it.
@@ -231,6 +233,9 @@ export class DuplicatesPageComponent implements OnInit {
               ),
         );
         removed.add(scene.id);
+        if (fileOnly.has(scene)) {
+          filesOnly++;
+        }
         this.progress.update((value) => (value ? { ...value, done: value.done + 1 } : value));
       } catch {
         failed = scene;
@@ -245,11 +250,11 @@ export class DuplicatesPageComponent implements OnInit {
       groups
         .map((group) => ({
           ...group,
-          scenes: group.scenes.filter((entry) => !removed.has(entry.id)),
+          scenes: group.scenes.filter((entry) => !removed.has(entry.id) || fileOnly.has(entry)),
         }))
         .filter((group) => group.scenes.length > 1),
     );
-    if (this.loadRequest !== loadAtStart) {
+    if (this.loadRequest !== loadAtStart || filesOnly > 0) {
       this.load();
     }
     if (removed.size > 0) {

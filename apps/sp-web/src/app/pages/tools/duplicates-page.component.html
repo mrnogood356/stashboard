@@ -204,14 +204,19 @@
             <i class="pi pi-info-circle" aria-hidden="true"></i>
             <span>
               @if (scenes.length === 1 && cantDelete(scenes).length === 1) {
-                This scene has more than one file, and which one is the copy can’t be told (Stash
-                has no fingerprints for them), so only removing from Stash is offered.
+                This scene has more than one file, and which one is the copy can’t be told, so only
+                removing from Stash is offered.
               } @else if (scenes.length === 1) {
                 This scene has more than one file. Deleting from disk deletes only this copy’s file;
-                the scene stays with its other files, plays and details.
+                the scene stays with its other files, plays and details, so nothing is brought over.
               } @else {
                 {{ multiFile(scenes).length }} of these scenes have more than one file. For those,
-                deleting from disk deletes only the copy’s own file, and the scene stays.
+                deleting from disk deletes only the copy’s own file, and the scene stays with its
+                details.
+                @if (cantDelete(scenes).length > 0) {
+                  For {{ cantDelete(scenes).length }} of them, which file is the copy can’t be told,
+                  so deleting from disk skips them and their files stay.
+                }
               }
             </span>
           </p>

@@ -825,10 +825,12 @@ export class DownloadHandoffService {
 
   /**
    * Your answer on a download that's no longer in Stash (deleted there):
-   * noted, and it's taken off the list. Its scene stays wanted either way,
-   * since there's no file for it. Said wrong, the wanted scene's link comes
-   * off the scene it was on when that's still there with other files, as it
-   * would have with the download on it, so that scene doesn't count as it.
+   * noted, and it's taken off the list. Said right, the Stash scene it was
+   * on (if that's still there with other files) keeps its link: you said
+   * that scene is the one it was grabbed for, so its other files count as
+   * having it; with no such scene, it's wanted again. Said wrong, the link
+   * comes off that scene, as it would have with the download on it, so the
+   * scene it was grabbed for stays wanted.
    */
   private async finishGone(
     row: DownloadHandoff,
@@ -855,7 +857,9 @@ export class DownloadHandoffService {
       stashSceneId: null,
     });
     this.logger.log(
-      `“${row.releaseTitle}” is no longer in Stash, so your answer was noted and it's off the list; the scene it was grabbed for is still wanted.`,
+      right && savedSceneId
+        ? `“${row.releaseTitle}” is no longer in Stash, so your answer was noted and it's off the list; Stash scene ${savedSceneId} keeps its link.`
+        : `“${row.releaseTitle}” is no longer in Stash, so your answer was noted and it's off the list; the scene it was grabbed for is still wanted.`,
     );
     return toDto(updated);
   }

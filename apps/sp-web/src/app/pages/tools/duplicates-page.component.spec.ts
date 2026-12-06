@@ -369,6 +369,8 @@ describe('DuplicatesPageComponent', () => {
     await settle(fixture);
     // Its own file only, and nothing carried over: the scene stays.
     expect(library.deleteScene.mock.calls).toEqual([['c', true, true, undefined, '/data/c.mp4']]);
+    // The scene stays and may still be a copy, so the list is asked for again.
+    expect(library.duplicates).toHaveBeenCalledTimes(2);
   });
 
   it('never deletes from disk a scene with more than one file when the matching one isn’t known', async () => {
@@ -393,6 +395,10 @@ describe('DuplicatesPageComponent', () => {
     // With others: they're deleted, it's left in place.
     root.querySelector<HTMLButtonElement>('[data-testid="remove-extras"]')!.click();
     fixture.detectChanges();
+    // Told before confirming which are skipped.
+    expect(document.querySelector('[data-testid="multi-file-note"]')?.textContent).toContain(
+      'For 1 of them',
+    );
     button(root, 'Delete the files from disk').click();
     await settle(fixture);
     expect(library.deleteScene.mock.calls).toEqual([['b', true, true, 'a']]);

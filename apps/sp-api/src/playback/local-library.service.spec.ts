@@ -152,6 +152,18 @@ describe('LocalLibraryService', () => {
     expect(stash.removeExtraFile).not.toHaveBeenCalled();
   });
 
+  it('never deletes the whole scene when the copy’s file is its last one', async () => {
+    // Opened with two files; the other went before the delete was confirmed.
+    stash.getOrganizerScene.mockResolvedValue({
+      files: [{ id: 'f1', path: '/a' }],
+    });
+    await expect(service.deleteScene('9', true, true, '/a')).rejects.toThrow(
+      'only this file left',
+    );
+    expect(stash.deleteScene).not.toHaveBeenCalled();
+    expect(stash.removeExtraFile).not.toHaveBeenCalled();
+  });
+
   it('merges only tags Stash still has, never a tag into itself', async () => {
     stash.listTags.mockResolvedValue([
       { id: '1', name: 'Blonde', aliases: [], sceneCount: 3 },

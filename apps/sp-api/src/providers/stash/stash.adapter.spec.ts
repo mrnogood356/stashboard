@@ -3086,6 +3086,70 @@ describe('StashAdapter', () => {
       expect(group[2]).toMatchObject({ fileMatched: false });
     });
 
+    it('picks no file when more than one of a scene’s files matches', async () => {
+      const print = (phash: string) => [{ type: 'phash', value: phash }];
+      const x = 'ff00ff00ff00ff00';
+      const y = '0123456789abcdef';
+      fetchMock.mockResolvedValueOnce(
+        ok({
+          findDuplicateScenes: [
+            [
+              {
+                id: '1',
+                title: 'A',
+                files: [{ path: '/a-x.mkv', fingerprints: print(x) }],
+              },
+              {
+                id: '2',
+                title: 'B',
+                files: [
+                  { path: '/b-y.mkv', fingerprints: print(y) },
+                  { path: '/b-x.mkv', fingerprints: print(x) },
+                ],
+              },
+              {
+                id: '3',
+                title: 'C',
+                files: [
+                  { path: '/c-y.mkv', fingerprints: print(y) },
+                  { path: '/c-x.mkv', fingerprints: print(x) },
+                ],
+              },
+            ],
+          ],
+        }),
+      );
+
+      const [group] = await adapter.findDuplicateScenes(config, 0);
+
+      // B and C match each other by y and A by x: which file is the copy
+      // can't be told, so neither file may be deleted.
+      expect(group[1]).toMatchObject({ fileMatched: false });
+      expect(group[2]).toMatchObject({ fileMatched: false });
+    });
+
+    it('counts only Stash saying a file is gone as gone', async () => {
+      fetchMock.mockResolvedValueOnce(ok({ findFile: null }));
+      await expect(adapter.fileInStash(config, '5')).resolves.toBeNull();
+
+      fetchMock.mockResolvedValueOnce(ok({}));
+      await expect(adapter.fileInStash(config, '5')).rejects.toThrow(
+        'no answer',
+      );
+    });
+
+    it('throws on a path lookup without an answer when strict', async () => {
+      fetchMock.mockResolvedValueOnce(ok({ findScenes: {} }));
+      await expect(
+        adapter.sceneIdsForPaths(config, ['/a.mkv'], true),
+      ).rejects.toThrow('no answer');
+
+      fetchMock.mockResolvedValueOnce(ok({ findScenes: {} }));
+      await expect(
+        adapter.sceneIdsForPaths(config, ['/a.mkv']),
+      ).resolves.toEqual([]);
+    });
+
     it('deletes a scene and optionally its file', async () => {
       fetchMock.mockResolvedValue(ok({ sceneDestroy: true }));
 

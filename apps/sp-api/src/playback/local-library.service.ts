@@ -1424,7 +1424,8 @@ export class LocalLibraryService {
    * `onlyFile`: Duplicates removes one copy, so a scene with more than one
    * file never loses them all. Given the copy's own `filePath`, just that
    * file is deleted from disk and the scene keeps the others ('file');
-   * without it, it's refused.
+   * without it, it's refused. A `filePath` that's the scene's last file is
+   * refused too, since that would delete the scene.
    */
   async deleteScene(
     sceneId: string,
@@ -1455,6 +1456,14 @@ export class LocalLibraryService {
         }
         await this.deleteOneFile(config, sceneId, scene!.files, file);
         return 'file';
+      }
+      if (file) {
+        // Asked to delete just this copy's file, but it's the scene's last
+        // one now: that would delete the whole scene, which wasn't what was
+        // confirmed.
+        throw new BadRequestException(
+          'This scene has only this file left now, so deleting it would delete the whole scene. Refresh and try again.',
+        );
       }
     }
     const paths = deleteFile
