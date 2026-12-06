@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { StashAdapter } from '../providers/stash/stash.adapter';
 import type { DownloadDropIn, DownloadHandoff } from '@prisma/client';
 import type { CatalogProviderService } from '../providers/catalog/catalog-provider.service';
@@ -14,6 +17,14 @@ import {
   DownloadProcessingService,
   handoffItem,
 } from './download-processing.service';
+import { videoFrame } from './video-frame.util';
+
+jest.mock('./video-frame.util', () => ({
+  ...jest.requireActual<typeof import('./video-frame.util')>(
+    './video-frame.util',
+  ),
+  videoFrame: jest.fn(),
+}));
 
 const at = new Date('2026-10-22T10:00:00Z');
 
@@ -597,7 +608,12 @@ describe('DownloadProcessingService', () => {
 
     expect(
       snapshot.recentHandoffs.find((item) => item.id === 'h9')!.review!.arrived,
-    ).toMatchObject({ fileName: 'Renamed.mkv', duration: 1795 });
+    ).toMatchObject({
+      fileName: 'Renamed.mkv',
+      duration: 1795,
+      // Stash's picture may be of the other file: a frame of this one.
+      imageUrl: '/api/downloads/processing/handoffs/h9/frame?f=f1',
+    });
   });
 
   it('keeps a card for an older held download behind ten newer unconfirmed ones', async () => {
@@ -781,6 +797,83 @@ describe('DownloadProcessingService clearing', () => {
       true,
     );
     expect(handoffItem(handoff({ status: 'sent' }), null).canClear).toBe(false);
+  });
+});
+
+describe('DownloadProcessingService frames', () => {
+  const held = handoff({
+    id: 'h9',
+    status: 'imported',
+    sceneId: 'wanted-1',
+    stashSceneId: '77',
+    stashFileId: 'f1',
+    finalPath: '/gone/Release.mkv',
+    verdict: 'held',
+    finishedAt: at,
+  });
+  let dir: string;
+  let video: string;
+
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'frames-'));
+    video = join(dir, 'Renamed.mkv');
+    await writeFile(video, 'not really a video');
+  });
+  afterAll(() => rm(dir, { recursive: true, force: true }));
+  beforeEach(() => {
+    jest.mocked(videoFrame).mockReset();
+  });
+
+  function service(row: DownloadHandoff | null, path: string) {
+    return new DownloadProcessingService(
+      {
+        downloadHandoff: { findUnique: jest.fn().mockResolvedValue(row) },
+      } as unknown as PrismaService,
+      {
+        stashConfig: jest
+          .fn()
+          .mockResolvedValue({ baseUrl: 'http://stash', apiKey: null }),
+      } as unknown as DownloadHandoffService,
+      {} as unknown as DownloadDropInService,
+      {} as unknown as SabnzbdAdapter,
+      undefined,
+      undefined,
+      {
+        getOrganizerScene: jest.fn().mockResolvedValue({
+          id: '77',
+          files: [
+            { id: 'f1', path, duration: 1800, basename: 'Renamed.mkv' },
+            { id: 'f2', path: '/library/other.mkv', duration: 600 },
+          ],
+        }),
+      } as unknown as StashAdapter,
+    );
+  }
+
+  it('takes a frame from the download’s own file, a third of the way in, once', async () => {
+    jest.mocked(videoFrame).mockResolvedValue(Buffer.from('jpeg'));
+    const processing = service(held, video);
+
+    await expect(processing.reviewFrame('h9')).resolves.toEqual(
+      Buffer.from('jpeg'),
+    );
+    await processing.reviewFrame('h9');
+
+    expect(videoFrame).toHaveBeenCalledTimes(1);
+    expect(videoFrame).toHaveBeenCalledWith(video, 600);
+  });
+
+  it('has no frame when the file isn’t here, or the download isn’t waiting for you', async () => {
+    jest.mocked(videoFrame).mockResolvedValue(Buffer.from('jpeg'));
+
+    await expect(
+      service(held, '/somewhere/else.mkv').reviewFrame('h9'),
+    ).resolves.toBeNull();
+    await expect(
+      service({ ...held, verdict: 'confirmed' }, video).reviewFrame('h9'),
+    ).resolves.toBeNull();
+    await expect(service(null, video).reviewFrame('h9')).resolves.toBeNull();
+    expect(videoFrame).not.toHaveBeenCalled();
   });
 });
 

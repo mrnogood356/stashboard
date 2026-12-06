@@ -1,5 +1,6 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { DownloadDropIn, DownloadHandoff } from '@prisma/client';
+import { stat } from 'node:fs/promises';
 import * as path from 'node:path';
 import { PrismaService } from '../prisma/prisma.service';
 import { stashMediaUrl } from '../media/media-url.util';
@@ -19,6 +20,11 @@ import {
   toDto,
 } from './download-handoff.service';
 import { samePath } from '../organizer/organizer-plan.util';
+import type {
+  StashOrganizerFile,
+  StashOrganizerScene,
+} from '../providers/stash/stash.types';
+import { frameTime, videoFrame } from './video-frame.util';
 import {
   DEFAULT_HANDOFF_CATEGORY,
   MANUAL_HANDOFF_SOURCE,
@@ -43,6 +49,8 @@ const CATALOG_SCENE_TTL_MS = 6 * 3600_000;
 const CATALOG_MISS_TTL_MS = 10 * 60_000;
 /** At most this many catalog lookups per page load; the rest come next time. */
 const CATALOG_LOOKUPS_PER_LOAD = 8;
+/** Frames of downloads to check kept in memory (the cards on the page). */
+const FRAME_LIMIT = 30;
 
 interface LiveSab {
   at: number;
@@ -66,6 +74,8 @@ export class DownloadProcessingService {
     { scene: HandoffSceneDto | null; until: number }
   >();
   private readonly pendingLookups = new Map<string, Promise<void>>();
+  /** Frames taken from downloads waiting for your answer, newest last. */
+  private readonly frames = new Map<string, { key: string; frame: Buffer }>();
   /** Scenes for review cards, with their date, performers and length. */
   private readonly reviewScenes = new Map<
     string,
@@ -336,28 +346,15 @@ export class DownloadProcessingService {
                 .catch(() => null)
             : Promise.resolve(null),
         ]);
-        // The downloaded file itself: by its path, or the only file there
-        // is. Can't tell: its details (and the frame) are left out.
-        // Only the scene's only file when where the download is isn't known:
-        // a known path that matches nothing means the file there is another.
-        // By the file id saved when it came in, when there is one.
-        const main = row.stashFileId
-          ? (file?.files.find(
-              (candidate) => candidate.id === row.stashFileId,
-            ) ?? null)
-          : row.finalPath
-            ? (file?.files.find((candidate) =>
-                samePath(candidate.path, row.finalPath!),
-              ) ?? null)
-            : file?.files.length === 1
-              ? file.files[0]
-              : null;
+        const main = file ? downloadedFile(row, file) : null;
         reviews.set(row.id, {
           wanted,
           actual,
           arrived: {
             // Stash's screenshot is the scene's, not one file's: shown only
             // when the download is its only file.
+            // With other files there, Stash's picture may be of another
+            // one: a frame is taken from the download itself instead.
             imageUrl:
               file && main && file.files.length === 1
                 ? stashMediaUrl(
@@ -365,7 +362,9 @@ export class DownloadProcessingService {
                     file.screenshotVersion,
                     640,
                   )
-                : null,
+                : main
+                  ? `/api/downloads/processing/handoffs/${encodeURIComponent(row.id)}/frame?f=${encodeURIComponent(main.id)}`
+                  : null,
             duration: main?.duration ?? null,
             resolution: main?.height ? `${main.height}p` : null,
             fileName: main?.basename ?? null,
@@ -374,6 +373,62 @@ export class DownloadProcessingService {
       }),
     );
     return reviews;
+  }
+
+  /**
+   * A frame of a download waiting for your answer, taken from the file
+   * itself. Null when it isn't waiting, the file can't be found here, or
+   * ffmpeg can't read it.
+   */
+  async reviewFrame(id: string): Promise<Buffer | null> {
+    const row = await this.prisma.downloadHandoff.findUnique({
+      where: { id },
+    });
+    if (!row || !needsReview(row) || !this.stash) {
+      return null;
+    }
+    const config = await this.handoff.stashConfig();
+    const scene = config
+      ? await this.stash
+          .getOrganizerScene(config, row.stashSceneId!)
+          .catch(() => null)
+      : null;
+    const main = scene ? downloadedFile(row, scene) : null;
+    if (!main) {
+      return null;
+    }
+    // Where Stash has it now (renamed or not), else where it was put.
+    let found: { path: string; mtimeMs: number } | null = null;
+    for (const candidate of [main.path, row.finalPath]) {
+      if (!candidate) {
+        continue;
+      }
+      const info = await stat(candidate).catch(() => null);
+      if (info?.isFile()) {
+        found = { path: candidate, mtimeMs: info.mtimeMs };
+        break;
+      }
+    }
+    if (!found) {
+      return null;
+    }
+    const key = `${found.path}|${found.mtimeMs}`;
+    const kept = this.frames.get(id);
+    if (kept?.key === key) {
+      return kept.frame;
+    }
+    const frame = await videoFrame(found.path, frameTime(main.duration));
+    if (!frame) {
+      this.logger.debug(
+        `Couldn't take a frame of ${found.path} for a download check.`,
+      );
+      return null;
+    }
+    if (this.frames.size >= FRAME_LIMIT) {
+      this.frames.delete(this.frames.keys().next().value!);
+    }
+    this.frames.set(id, { key, frame });
+    return frame;
   }
 
   /** A catalog scene for a review card, remembered like the rest. */
@@ -624,6 +679,26 @@ function dropInItem(row: DownloadDropIn): ProcessingDropInDto {
 const REVIEW_LIMIT = 10;
 
 /** In the library, maybe the wrong scene, and not looked at yet. */
+/**
+ * The downloaded file in its Stash scene: by the file id saved when it came
+ * in, else by its path, else the scene's only file. A known path that
+ * matches nothing means the file there is another, so null.
+ */
+export function downloadedFile(
+  row: Pick<DownloadHandoff, 'stashFileId' | 'finalPath'>,
+  scene: StashOrganizerScene,
+): StashOrganizerFile | null {
+  if (row.stashFileId) {
+    return scene.files.find((file) => file.id === row.stashFileId) ?? null;
+  }
+  if (row.finalPath) {
+    return (
+      scene.files.find((file) => samePath(file.path, row.finalPath!)) ?? null
+    );
+  }
+  return scene.files.length === 1 ? scene.files[0] : null;
+}
+
 export function needsReview(row: DownloadHandoff): boolean {
   return (
     row.status === 'imported' &&

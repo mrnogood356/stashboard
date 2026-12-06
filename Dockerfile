@@ -33,7 +33,8 @@ RUN DATABASE_URL=postgresql://postgres:postgres@localhost:5432/sp?schema=public 
 FROM node:24-alpine AS runtime
 WORKDIR /app
 # su-exec: start-app drops from root to PUID:PGID before starting the app.
-RUN apk add --no-cache openssl su-exec
+# ffmpeg: a frame of a download to check, when its Stash scene has other files.
+RUN apk add --no-cache openssl su-exec ffmpeg
 RUN mkdir -p /var/lib/stashboard && chmod 700 /var/lib/stashboard
 ENV NODE_ENV=production
 ENV HOST=0.0.0.0
