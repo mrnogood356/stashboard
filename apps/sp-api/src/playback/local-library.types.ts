@@ -156,7 +156,10 @@ export interface FixCountsDto {
 export const FIX_FILTERS: Record<FixKind, Record<string, unknown>> = {
   unmatched: { is_missing: 'stash_id' },
   untagged: { is_missing: 'tags' },
-  unorganized: { organized: false },
+  // Matched but not marked organized, like Stash's "Organized is false" and
+  // "Stash ID is not null": a scene not matched yet is under unmatched,
+  // not counted twice.
+  unorganized: { organized: false, NOT: { is_missing: 'stash_id' } },
 };
 
 export const DUPLICATE_DISTANCE = { exact: 0, high: 4, medium: 8 } as const;

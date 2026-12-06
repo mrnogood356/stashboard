@@ -111,64 +111,50 @@ export abstract class StashOrganizerApi extends StashChecksApi {
   }
 
   /**
-   * The parts of Stash's Identify defaults a match should follow: whether to
-   * add male performers, and per field (performers, studio, tags) whether
-   * to create ones that don't exist yet. Null where Stash says nothing, and
-   * all null when it can't be asked.
+   * The parts of Stash's Identify settings a match should follow: whether to
+   * add male performers, per field (performers, studio, tags) whether to
+   * create ones that don't exist yet, and whether a matched scene is marked
+   * organized (by default, or for one source's endpoint). Null where Stash
+   * says nothing, and all null when it can't be asked.
    */
   async getIdentifyDefaults(config: StashAdapterBaseConfig): Promise<{
     includeMalePerformers: boolean | null;
     createMissing: Record<'performers' | 'studio' | 'tags', boolean | null>;
+    setOrganized: boolean | null;
+    /** A source's own "Set organized", by its stash-box endpoint. */
+    setOrganizedFor: Record<string, boolean>;
   }> {
-    const none = {
-      includeMalePerformers: null,
-      createMissing: { performers: null, studio: null, tags: null },
-    };
-    const payload = (await this.executeQuery(
-      config,
-      `query IdentifyDefaults { configuration { defaults { identify { options {
-        includeMalePerformers
-        fieldOptions { field createMissing }
-      } } } } }`,
-    ).catch(() => null)) as unknown as {
-      data?: {
-        configuration?: {
-          defaults?: {
-            identify?: {
-              options?: {
-                includeMalePerformers?: unknown;
-                fieldOptions?: Array<{
-                  field?: unknown;
-                  createMissing?: unknown;
-                }>;
-              } | null;
-            } | null;
-          };
-        };
-      };
-    } | null;
-    const options = payload?.data?.configuration?.defaults?.identify?.options;
-    if (!options) {
-      return none;
-    }
+    const settings = await this.getIdentifySettings(config).catch(() => null);
+    const options = settings?.options ?? null;
+    const fieldOptions = Array.isArray(options?.['fieldOptions'])
+      ? (options['fieldOptions'] as Array<Record<string, unknown>>)
+      : [];
     const createFor = (field: string) => {
-      const entry = (options.fieldOptions ?? []).find(
-        (option) => String(option.field).toLowerCase() === field,
+      const entry = fieldOptions.find(
+        (option) => String(option['field']).toLowerCase() === field,
       );
-      return typeof entry?.createMissing === 'boolean'
-        ? entry.createMissing
+      return typeof entry?.['createMissing'] === 'boolean'
+        ? entry['createMissing']
         : null;
     };
+    const flag = (value: unknown) =>
+      typeof value === 'boolean' ? value : null;
+    const setOrganizedFor: Record<string, boolean> = {};
+    for (const source of settings?.sources ?? []) {
+      const own = flag(source.options['setOrganized']);
+      if (source.endpoint && own !== null) {
+        setOrganizedFor[source.endpoint] = own;
+      }
+    }
     return {
-      includeMalePerformers:
-        typeof options.includeMalePerformers === 'boolean'
-          ? options.includeMalePerformers
-          : null,
+      includeMalePerformers: flag(options?.['includeMalePerformers']),
       createMissing: {
         performers: createFor('performers'),
         studio: createFor('studio'),
         tags: createFor('tags'),
       },
+      setOrganized: flag(options?.['setOrganized']),
+      setOrganizedFor,
     };
   }
 
@@ -215,14 +201,23 @@ export abstract class StashOrganizerApi extends StashChecksApi {
     if (scraperIds.length === 0 || ids.length === 0) {
       return null;
     }
+    const saved = await this.getIdentifySettings(config);
     const payload = (await this.executeQuery(
       config,
       `mutation Identify($input: IdentifyMetadataInput!) { metadataIdentify(input: $input) }`,
       {
         input: {
-          sources: scraperIds.map((scraperId) => ({
-            source: { scraper_id: scraperId },
-          })),
+          sources: scraperIds.map((scraperId) => {
+            const own = saved?.sources.find(
+              (entry) => entry.scraperId === scraperId,
+            )?.options;
+            return {
+              source: { scraper_id: scraperId },
+              ...(own ? { options: own } : {}),
+            };
+          }),
+          // Your saved Identify options ("Set organized" and the rest).
+          ...(saved?.options ? { options: saved.options } : {}),
           sceneIDs: ids,
         },
       },
@@ -534,6 +529,8 @@ export abstract class StashOrganizerApi extends StashChecksApi {
     if (match.date) input['date'] = match.date;
     if (match.studioId) input['studio_id'] = match.studioId;
     if (match.coverImageUrl) input['cover_image'] = match.coverImageUrl;
+    // As Stash's Identify does when "Set organized" is on; never unmarks.
+    if (match.organized) input['organized'] = true;
     const run = (body: Record<string, unknown>) =>
       this.executeQuery(
         config,

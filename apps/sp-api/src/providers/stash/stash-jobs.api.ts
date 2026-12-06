@@ -37,6 +37,66 @@ interface BackgroundBatch {
   promise: Promise<string | null>;
 }
 
+/** Identify settings saved in Stash: the defaults and per-source options. */
+export interface StashIdentifySettings {
+  /** Stash's IdentifyMetadataOptionsInput, as saved; null when none are. */
+  options: Record<string, unknown> | null;
+  sources: Array<{
+    endpoint: string | null;
+    scraperId: string | null;
+    options: Record<string, unknown>;
+  }>;
+}
+
+const IDENTIFY_OPTION_FIELDS_OLD = `
+  fieldOptions { field strategy createMissing }
+  setCoverImage setOrganized includeMalePerformers`;
+const IDENTIFY_OPTION_FIELDS = `${IDENTIFY_OPTION_FIELDS_OLD}
+  skipMultipleMatches skipMultipleMatchTag
+  skipSingleNamePerformers skipSingleNamePerformerTag`;
+
+/**
+ * Saved Identify options as Stash takes them back in metadataIdentify:
+ * only what was set, so Stash's own default fills the rest.
+ */
+function identifyOptionsInput(
+  options: Record<string, unknown> | null | undefined,
+): Record<string, unknown> | null {
+  if (!options || typeof options !== 'object') {
+    return null;
+  }
+  const input: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(options)) {
+    if (key === '__typename' || value === null || value === undefined) {
+      continue;
+    }
+    if (key === 'fieldOptions') {
+      const fields = Array.isArray(value)
+        ? value.flatMap((entry: Record<string, unknown> | null) =>
+            entry && typeof entry.field === 'string'
+              ? [
+                  Object.fromEntries(
+                    Object.entries(entry).filter(
+                      ([name, item]) =>
+                        name !== '__typename' &&
+                        item !== null &&
+                        item !== undefined,
+                    ),
+                  ),
+                ]
+              : [],
+          )
+        : [];
+      if (fields.length > 0) {
+        input[key] = fields;
+      }
+      continue;
+    }
+    input[key] = value;
+  }
+  return Object.keys(input).length > 0 ? input : null;
+}
+
 /** Stash's jobs: scans, library tasks, the job queue, and finding what Generate still has to make. */
 export abstract class StashJobsApi extends StashGraphqlClient {
   /**
@@ -337,6 +397,71 @@ export abstract class StashJobsApi extends StashGraphqlClient {
       .filter((endpoint): endpoint is string => !!endpoint);
   }
 
+  /**
+   * The Identify settings saved in Stash (Settings → Tasks → Identify):
+   * the default options, and any a source has of its own. Stash only uses
+   * them when Identify is started from its own screen, so Stashboard passes
+   * them along itself; otherwise "Set organized" and the rest would be
+   * ignored. Null when Stash has none saved or can't be asked.
+   */
+  async getIdentifySettings(
+    config: StashAdapterBaseConfig,
+  ): Promise<StashIdentifySettings | null> {
+    const ask = (fields: string) =>
+      this.executeQuery(
+        config,
+        `query IdentifySettings { configuration { defaults { identify {
+          options { ${fields} }
+          sources { source { stash_box_endpoint scraper_id } options { ${fields} } }
+        } } } }`,
+        undefined,
+        // Older Stash lacks some fields: not Stash being unwell.
+        false,
+      );
+    const payload = ((await ask(IDENTIFY_OPTION_FIELDS)
+      .catch(() => ask(IDENTIFY_OPTION_FIELDS_OLD))
+      .catch(() => null)) ?? null) as unknown as {
+      data?: {
+        configuration?: {
+          defaults?: {
+            identify?: {
+              options?: Record<string, unknown> | null;
+              sources?: Array<{
+                source?: {
+                  stash_box_endpoint?: unknown;
+                  scraper_id?: unknown;
+                } | null;
+                options?: Record<string, unknown> | null;
+              }> | null;
+            } | null;
+          } | null;
+        } | null;
+      };
+    } | null;
+    const identify = payload?.data?.configuration?.defaults?.identify;
+    if (!identify) {
+      return null;
+    }
+    return {
+      options: identifyOptionsInput(identify.options),
+      sources: (identify.sources ?? []).flatMap((entry) => {
+        const options = identifyOptionsInput(entry.options);
+        if (!options) {
+          return [];
+        }
+        return [
+          {
+            endpoint: this.normalizeOptionalString(
+              entry.source?.stash_box_endpoint,
+            ),
+            scraperId: this.normalizeOptionalString(entry.source?.scraper_id),
+            options,
+          },
+        ];
+      }),
+    };
+  }
+
   async getJobQueue(config: StashAdapterBaseConfig): Promise<StashJob[]> {
     const payload = (await this.executeQuery(
       config,
@@ -609,12 +734,21 @@ export abstract class StashJobsApi extends StashGraphqlClient {
             'Stash has no StashDB-style source set up. Add one in Stash under Settings → Metadata Providers.',
           );
         }
+        const saved = await this.getIdentifySettings(config);
         mutation = `mutation Identify($input: IdentifyMetadataInput!) { metadataIdentify(input: $input) }`;
         variables = {
           input: {
-            sources: endpoints.map((endpoint) => ({
-              source: { stash_box_endpoint: endpoint },
-            })),
+            sources: endpoints.map((endpoint) => {
+              const own = saved?.sources.find(
+                (entry) => entry.endpoint === endpoint,
+              )?.options;
+              return {
+                source: { stash_box_endpoint: endpoint },
+                ...(own ? { options: own } : {}),
+              };
+            }),
+            // Your saved Identify options ("Set organized" and the rest).
+            ...(saved?.options ? { options: saved.options } : {}),
             ...(ids?.length ? { sceneIDs: ids } : {}),
           },
         };
