@@ -354,9 +354,10 @@ describe('DuplicatesPageComponent', () => {
       ...scene('c', 480),
       fileCount: 2,
       fileMatched: true,
+      // The copy of the kept one is its second file, not the one shown.
       filesNear: [
-        { path: '/data/c.mp4', scenes: ['a'] },
-        { path: '/data/other.mp4', scenes: [] },
+        { path: '/data/c.mp4', scenes: [] },
+        { path: '/data/c-copy.mp4', scenes: ['a'] },
       ],
     };
     const groups: DuplicateGroup[] = [
@@ -366,17 +367,23 @@ describe('DuplicatesPageComponent', () => {
       duplicates: vi.fn().mockReturnValue(of(groups)),
       deleteScene: vi.fn().mockReturnValue(of(undefined)),
     };
-    const { fixture, root } = await render(library);
+    const { fixture, root, notifications } = await render(library);
 
     root.querySelectorAll<HTMLButtonElement>('.copy .btn.danger')[1].click();
     fixture.detectChanges();
     expect(document.querySelector('[data-testid="multi-file-note"]')?.textContent).toContain(
-      'deletes only c.mp4',
+      'deletes only c-copy.mp4',
     );
     button(root, 'Delete the file from disk').click();
     await settle(fixture);
     // Its own file only, and nothing carried over: the scene stays.
-    expect(library.deleteScene.mock.calls).toEqual([['c', true, true, undefined, '/data/c.mp4']]);
+    expect(library.deleteScene.mock.calls).toEqual([
+      ['c', true, true, undefined, '/data/c-copy.mp4'],
+    ]);
+    expect(notifications.success).toHaveBeenCalledWith(
+      'Deleted',
+      'c-copy.mp4 was deleted; the scene keeps its other files.',
+    );
     // The scene stays and may still be a copy, so the list is asked for again.
     expect(library.duplicates).toHaveBeenCalledTimes(2);
   });
@@ -397,7 +404,7 @@ describe('DuplicatesPageComponent', () => {
       duplicates: vi.fn().mockReturnValue(of(groups)),
       deleteScene: vi.fn().mockReturnValue(of(undefined)),
     };
-    const { fixture, root } = await render(library);
+    const { fixture, root, notifications } = await render(library);
 
     root.querySelectorAll<HTMLButtonElement>('.copy .btn.danger')[0].click();
     fixture.detectChanges();
@@ -410,6 +417,43 @@ describe('DuplicatesPageComponent', () => {
     expect(library.deleteScene.mock.calls).toEqual([
       ['c', true, false, 'a', undefined, ['/data/c.mp4', '/data/c-720.mp4']],
     ]);
+    expect(notifications.success).toHaveBeenCalledWith(
+      'Deleted',
+      'Scene c and its 2 files were deleted.',
+    );
+  });
+
+  it('says which scenes go whole and which lose one file before removing extras', async () => {
+    const whole = {
+      ...scene('b', 720),
+      fileCount: 2,
+      filesNear: [
+        { path: '/data/b.mp4', scenes: ['a'] },
+        { path: '/data/b-720.mp4', scenes: ['a'] },
+      ],
+    };
+    const oneFile = {
+      ...scene('c', 480),
+      fileCount: 2,
+      filesNear: [
+        { path: '/data/c.mp4', scenes: ['a'] },
+        { path: '/data/other.mp4', scenes: [] },
+      ],
+    };
+    const groups: DuplicateGroup[] = [
+      { suggestedKeepId: 'a', scenes: [scene('a', 1080), whole, oneFile] },
+    ];
+    const library = {
+      duplicates: vi.fn().mockReturnValue(of(groups)),
+      deleteScene: vi.fn().mockReturnValue(of(undefined)),
+    };
+    const { fixture, root } = await render(library);
+
+    root.querySelector<HTMLButtonElement>('[data-testid="remove-extras"]')!.click();
+    fixture.detectChanges();
+    const note = document.querySelector('[data-testid="multi-file-note"]')?.textContent ?? '';
+    expect(note).toContain('For 1, deleting from disk deletes only the copy’s own file');
+    expect(note).toContain('For 1, every file is a copy of the kept one');
   });
 
   it('never deletes from disk a file that isn’t a copy of the kept one', async () => {

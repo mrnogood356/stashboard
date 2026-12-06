@@ -200,6 +200,30 @@ export class DuplicatesPageComponent implements OnInit {
     return plan && plan !== 'scene' ? plan.path.split(/[\\/]/).pop() || plan.path : null;
   }
 
+  /** Multi-file scenes deleting from disk deletes whole: all their files are copies. */
+  protected wholeScenes(scenes: DuplicateScene[] | null): DuplicateScene[] {
+    return this.multiFile(scenes).filter((scene) => this.diskPlan(scene) === 'scene');
+  }
+
+  /** Multi-file scenes that lose just one file and stay. */
+  protected oneFileScenes(scenes: DuplicateScene[] | null): DuplicateScene[] {
+    return this.multiFile(scenes).filter((scene) => {
+      const plan = this.diskPlan(scene);
+      return plan !== null && plan !== 'scene';
+    });
+  }
+
+  /** What was deleted, by the plan it was deleted by. */
+  private deletedText(scene: DuplicateScene, plan: 'scene' | { path: string } | null): string {
+    if (plan && plan !== 'scene') {
+      return `${plan.path.split(/[\\/]/).pop() || plan.path} was deleted; the scene keeps its other files.`;
+    }
+    if ((scene.fileCount ?? 1) > 1) {
+      return `${scene.title} and its ${scene.fileCount} files were deleted.`;
+    }
+    return `${scene.file?.basename ?? scene.title} was deleted.`;
+  }
+
   /** Scenes with more files where deleting from disk isn't safe: skipped. */
   protected cantDelete(scenes: DuplicateScene[] | null): DuplicateScene[] {
     return this.multiFile(scenes).filter((scene) => this.diskPlan(scene) === null);
@@ -311,7 +335,7 @@ export class DuplicatesPageComponent implements OnInit {
         deleteFile ? 'Deleted' : 'Removed from Stash',
         one
           ? deleteFile
-            ? `${one.file?.basename ?? one.title} was deleted.`
+            ? this.deletedText(one, plans.get(one) ?? null)
             : 'The file was left on disk.'
           : `${removed.size} ${removed.size === 1 ? 'copy' : 'copies'} ${deleteFile ? 'deleted' : 'removed, files left on disk'}.`,
       );
