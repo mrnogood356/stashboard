@@ -171,8 +171,11 @@ export interface StashDuplicateScene {
    * of several, the one whose fingerprint is nearest another copy's.
    */
   fileMatched: boolean;
-  /** With `fileMatched` on a scene of several files: the copies `file` is near. */
-  matchesScenes: string[];
+  /**
+   * On a scene of several files, each file and the copies it's near by
+   * fingerprint: a file near the kept copy is a copy of it.
+   */
+  filesNear: Array<{ path: string | null; scenes: string[] }>;
   file: {
     path: string | null;
     basename: string | null;

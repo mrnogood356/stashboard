@@ -3167,7 +3167,46 @@ describe('StashAdapter', () => {
       expect(group[2]).toMatchObject({
         fileMatched: true,
         file: { path: '/c1.mkv' },
-        matchesScenes: ['2'],
+        filesNear: [
+          { path: '/c1.mkv', scenes: ['2'] },
+          { path: '/c2.mkv', scenes: [] },
+        ],
+      });
+    });
+
+    it('says when every file of a scene is near the same copy', async () => {
+      const print = (phash: string) => [{ type: 'phash', value: phash }];
+      const x = 'ff00ff00ff00ff00';
+      fetchMock.mockResolvedValueOnce(
+        ok({
+          findDuplicateScenes: [
+            [
+              {
+                id: '1',
+                title: 'A',
+                files: [{ path: '/a.mkv', fingerprints: print(x) }],
+              },
+              {
+                id: '2',
+                title: 'B',
+                files: [
+                  { path: '/b-1080.mkv', fingerprints: print(x) },
+                  { path: '/b-720.mkv', fingerprints: print(x) },
+                ],
+              },
+            ],
+          ],
+        }),
+      );
+
+      const [group] = await adapter.findDuplicateScenes(config, 0);
+
+      // Both of B's files are copies of A.
+      expect(group[1]).toMatchObject({
+        filesNear: [
+          { path: '/b-1080.mkv', scenes: ['1'] },
+          { path: '/b-720.mkv', scenes: ['1'] },
+        ],
       });
     });
 

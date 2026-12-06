@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { Subject, of, throwError } from 'rxjs';
@@ -354,7 +355,11 @@ describe('DuplicatesPageComponent', () => {
       ...scene('c', 480),
       fileCount: 2,
       fileMatched: true,
-      matchesScenes: ['a'],
+      // The copy of the kept one is its second file, not the one shown.
+      filesNear: [
+        { path: '/data/c.mp4', scenes: [] },
+        { path: '/data/c-copy.mp4', scenes: ['a'] },
+      ],
     };
     const groups: DuplicateGroup[] = [
       { suggestedKeepId: 'a', scenes: [scene('a', 1080), scene('b', 720), multi] },
@@ -363,19 +368,133 @@ describe('DuplicatesPageComponent', () => {
       duplicates: vi.fn().mockReturnValue(of(groups)),
       deleteScene: vi.fn().mockReturnValue(of(undefined)),
     };
-    const { fixture, root } = await render(library);
+    const { fixture, root, notifications } = await render(library);
 
     root.querySelectorAll<HTMLButtonElement>('.copy .btn.danger')[1].click();
     fixture.detectChanges();
     expect(document.querySelector('[data-testid="multi-file-note"]')?.textContent).toContain(
-      'deletes only this copy’s file',
+      'deletes only c-copy.mp4',
     );
     button(root, 'Delete the file from disk').click();
     await settle(fixture);
     // Its own file only, and nothing carried over: the scene stays.
-    expect(library.deleteScene.mock.calls).toEqual([['c', true, true, undefined, '/data/c.mp4']]);
+    expect(library.deleteScene.mock.calls).toEqual([
+      ['c', true, true, undefined, '/data/c-copy.mp4'],
+    ]);
+    expect(notifications.success).toHaveBeenCalledWith(
+      'Deleted',
+      'c-copy.mp4 was deleted; the scene keeps its other files.',
+    );
     // The scene stays and may still be a copy, so the list is asked for again.
     expect(library.duplicates).toHaveBeenCalledTimes(2);
+  });
+
+  it('deletes a scene whose files are all copies of the kept one', async () => {
+    // Two files, both the same video as the one kept.
+    const multi = {
+      ...scene('c', 480),
+      fileCount: 2,
+      fileMatched: false,
+      filesNear: [
+        { path: '/data/c.mp4', scenes: ['a'] },
+        { path: '/data/c-720.mp4', scenes: ['a'] },
+      ],
+    };
+    const groups: DuplicateGroup[] = [{ suggestedKeepId: 'a', scenes: [scene('a', 1080), multi] }];
+    const library = {
+      duplicates: vi.fn().mockReturnValue(of(groups)),
+      deleteScene: vi.fn().mockReturnValue(of(undefined)),
+    };
+    const { fixture, root, notifications } = await render(library);
+
+    root.querySelectorAll<HTMLButtonElement>('.copy .btn.danger')[0].click();
+    fixture.detectChanges();
+    expect(document.querySelector('[data-testid="multi-file-note"]')?.textContent).toContain(
+      'every one is a copy of the kept one',
+    );
+    button(root, 'Delete the file from disk').click();
+    await settle(fixture);
+    // The whole scene, with its details carried to the kept one.
+    expect(library.deleteScene.mock.calls).toEqual([
+      ['c', true, false, 'a', undefined, ['/data/c.mp4', '/data/c-720.mp4']],
+    ]);
+    expect(notifications.success).toHaveBeenCalledWith(
+      'Deleted',
+      'Scene c and its 2 files were deleted.',
+    );
+  });
+
+  it('loads the list again when the scene’s files changed since it was loaded', async () => {
+    const multi = {
+      ...scene('c', 480),
+      fileCount: 2,
+      fileMatched: false,
+      filesNear: [
+        { path: '/data/c.mp4', scenes: ['a'] },
+        { path: '/data/c-720.mp4', scenes: ['a'] },
+      ],
+    };
+    const groups: DuplicateGroup[] = [{ suggestedKeepId: 'a', scenes: [scene('a', 1080), multi] }];
+    const message =
+      'This scene’s files have changed since the list was loaded, so nothing was deleted. Refresh and try again.';
+    const library = {
+      duplicates: vi.fn().mockReturnValue(of(groups)),
+      deleteScene: vi
+        .fn()
+        .mockReturnValue(
+          throwError(
+            () => new HttpErrorResponse({ status: 400, error: { statusCode: 400, message } }),
+          ),
+        ),
+    };
+    const { fixture, root, notifications } = await render(library);
+    const loads = library.duplicates.mock.calls.length;
+
+    root.querySelectorAll<HTMLButtonElement>('.copy .btn.danger')[0].click();
+    fixture.detectChanges();
+    button(root, 'Delete the file from disk').click();
+    await settle(fixture);
+
+    // Not "check Stash and try again": the same files would be refused again.
+    expect(notifications.error).toHaveBeenCalledWith(
+      "Couldn't delete that scene",
+      'This scene’s files have changed since the list was loaded, so nothing was deleted. The list has been loaded again, so check it and try again.',
+    );
+    expect(library.duplicates.mock.calls.length).toBe(loads + 1);
+    expect(button(root, 'Delete the file from disk')).toBeUndefined();
+  });
+
+  it('says which scenes go whole and which lose one file before removing extras', async () => {
+    const whole = {
+      ...scene('b', 720),
+      fileCount: 2,
+      filesNear: [
+        { path: '/data/b.mp4', scenes: ['a'] },
+        { path: '/data/b-720.mp4', scenes: ['a'] },
+      ],
+    };
+    const oneFile = {
+      ...scene('c', 480),
+      fileCount: 2,
+      filesNear: [
+        { path: '/data/c.mp4', scenes: ['a'] },
+        { path: '/data/other.mp4', scenes: [] },
+      ],
+    };
+    const groups: DuplicateGroup[] = [
+      { suggestedKeepId: 'a', scenes: [scene('a', 1080), whole, oneFile] },
+    ];
+    const library = {
+      duplicates: vi.fn().mockReturnValue(of(groups)),
+      deleteScene: vi.fn().mockReturnValue(of(undefined)),
+    };
+    const { fixture, root } = await render(library);
+
+    root.querySelector<HTMLButtonElement>('[data-testid="remove-extras"]')!.click();
+    fixture.detectChanges();
+    const note = document.querySelector('[data-testid="multi-file-note"]')?.textContent ?? '';
+    expect(note).toContain('For 1, deleting from disk deletes only the copy’s own file');
+    expect(note).toContain('For 1, every file is a copy of the kept one');
   });
 
   it('never deletes from disk a file that isn’t a copy of the kept one', async () => {
@@ -384,7 +503,10 @@ describe('DuplicatesPageComponent', () => {
       ...scene('c', 480),
       fileCount: 2,
       fileMatched: true,
-      matchesScenes: ['b'],
+      filesNear: [
+        { path: '/data/c.mp4', scenes: ['b'] },
+        { path: '/data/other.mp4', scenes: [] },
+      ],
     };
     const groups: DuplicateGroup[] = [
       { suggestedKeepId: 'a', scenes: [scene('a', 1080), scene('b', 720), multi] },

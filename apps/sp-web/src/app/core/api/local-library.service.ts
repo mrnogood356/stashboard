@@ -212,8 +212,8 @@ export interface DuplicateScene {
   fileCount?: number;
   /** Whether `file` is surely the one that made it a copy (of several, by fingerprint). */
   fileMatched?: boolean;
-  /** For a scene of several files: the copies its `file` is near by fingerprint. */
-  matchesScenes?: string[];
+  /** On a scene of several files: each file and the copies it's near by fingerprint. */
+  filesNear?: Array<{ path: string | null; scenes: string[] }>;
   file: {
     path: string | null;
     basename: string | null;
@@ -477,6 +477,8 @@ export class LocalLibraryService {
     carryTo?: string,
     /** Duplicates: on a scene with more files, delete only this one. */
     filePath?: string,
+    /** Duplicates: the files it was checked to have; refused if they differ now. */
+    files?: string[],
   ): Observable<void> {
     let params = new HttpParams().set('deleteFile', String(deleteFile));
     if (onlyFile) {
@@ -487,6 +489,9 @@ export class LocalLibraryService {
     }
     if (filePath) {
       params = params.set('filePath', filePath);
+    }
+    for (const file of files ?? []) {
+      params = params.append('files', file);
     }
     return this.http.delete<void>(`/api/local/scenes/${enc(sceneId)}`, { params });
   }

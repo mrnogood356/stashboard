@@ -152,6 +152,31 @@ describe('LocalLibraryService', () => {
     expect(stash.removeExtraFile).not.toHaveBeenCalled();
   });
 
+  it('never deletes a scene whose files changed since they were checked', async () => {
+    // Checked with two files, both copies; a third was added since.
+    stash.getOrganizerScene.mockResolvedValue({
+      files: [
+        { id: 'f1', path: '/a' },
+        { id: 'f2', path: '/b' },
+        { id: 'f3', path: '/new' },
+      ],
+    });
+    await expect(
+      service.deleteScene('9', true, false, undefined, ['/a', '/b']),
+    ).rejects.toThrow('files have changed');
+    expect(stash.deleteScene).not.toHaveBeenCalled();
+
+    // Still just those two: the scene goes.
+    stash.getOrganizerScene.mockResolvedValue({
+      files: [
+        { id: 'f1', path: '/a' },
+        { id: 'f2', path: '/b' },
+      ],
+    });
+    await service.deleteScene('9', true, false, undefined, ['/b', '/a']);
+    expect(stash.deleteScene).toHaveBeenCalledWith(config, '9', true);
+  });
+
   it('never deletes the whole scene when the copy’s file is its last one', async () => {
     // Opened with two files; the other went before the delete was confirmed.
     stash.getOrganizerScene.mockResolvedValue({
@@ -1024,7 +1049,7 @@ describe('LocalLibraryService', () => {
       organized: false,
       fileCount: 1,
       fileMatched: true,
-      matchesScenes: [],
+      filesNear: [],
       file: {
         path: null,
         basename: null,
@@ -1062,7 +1087,7 @@ describe('LocalLibraryService', () => {
       organized: false,
       fileCount: 1,
       fileMatched: true,
-      matchesScenes: [],
+      filesNear: [],
       file: {
         path: null,
         basename: null,

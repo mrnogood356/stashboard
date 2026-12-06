@@ -1,5 +1,6 @@
 import { SheetComponent } from '../../shared/sheet/sheet.component';
 import { Component, OnInit, inject, signal } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { Router, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
@@ -173,16 +174,60 @@ export class DuplicatesPageComponent implements OnInit {
   }
 
   /**
-   * Scenes with more files where it isn't known which one is a copy of the
-   * kept one: never deleted from disk, so a file that isn't a copy can't go.
+   * What deleting this copy from disk deletes, judged against the copy kept
+   * in its set: the whole scene when all its files are copies of that one,
+   * just the file when one is, and nothing when that can't be told (so a
+   * file that isn't a copy never goes).
    */
-  protected cantDelete(scenes: DuplicateScene[] | null): DuplicateScene[] {
-    return this.multiFile(scenes).filter(
-      (scene) =>
-        !scene.fileMatched ||
-        !scene.file?.path ||
-        !(scene.matchesScenes ?? []).includes(this.keeperFor(scene) ?? ''),
+  protected diskPlan(scene: DuplicateScene): 'scene' | { path: string } | null {
+    if ((scene.fileCount ?? 1) <= 1) {
+      return 'scene';
+    }
+    const keep = this.keeperFor(scene);
+    const files = scene.filesNear ?? [];
+    const copies = files.filter(
+      (file): file is { path: string; scenes: string[] } =>
+        !!file.path && !!keep && file.scenes.includes(keep),
     );
+    if (files.length === scene.fileCount && copies.length === files.length) {
+      return 'scene';
+    }
+    return copies.length === 1 ? { path: copies[0].path } : null;
+  }
+
+  /** The file a copy loses when only that goes, by name. */
+  protected planFile(scene: DuplicateScene): string | null {
+    const plan = this.diskPlan(scene);
+    return plan && plan !== 'scene' ? plan.path.split(/[\\/]/).pop() || plan.path : null;
+  }
+
+  /** Multi-file scenes deleting from disk deletes whole: all their files are copies. */
+  protected wholeScenes(scenes: DuplicateScene[] | null): DuplicateScene[] {
+    return this.multiFile(scenes).filter((scene) => this.diskPlan(scene) === 'scene');
+  }
+
+  /** Multi-file scenes that lose just one file and stay. */
+  protected oneFileScenes(scenes: DuplicateScene[] | null): DuplicateScene[] {
+    return this.multiFile(scenes).filter((scene) => {
+      const plan = this.diskPlan(scene);
+      return plan !== null && plan !== 'scene';
+    });
+  }
+
+  /** What was deleted, by the plan it was deleted by. */
+  private deletedText(scene: DuplicateScene, plan: 'scene' | { path: string } | null): string {
+    if (plan && plan !== 'scene') {
+      return `${plan.path.split(/[\\/]/).pop() || plan.path} was deleted; the scene keeps its other files.`;
+    }
+    if ((scene.fileCount ?? 1) > 1) {
+      return `${scene.title} and its ${scene.fileCount} files were deleted.`;
+    }
+    return `${scene.file?.basename ?? scene.title} was deleted.`;
+  }
+
+  /** Scenes with more files where deleting from disk isn't safe: skipped. */
+  protected cantDelete(scenes: DuplicateScene[] | null): DuplicateScene[] {
+    return this.multiFile(scenes).filter((scene) => this.diskPlan(scene) === null);
   }
 
   /** The copy kept in the set this scene is in. */
@@ -221,9 +266,16 @@ export class DuplicatesPageComponent implements OnInit {
     let filesOnly = 0;
     const skipped = deleteFile ? this.cantDelete(scenes) : [];
     // A scene with more files loses only this copy's file and stays, so
-    // there's nothing to carry over from it.
-    const fileOnly = new Set(deleteFile ? this.multiFile(scenes) : []);
+    // there's nothing to carry over from it; one whose files are all
+    // copies of the kept one goes whole, like any other copy.
+    const plans = new Map(scenes.map((scene) => [scene, this.diskPlan(scene)] as const));
+    const fileOnly = new Set(
+      deleteFile ? this.multiFile(scenes).filter((scene) => plans.get(scene) !== 'scene') : [],
+    );
     let failed: DuplicateScene | null = null;
+    // Set when the server refused because the list is out of date (a file
+    // was added or removed since): trying the same again can't work.
+    let stale: string | null = null;
     for (const scene of scenes) {
       if (skipped.includes(scene)) {
         continue;
@@ -236,29 +288,49 @@ export class DuplicatesPageComponent implements OnInit {
                 true,
                 true,
                 undefined,
-                scene.file?.path ?? undefined,
+                (plans.get(scene) as { path: string }).path,
               )
-            : this.library.deleteScene(
-                scene.id,
-                deleteFile,
-                deleteFile,
-                this.carryOver ? keeperOf.get(scene.id) : undefined,
-              ),
+            : deleteFile && (scene.fileCount ?? 1) > 1
+              ? // All its files are copies: the whole scene goes on purpose,
+                // and only while it still has just those files.
+                this.library.deleteScene(
+                  scene.id,
+                  true,
+                  false,
+                  this.carryOver ? keeperOf.get(scene.id) : undefined,
+                  undefined,
+                  (scene.filesNear ?? []).map((file) => file.path ?? ''),
+                )
+              : this.library.deleteScene(
+                  scene.id,
+                  deleteFile,
+                  deleteFile,
+                  this.carryOver ? keeperOf.get(scene.id) : undefined,
+                ),
         );
         removed.add(scene.id);
         if (fileOnly.has(scene)) {
           filesOnly++;
         }
         this.progress.update((value) => (value ? { ...value, done: value.done + 1 } : value));
-      } catch {
+      } catch (error: unknown) {
         failed = scene;
+        if (
+          error instanceof HttpErrorResponse &&
+          error.status === 400 &&
+          typeof error.error?.message === 'string'
+        ) {
+          stale = error.error.message as string;
+        }
         break;
       }
     }
     this.deleting.set(false);
     this.progress.set(null);
-    // After a failure the sheet stays open with what's left, to try again.
-    this.pending.set(failed ? scenes.filter((scene) => !removed.has(scene.id)) : null);
+    // After a failure the sheet stays open with what's left, to try again;
+    // unless the list was out of date, when it's loaded again and the copies
+    // are confirmed afresh.
+    this.pending.set(failed && !stale ? scenes.filter((scene) => !removed.has(scene.id)) : null);
     this.groups.update((groups) =>
       groups
         .map((group) => ({
@@ -267,7 +339,7 @@ export class DuplicatesPageComponent implements OnInit {
         }))
         .filter((group) => group.scenes.length > 1),
     );
-    if (this.loadRequest !== loadAtStart || filesOnly > 0) {
+    if (this.loadRequest !== loadAtStart || filesOnly > 0 || stale) {
       this.load();
     }
     if (removed.size > 0) {
@@ -276,7 +348,7 @@ export class DuplicatesPageComponent implements OnInit {
         deleteFile ? 'Deleted' : 'Removed from Stash',
         one
           ? deleteFile
-            ? `${one.file?.basename ?? one.title} was deleted.`
+            ? this.deletedText(one, plans.get(one) ?? null)
             : 'The file was left on disk.'
           : `${removed.size} ${removed.size === 1 ? 'copy' : 'copies'} ${deleteFile ? 'deleted' : 'removed, files left on disk'}.`,
       );
@@ -287,7 +359,12 @@ export class DuplicatesPageComponent implements OnInit {
         `${skipped.length === 1 ? 'Its scene has' : 'Their scenes have'} more than one file, and deleting from disk would delete them all. Remove ${skipped.length === 1 ? 'it' : 'them'} from Stash only, or delete the extra file in Stash.`,
       );
     }
-    if (failed) {
+    if (failed && stale) {
+      this.notifications.error(
+        "Couldn't delete that scene",
+        `${removed.size > 0 ? `Stopped at ${failed.file?.basename ?? failed.title}. ` : ''}${stale.replace(/ Refresh and try again\.$/, '')} The list has been loaded again, so check it and try again.`,
+      );
+    } else if (failed) {
       this.notifications.error(
         "Couldn't delete that scene",
         removed.size > 0

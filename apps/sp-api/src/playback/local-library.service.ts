@@ -1421,6 +1421,25 @@ export class LocalLibraryService {
   }
 
   /**
+   * Refuses unless the scene has exactly these files now: Duplicates checked
+   * them all to be copies, and one added since mustn't be deleted with them.
+   */
+  async sameFiles(sceneId: string, files: string[]): Promise<void> {
+    const config = await this.playback.getStashConfig();
+    const scene = await this.stash.getOrganizerScene(config, sceneId);
+    const now = (scene?.files ?? []).map((file) => file.path).sort();
+    const expected = [...new Set(files)].sort();
+    if (
+      now.length !== expected.length ||
+      now.some((path, at) => path !== expected[at])
+    ) {
+      throw new BadRequestException(
+        'This scene’s files have changed since the list was loaded, so nothing was deleted. Refresh and try again.',
+      );
+    }
+  }
+
+  /**
    * `onlyFile`: Duplicates removes one copy, so a scene with more than one
    * file never loses them all. Given the copy's own `filePath`, just that
    * file is deleted from disk and the scene keeps the others ('file');
@@ -1432,7 +1451,12 @@ export class LocalLibraryService {
     deleteFile: boolean,
     onlyFile = false,
     filePath?: string,
+    /** The files it was checked to have: refused when they differ now. */
+    files?: string[],
   ): Promise<'scene' | 'file'> {
+    if (files) {
+      await this.sameFiles(sceneId, files);
+    }
     const config = await this.playback.getStashConfig();
     if (deleteFile && onlyFile) {
       const scene = await this.stash.getOrganizerScene(config, sceneId);
