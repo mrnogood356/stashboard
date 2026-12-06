@@ -363,8 +363,31 @@ export class OrganizerService
     return (await this.proposalStore()).size;
   }
 
-  /** Forgets found matches you said no to; the scenes stay unmatched. */
+  /**
+   * Forgets found matches you said no to; the scenes stay unmatched. The
+   * matches it offered are remembered, so the next Match all doesn't offer
+   * them for that scene again.
+   */
   async dismissProposals(sceneIds: string[]): Promise<{ left: number }> {
+    const store = await this.proposalStore();
+    const wrong = sceneIds.flatMap((sceneId) => {
+      const entry = store.get(sceneId);
+      return entry
+        ? [entry.dto.match, ...entry.dto.alternatives].map((candidate) => ({
+            sceneId,
+            candidateId: candidate.id,
+          }))
+        : [];
+    });
+    if (wrong.length > 0) {
+      await this.prisma.dismissedMatch
+        .createMany({ data: wrong, skipDuplicates: true })
+        .catch((error: unknown) =>
+          this.logger.warn(
+            `Couldn't remember the dismissed matches: ${messageOf(error)}`,
+          ),
+        );
+    }
     await this.forgetProposals(sceneIds);
     this.logger.log(`Dismissed ${sceneIds.length} found match(es).`);
     return { left: (await this.proposalStore()).size };
@@ -406,7 +429,11 @@ export class OrganizerService
     candidates: MatchCandidateDto[],
   ): Promise<boolean> {
     const choices: StoredProposal['choices'] = {};
+    const dismissed = await this.dismissedFor(scene.id);
     const listed = candidates.filter((candidate) => {
+      if (dismissed.has(candidate.id)) {
+        return false;
+      }
       const cached = this.candidates.get(cacheKey(scene.id, candidate.id));
       if (cached) {
         choices[candidate.id] = {
@@ -417,7 +444,8 @@ export class OrganizerService
       return !!cached;
     });
     const [best, ...alternatives] = listed;
-    if (!best) {
+    // With the wrong ones left out, a weak guess isn't worth checking either.
+    if (!best || best.confidence === 'weak') {
       return false;
     }
     const entry: StoredProposal = {
@@ -433,6 +461,19 @@ export class OrganizerService
     (await this.proposalStore()).set(scene.id, entry);
     await this.storeProposal(scene.id, entry);
     return true;
+  }
+
+  /** The matches you said were wrong for a scene. */
+  private async dismissedFor(sceneId: string): Promise<Set<string>> {
+    const rows = await this.prisma.dismissedMatch
+      .findMany({ where: { sceneId }, select: { candidateId: true } })
+      .catch((error: unknown) => {
+        this.logger.warn(
+          `Couldn't read the dismissed matches: ${messageOf(error)}`,
+        );
+        return [];
+      });
+    return new Set(rows.map((row) => row.candidateId));
   }
 
   /** The found matches, read from the database the first time. */

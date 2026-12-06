@@ -122,10 +122,12 @@ describe('OrganizerService', () => {
   let catalog: Record<string, jest.Mock>;
   /** The match_proposal table, kept between service instances in a test. */
   let proposalRows: Map<string, unknown>;
+  let dismissedRows: Set<string>;
   let makeService: () => OrganizerService;
 
   beforeEach(() => {
     proposalRows = new Map();
+    dismissedRows = new Set();
     settings = {
       key: 'GLOBAL',
       renamePattern: '{studio}/{date} - {title}',
@@ -167,6 +169,28 @@ describe('OrganizerService', () => {
       sceneStashAlias: {
         upsert: jest.fn().mockResolvedValue({}),
         findMany: jest.fn().mockResolvedValue([]),
+      },
+      dismissedMatch: {
+        createMany: jest.fn(
+          ({
+            data,
+          }: {
+            data: Array<{ sceneId: string; candidateId: string }>;
+          }) => {
+            data.forEach((row) =>
+              dismissedRows.add(`${row.sceneId}|${row.candidateId}`),
+            );
+            return Promise.resolve({ count: data.length });
+          },
+        ),
+        findMany: jest.fn(({ where }: { where: { sceneId: string } }) =>
+          Promise.resolve(
+            [...dismissedRows]
+              .map((key) => key.split('|'))
+              .filter(([sceneId]) => sceneId === where.sceneId)
+              .map(([, candidateId]) => ({ candidateId })),
+          ),
+        ),
       },
       matchProposal: {
         findMany: jest.fn(() =>
@@ -1125,6 +1149,35 @@ describe('OrganizerService', () => {
     });
     await expect(service.startSaveProposals(['7'])).rejects.toThrow(/gone/);
     expect(proposalRows.size).toBe(0);
+  });
+
+  it('doesn’t offer a match you dismissed for that scene again', async () => {
+    const other: StashdbMatchScene = {
+      ...remote,
+      id: 'remote-2',
+      title: 'Another Scene',
+    };
+    stashdb.findScenesByFingerprints.mockResolvedValue([[remote, other]]);
+    service.startAutoMatch();
+    await waitUntilIdle(service);
+    await service.dismissProposals(['7']);
+
+    service.startAutoMatch();
+    await waitUntilIdle(service);
+    await expect(service.matchProposals()).resolves.toEqual([]);
+
+    // A match it hasn't offered before still is.
+    const newer: StashdbMatchScene = {
+      ...remote,
+      id: 'remote-3',
+      title: 'Newer',
+    };
+    stashdb.findScenesByFingerprints.mockResolvedValue([[remote, newer]]);
+    service.startAutoMatch();
+    await waitUntilIdle(service);
+    const proposals = await service.matchProposals();
+    expect(proposals.map((entry) => entry.match.title)).toEqual(['Newer']);
+    expect(proposals[0].alternatives).toEqual([]);
   });
 
   it('keeps found matches through a restart, without any API key', async () => {
