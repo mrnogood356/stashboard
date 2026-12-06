@@ -203,12 +203,16 @@
           <p class="notice multi-file" data-testid="multi-file-note">
             <i class="pi pi-info-circle" aria-hidden="true"></i>
             <span>
-              @if (scenes.length === 1 && cantDelete(scenes).length === 1) {
+              @if (scenes.length === 1 && diskPlan(scenes[0]) === 'scene') {
+                This scene has {{ scenes[0].fileCount }} files, and every one is a copy of the kept
+                one, so deleting from disk deletes the scene and all its files.
+              } @else if (scenes.length === 1 && cantDelete(scenes).length === 1) {
                 This scene has more than one file, and which one is a copy of the kept one can’t be
                 told, so only removing from Stash is offered.
               } @else if (scenes.length === 1) {
-                This scene has more than one file. Deleting from disk deletes only this copy’s file;
-                the scene stays with its other files, plays and details, so nothing is brought over.
+                This scene has more than one file. Deleting from disk deletes only
+                {{ planFile(scenes[0]) }}; the scene stays with its other files, plays and details,
+                so nothing is brought over.
               } @else {
                 {{ multiFile(scenes).length }} of these scenes have more than one file. For those,
                 deleting from disk deletes only the copy’s own file, and the scene stays with its

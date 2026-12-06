@@ -64,21 +64,22 @@ export abstract class StashFilesApi extends StashJobsApi {
               : [],
           );
           const pick = matching.length === 1 ? matching[0] : null;
-          // Stash chains a group (A near B, B near C), so the copies that
-          // file is near: only a keeper among them makes it the copy of it.
-          const near =
-            pick === null
+          // For each of its files, the copies it's near. Stash chains a group
+          // (A near B, B near C), so only a file near the kept copy is a copy
+          // of it; which that is depends on the copy you keep.
+          const near = hashes[index].map((mine) =>
+            mine === null
               ? []
               : scenes.flatMap((other, at) =>
                   at !== index &&
                   hashes[at].some(
                     (hash) =>
-                      hash !== null &&
-                      hammingDistance(hash, hashes[index][pick]!) <= distance,
+                      hash !== null && hammingDistance(hash, mine) <= distance,
                   )
                     ? [this.normalizeOptionalString(other.id) ?? '']
                     : [],
-                );
+                ),
+          );
           const parsed = this.toDuplicateScene(scene, pick, near);
           return parsed ? [parsed] : [];
         });
@@ -210,7 +211,7 @@ export abstract class StashFilesApi extends StashJobsApi {
   protected toDuplicateScene(
     scene: Record<string, unknown>,
     matchedFile: number | null = null,
-    matchesScenes: string[] = [],
+    near: string[][] = [],
   ): StashDuplicateScene | null {
     const num = (value: unknown) =>
       typeof value === 'number'
@@ -239,7 +240,15 @@ export abstract class StashFilesApi extends StashJobsApi {
       organized: scene.organized === true,
       fileCount: files.length,
       fileMatched: files.length <= 1 || matchedFile !== null,
-      matchesScenes: matchedFile === null ? [] : matchesScenes.filter(Boolean),
+      filesNear:
+        files.length > 1
+          ? files.map((entry: unknown, at) => ({
+              path: this.normalizeOptionalString(
+                (entry as { path?: unknown } | null)?.path,
+              ),
+              scenes: (near[at] ?? []).filter(Boolean),
+            }))
+          : [],
       file: file
         ? {
             path: this.normalizeOptionalString(file.path),

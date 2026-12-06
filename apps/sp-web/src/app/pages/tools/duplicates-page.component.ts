@@ -173,16 +173,36 @@ export class DuplicatesPageComponent implements OnInit {
   }
 
   /**
-   * Scenes with more files where it isn't known which one is a copy of the
-   * kept one: never deleted from disk, so a file that isn't a copy can't go.
+   * What deleting this copy from disk deletes, judged against the copy kept
+   * in its set: the whole scene when all its files are copies of that one,
+   * just the file when one is, and nothing when that can't be told (so a
+   * file that isn't a copy never goes).
    */
-  protected cantDelete(scenes: DuplicateScene[] | null): DuplicateScene[] {
-    return this.multiFile(scenes).filter(
-      (scene) =>
-        !scene.fileMatched ||
-        !scene.file?.path ||
-        !(scene.matchesScenes ?? []).includes(this.keeperFor(scene) ?? ''),
+  protected diskPlan(scene: DuplicateScene): 'scene' | { path: string } | null {
+    if ((scene.fileCount ?? 1) <= 1) {
+      return 'scene';
+    }
+    const keep = this.keeperFor(scene);
+    const files = scene.filesNear ?? [];
+    const copies = files.filter(
+      (file): file is { path: string; scenes: string[] } =>
+        !!file.path && !!keep && file.scenes.includes(keep),
     );
+    if (files.length === scene.fileCount && copies.length === files.length) {
+      return 'scene';
+    }
+    return copies.length === 1 ? { path: copies[0].path } : null;
+  }
+
+  /** The file a copy loses when only that goes, by name. */
+  protected planFile(scene: DuplicateScene): string | null {
+    const plan = this.diskPlan(scene);
+    return plan && plan !== 'scene' ? plan.path.split(/[\\/]/).pop() || plan.path : null;
+  }
+
+  /** Scenes with more files where deleting from disk isn't safe: skipped. */
+  protected cantDelete(scenes: DuplicateScene[] | null): DuplicateScene[] {
+    return this.multiFile(scenes).filter((scene) => this.diskPlan(scene) === null);
   }
 
   /** The copy kept in the set this scene is in. */
@@ -221,8 +241,12 @@ export class DuplicatesPageComponent implements OnInit {
     let filesOnly = 0;
     const skipped = deleteFile ? this.cantDelete(scenes) : [];
     // A scene with more files loses only this copy's file and stays, so
-    // there's nothing to carry over from it.
-    const fileOnly = new Set(deleteFile ? this.multiFile(scenes) : []);
+    // there's nothing to carry over from it; one whose files are all
+    // copies of the kept one goes whole, like any other copy.
+    const plans = new Map(scenes.map((scene) => [scene, this.diskPlan(scene)] as const));
+    const fileOnly = new Set(
+      deleteFile ? this.multiFile(scenes).filter((scene) => plans.get(scene) !== 'scene') : [],
+    );
     let failed: DuplicateScene | null = null;
     for (const scene of scenes) {
       if (skipped.includes(scene)) {
@@ -236,12 +260,13 @@ export class DuplicatesPageComponent implements OnInit {
                 true,
                 true,
                 undefined,
-                scene.file?.path ?? undefined,
+                (plans.get(scene) as { path: string }).path,
               )
             : this.library.deleteScene(
                 scene.id,
                 deleteFile,
-                deleteFile,
+                // All its files are copies: the whole scene goes on purpose.
+                deleteFile && (scene.fileCount ?? 1) <= 1,
                 this.carryOver ? keeperOf.get(scene.id) : undefined,
               ),
         );

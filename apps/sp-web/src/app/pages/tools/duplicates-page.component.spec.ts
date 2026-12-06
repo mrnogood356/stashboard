@@ -354,7 +354,10 @@ describe('DuplicatesPageComponent', () => {
       ...scene('c', 480),
       fileCount: 2,
       fileMatched: true,
-      matchesScenes: ['a'],
+      filesNear: [
+        { path: '/data/c.mp4', scenes: ['a'] },
+        { path: '/data/other.mp4', scenes: [] },
+      ],
     };
     const groups: DuplicateGroup[] = [
       { suggestedKeepId: 'a', scenes: [scene('a', 1080), scene('b', 720), multi] },
@@ -368,7 +371,7 @@ describe('DuplicatesPageComponent', () => {
     root.querySelectorAll<HTMLButtonElement>('.copy .btn.danger')[1].click();
     fixture.detectChanges();
     expect(document.querySelector('[data-testid="multi-file-note"]')?.textContent).toContain(
-      'deletes only this copy’s file',
+      'deletes only c.mp4',
     );
     button(root, 'Delete the file from disk').click();
     await settle(fixture);
@@ -378,13 +381,45 @@ describe('DuplicatesPageComponent', () => {
     expect(library.duplicates).toHaveBeenCalledTimes(2);
   });
 
+  it('deletes a scene whose files are all copies of the kept one', async () => {
+    // Two files, both the same video as the one kept.
+    const multi = {
+      ...scene('c', 480),
+      fileCount: 2,
+      fileMatched: false,
+      filesNear: [
+        { path: '/data/c.mp4', scenes: ['a'] },
+        { path: '/data/c-720.mp4', scenes: ['a'] },
+      ],
+    };
+    const groups: DuplicateGroup[] = [{ suggestedKeepId: 'a', scenes: [scene('a', 1080), multi] }];
+    const library = {
+      duplicates: vi.fn().mockReturnValue(of(groups)),
+      deleteScene: vi.fn().mockReturnValue(of(undefined)),
+    };
+    const { fixture, root } = await render(library);
+
+    root.querySelectorAll<HTMLButtonElement>('.copy .btn.danger')[0].click();
+    fixture.detectChanges();
+    expect(document.querySelector('[data-testid="multi-file-note"]')?.textContent).toContain(
+      'every one is a copy of the kept one',
+    );
+    button(root, 'Delete the file from disk').click();
+    await settle(fixture);
+    // The whole scene, with its details carried to the kept one.
+    expect(library.deleteScene.mock.calls).toEqual([['c', true, false, 'a']]);
+  });
+
   it('never deletes from disk a file that isn’t a copy of the kept one', async () => {
     // Its file matches b, but a is the one kept.
     const multi = {
       ...scene('c', 480),
       fileCount: 2,
       fileMatched: true,
-      matchesScenes: ['b'],
+      filesNear: [
+        { path: '/data/c.mp4', scenes: ['b'] },
+        { path: '/data/other.mp4', scenes: [] },
+      ],
     };
     const groups: DuplicateGroup[] = [
       { suggestedKeepId: 'a', scenes: [scene('a', 1080), scene('b', 720), multi] },
