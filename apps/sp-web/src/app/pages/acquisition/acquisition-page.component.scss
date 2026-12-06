@@ -40,6 +40,8 @@ a {
   display: flex;
   gap: 1.25rem;
   overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
   padding-bottom: 0.1rem;
   border-bottom: 1px solid var(--border-subtle);

@@ -47,7 +47,10 @@ h1 {
   display: flex;
   gap: 1.4rem;
   overflow-x: auto;
-  border-bottom: 1px solid var(--border-subtle);
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  /* Inside the row, so the tabs needn't hang over it (see .app-tabs). */
+  box-shadow: inset 0 -1px 0 var(--border-subtle);
   scrollbar-width: none;
 }
 
@@ -59,7 +62,6 @@ h1 {
   flex: none;
   padding: 0.55rem 0 0.6rem;
   border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
   color: var(--text-muted);
   font-size: 0.95rem;
   font-weight: 500;

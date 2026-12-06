@@ -50,6 +50,8 @@ p {
   border-radius: 12px;
   background: var(--chip-bg);
   overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
 }
 
@@ -89,7 +91,9 @@ p {
     grid-auto-flow: column;
     grid-auto-columns: minmax(0, 1fr);
     width: 100%;
-    overflow-x: visible;
+    /* Nothing to scroll here, so nothing is clipped either: the focus ring
+       around a tab stays whole. */
+    overflow: visible;
   }
 
   .segmented button {
