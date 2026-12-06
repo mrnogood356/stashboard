@@ -155,6 +155,11 @@
   margin: 0 0 1rem;
 }
 
+.merge-confirm {
+  /* The sheet leaves its body's spacing to what's in it. */
+  padding: 0.3rem 1rem 1rem;
+}
+
 .sheet-actions {
   display: grid;
   gap: 0.5rem;

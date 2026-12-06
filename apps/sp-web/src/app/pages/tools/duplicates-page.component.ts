@@ -172,6 +172,27 @@ export class DuplicatesPageComponent implements OnInit {
     return (scenes ?? []).filter((scene) => (scene.fileCount ?? 1) > 1);
   }
 
+  /**
+   * Scenes with more files where it isn't known which one is a copy of the
+   * kept one: never deleted from disk, so a file that isn't a copy can't go.
+   */
+  protected cantDelete(scenes: DuplicateScene[] | null): DuplicateScene[] {
+    return this.multiFile(scenes).filter(
+      (scene) =>
+        !scene.fileMatched ||
+        !scene.file?.path ||
+        !(scene.matchesScenes ?? []).includes(this.keeperFor(scene) ?? ''),
+    );
+  }
+
+  /** The copy kept in the set this scene is in. */
+  private keeperFor(scene: DuplicateScene): string | null {
+    const group = this.groups().find((entry) =>
+      entry.scenes.some((other) => other.id === scene.id),
+    );
+    return group ? this.keeper(group) : null;
+  }
+
   protected pendingBytes(): number {
     return (this.pending() ?? []).reduce((sum, scene) => sum + (scene.file?.size ?? 0), 0);
   }
@@ -196,7 +217,12 @@ export class DuplicatesPageComponent implements OnInit {
       }),
     );
     const removed = new Set<string>();
-    const skipped = deleteFile ? this.multiFile(scenes) : [];
+    // Scenes that lost only a file stay, maybe still copies of each other.
+    let filesOnly = 0;
+    const skipped = deleteFile ? this.cantDelete(scenes) : [];
+    // A scene with more files loses only this copy's file and stays, so
+    // there's nothing to carry over from it.
+    const fileOnly = new Set(deleteFile ? this.multiFile(scenes) : []);
     let failed: DuplicateScene | null = null;
     for (const scene of scenes) {
       if (skipped.includes(scene)) {
@@ -204,14 +230,25 @@ export class DuplicatesPageComponent implements OnInit {
       }
       try {
         await firstValueFrom(
-          this.library.deleteScene(
-            scene.id,
-            deleteFile,
-            deleteFile,
-            this.carryOver ? keeperOf.get(scene.id) : undefined,
-          ),
+          fileOnly.has(scene)
+            ? this.library.deleteScene(
+                scene.id,
+                true,
+                true,
+                undefined,
+                scene.file?.path ?? undefined,
+              )
+            : this.library.deleteScene(
+                scene.id,
+                deleteFile,
+                deleteFile,
+                this.carryOver ? keeperOf.get(scene.id) : undefined,
+              ),
         );
         removed.add(scene.id);
+        if (fileOnly.has(scene)) {
+          filesOnly++;
+        }
         this.progress.update((value) => (value ? { ...value, done: value.done + 1 } : value));
       } catch {
         failed = scene;
@@ -226,11 +263,11 @@ export class DuplicatesPageComponent implements OnInit {
       groups
         .map((group) => ({
           ...group,
-          scenes: group.scenes.filter((entry) => !removed.has(entry.id)),
+          scenes: group.scenes.filter((entry) => !removed.has(entry.id) || fileOnly.has(entry)),
         }))
         .filter((group) => group.scenes.length > 1),
     );
-    if (this.loadRequest !== loadAtStart) {
+    if (this.loadRequest !== loadAtStart || filesOnly > 0) {
       this.load();
     }
     if (removed.size > 0) {

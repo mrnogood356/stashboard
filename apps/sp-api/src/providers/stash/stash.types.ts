@@ -166,6 +166,13 @@ export interface StashDuplicateScene {
   organized: boolean;
   /** How many files the scene has; deleting the scene from disk deletes all of them. */
   fileCount: number;
+  /**
+   * Whether `file` is surely the one that made it a copy: its only file, or,
+   * of several, the one whose fingerprint is nearest another copy's.
+   */
+  fileMatched: boolean;
+  /** With `fileMatched` on a scene of several files: the copies `file` is near. */
+  matchesScenes: string[];
   file: {
     path: string | null;
     basename: string | null;
