@@ -1024,6 +1024,7 @@ describe('LocalLibraryService', () => {
       organized: false,
       fileCount: 1,
       fileMatched: true,
+      matchesScenes: [],
       file: {
         path: null,
         basename: null,
@@ -1061,6 +1062,7 @@ describe('LocalLibraryService', () => {
       organized: false,
       fileCount: 1,
       fileMatched: true,
+      matchesScenes: [],
       file: {
         path: null,
         basename: null,

@@ -3128,6 +3128,49 @@ describe('StashAdapter', () => {
       expect(group[2]).toMatchObject({ fileMatched: false });
     });
 
+    it('says which copies a file is near when Stash chains a group', async () => {
+      const print = (phash: string) => [{ type: 'phash', value: phash }];
+      fetchMock.mockResolvedValueOnce(
+        ok({
+          findDuplicateScenes: [
+            [
+              {
+                id: '1',
+                title: 'A',
+                files: [
+                  { path: '/a.mkv', fingerprints: print('0000000000000100') },
+                ],
+              },
+              {
+                id: '2',
+                title: 'B',
+                files: [
+                  { path: '/b.mkv', fingerprints: print('000000000000010f') },
+                ],
+              },
+              {
+                id: '3',
+                title: 'C',
+                files: [
+                  { path: '/c1.mkv', fingerprints: print('00000000000001ff') },
+                  { path: '/c2.mkv', fingerprints: print('ffffffffffffffff') },
+                ],
+              },
+            ],
+          ],
+        }),
+      );
+
+      const [group] = await adapter.findDuplicateScenes(config, 4);
+
+      // C's first file is near B but not A: it's a copy of B only.
+      expect(group[2]).toMatchObject({
+        fileMatched: true,
+        file: { path: '/c1.mkv' },
+        matchesScenes: ['2'],
+      });
+    });
+
     it('counts only Stash saying a file is gone as gone', async () => {
       fetchMock.mockResolvedValueOnce(ok({ findFile: null }));
       await expect(adapter.fileInStash(config, '5')).resolves.toBeNull();

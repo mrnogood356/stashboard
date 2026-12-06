@@ -173,11 +173,24 @@ export class DuplicatesPageComponent implements OnInit {
   }
 
   /**
-   * Scenes with more files where it isn't known which one made it a copy:
-   * never deleted from disk, so a file that isn't a copy can't go.
+   * Scenes with more files where it isn't known which one is a copy of the
+   * kept one: never deleted from disk, so a file that isn't a copy can't go.
    */
   protected cantDelete(scenes: DuplicateScene[] | null): DuplicateScene[] {
-    return this.multiFile(scenes).filter((scene) => !scene.fileMatched || !scene.file?.path);
+    return this.multiFile(scenes).filter(
+      (scene) =>
+        !scene.fileMatched ||
+        !scene.file?.path ||
+        !(scene.matchesScenes ?? []).includes(this.keeperFor(scene) ?? ''),
+    );
+  }
+
+  /** The copy kept in the set this scene is in. */
+  private keeperFor(scene: DuplicateScene): string | null {
+    const group = this.groups().find((entry) =>
+      entry.scenes.some((other) => other.id === scene.id),
+    );
+    return group ? this.keeper(group) : null;
   }
 
   protected pendingBytes(): number {

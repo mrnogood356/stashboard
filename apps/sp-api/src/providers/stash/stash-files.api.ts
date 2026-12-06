@@ -63,10 +63,23 @@ export abstract class StashFilesApi extends StashJobsApi {
               ? [at]
               : [],
           );
-          const parsed = this.toDuplicateScene(
-            scene,
-            matching.length === 1 ? matching[0] : null,
-          );
+          const pick = matching.length === 1 ? matching[0] : null;
+          // Stash chains a group (A near B, B near C), so the copies that
+          // file is near: only a keeper among them makes it the copy of it.
+          const near =
+            pick === null
+              ? []
+              : scenes.flatMap((other, at) =>
+                  at !== index &&
+                  hashes[at].some(
+                    (hash) =>
+                      hash !== null &&
+                      hammingDistance(hash, hashes[index][pick]!) <= distance,
+                  )
+                    ? [this.normalizeOptionalString(other.id) ?? '']
+                    : [],
+                );
+          const parsed = this.toDuplicateScene(scene, pick, near);
           return parsed ? [parsed] : [];
         });
       })
@@ -193,6 +206,7 @@ export abstract class StashFilesApi extends StashJobsApi {
   protected toDuplicateScene(
     scene: Record<string, unknown>,
     matchedFile: number | null = null,
+    matchesScenes: string[] = [],
   ): StashDuplicateScene | null {
     const num = (value: unknown) =>
       typeof value === 'number'
@@ -221,6 +235,7 @@ export abstract class StashFilesApi extends StashJobsApi {
       organized: scene.organized === true,
       fileCount: files.length,
       fileMatched: files.length <= 1 || matchedFile !== null,
+      matchesScenes: matchedFile === null ? [] : matchesScenes.filter(Boolean),
       file: file
         ? {
             path: this.normalizeOptionalString(file.path),

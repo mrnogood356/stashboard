@@ -212,6 +212,8 @@ export interface DuplicateScene {
   fileCount?: number;
   /** Whether `file` is surely the one that made it a copy (of several, by fingerprint). */
   fileMatched?: boolean;
+  /** For a scene of several files: the copies its `file` is near by fingerprint. */
+  matchesScenes?: string[];
   file: {
     path: string | null;
     basename: string | null;
