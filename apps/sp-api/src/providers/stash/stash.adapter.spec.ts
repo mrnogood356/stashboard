@@ -3009,7 +3009,7 @@ describe('StashAdapter', () => {
                   },
                   {
                     path: '/copy.mkv',
-                    fingerprints: print('ff00ff00ff00ff01'),
+                    fingerprints: print('ff00ff00ff00ff00'),
                   },
                 ],
               },
@@ -3039,6 +3039,51 @@ describe('StashAdapter', () => {
         fileMatched: false,
         file: { path: '/x.mkv' },
       });
+    });
+
+    it('counts a zero fingerprint, and only a file close enough as the match', async () => {
+      const print = (phash: string) => [{ type: 'phash', value: phash }];
+      fetchMock.mockResolvedValueOnce(
+        ok({
+          findDuplicateScenes: [
+            [
+              {
+                id: '1',
+                title: 'A',
+                files: [
+                  { path: '/a0.mkv', fingerprints: print('0000000000000000') },
+                  { path: '/a1.mkv', fingerprints: print('ffffffffffffffff') },
+                ],
+              },
+              {
+                id: '2',
+                title: 'B',
+                files: [
+                  { path: '/b3.mkv', fingerprints: print('0000000000000003') },
+                  { path: '/b0.mkv', fingerprints: print('0000000000000000') },
+                ],
+              },
+              {
+                id: '3',
+                title: 'C',
+                files: [
+                  { path: '/c1.mkv', fingerprints: print('00000000000000ff') },
+                  { path: '/c2.mkv', fingerprints: print('ffffffff00000000') },
+                ],
+              },
+            ],
+          ],
+        }),
+      );
+
+      const [group] = await adapter.findDuplicateScenes(config, 0);
+
+      expect(group[1]).toMatchObject({
+        fileMatched: true,
+        file: { path: '/b0.mkv' },
+      });
+      // Nearest is 8 bits off, more than exact allows: not known.
+      expect(group[2]).toMatchObject({ fileMatched: false });
     });
 
     it('deletes a scene and optionally its file', async () => {

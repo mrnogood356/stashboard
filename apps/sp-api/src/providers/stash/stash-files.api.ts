@@ -51,7 +51,9 @@ export abstract class StashFilesApi extends StashJobsApi {
           // Of a scene's files, the one that made it a copy: nearest by
           // fingerprint to any other copy's file.
           const others = hashes.flatMap((list, at) =>
-            at === index ? [] : list.filter((hash): hash is bigint => !!hash),
+            at === index
+              ? []
+              : list.filter((hash): hash is bigint => hash !== null),
           );
           let pick: number | null = null;
           let best = Infinity;
@@ -67,7 +69,11 @@ export abstract class StashFilesApi extends StashJobsApi {
               }
             }
           });
-          const parsed = this.toDuplicateScene(scene, pick);
+          // Only a file within the asked-for closeness counts as the match.
+          const parsed = this.toDuplicateScene(
+            scene,
+            best <= distance ? pick : null,
+          );
           return parsed ? [parsed] : [];
         });
       })
