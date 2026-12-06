@@ -341,6 +341,15 @@ export class DeleteSceneQueryDto {
   @IsOptional()
   @Matches(/^\d{1,12}$/)
   carryTo?: string;
+
+  /**
+   * Duplicates: the copy's own file. With onlyFile, a scene with more than
+   * one file loses just this file from disk and keeps the others.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(4096)
+  filePath?: string;
 }
 
 /** Library → Chapters. One value each: a repeated parameter is refused. */

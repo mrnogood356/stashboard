@@ -1421,22 +1421,34 @@ export class LocalLibraryService {
   }
 
   /**
-   * `onlyFile`: Duplicates removes one copy, so it refuses a scene with more
-   * than one file, whose other files would go too.
+   * `onlyFile`: Duplicates removes one copy, so a scene with more than one
+   * file never loses them all. Given the copy's own `filePath`, just that
+   * file is deleted from disk and the scene keeps the others ('file');
+   * without it, it's refused.
    */
   async deleteScene(
     sceneId: string,
     deleteFile: boolean,
     onlyFile = false,
-  ): Promise<void> {
+    filePath?: string,
+  ): Promise<'scene' | 'file'> {
     const config = await this.playback.getStashConfig();
     if (deleteFile && onlyFile) {
       const scene = await this.stash.getOrganizerScene(config, sceneId);
       const count = scene?.files.length ?? 0;
-      if (count > 1) {
-        throw new BadRequestException(
-          `This scene has ${count} files, and deleting it from disk would delete all of them. Remove it from Stash only, or delete the extra file in Stash.`,
-        );
+      if (scene && count > 1) {
+        const file = filePath
+          ? scene.files.find((candidate) => candidate.path === filePath)
+          : undefined;
+        if (!file) {
+          throw new BadRequestException(
+            filePath
+              ? 'That file isn’t on this scene any more, so nothing was deleted. Refresh and try again.'
+              : `This scene has ${count} files, and deleting it from disk would delete all of them. Remove it from Stash only, or delete the extra file in Stash.`,
+          );
+        }
+        await this.deleteOneFile(config, sceneId, scene.files, file);
+        return 'file';
       }
     }
     const paths = deleteFile
@@ -1486,6 +1498,37 @@ export class LocalLibraryService {
           ),
         );
     }
+    return 'scene';
+  }
+
+  /**
+   * Deletes one file of a scene with others from disk; the scene stays,
+   * with another of its files as the main one.
+   */
+  private async deleteOneFile(
+    config: Awaited<ReturnType<PlaybackService['getStashConfig']>>,
+    sceneId: string,
+    files: Array<{ id: string; path: string }>,
+    file: { id: string; path: string },
+  ): Promise<void> {
+    const keep = files.find((candidate) => candidate.id !== file.id)!;
+    await this.stash.removeExtraFile(config, sceneId, keep.id, file.id);
+    this.logger.log(
+      `Deleted ${file.path} from Stash scene ${sceneId}; the scene keeps ${keep.path}.`,
+    );
+    await this.activity?.record({
+      kind: 'delete',
+      title: `Deleted ${file.path.split(/[\\/]/).pop()}`,
+      detail: `${file.path}\nStash scene #${sceneId} keeps ${keep.path}.`,
+      count: 1,
+    });
+    void this.organizer
+      ?.forgetDeletedFiles([file.path])
+      .catch((error: unknown) =>
+        this.logger.warn(
+          `Couldn't tell Whisparr about deleted files: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      );
   }
 
   /** Stash's own performers and studios whose names match, most scenes first. */

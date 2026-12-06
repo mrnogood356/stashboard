@@ -272,6 +272,7 @@ export class LocalLibraryController {
       sceneId,
       query.deleteFile === 'true',
       query.onlyFile === 'true',
+      query.filePath,
     );
   }
 

@@ -349,8 +349,30 @@ describe('DuplicatesPageComponent', () => {
     expect(document.querySelector('.sheet')?.textContent).toContain('c.mp4');
   });
 
-  it('never deletes from disk a scene with more than one file', async () => {
+  it('deletes only the copy’s own file from a scene with more than one file', async () => {
     const multi = { ...scene('c', 480), fileCount: 2 };
+    const groups: DuplicateGroup[] = [
+      { suggestedKeepId: 'a', scenes: [scene('a', 1080), scene('b', 720), multi] },
+    ];
+    const library = {
+      duplicates: vi.fn().mockReturnValue(of(groups)),
+      deleteScene: vi.fn().mockReturnValue(of(undefined)),
+    };
+    const { fixture, root } = await render(library);
+
+    root.querySelectorAll<HTMLButtonElement>('.copy .btn.danger')[1].click();
+    fixture.detectChanges();
+    expect(document.querySelector('[data-testid="multi-file-note"]')?.textContent).toContain(
+      'deletes only this copy’s file',
+    );
+    button(root, 'Delete the file from disk').click();
+    await settle(fixture);
+    // Its own file only, and nothing carried over: the scene stays.
+    expect(library.deleteScene.mock.calls).toEqual([['c', true, true, undefined, '/data/c.mp4']]);
+  });
+
+  it('never deletes from disk a scene with more than one file when its file isn’t known', async () => {
+    const multi = { ...scene('c', 480), fileCount: 2, file: null };
     const groups: DuplicateGroup[] = [
       { suggestedKeepId: 'a', scenes: [scene('a', 1080), scene('b', 720), multi] },
     ];
@@ -363,12 +385,11 @@ describe('DuplicatesPageComponent', () => {
     // Only that one: deleting from disk isn't offered.
     root.querySelectorAll<HTMLButtonElement>('.copy .btn.danger')[1].click();
     fixture.detectChanges();
-    expect(document.querySelector('[data-testid="multi-file-note"]')).toBeTruthy();
     expect(button(root, 'Delete the file from disk').disabled).toBe(true);
     button(root, 'Cancel').click();
     fixture.detectChanges();
 
-    // With others: they're deleted, it's left in place, and the server is asked to refuse too.
+    // With others: they're deleted, it's left in place.
     root.querySelector<HTMLButtonElement>('[data-testid="remove-extras"]')!.click();
     fixture.detectChanges();
     button(root, 'Delete the files from disk').click();

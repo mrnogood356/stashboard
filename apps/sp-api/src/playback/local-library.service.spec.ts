@@ -49,6 +49,7 @@ describe('LocalLibraryService', () => {
     listTags: jest.fn(),
     getOrganizerScene: jest.fn(),
     deleteScene: jest.fn().mockResolvedValue(undefined),
+    removeExtraFile: jest.fn().mockResolvedValue(undefined),
     mergeTags: jest.fn().mockResolvedValue(undefined),
     listForMerge: jest.fn(),
     findChapters: jest.fn().mockResolvedValue([]),
@@ -118,6 +119,25 @@ describe('LocalLibraryService', () => {
       'has 2 files',
     );
     expect(stash.deleteScene).not.toHaveBeenCalled();
+  });
+
+  it('deletes only the duplicate’s own file when its scene has others', async () => {
+    stash.getOrganizerScene.mockResolvedValue({
+      files: [
+        { id: 'f1', path: '/a' },
+        { id: 'f2', path: '/b' },
+      ],
+    });
+    await expect(service.deleteScene('9', true, true, '/a')).resolves.toBe(
+      'file',
+    );
+    expect(stash.removeExtraFile).toHaveBeenCalledWith(config, '9', 'f2', 'f1');
+    expect(stash.deleteScene).not.toHaveBeenCalled();
+    // A path the scene doesn't hold: nothing is deleted.
+    await expect(service.deleteScene('9', true, true, '/c')).rejects.toThrow(
+      'isn’t on this scene any more',
+    );
+    expect(stash.removeExtraFile).toHaveBeenCalledTimes(1);
   });
 
   it('merges only tags Stash still has, never a tag into itself', async () => {

@@ -203,13 +203,12 @@
           <p class="notice multi-file" data-testid="multi-file-note">
             <i class="pi pi-info-circle" aria-hidden="true"></i>
             <span>
-              @if (multiFile(scenes).length === scenes.length) {
-                {{ scenes.length === 1 ? 'This scene has' : 'These scenes have' }} more than one
-                file. Deleting from disk would delete all of them, so only removing from Stash is
-                offered.
+              @if (scenes.length === 1) {
+                This scene has more than one file. Deleting from disk deletes only this copy’s file;
+                the scene stays with its other files, plays and details.
               } @else {
-                {{ multiFile(scenes).length }} of these scenes have more than one file; deleting
-                from disk leaves those in place.
+                {{ multiFile(scenes).length }} of these scenes have more than one file. For those,
+                deleting from disk deletes only the copy’s own file, and the scene stays.
               }
             </span>
           </p>
@@ -232,7 +231,7 @@
           type="button"
           class="btn danger wide"
           data-testid="confirm-delete-files"
-          [disabled]="deleting() || multiFile(scenes).length === scenes.length"
+          [disabled]="deleting() || cantDelete(scenes).length === scenes.length"
           (click)="confirmDelete(true)"
         >
           <i class="pi pi-trash" aria-hidden="true"></i>
