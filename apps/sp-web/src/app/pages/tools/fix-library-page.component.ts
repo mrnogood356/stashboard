@@ -23,7 +23,7 @@ const TABS: Array<{ kind: FixKind; label: string; hint: string }> = [
   {
     kind: 'unorganized',
     label: 'Not organized',
-    hint: 'Scenes you haven’t marked as organized. Check each one and mark it done.',
+    hint: 'Matched scenes you haven’t marked as organized. Check each one and mark it done. Scenes not matched yet are under Not matched.',
   },
 ];
 

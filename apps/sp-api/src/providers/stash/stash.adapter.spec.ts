@@ -2919,6 +2919,8 @@ describe('StashAdapter', () => {
             },
           }),
         )
+        // No Identify settings saved in Stash.
+        .mockResolvedValueOnce(ok({ configuration: { defaults: {} } }))
         // Nothing waiting in Stash's queue: it starts.
         .mockResolvedValueOnce(ok({ jobQueue: [] }))
         .mockResolvedValueOnce(ok({ metadataIdentify: '42' }));
@@ -2926,7 +2928,7 @@ describe('StashAdapter', () => {
       await expect(
         adapter.startLibraryTask(config, 'identify', ['5', '6']),
       ).resolves.toBe('42');
-      expect(sentBody(2).variables).toEqual({
+      expect(sentBody(3).variables).toEqual({
         input: {
           sources: [
             { source: { stash_box_endpoint: 'https://stashdb.org/graphql' } },
@@ -2934,6 +2936,141 @@ describe('StashAdapter', () => {
           sceneIDs: ['5', '6'],
         },
       });
+    });
+
+    it('identifies with the Identify options saved in Stash, like "Set organized"', async () => {
+      fetchMock
+        .mockResolvedValueOnce(
+          ok({
+            configuration: {
+              general: {
+                stashBoxes: [
+                  { endpoint: 'https://stashdb.org/graphql' },
+                  { endpoint: 'https://fansdb.cc/graphql' },
+                ],
+              },
+            },
+          }),
+        )
+        .mockResolvedValueOnce(
+          ok({
+            configuration: {
+              defaults: {
+                identify: {
+                  options: {
+                    __typename: 'IdentifyMetadataOptions',
+                    setOrganized: true,
+                    setCoverImage: null,
+                    includeMalePerformers: false,
+                    fieldOptions: [
+                      {
+                        __typename: 'IdentifyFieldOptions',
+                        field: 'title',
+                        strategy: 'OVERWRITE',
+                        createMissing: null,
+                      },
+                    ],
+                  },
+                  sources: [
+                    {
+                      source: {
+                        stash_box_endpoint: 'https://fansdb.cc/graphql',
+                        scraper_id: null,
+                      },
+                      options: { setOrganized: false },
+                    },
+                  ],
+                },
+              },
+            },
+          }),
+        )
+        .mockResolvedValueOnce(ok({ jobQueue: [] }))
+        .mockResolvedValueOnce(ok({ metadataIdentify: '43' }));
+
+      await expect(
+        adapter.startLibraryTask(config, 'identify', ['5']),
+      ).resolves.toBe('43');
+      expect(sentBody(3).variables).toEqual({
+        input: {
+          sources: [
+            { source: { stash_box_endpoint: 'https://stashdb.org/graphql' } },
+            {
+              source: { stash_box_endpoint: 'https://fansdb.cc/graphql' },
+              options: { setOrganized: false },
+            },
+          ],
+          options: {
+            setOrganized: true,
+            includeMalePerformers: false,
+            fieldOptions: [{ field: 'title', strategy: 'OVERWRITE' }],
+          },
+          sceneIDs: ['5'],
+        },
+      });
+    });
+
+    it('still identifies when Stash is too old for some Identify settings', async () => {
+      fetchMock
+        .mockResolvedValueOnce(
+          ok({
+            configuration: {
+              general: {
+                stashBoxes: [{ endpoint: 'https://stashdb.org/graphql' }],
+              },
+            },
+          }),
+        )
+        .mockResolvedValueOnce(
+          gqlError(
+            'Cannot query field "skipMultipleMatches" on type "IdentifyMetadataOptions".',
+          ),
+        )
+        .mockResolvedValueOnce(
+          ok({
+            configuration: {
+              defaults: { identify: { options: { setOrganized: true } } },
+            },
+          }),
+        )
+        .mockResolvedValueOnce(ok({ jobQueue: [] }))
+        .mockResolvedValueOnce(ok({ metadataIdentify: '44' }));
+
+      await expect(
+        adapter.startLibraryTask(config, 'identify', ['5']),
+      ).resolves.toBe('44');
+      expect(
+        (sentBody(4).variables['input'] as Record<string, unknown>)['options'],
+      ).toEqual({
+        setOrganized: true,
+      });
+    });
+
+    it('marks a matched scene organized only when asked to', async () => {
+      fetchMock
+        .mockResolvedValueOnce(ok({ sceneUpdate: { id: '5' } }))
+        .mockResolvedValueOnce(ok({ sceneUpdate: { id: '6' } }));
+      const match = {
+        title: 'A scene',
+        code: null,
+        details: null,
+        director: null,
+        date: null,
+        urls: [],
+        studioId: null,
+        performerIds: [],
+        tagIds: [],
+        coverImageUrl: null,
+        stashIds: [{ endpoint: 'https://stashdb.org/graphql', stashId: 'x' }],
+      };
+
+      await adapter.applySceneMatch(config, '5', { ...match, organized: true });
+      await adapter.applySceneMatch(config, '6', match);
+
+      const input = (call: number) =>
+        sentBody(call).variables['input'] as Record<string, unknown>;
+      expect(input(0)['organized']).toBe(true);
+      expect(input(1)).not.toHaveProperty('organized');
     });
 
     it('explains when Stash has no identify source', async () => {
@@ -3617,6 +3754,38 @@ describe('StashAdapter', () => {
       await expect(adapter.getIdentifyDefaults(config)).resolves.toEqual({
         includeMalePerformers: false,
         createMissing: { performers: false, studio: true, tags: null },
+        setOrganized: null,
+        setOrganizedFor: {},
+      });
+    });
+
+    it('reads "Set organized" from the Identify defaults and each source', async () => {
+      fetchMock.mockResolvedValueOnce(
+        respond({
+          data: {
+            configuration: {
+              defaults: {
+                identify: {
+                  options: { setOrganized: true },
+                  sources: [
+                    {
+                      source: {
+                        stash_box_endpoint: 'https://fansdb.cc/graphql',
+                      },
+                      options: { setOrganized: false },
+                    },
+                    { source: { scraper_id: 'builtin' }, options: null },
+                  ],
+                },
+              },
+            },
+          },
+        }),
+      );
+
+      await expect(adapter.getIdentifyDefaults(config)).resolves.toMatchObject({
+        setOrganized: true,
+        setOrganizedFor: { 'https://fansdb.cc/graphql': false },
       });
     });
   });

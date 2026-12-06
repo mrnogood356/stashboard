@@ -944,6 +944,38 @@ describe('OrganizerService', () => {
     );
   });
 
+  it('marks a matched scene organized when Stash’s Identify does', async () => {
+    stash.getIdentifyDefaults.mockResolvedValue({
+      includeMalePerformers: null,
+      createMissing: { performers: null, studio: null, tags: null },
+      setOrganized: true,
+      setOrganizedFor: {},
+    });
+    await service.lookup(['7']);
+    await service.apply('7', 's0-remote-1');
+    expect(stash.applySceneMatch).toHaveBeenCalledWith(
+      expect.anything(),
+      '7',
+      expect.objectContaining({ organized: true }),
+    );
+  });
+
+  it('follows a source’s own "Set organized" over the default', async () => {
+    stash.getIdentifyDefaults.mockResolvedValue({
+      includeMalePerformers: null,
+      createMissing: { performers: null, studio: null, tags: null },
+      setOrganized: true,
+      setOrganizedFor: { 'https://stashdb.org/graphql': false },
+    });
+    await service.lookup(['7']);
+    await service.apply('7', 's0-remote-1');
+    expect(stash.applySceneMatch).toHaveBeenCalledWith(
+      expect.anything(),
+      '7',
+      expect.objectContaining({ organized: false }),
+    );
+  });
+
   it('renames right after matching when that is on', async () => {
     settings.renameAfterMatch = true;
     await service.lookup(['7']);

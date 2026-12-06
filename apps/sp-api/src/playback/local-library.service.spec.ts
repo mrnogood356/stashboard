@@ -1162,6 +1162,20 @@ describe('LocalLibraryService', () => {
     });
   });
 
+  it('counts only matched scenes as not organized, like Stash’s filter', async () => {
+    stash.findLocalScenes.mockResolvedValue({ total: 3, items: [] });
+    await service.fixCounts();
+    await service.fixScenes('unorganized');
+    const filters = stash.findLocalScenes.mock.calls.map(
+      ([, options]) => (options as { sceneFilter: unknown }).sceneFilter,
+    );
+    expect(filters).toContainEqual({
+      organized: false,
+      NOT: { is_missing: 'stash_id' },
+    });
+    expect(filters).not.toContainEqual({ organized: false });
+  });
+
   it('shuffles the whole library for the feed with a stable seed', async () => {
     stash.findLocalScenes.mockResolvedValue({ total: 0, items: [] });
     await service.feed(3, 77);
