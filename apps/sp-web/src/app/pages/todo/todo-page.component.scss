@@ -2,6 +2,8 @@
   display: flex;
   gap: 0.5rem;
   overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
   margin: 0.25rem 0 1.25rem;
   scrollbar-width: none;
 
