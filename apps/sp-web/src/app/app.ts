@@ -1,6 +1,7 @@
 import { Component, inject } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
 import { AppLockService } from './core/app-lock/app-lock.service';
+import { StallWatchService } from './core/logging/stall-watch';
 import { AppUpdatesService } from './core/pwa/app-updates.service';
 import { PrefetchService } from './core/prefetch/prefetch.service';
 import { AppStatusComponent } from './shared/app-status/app-status.component';
@@ -41,5 +42,7 @@ export class App {
     inject(PrefetchService).start();
     // Keeps a confirmation asked for before the dialog's code has loaded.
     inject(EarlyConfirmations).start();
+    // Says in the log when the app stops getting answers, which the server can't see.
+    inject(StallWatchService).start();
   }
 }

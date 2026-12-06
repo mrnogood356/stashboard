@@ -320,6 +320,18 @@ describe('ProcessingPageComponent', () => {
     expect(text(card.querySelector('[data-testid="review-wrong"]'))).toContain('“Pool Day”');
     expect(cards[1].querySelector('[data-testid="review-actual"]')).toBeNull();
 
+    // A tap shows the whole file name; another trails it off again.
+    const file = card.querySelector('[data-testid="review-file"]') as HTMLButtonElement;
+    expect(text(file)).toBe('beach.house.mp4');
+    expect(file.classList.contains('open')).toBe(false);
+    file.click();
+    fixture.detectChanges();
+    expect(file.classList.contains('open')).toBe(true);
+    expect(file.getAttribute('aria-expanded')).toBe('true');
+    file.click();
+    fixture.detectChanges();
+    expect(file.classList.contains('open')).toBe(false);
+
     (card.querySelector('[data-testid="review-right"]') as HTMLButtonElement).click();
     expect(api.reviewHandoff).toHaveBeenCalledWith('h1', 'right');
     fixture.detectChanges();

@@ -130,6 +130,7 @@ p {
   color: var(--text-primary);
   font-weight: 500;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .hero-copy {
@@ -150,6 +151,7 @@ h1 {
   letter-spacing: -0.03em;
   line-height: 1.05;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .subtitle {

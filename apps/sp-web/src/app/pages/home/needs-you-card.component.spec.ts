@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { Observable, of, throwError } from 'rxjs';
+import { DataChangesService } from '../../core/todo/data-changes';
 import { AuthStateStore } from '../../core/api/auth-state.store';
 import { HomeService } from '../../core/api/home.service';
 import { HomeAttention } from '../../core/api/home.types';
@@ -65,8 +66,9 @@ describe('NeedsYouCardComponent', () => {
       of({ matchesToCheck: 2, failed: 3, waitingForImport: 1, unmatched: 12 }),
     );
 
-    expect(row(root, 'matchesToCheck')?.getAttribute('href')).toBe('/tools/match');
-    expect(row(root, 'failed')?.getAttribute('href')).toBe('/acquisition?lifecycle=FAILED');
+    // What To do lists opens there, on that kind.
+    expect(row(root, 'matchesToCheck')?.getAttribute('href')).toBe('/todo?show=check-match');
+    expect(row(root, 'failed')?.getAttribute('href')).toBe('/todo?show=stuck');
     expect(row(root, 'waitingForImport')?.getAttribute('href')).toBe(
       '/acquisition?lifecycle=IMPORT_PENDING',
     );
@@ -111,5 +113,33 @@ describe('NeedsYouCardComponent', () => {
     const { root } = await render(new Observable<HomeAttention>(), 'admin');
 
     expect(row(root, 'failed')?.textContent).toContain('5');
+  });
+
+  it('shows downloads to check and matches to grab, opening To do on each', async () => {
+    const { root } = await render(of({ ...NOTHING, wrongScene: 2, grabOrSkip: 1 }));
+
+    expect(row(root, 'wrongScene')?.textContent).toContain('Downloads to check');
+    expect(row(root, 'wrongScene')?.textContent).toContain('2');
+    expect(row(root, 'wrongScene')?.getAttribute('href')).toBe('/todo?show=wrong-scene');
+    expect(row(root, 'grabOrSkip')?.textContent).toContain('Matches to grab');
+    expect(row(root, 'grabOrSkip')?.getAttribute('href')).toBe('/todo?show=grab-or-skip');
+  });
+
+  it('reads the counts again once something changes, so a dealt-with row goes', async () => {
+    const { fixture, root, homeService } = await render(of({ ...NOTHING, failed: 1 }));
+    expect(row(root, 'failed')).not.toBeNull();
+
+    homeService.getAttention.mockReturnValue(of(NOTHING));
+    vi.useFakeTimers();
+    try {
+      TestBed.inject(DataChangesService).notify();
+      vi.advanceTimersByTime(300);
+    } finally {
+      vi.useRealTimers();
+    }
+    fixture.detectChanges();
+
+    expect(homeService.getAttention).toHaveBeenCalledTimes(2);
+    expect(root.querySelector('[data-testid="needs-you-card"]')).toBeNull();
   });
 });

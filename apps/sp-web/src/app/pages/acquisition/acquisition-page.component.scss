@@ -40,6 +40,8 @@ a {
   display: flex;
   gap: 1.25rem;
   overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
   padding-bottom: 0.1rem;
   border-bottom: 1px solid var(--border-subtle);
@@ -350,6 +352,7 @@ a {
 
 .card-title {
   overflow-wrap: anywhere;
+  word-break: break-word;
   font-size: 1.08rem;
   line-height: 1.25;
   font-weight: 600;
@@ -387,6 +390,7 @@ a {
   font-size: 0.75rem;
   color: var(--text-muted);
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .primary-link,
@@ -547,6 +551,7 @@ a {
 .waiting-check-path {
   font-size: 0.8rem;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .waiting-check-action {
@@ -710,6 +715,7 @@ a {
 .where-now-text {
   min-width: 0;
   overflow-wrap: anywhere;
+  word-break: break-word;
   font-size: 0.9rem;
   font-weight: 600;
 

@@ -84,7 +84,9 @@ function setup() {
     prisma as unknown as PrismaService,
     {} as LibraryService,
     {} as CatalogProviderService,
-    {} as SceneStatusService,
+    {
+      resolveLocalSceneIds: async () => new Map(),
+    } as unknown as SceneStatusService,
     {} as HybridScenesService,
     {} as AcquisitionService,
     stash as unknown as StashAdapter,

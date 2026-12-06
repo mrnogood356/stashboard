@@ -218,6 +218,10 @@ export interface HomeRailViewSummary {
 
 /** Counts for the "Needs you" card on Home; null when that source is down. */
 export interface HomeAttention {
+  /** Older APIs: missing. */
+  wrongScene?: number | null;
+  /** Older APIs: missing. */
+  grabOrSkip?: number | null;
   matchesToCheck: number | null;
   failed: number | null;
   waitingForImport: number | null;

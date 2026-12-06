@@ -210,6 +210,10 @@ export interface DuplicateScene {
   imageUrl: string | null;
   /** Deleting the scene from disk deletes all of its files. */
   fileCount?: number;
+  /** Whether `file` is surely the one that made it a copy (of several, by fingerprint). */
+  fileMatched?: boolean;
+  /** On a scene of several files: each file and the copies it's near by fingerprint. */
+  filesNear?: Array<{ path: string | null; scenes: string[] }>;
   file: {
     path: string | null;
     basename: string | null;
@@ -471,6 +475,10 @@ export class LocalLibraryService {
     onlyFile = false,
     /** Duplicates: first carry plays, tags, chapters and more to this scene. */
     carryTo?: string,
+    /** Duplicates: on a scene with more files, delete only this one. */
+    filePath?: string,
+    /** Duplicates: the files it was checked to have; refused if they differ now. */
+    files?: string[],
   ): Observable<void> {
     let params = new HttpParams().set('deleteFile', String(deleteFile));
     if (onlyFile) {
@@ -478,6 +486,12 @@ export class LocalLibraryService {
     }
     if (carryTo) {
       params = params.set('carryTo', carryTo);
+    }
+    if (filePath) {
+      params = params.set('filePath', filePath);
+    }
+    for (const file of files ?? []) {
+      params = params.append('files', file);
     }
     return this.http.delete<void>(`/api/local/scenes/${enc(sceneId)}`, { params });
   }

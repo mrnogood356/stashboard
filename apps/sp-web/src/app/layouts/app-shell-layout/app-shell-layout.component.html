@@ -44,17 +44,17 @@
               [attr.data-testid]="item.route === '/settings' ? 'settings-nav-link' : null"
             >
               <span class="icon" aria-hidden="true"><i [class]="item.icon"></i></span>
-              @if (item.route === '/acquisition' && requestsAttention() > 0 && collapsed()) {
+              @if (item.route === '/todo' && todoCount() > 0 && collapsed()) {
                 <span class="nav-count-dot" aria-hidden="true"></span>
               }
               @if (!collapsed()) {
                 <span>{{ item.label }}</span>
-                @if (item.route === '/acquisition' && requestsAttention() > 0) {
+                @if (item.route === '/todo' && todoCount() > 0) {
                   <span
                     class="nav-count"
-                    data-testid="requests-nav-count"
-                    [attr.aria-label]="requestsAttention() + ' failed'"
-                    >{{ requestsAttention() }}</span
+                    data-testid="todo-nav-count"
+                    [attr.aria-label]="todoCount() + ' waiting on you'"
+                    >{{ todoCount() }}</span
                   >
                 }
                 @if (item.route === '/search') {
@@ -173,8 +173,8 @@
             >
               <span class="icon" aria-hidden="true"><i [class]="item.icon"></i></span>
               <span class="mobile-more-label">{{ item.label }}</span>
-              @if (item.route === '/acquisition' && requestsAttention() > 0) {
-                <span class="nav-count">{{ requestsAttention() }}</span>
+              @if (item.route === '/todo' && todoCount() > 0) {
+                <span class="nav-count">{{ todoCount() }}</span>
               }
               <i class="pi pi-chevron-right mobile-more-chevron" aria-hidden="true"></i>
               @if (item.route === '/settings' && degradedState()) {
@@ -209,12 +209,12 @@
       >
         <span class="icon" aria-hidden="true"><i [class]="item.icon"></i></span>
         <span class="mobile-nav-label">{{ item.label }}</span>
-        @if (item.route === '/acquisition' && requestsAttention() > 0) {
+        @if (item.route === '/todo' && todoCount() > 0) {
           <span
             class="mobile-nav-count"
-            data-testid="mobile-requests-count"
-            [attr.aria-label]="requestsAttention() + ' failed'"
-            >{{ requestsAttention() > 9 ? '9+' : requestsAttention() }}</span
+            data-testid="mobile-todo-count"
+            [attr.aria-label]="todoCount() + ' waiting on you'"
+            >{{ todoCount() > 9 ? '9+' : todoCount() }}</span
           >
         }
       </a>

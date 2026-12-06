@@ -1,0 +1,270 @@
+.todo-filters {
+  display: flex;
+  gap: 0.5rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  margin: 0.25rem 0 1.25rem;
+  scrollbar-width: none;
+
+  .chip {
+    flex: none;
+    height: 2rem;
+    padding: 0 0.8rem;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: var(--soft-fill);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.84rem;
+    cursor: pointer;
+  }
+
+  .chip.active {
+    background: var(--accent);
+    color: #fff;
+  }
+
+  .count {
+    margin-left: 0.25rem;
+    opacity: 0.7;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+a.btn {
+  text-decoration: none;
+}
+
+.todo-empty {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--text-muted);
+
+  i {
+    color: var(--success);
+    font-size: 1.25rem;
+  }
+}
+
+.todo-unread {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0 0 1.25rem;
+  color: var(--text-muted);
+
+  i {
+    color: var(--warning-text);
+  }
+}
+
+.todo-group {
+  margin-bottom: 1.75rem;
+}
+
+.todo-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+
+  h2 {
+    margin: 0;
+    font-size: 1.15rem;
+  }
+
+  .n {
+    margin-left: 0.25rem;
+    color: var(--text-muted);
+    font-size: 0.95rem;
+    font-weight: 500;
+  }
+
+  a {
+    color: var(--accent-text);
+    font-size: 0.9rem;
+    white-space: nowrap;
+    text-decoration: none;
+  }
+}
+
+.todo-why {
+  margin: 0.25rem 0 0.6rem;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.todo-list {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.todo-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+  padding: 0.875rem 1rem;
+  border-radius: var(--radius-lg);
+  background: var(--surface-elevated);
+}
+
+.todo-pictures {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.thumb {
+  display: block;
+  width: 7.5rem;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+
+  img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+}
+
+.todo-arrow {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.todo-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.todo-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.4rem;
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.todo-file {
+  font-weight: 500;
+}
+
+.todo-tag {
+  color: var(--warning-text);
+  font-size: 0.75rem;
+  font-weight: 600;
+
+  &[data-verdict='different'] {
+    color: var(--danger-text);
+  }
+}
+
+.todo-detail,
+.todo-release {
+  margin: 0.25rem 0 0;
+  color: var(--text-muted);
+  font-size: 0.88rem;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.todo-release {
+  font-family: var(--mono-font-family, ui-monospace, monospace);
+  font-size: 0.8rem;
+}
+
+.todo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.6rem;
+}
+
+/* A long scene name in a label wraps rather than running off the screen. */
+.todo-actions .btn {
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  padding-block: 0.35rem;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.todo-more {
+  margin: 0.5rem 0 0;
+  font-size: 0.9rem;
+
+  a {
+    color: var(--accent-text);
+    text-decoration: none;
+  }
+}
+
+.todo-cleanup {
+  margin: 0.5rem 0 0;
+  padding: 0;
+  overflow: hidden;
+  list-style: none;
+  border-radius: var(--radius-lg);
+  background: var(--surface-elevated);
+
+  li + li {
+    border-top: 1px solid var(--separator);
+  }
+
+  a {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.875rem 1rem;
+    color: var(--text-primary);
+    text-decoration: none;
+  }
+
+  .label {
+    flex: 1;
+    font-weight: 500;
+  }
+
+  .value,
+  .chevron,
+  i:first-child {
+    color: var(--text-muted);
+  }
+}
+
+@media (max-width: 720px) {
+  .todo-item {
+    flex-direction: column;
+    gap: 0.6rem;
+  }
+
+  .todo-pictures {
+    width: 100%;
+
+    .thumb {
+      flex: 1;
+      width: auto;
+    }
+  }
+
+  // One picture: half the width, not the whole card.
+  .todo-pictures:has(> .thumb:only-child) .thumb {
+    flex: 0 0 55%;
+  }
+}

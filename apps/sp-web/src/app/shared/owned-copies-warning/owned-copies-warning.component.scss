@@ -95,6 +95,7 @@ p {
   font-family: var(--font-mono, ui-monospace, monospace);
   white-space: normal;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .open {

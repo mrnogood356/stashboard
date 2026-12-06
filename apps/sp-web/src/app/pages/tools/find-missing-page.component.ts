@@ -22,6 +22,10 @@ import {
   FindMissingScene,
   FindMissingSettings,
 } from '../../core/api/find-missing.service';
+import {
+  DownloadHandoffApiService,
+  DownloadReviewAnswer,
+} from '../../core/api/download-handoff.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 
 const OUTCOMES: Record<string, string> = {
@@ -56,7 +60,7 @@ export type FindMissingTab = 'overview' | 'queue' | 'matches' | 'grabbed' | 'sea
 
 type GrabFilter = FindMissingGrabFilter;
 
-/** Held back or not confirmed: worth a look on Downloads. */
+/** Held back or not confirmed: worth a look. */
 const TO_LOOK_AT: ReadonlySet<FindMissingGrabState> = new Set(['held', 'unconfirmed']);
 
 /**
@@ -78,6 +82,7 @@ const TO_LOOK_AT: ReadonlySet<FindMissingGrabState> = new Set(['held', 'unconfir
 export class FindMissingPageComponent implements OnInit, OnDestroy {
   private readonly api = inject(FindMissingApiService);
   private readonly notifications = inject(AppNotificationsService);
+  private readonly downloads = inject(DownloadHandoffApiService);
 
   protected readonly data = signal<FindMissing | null>(null);
   protected readonly loadError = signal(false);
@@ -85,6 +90,15 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
   protected readonly searching = signal(false);
   /** The scene whose Grab or Skip is being sent. */
   protected readonly busy = signal<string | null>(null);
+  /** The download whose answer is being sent (and read back). */
+  protected readonly answering = signal<string | null>(null);
+  /**
+   * Answers the server took, by download: a copy of one read before the
+   * answer (an older page, or one on its way) shows as answered all the same.
+   */
+  private readonly answers = signal<ReadonlyMap<string, DownloadReviewAnswer>>(new Map());
+  /** The download whose Delete was tapped once: a second tap deletes it. */
+  protected readonly confirmDelete = signal<string | null>(null);
   protected form: FindMissingSettings | null = null;
   protected readonly hours = Array.from({ length: 24 }, (_, hour) => hour);
 
@@ -125,8 +139,23 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
     // only then the filter: a row answered since leaves the filter it was in.
     const rows = [...(older?.filter === filter ? older.rows : []), ...this.grabs()];
     return [...new Map(rows.map((row) => [row.id, row])).values()]
+      .map((row) => this.withAnswer(row))
       .filter((row) => this.inFilter(row, filter))
       .sort((a, b) => Date.parse(b.grabbedAt) - Date.parse(a.grabbedAt));
+  });
+  /**
+   * Wrong scenes answered here, each with the status read it was answered
+   * against: that read's count still holds it, the next one doesn't.
+   */
+  private readonly wrongAnswered = signal<ReadonlyArray<FindMissing | null>>([]);
+  /**
+   * Wrong scenes still waiting for your answer: the server's count, less
+   * the ones answered here since it was read (older rows from Show more too).
+   */
+  protected readonly wrongLeft = computed(() => {
+    const read = this.data();
+    const answeredHere = this.wrongAnswered().filter((seen) => seen === read).length;
+    return Math.max(0, (read?.wrongScene ?? 0) - answeredHere);
   });
   /** Where Show more reads from next; null when there's nothing older. */
   protected readonly olderFrom = computed(() => {
@@ -177,7 +206,7 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
     const info = this.data();
     const filter = this.grabFilter();
     const total =
-      filter === 'all' ? info?.grabbed : filter === 'wrong-scene' ? info?.wrongScene : undefined;
+      filter === 'all' ? info?.grabbed : filter === 'wrong-scene' ? this.wrongLeft() : undefined;
     const shown = this.shownGrabs().length;
     return total !== undefined && total > shown ? total : null;
   });
@@ -217,7 +246,13 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
   }
 
   protected grabCount(filter: GrabFilter): number {
-    return this.grabs().filter((row) => this.inFilter(row, filter)).length;
+    return this.grabs().filter((row) => this.inFilter(this.withAnswer(row), filter)).length;
+  }
+
+  /** A download as answered here, until a read shows the answer. */
+  private withAnswer(row: FindMissingGrab): FindMissingGrab {
+    const answer = row.needsCheck ? this.answers().get(row.id) : undefined;
+    return answer ? answered(row, answer) : row;
   }
 
   protected queueLabel(state: FindMissingQueueState): string {
@@ -279,12 +314,79 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
     );
   }
 
+  /**
+   * Your answer on a download that may be the wrong scene, given here
+   * rather than on Downloads. Deleting asks first: the first tap arms it,
+   * the second deletes the file.
+   */
+  protected review(row: FindMissingGrab, answer: DownloadReviewAnswer): void {
+    if (this.answering()) {
+      return;
+    }
+    if (answer === 'wrong-delete' && this.confirmDelete() !== row.id) {
+      this.confirmDelete.set(row.id);
+      return;
+    }
+    this.confirmDelete.set(null);
+    this.version += 1;
+    this.answering.set(row.id);
+    const wanted = row.wanted?.title ?? 'the scene';
+    const success =
+      answer === 'right'
+        ? `Linked to “${wanted}”`
+        : answer === 'wrong-delete'
+          ? `Deleted it; “${wanted}” is still wanted`
+          : `Kept it; “${wanted}” is still wanted`;
+    this.downloads.reviewHandoff(row.id, answer).subscribe({
+      next: () => {
+        this.answers.update((answers) => new Map(answers).set(row.id, answer));
+        if (this.inFilter(row, 'wrong-scene')) {
+          const read = this.data();
+          this.wrongAnswered.update((seen) => [...seen.filter((each) => each === read), read]);
+        }
+        this.notifications.success(success);
+        this.readAfterAnswer();
+      },
+      error: (error: { error?: { message?: string } }) => {
+        this.notifications.error(
+          'Couldn’t save your answer',
+          error?.error?.message ?? 'Try again.',
+        );
+        this.readAfterAnswer();
+      },
+    });
+  }
+
+  /** Reads the lists again once an answer is in, then lets refreshes go on. */
+  private readAfterAnswer(): void {
+    const seen = ++this.version;
+    const read = ++this.reads;
+    this.api.status().subscribe({
+      next: (data) => {
+        this.answering.set(null);
+        if (seen === this.version && read === this.reads) {
+          this.apply(data);
+        }
+      },
+      error: () => this.answering.set(null),
+    });
+  }
+
   protected outcomeLabel(outcome: string): string {
     return OUTCOMES[outcome] ?? outcome;
   }
 
   protected hourLabel(hour: number): string {
     return `${String(hour).padStart(2, '0')}:00`;
+  }
+
+  /** Space added, in GB, or TB from 1000 GB. */
+  protected space(bytes: number): string {
+    const gb = bytes / 1024 ** 3;
+    if (gb >= 1000) {
+      return `${(gb / 1024).toFixed(2)} TB`;
+    }
+    return `${gb.toFixed(gb >= 100 ? 0 : 1)} GB`;
   }
 
   protected gb(bytes: number | null): string {
@@ -314,6 +416,10 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
         return TO_LOOK_AT.has(row.state) || row.needsCheck;
       case 'failed':
         return row.state === 'failed' || row.state === 'ignored';
+      case 'wrong-scene':
+        // Only ones still waiting for your answer: answered, it leaves this
+        // list and its count, and stays under All.
+        return row.state === 'wrong-scene' && row.needsCheck;
       default:
         return row.state === filter;
     }
@@ -324,7 +430,7 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
    * while something you did is on its way, so its answer isn't overtaken.
    */
   private refresh(): void {
-    if (this.saving() || this.searching() || this.busy()) {
+    if (this.saving() || this.searching() || this.busy() || this.answering()) {
       return;
     }
     const seen = this.version;
@@ -407,4 +513,22 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
       this.form = { ...this.form, enabled: data.settings.enabled };
     }
   }
+}
+
+/** A download as it is once answered, until the next read shows it. */
+function answered(row: FindMissingGrab, answer: DownloadReviewAnswer): FindMissingGrab {
+  if (answer === 'right') {
+    return { ...row, needsCheck: false, state: 'linked', actual: null };
+  }
+  // Either wrong answer makes it a wrong scene, as the server has it.
+  if (answer === 'wrong-delete') {
+    return {
+      ...row,
+      needsCheck: false,
+      state: 'wrong-scene',
+      stashSceneId: null,
+      arrivedImageUrl: null,
+    };
+  }
+  return { ...row, needsCheck: false, state: 'wrong-scene' };
 }

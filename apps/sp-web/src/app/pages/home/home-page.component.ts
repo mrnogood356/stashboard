@@ -122,6 +122,11 @@ interface RailLoadResult {
   id: string;
   items: HomeRailItem[];
   error: string | null;
+  /**
+   * The row couldn't be loaded at all. Not set when it loaded with a note
+   * instead of scenes ("Nothing … comes out soon"): that's its real content.
+   */
+  failed?: boolean;
 }
 
 interface RailContentState {
@@ -1123,6 +1128,7 @@ export class HomePageComponent implements OnInit, OnDestroy {
           id: rail.id,
           items: [],
           error: this.railLoadErrorMessage(rail),
+          failed: true,
         }),
       ),
     );
@@ -1130,8 +1136,10 @@ export class HomePageComponent implements OnInit, OnDestroy {
 
   private applyRailResult(result: RailLoadResult): void {
     const shown = this.railItemsById()[result.id];
-    if (result.error && result.items.length === 0 && shown && this.withoutOwned(shown).length > 0) {
+    if (result.failed && shown && this.withoutOwned(shown).length > 0) {
       // The refresh failed, but last visit's scenes are still worth showing.
+      // A row that loaded empty, with a note, replaces them: what was there
+      // has gone (a scene that came in, say).
       // (Not when they're all hidden as ones you have: then say it failed.)
       return;
     }
@@ -1149,7 +1157,11 @@ export class HomePageComponent implements OnInit, OnDestroy {
         delete next[result.id];
         return next;
       });
-      this.saveRailItemsToCache(result.id);
+    }
+    if (!result.failed) {
+      // Kept for next visit, empty or not, so a row that's emptied out
+      // doesn't come back from an older copy.
+      writeUserCache(this.cacheUser(), homeCacheItemsKey(result.id), result.items);
     }
   }
 

@@ -180,6 +180,7 @@ a.studio-logo-overlay:focus-visible {
 .title-row h1 {
   min-width: 0;
   overflow-wrap: anywhere;
+  word-break: break-word;
   font-size: clamp(1.6rem, 3.4vw, 2.4rem);
   line-height: 1.05;
   text-wrap: balance;

@@ -3,6 +3,8 @@ import { provideRouter, withInMemoryScrolling, withPreloading } from '@angular/r
 import { prefetchInterceptor } from './core/prefetch/prefetch.service';
 import { IdlePreloading } from './core/navigation/idle-preloading';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { stallWatchInterceptor } from './core/logging/stall-watch';
+import { dataChangesInterceptor } from './core/todo/data-changes';
 import { provideAnimationsAsync } from '@angular/platform-browser/animations/async';
 import { ConfirmationService, MessageService } from 'primeng/api';
 import { providePrimeNG } from 'primeng/config';
@@ -189,6 +191,9 @@ export const appConfig: ApplicationConfig = {
         catalogProviderInterceptor,
         appLockInterceptor,
         authRedirectInterceptor,
+        dataChangesInterceptor,
+        // Last, so it sees the request as it goes out.
+        stallWatchInterceptor,
       ]),
     ),
     provideAnimationsAsync(),

@@ -341,6 +341,30 @@ export class DeleteSceneQueryDto {
   @IsOptional()
   @Matches(/^\d{1,12}$/)
   carryTo?: string;
+
+  /**
+   * Duplicates: the copy's own file. With onlyFile, a scene with more than
+   * one file loses just this file from disk and keeps the others.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(4096)
+  filePath?: string;
+
+  /**
+   * Duplicates: the files the scene was checked to have. Deleting the whole
+   * scene is refused when its files differ now, so a file added since never
+   * goes with it.
+   */
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? [value] : value,
+  )
+  @IsArray()
+  @ArrayMaxSize(100)
+  @IsString({ each: true })
+  @MaxLength(4096, { each: true })
+  files?: string[];
 }
 
 /** Library → Chapters. One value each: a repeated parameter is refused. */

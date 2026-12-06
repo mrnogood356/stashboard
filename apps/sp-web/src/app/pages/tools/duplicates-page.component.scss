@@ -141,11 +141,14 @@
 .confirm {
   display: grid;
   gap: 0.55rem;
+  /* The sheet leaves its body's spacing to what's in it. */
+  padding: 0.3rem 1rem 1rem;
 
   p {
     margin: 0;
     font-size: 0.86rem;
     overflow-wrap: anywhere;
+    word-break: break-word;
   }
 }
 

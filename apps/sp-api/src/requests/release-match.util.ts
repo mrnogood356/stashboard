@@ -8,13 +8,14 @@ export interface ReleaseMatchScene {
 }
 
 /**
- * How well a release's name fits the scene. `strong`: two or more of studio,
- * date, a performer and the title, one of them a performer or the title
- * (studio and date alone fit every scene that studio put out that day).
- * `partial`: studio and date only, or one of the others (studio alone
- * doesn't count, every scene from that studio has it). `weak`: none, or the
- * name has a different date or starts with a different studio, so it's
- * almost surely another scene.
+ * How well a release's name fits the scene. `strong`: it names this scene,
+ * not just its studio or performer: the title and one more of studio, date
+ * and a performer, or a performer on the scene's date. A performer and the
+ * studio alone fit every scene they made there, so they're `partial`, as
+ * are studio and date (every scene that studio put out that day) and any
+ * one of them (studio alone doesn't count). `weak`: none, or the name has a
+ * different date or starts with a different studio, so it's almost surely
+ * another scene.
  */
 export type ReleaseMatchStrength = 'strong' | 'partial' | 'weak';
 
@@ -38,6 +39,85 @@ const TITLE_STOPWORDS = new Set([
   'its',
   'part',
 ]);
+/**
+ * Words that fill porn titles: they say what happens, not which scene, so a
+ * title made of them only counts when the name has all of it.
+ */
+const COMMON_TITLE_WORDS = new Set([
+  'all',
+  'amateur',
+  'anal',
+  'ass',
+  'babe',
+  'bbc',
+  'big',
+  'black',
+  'blonde',
+  'blowjob',
+  'boobs',
+  'brunette',
+  'busty',
+  'cock',
+  'creampie',
+  'cum',
+  'deep',
+  'dick',
+  'double',
+  'facial',
+  'first',
+  'fuck',
+  'fucked',
+  'fucking',
+  'fucks',
+  'full',
+  'gape',
+  'gapes',
+  'gaping',
+  'get',
+  'gets',
+  'girl',
+  'got',
+  'guy',
+  'hard',
+  'hardcore',
+  'horny',
+  'hot',
+  'huge',
+  'interracial',
+  'lesbian',
+  'masturbation',
+  'milf',
+  'new',
+  'one',
+  'petite',
+  'pov',
+  'pussy',
+  'redhead',
+  'rough',
+  'sex',
+  'sexy',
+  'slut',
+  'small',
+  'squirt',
+  'squirting',
+  'stepbrother',
+  'stepdad',
+  'stepmom',
+  'stepsis',
+  'stepsister',
+  'takes',
+  'teen',
+  'thick',
+  'threesome',
+  'tight',
+  'tits',
+  'two',
+  'video',
+  'wet',
+  'wife',
+  'xxx',
+  'young',
+]);
 const STRENGTH_RANK: Record<ReleaseMatchStrength, number> = {
   strong: 0,
   partial: 1,
@@ -54,6 +134,12 @@ export function matchRelease(
   const performers = scene.performers
     .map((name) => words(name).filter((word) => word.length >= 2))
     .filter((parts) => parts.length > 0);
+  // A performer in the studio's name ("Lancelot" at "Lancelot Styles", a
+  // creator's own channel) is in every scene there: naming them doesn't
+  // say which one.
+  const telling = performers.filter(
+    (parts) => !(studio.length >= 3 && studio.includes(parts.join(''))),
+  );
   // The studio's own name in the release says nothing about the title, and
   // nor do the performers' names: a scene called "Jenna Ivory" would
   // otherwise match every release with her in it twice over.
@@ -97,7 +183,7 @@ export function matchRelease(
     matched.push('date');
   }
 
-  const performerHits = performers.filter(
+  const performerHits = telling.filter(
     (parts) =>
       releaseText.includes(` ${parts.join(' ')} `) ||
       (parts.join('').length >= 6 && releaseCompact.includes(parts.join(''))),
@@ -109,9 +195,22 @@ export function matchRelease(
   const titleHits = titleWords.filter((word) =>
     releaseWordSet.has(word),
   ).length;
+  const tellingTitle = titleWords.filter(
+    (word) => !COMMON_TITLE_WORDS.has(word) && !/^\d+$/.test(word),
+  );
+  const tellingHits = tellingTitle.filter((word) =>
+    releaseWordSet.has(word),
+  ).length;
+  const allOfTitle = titleWords.length > 0 && titleHits === titleWords.length;
+  // Enough of the title, and of it more than filler ("big", "anal"); a title
+  // of filler only counts in full, and three words or more.
   const titleMatch =
     titleWords.length > 0 &&
-    titleHits / titleWords.length >= (titleWords.length <= 2 ? 1 : 0.6);
+    titleHits / titleWords.length >= (titleWords.length <= 2 ? 1 : 0.6) &&
+    (tellingHits > 0 || (allOfTitle && titleWords.length >= 3)) &&
+    // Its performers are known and none is named (or only the studio's
+    // own): only all of the title.
+    (performerHits > 0 || performers.length === 0 || allOfTitle);
   if (titleMatch) {
     matched.push('title');
   }
@@ -132,12 +231,15 @@ export function matchRelease(
   const signals = [studioMatch, dateMatch, performerHits > 0, titleMatch];
   const count = signals.filter(Boolean).length;
   // Studio and date say which studio and day, not which scene: studios put
-  // out several a day. Only a performer or the title names the scene itself.
-  const namesScene = performerHits > 0 || titleMatch;
+  // out several a day. A performer and the studio say whose scene, not
+  // which: they made many there. The title names the scene; a performer
+  // does on the day.
+  const namesScene =
+    (titleMatch && count >= 2) || (performerHits > 0 && dateMatch);
   const strength: ReleaseMatchStrength =
     dateConflict || studioConflict
       ? 'weak'
-      : count >= 2 && namesScene
+      : namesScene
         ? 'strong'
         : count >= 2 || (count === 1 && !studioMatch)
           ? 'partial'

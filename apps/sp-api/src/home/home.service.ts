@@ -575,7 +575,7 @@ export class HomeService {
       (kept) =>
         this.withCurrentStatuses(kept).then((content) =>
           rail.key === HomeRailKey.COMING_SOON
-            ? withoutArrived(content)
+            ? this.withoutLinked(withoutArrived(content))
             : content,
         ),
       // Hiding a studio or tag changes what every row shows; so does a
@@ -591,6 +591,33 @@ export class HomeService {
    * A kept row's catalog scenes with their request status as it is now, so a
    * scene requested since doesn't offer Request again.
    */
+  /**
+   * Coming Soon without scenes already linked to a scene in your Stash
+   * library. Whisparr can still call one wanted after Stashboard brought its
+   * file in, so its status alone isn't enough.
+   */
+  private async withoutLinked(
+    content: HomeRailContentDto,
+  ): Promise<HomeRailContentDto> {
+    if (content.items.length === 0) {
+      return content;
+    }
+    const linked = await this.sceneStatusService
+      .resolveLocalSceneIds(content.items.map((item) => item.id))
+      .catch(() => new Map<string, string>());
+    if (linked.size === 0) {
+      return content;
+    }
+    return withoutArrived({
+      ...content,
+      items: content.items.map((item) =>
+        linked.has(item.id)
+          ? { ...item, status: { state: 'AVAILABLE' as const } }
+          : item,
+      ),
+    });
+  }
+
   private async withCurrentStatuses(
     content: HomeRailContentDto,
   ): Promise<HomeRailContentDto> {
@@ -905,14 +932,24 @@ export class HomeService {
             'Set up Whisparr in Settings → Integrations to fill this row.',
         };
       }
-      const items = calendar.items
+      const upcoming = calendar.items
         // What Whisparr is still waiting for: a scene already in the
         // library (it came out today and was downloaded) has arrived.
         .filter(
           (item) =>
             (item.releaseDate ?? '') >= from &&
             item.status.state !== 'AVAILABLE',
-        )
+        );
+      // Also one linked in Stash that Whisparr still calls wanted; left out
+      // before the limit, so later ones fill the row.
+      const linked =
+        upcoming.length > 0
+          ? await this.sceneStatusService
+              .resolveLocalSceneIds(upcoming.map((item) => item.id))
+              .catch(() => new Map<string, string>())
+          : new Map<string, string>();
+      const items = upcoming
+        .filter((item) => !linked.has(item.id))
         .sort((a, b) =>
           (a.releaseDate ?? '').localeCompare(b.releaseDate ?? ''),
         )

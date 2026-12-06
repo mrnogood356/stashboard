@@ -9,6 +9,7 @@ import {
   FindMissingPicture,
   FindMissingScene,
 } from '../../core/api/find-missing.service';
+import { DownloadHandoffApiService } from '../../core/api/download-handoff.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import { FindMissingPageComponent } from './find-missing-page.component';
 
@@ -57,12 +58,14 @@ async function render(data: FindMissing) {
     moreGrabs: vi.fn(),
   };
   const notifications = { success: vi.fn(), error: vi.fn(), info: vi.fn() };
+  const downloads = { reviewHandoff: vi.fn().mockReturnValue(of({})) };
   await TestBed.configureTestingModule({
     imports: [FindMissingPageComponent],
     providers: [
       provideRouter([]),
       { provide: FindMissingApiService, useValue: api },
       { provide: AppNotificationsService, useValue: notifications },
+      { provide: DownloadHandoffApiService, useValue: downloads },
     ],
   }).compileComponents();
   const fixture = TestBed.createComponent(FindMissingPageComponent);
@@ -74,7 +77,7 @@ async function render(data: FindMissing) {
     (root.querySelector(`[data-testid="find-missing-tab-${tab}"]`) as HTMLButtonElement).click();
     fixture.detectChanges();
   };
-  return { fixture, root, api, notifications, open };
+  return { fixture, root, api, notifications, downloads, open };
 }
 
 function grab(overrides: Partial<FindMissingGrab> = {}): FindMissingGrab {
@@ -158,7 +161,13 @@ describe('FindMissingPageComponent', () => {
 
   it('shows the scene being searched and the counts at a glance', async () => {
     const { root } = await render(
-      status({ searching: picture(), searched: 30, grabbed: 5, wrongScene: 1 }),
+      status({
+        searching: picture(),
+        searched: 30,
+        grabbed: 5,
+        wrongScene: 1,
+        spaceAdded: 12.5 * 1024 ** 3,
+      }),
     );
     const now = root.querySelector('[data-testid="find-missing-searching"]');
     expect(now?.textContent).toContain('Searching now');
@@ -172,6 +181,7 @@ describe('FindMissingPageComponent', () => {
     );
     expect(tiles).toContainEqual(['30', 'Searched']);
     expect(tiles).toContainEqual(['1', 'Wrong scene']);
+    expect(tiles).toContainEqual(['12.5 GB', 'Added to library']);
   });
 
   it('lists what is still missing, in the order it’s searched', async () => {
@@ -235,8 +245,9 @@ describe('FindMissingPageComponent', () => {
     expect(
       [...(wrong?.querySelectorAll('img') ?? [])].map((img) => img.getAttribute('src')),
     ).toEqual(['https://cdn/s1.jpg', '/api/media/stash/scenes/42/screenshot']);
-    expect(root.querySelector('[data-testid="find-missing-check"]')?.getAttribute('href')).toBe(
-      '/processing',
+    // Answered right here, not on Downloads.
+    expect(root.querySelector('[data-testid="find-missing-keep"]')?.textContent?.trim()).toBe(
+      'Keep it as “Other Scene”',
     );
 
     // All of them are here: no note that some were left out.
@@ -246,6 +257,221 @@ describe('FindMissingPageComponent', () => {
     const shown = root.querySelectorAll('[data-testid="find-missing-grab-row"]');
     expect(shown.length).toBe(1);
     expect(shown[0].getAttribute('data-state')).toBe('linked');
+  });
+
+  it('answers a wrong scene right on the list, and asks twice before deleting', async () => {
+    const wrong = grab({
+      state: 'wrong-scene',
+      needsCheck: true,
+      actual: picture({ sceneId: 'other', title: 'Other Scene' }),
+    });
+    const { root, fixture, api, downloads, notifications, open } = await render(
+      status({ grabs: [wrong], grabbed: 1, wrongScene: 1 }),
+    );
+    open('grabbed');
+    api.status.mockReturnValue(
+      of(status({ grabs: [{ ...wrong, needsCheck: false }], grabbed: 1, wrongScene: 1 })),
+    );
+    const del = () =>
+      root.querySelector('[data-testid="find-missing-delete"]') as HTMLButtonElement;
+
+    del().click();
+    fixture.detectChanges();
+    expect(downloads.reviewHandoff).not.toHaveBeenCalled();
+    expect(del().textContent?.trim()).toBe('Tap again to delete the file');
+
+    del().click();
+    fixture.detectChanges();
+    expect(downloads.reviewHandoff).toHaveBeenCalledWith('h1', 'wrong-delete');
+    expect(notifications.success).toHaveBeenCalledWith('Deleted it; “Beach House” is still wanted');
+    // Read again, so the answered one leaves the choices.
+    expect(root.querySelector('[data-testid="find-missing-right"]')).toBeNull();
+  });
+
+  it('keeps the file or links it as the scene wanted', async () => {
+    const held = grab({ id: 'h2', state: 'held', needsCheck: true });
+    const other = grab({ id: 'h3', state: 'unconfirmed', needsCheck: true });
+    const { root, fixture, downloads, notifications, open } = await render(
+      status({ grabs: [held, other], grabbed: 2 }),
+    );
+    open('grabbed');
+    const buttons = (id: string) =>
+      root.querySelectorAll(`[data-testid="find-missing-${id}"]`) as NodeListOf<HTMLButtonElement>;
+    expect(buttons('keep')[0].textContent?.trim()).toBe('Wrong scene, keep the file');
+
+    buttons('right')[0].click();
+    fixture.detectChanges();
+    expect(downloads.reviewHandoff).toHaveBeenCalledWith('h2', 'right');
+    expect(notifications.success).toHaveBeenCalledWith('Linked to “Beach House”');
+    // Answered: its choices go, the other's stay.
+    expect(buttons('keep').length).toBe(1);
+
+    buttons('keep')[0].click();
+    expect(downloads.reviewHandoff).toHaveBeenLastCalledWith('h3', 'wrong');
+  });
+
+  it('keeps an answer when an older page read before it lands after it', async () => {
+    const held = grab({ id: 'h2', state: 'held', needsCheck: true });
+    const { root, fixture, api, open } = await render(
+      status({ grabs: [held], grabbed: 150, grabsAfter: 'h2' }),
+    );
+    open('grabbed');
+    const page = new Subject<{ grabs: FindMissingGrab[]; next: string | null }>();
+    api.moreGrabs.mockReturnValue(page);
+    (root.querySelector('[data-testid="find-missing-show-older"]') as HTMLButtonElement).click();
+    // Answered meanwhile; the status read after it no longer has it (newer ones came in).
+    api.status.mockReturnValue(of(status({ grabs: [], grabbed: 150, grabsAfter: null })));
+    (root.querySelector('[data-testid="find-missing-keep"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    page.next({ grabs: [], next: null });
+    page.complete();
+    fixture.detectChanges();
+    const row = root.querySelector('[data-testid="find-missing-grab-row"]');
+    // Still answered, and a wrong scene now, as the server has it.
+    expect(row?.getAttribute('data-state')).toBe('wrong-scene');
+    expect(root.querySelector('[data-testid="find-missing-keep"]')).toBeNull();
+  });
+
+  it('takes an answered wrong scene off its list and count straight away', async () => {
+    const first = grab({ id: 'h1', state: 'wrong-scene', needsCheck: true });
+    const second = grab({ id: 'h2', state: 'wrong-scene', needsCheck: true });
+    const { root, fixture, api, open } = await render(
+      status({ grabs: [first, second], grabbed: 2, wrongScene: 2 }),
+    );
+    // The read after the answer hasn't come back yet.
+    api.status.mockReturnValue(new Subject<FindMissing>());
+    open('grabbed');
+    (root.querySelector('[data-testid="grab-filter-wrong-scene"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    const tab = () =>
+      root
+        .querySelector('[data-testid="find-missing-tab-grabbed"] .count.bad')
+        ?.textContent?.trim();
+    const rows = () => root.querySelectorAll('[data-testid="find-missing-grab-row"]').length;
+    const chip = () =>
+      root.querySelector('[data-testid="grab-filter-wrong-scene"] .count')?.textContent?.trim();
+    expect(tab()).toBe('2 wrong');
+    expect(rows()).toBe(2);
+    (root.querySelector('[data-testid="find-missing-keep"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(tab()).toBe('1 wrong');
+    expect(chip()).toBe('1');
+    expect(rows()).toBe(1);
+    // Still listed under All.
+    (root.querySelector('[data-testid="grab-filter-all"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(rows()).toBe(2);
+  });
+
+  it('counts an answer to an older row from Show more straight away', async () => {
+    const { root, fixture, api, open } = await render(
+      status({
+        grabs: [grab({ id: 'h1', state: 'wrong-scene', needsCheck: true })],
+        grabbed: 2,
+        wrongScene: 2,
+        grabsAfter: 'h1',
+      }),
+    );
+    open('grabbed');
+    (root.querySelector('[data-testid="grab-filter-wrong-scene"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    api.moreGrabs.mockReturnValueOnce(
+      of({
+        grabs: [
+          grab({
+            id: 'h0',
+            state: 'wrong-scene',
+            needsCheck: true,
+            grabbedAt: '2026-10-01T00:00:00.000Z',
+          }),
+        ],
+        next: null,
+      }),
+    );
+    (root.querySelector('[data-testid="find-missing-show-older"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    // The read after the answer hasn't come back yet.
+    const read = new Subject<FindMissing>();
+    api.status.mockReturnValue(read);
+    const rows = () => [...root.querySelectorAll('[data-testid="find-missing-grab-row"]')];
+    expect(rows()).toHaveLength(2);
+    // The older one is listed last.
+    (rows()[1].querySelector('[data-testid="find-missing-keep"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    const tab = () =>
+      root
+        .querySelector('[data-testid="find-missing-tab-grabbed"] .count.bad')
+        ?.textContent?.trim();
+    expect(rows()).toHaveLength(1);
+    expect(tab()).toBe('1 wrong');
+    // The next read already counts the answer: not taken off twice.
+    read.next(
+      status({
+        grabs: [grab({ id: 'h1', state: 'wrong-scene', needsCheck: true })],
+        grabbed: 2,
+        wrongScene: 1,
+      }),
+    );
+    read.complete();
+    fixture.detectChanges();
+    expect(tab()).toBe('1 wrong');
+  });
+
+  it('leaves out of Wrong scene one the server says was answered', async () => {
+    const answered = grab({ id: 'h1', state: 'wrong-scene', needsCheck: false });
+    const { root, fixture, open } = await render(
+      status({ grabs: [answered], grabbed: 1, wrongScene: 0 }),
+    );
+    open('grabbed');
+    expect(root.querySelector('[data-testid="find-missing-tab-grabbed"] .count.bad')).toBeNull();
+    (root.querySelector('[data-testid="grab-filter-wrong-scene"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(root.querySelectorAll('[data-testid="find-missing-grab-row"]').length).toBe(0);
+  });
+
+  it('doesn’t free a Grab on its way when an answer’s read lands', async () => {
+    const match = scene({ outcome: 'found', releaseTitle: 'Studio.Beach.House.1080p' });
+    const wrong = grab({ state: 'wrong-scene', needsCheck: true });
+    const { root, fixture, api, open } = await render(
+      status({ found: [match], grabs: [wrong], grabbed: 1 }),
+    );
+    const read = new Subject<FindMissing>();
+    api.status.mockReturnValue(read);
+    api.grab.mockReturnValue(new Subject<FindMissing>());
+    open('grabbed');
+    (root.querySelector('[data-testid="find-missing-right"]') as HTMLButtonElement).click();
+    open('matches');
+    (root.querySelector('[data-testid="find-missing-grab"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    read.next(status({ found: [match] }));
+    read.complete();
+    fixture.detectChanges();
+    expect(
+      (root.querySelector('[data-testid="find-missing-grab"]') as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it('says when an answer couldn’t be saved and shows what’s true now', async () => {
+    const wrong = grab({ state: 'wrong-scene', needsCheck: true });
+    const { root, fixture, api, downloads, notifications, open } = await render(
+      status({ grabs: [wrong], grabbed: 1 }),
+    );
+    open('grabbed');
+    downloads.reviewHandoff.mockReturnValue(
+      throwError(() => ({ error: { message: 'This download has already been checked.' } })),
+    );
+    const reads = api.status.mock.calls.length;
+    (root.querySelector('[data-testid="find-missing-right"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(notifications.error).toHaveBeenCalledWith(
+      'Couldn’t save your answer',
+      'This download has already been checked.',
+    );
+    expect(api.status.mock.calls.length).toBe(reads + 1);
+    // Free to answer again.
+    expect(
+      (root.querySelector('[data-testid="find-missing-right"]') as HTMLButtonElement).disabled,
+    ).toBe(false);
   });
 
   it('shows the latest refresh when an older one lands after it', async () => {
@@ -302,7 +528,11 @@ describe('FindMissingPageComponent', () => {
 
   it('says when there are more wrong grabs than it was sent', async () => {
     const { root, open, fixture } = await render(
-      status({ grabbed: 300, wrongScene: 101, grabs: [grab({ state: 'wrong-scene' })] }),
+      status({
+        grabbed: 300,
+        wrongScene: 101,
+        grabs: [grab({ state: 'wrong-scene', needsCheck: true })],
+      }),
     );
     open('grabbed');
     (root.querySelector('[data-testid="grab-filter-wrong-scene"]') as HTMLButtonElement).click();
@@ -318,13 +548,14 @@ describe('FindMissingPageComponent', () => {
         grabbed: 250,
         wrongScene: 3,
         grabsAfter: 'h100',
-        grabs: [grab({ id: 'h1', state: 'wrong-scene' }), grab({ id: 'h2' })],
+        grabs: [grab({ id: 'h1', state: 'wrong-scene', needsCheck: true }), grab({ id: 'h2' })],
       }),
     );
     open('grabbed');
     (root.querySelector('[data-testid="grab-filter-wrong-scene"]') as HTMLButtonElement).click();
     fixture.detectChanges();
-    const older = (id: string, at: string) => grab({ id, state: 'wrong-scene', grabbedAt: at });
+    const older = (id: string, at: string) =>
+      grab({ id, state: 'wrong-scene', needsCheck: true, grabbedAt: at });
     api.moreGrabs
       .mockReturnValueOnce(
         of({
@@ -357,7 +588,8 @@ describe('FindMissingPageComponent', () => {
   });
 
   it('keeps every row shown after a refresh moves the newest ones on', async () => {
-    const wrong = (id: string, at: string) => grab({ id, state: 'wrong-scene', grabbedAt: at });
+    const wrong = (id: string, at: string) =>
+      grab({ id, state: 'wrong-scene', needsCheck: true, grabbedAt: at });
     const h1 = wrong('h1', '2026-12-01T10:00:00.000Z');
     const h100 = wrong('h100', '2026-11-20T10:00:00.000Z');
     const { root, api, open, fixture } = await render(
@@ -390,7 +622,8 @@ describe('FindMissingPageComponent', () => {
   });
 
   it('keeps every row when a refresh lands while older ones load', async () => {
-    const wrong = (id: string, at: string) => grab({ id, state: 'wrong-scene', grabbedAt: at });
+    const wrong = (id: string, at: string) =>
+      grab({ id, state: 'wrong-scene', needsCheck: true, grabbedAt: at });
     const h1 = wrong('h1', '2026-12-01T10:00:00.000Z');
     const h100 = wrong('h100', '2026-11-20T10:00:00.000Z');
     const { root, api, open, fixture } = await render(

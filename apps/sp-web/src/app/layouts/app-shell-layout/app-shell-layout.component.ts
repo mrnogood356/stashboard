@@ -1,4 +1,5 @@
-import { AcquisitionService } from '../../core/api/acquisition.service';
+import { DataChangesService } from '../../core/todo/data-changes';
+import { TodoCountsStore } from '../../core/todo/todo-counts.store';
 import { AppLockService } from '../../core/app-lock/app-lock.service';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
@@ -14,7 +15,7 @@ import {
 import { DOCUMENT } from '@angular/common';
 import { lockPageScroll, unlockPageScroll } from '../../core/navigation/page-scroll-lock';
 import { NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
-import { finalize, merge, of, switchMap, timer } from 'rxjs';
+import { debounceTime, defer, finalize, merge, of, switchMap, timer } from 'rxjs';
 import { catchError, filter } from 'rxjs/operators';
 import { AuthService } from '../../core/api/auth.service';
 import { ThemeToggleComponent } from '../../shared/theme-toggle/theme-toggle.component';
@@ -54,6 +55,14 @@ const HOME_NAV_ITEM: ShellNavItem = {
   label: 'Home',
   route: '/home',
   icon: 'pi pi-home',
+  exact: true,
+};
+
+/** To do: everything waiting on you, with its count. */
+const TODO_NAV_ITEM: ShellNavItem = {
+  label: 'To do',
+  route: '/todo',
+  icon: 'pi pi-check-square',
   exact: true,
 };
 
@@ -167,16 +176,17 @@ const DESKTOP_NAV_GROUPS: readonly ShellNavGroup[] = [
     items: [BROWSE_NAV_ITEM, CALENDAR_NAV_ITEM, FOLLOWING_NAV_ITEM],
   },
   { label: 'Your library', items: [LIBRARY_NAV_ITEM, FEED_NAV_ITEM, TOOLS_NAV_ITEM] },
-  { label: null, items: [ACQUISITION_NAV_ITEM] },
+  { label: null, items: [TODO_NAV_ITEM, ACQUISITION_NAV_ITEM] },
   { label: null, items: [SETTINGS_NAV_ITEM] },
 ];
 
-// Browse holds search and everything to look through; Library and
+// Browse holds search and everything to look through; Library, To do and
 // Queue (Requests and Downloads) are checked often, so they get tabs too.
 const MOBILE_PRIMARY_NAV_ITEMS: readonly ShellNavItem[] = [
   HOME_NAV_ITEM,
   MOBILE_BROWSE_NAV_ITEM,
   LIBRARY_NAV_ITEM,
+  TODO_NAV_ITEM,
   ACQUISITION_NAV_ITEM,
 ];
 
@@ -208,12 +218,15 @@ const MOBILE_SECONDARY_NAV_GROUPS: readonly ShellNavGroup[] = [
 export class AppShellLayoutComponent implements OnInit, OnDestroy {
   private static readonly SETUP_STATUS_POLL_INTERVAL_MS = 30_000;
   private static readonly ATTENTION_POLL_INTERVAL_MS = 60_000;
+  /** Changes that come together (several answers in a row) are read once. */
+  private static readonly CHANGE_SETTLE_MS = 300;
   private static readonly PHONE_SHELL_MEDIA_QUERY = '(max-width: 720px)';
   private readonly destroyRef = inject(DestroyRef);
   private readonly router = inject(Router);
   private readonly authService = inject(AuthService);
   private readonly setupService = inject(SetupService);
-  private readonly acquisitionService = inject(AcquisitionService);
+  private readonly todoCounts = inject(TodoCountsStore);
+  private readonly dataChanges = inject(DataChangesService);
   private readonly runtimeHealthService = inject(RuntimeHealthService);
   private readonly setupStatusStore = inject(SetupStatusStore);
   private readonly notifications = inject(AppNotificationsService);
@@ -250,8 +263,8 @@ export class AppShellLayoutComponent implements OnInit, OnDestroy {
   protected readonly mobileSecondaryNavItems = computed(() =>
     this.mobileSecondaryNavGroups().flatMap((group) => group.items),
   );
-  /** Failed requests and downloads, shown as a count on Requests. */
-  protected readonly requestsAttention = signal(0);
+  /** Everything waiting on you, shown as a count on To do. */
+  protected readonly todoCount = this.todoCounts.total;
   protected readonly collapsed = signal(false);
   protected readonly isMac =
     typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform ?? '');
@@ -369,15 +382,20 @@ export class AppShellLayoutComponent implements OnInit, OnDestroy {
         AppShellLayoutComponent.ATTENTION_POLL_INTERVAL_MS,
         AppShellLayoutComponent.ATTENTION_POLL_INTERVAL_MS,
       ),
+      // Read again as soon as something changes, so the count goes the
+      // moment you deal with what it was for.
+      this.dataChanges.changed$.pipe(debounceTime(AppShellLayoutComponent.CHANGE_SETTLE_MS)),
     )
       .pipe(
         filter(() => typeof document === 'undefined' || document.visibilityState !== 'hidden'),
-        switchMap(() => this.acquisitionService.attention().pipe(catchError(() => of(null)))),
+        switchMap(() =>
+          defer(() => this.todoCounts.load() ?? of(null)).pipe(catchError(() => of(null))),
+        ),
         takeUntilDestroyed(this.destroyRef),
       )
-      .subscribe((attention) => {
-        if (attention) {
-          this.requestsAttention.set(Math.max(0, attention.failed));
+      .subscribe((counts) => {
+        if (counts) {
+          this.todoCounts.set(counts);
         }
       });
   }

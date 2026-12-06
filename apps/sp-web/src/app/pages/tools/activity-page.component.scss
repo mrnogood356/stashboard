@@ -111,6 +111,7 @@
   font-size: 0.92rem;
   text-align: left;
   overflow-wrap: anywhere;
+  word-break: break-word;
   cursor: pointer;
 }
 
@@ -138,6 +139,7 @@
   line-height: 1.45;
   white-space: pre-line;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .center {
@@ -198,6 +200,7 @@
 .moves .from,
 .moves .to {
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 /* The same look as a filter bar's one-tap filters. */

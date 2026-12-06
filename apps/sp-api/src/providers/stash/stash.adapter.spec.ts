@@ -2983,6 +2983,261 @@ describe('StashAdapter', () => {
       expect(sentBody(1).variables).toEqual({ distance: 0 });
     });
 
+    it('shows the file of a scene with several that made it a copy', async () => {
+      const print = (phash: string) => [{ type: 'phash', value: phash }];
+      fetchMock.mockResolvedValueOnce(
+        ok({
+          findDuplicateScenes: [
+            [
+              {
+                id: '1',
+                title: 'A',
+                files: [
+                  {
+                    path: '/keep.mkv',
+                    fingerprints: print('ff00ff00ff00ff00'),
+                  },
+                ],
+              },
+              {
+                id: '2',
+                title: 'B',
+                files: [
+                  {
+                    path: '/other.mkv',
+                    fingerprints: print('0123456789abcdef'),
+                  },
+                  {
+                    path: '/copy.mkv',
+                    fingerprints: print('ff00ff00ff00ff00'),
+                  },
+                ],
+              },
+              {
+                id: '3',
+                title: 'C',
+                files: [{ path: '/x.mkv' }, { path: '/y.mkv' }],
+              },
+            ],
+          ],
+        }),
+      );
+
+      const [group] = await adapter.findDuplicateScenes(config, 0);
+
+      expect(group[0]).toMatchObject({
+        fileMatched: true,
+        file: { path: '/keep.mkv' },
+      });
+      // Its second file is the copy, not its first.
+      expect(group[1]).toMatchObject({
+        fileMatched: true,
+        file: { path: '/copy.mkv' },
+      });
+      // No fingerprints: which file matched isn't known.
+      expect(group[2]).toMatchObject({
+        fileMatched: false,
+        file: { path: '/x.mkv' },
+      });
+    });
+
+    it('counts a zero fingerprint, and only a file close enough as the match', async () => {
+      const print = (phash: string) => [{ type: 'phash', value: phash }];
+      fetchMock.mockResolvedValueOnce(
+        ok({
+          findDuplicateScenes: [
+            [
+              {
+                id: '1',
+                title: 'A',
+                files: [
+                  { path: '/a0.mkv', fingerprints: print('0000000000000000') },
+                  { path: '/a1.mkv', fingerprints: print('ffffffffffffffff') },
+                ],
+              },
+              {
+                id: '2',
+                title: 'B',
+                files: [
+                  { path: '/b3.mkv', fingerprints: print('0000000000000003') },
+                  { path: '/b0.mkv', fingerprints: print('0000000000000000') },
+                ],
+              },
+              {
+                id: '3',
+                title: 'C',
+                files: [
+                  { path: '/c1.mkv', fingerprints: print('00000000000000ff') },
+                  { path: '/c2.mkv', fingerprints: print('ffffffff00000000') },
+                ],
+              },
+            ],
+          ],
+        }),
+      );
+
+      const [group] = await adapter.findDuplicateScenes(config, 0);
+
+      expect(group[1]).toMatchObject({
+        fileMatched: true,
+        file: { path: '/b0.mkv' },
+      });
+      // Nearest is 8 bits off, more than exact allows: not known.
+      expect(group[2]).toMatchObject({ fileMatched: false });
+    });
+
+    it('picks no file when more than one of a scene’s files matches', async () => {
+      const print = (phash: string) => [{ type: 'phash', value: phash }];
+      const x = 'ff00ff00ff00ff00';
+      const y = '0123456789abcdef';
+      fetchMock.mockResolvedValueOnce(
+        ok({
+          findDuplicateScenes: [
+            [
+              {
+                id: '1',
+                title: 'A',
+                files: [{ path: '/a-x.mkv', fingerprints: print(x) }],
+              },
+              {
+                id: '2',
+                title: 'B',
+                files: [
+                  { path: '/b-y.mkv', fingerprints: print(y) },
+                  { path: '/b-x.mkv', fingerprints: print(x) },
+                ],
+              },
+              {
+                id: '3',
+                title: 'C',
+                files: [
+                  { path: '/c-y.mkv', fingerprints: print(y) },
+                  { path: '/c-x.mkv', fingerprints: print(x) },
+                ],
+              },
+            ],
+          ],
+        }),
+      );
+
+      const [group] = await adapter.findDuplicateScenes(config, 0);
+
+      // B and C match each other by y and A by x: which file is the copy
+      // can't be told, so neither file may be deleted.
+      expect(group[1]).toMatchObject({ fileMatched: false });
+      expect(group[2]).toMatchObject({ fileMatched: false });
+    });
+
+    it('says which copies a file is near when Stash chains a group', async () => {
+      const print = (phash: string) => [{ type: 'phash', value: phash }];
+      fetchMock.mockResolvedValueOnce(
+        ok({
+          findDuplicateScenes: [
+            [
+              {
+                id: '1',
+                title: 'A',
+                files: [
+                  { path: '/a.mkv', fingerprints: print('0000000000000100') },
+                ],
+              },
+              {
+                id: '2',
+                title: 'B',
+                files: [
+                  { path: '/b.mkv', fingerprints: print('000000000000010f') },
+                ],
+              },
+              {
+                id: '3',
+                title: 'C',
+                files: [
+                  { path: '/c1.mkv', fingerprints: print('00000000000001ff') },
+                  { path: '/c2.mkv', fingerprints: print('ffffffffffffffff') },
+                ],
+              },
+            ],
+          ],
+        }),
+      );
+
+      const [group] = await adapter.findDuplicateScenes(config, 4);
+
+      // C's first file is near B but not A: it's a copy of B only.
+      expect(group[2]).toMatchObject({
+        fileMatched: true,
+        file: { path: '/c1.mkv' },
+        filesNear: [
+          { path: '/c1.mkv', scenes: ['2'] },
+          { path: '/c2.mkv', scenes: [] },
+        ],
+      });
+    });
+
+    it('says when every file of a scene is near the same copy', async () => {
+      const print = (phash: string) => [{ type: 'phash', value: phash }];
+      const x = 'ff00ff00ff00ff00';
+      fetchMock.mockResolvedValueOnce(
+        ok({
+          findDuplicateScenes: [
+            [
+              {
+                id: '1',
+                title: 'A',
+                files: [{ path: '/a.mkv', fingerprints: print(x) }],
+              },
+              {
+                id: '2',
+                title: 'B',
+                files: [
+                  { path: '/b-1080.mkv', fingerprints: print(x) },
+                  { path: '/b-720.mkv', fingerprints: print(x) },
+                ],
+              },
+            ],
+          ],
+        }),
+      );
+
+      const [group] = await adapter.findDuplicateScenes(config, 0);
+
+      // Both of B's files are copies of A.
+      expect(group[1]).toMatchObject({
+        filesNear: [
+          { path: '/b-1080.mkv', scenes: ['1'] },
+          { path: '/b-720.mkv', scenes: ['1'] },
+        ],
+      });
+    });
+
+    it('counts only Stash saying a file is gone as gone', async () => {
+      fetchMock.mockResolvedValueOnce(ok({ findFile: null }));
+      await expect(adapter.fileInStash(config, '5')).resolves.toBeNull();
+
+      fetchMock.mockResolvedValueOnce(ok({}));
+      await expect(adapter.fileInStash(config, '5')).rejects.toThrow(
+        'no answer',
+      );
+    });
+
+    it('throws on a path lookup without an answer when strict', async () => {
+      fetchMock.mockResolvedValueOnce(ok({ findScenes: {} }));
+      await expect(
+        adapter.sceneIdsForPaths(config, ['/a.mkv'], true),
+      ).rejects.toThrow('no answer');
+
+      // A scene without an id is no answer either.
+      fetchMock.mockResolvedValueOnce(ok({ findScenes: { scenes: [{}] } }));
+      await expect(
+        adapter.sceneIdsForPaths(config, ['/a.mkv'], true),
+      ).rejects.toThrow('no answer');
+
+      fetchMock.mockResolvedValueOnce(ok({ findScenes: {} }));
+      await expect(
+        adapter.sceneIdsForPaths(config, ['/a.mkv']),
+      ).resolves.toEqual([]);
+    });
+
     it('deletes a scene and optionally its file', async () => {
       fetchMock.mockResolvedValue(ok({ sceneDestroy: true }));
 

@@ -264,6 +264,10 @@ export class LocalLibraryController {
     @Param('sceneId') sceneId: string,
     @Query() query: DeleteSceneQueryDto,
   ): Promise<void> {
+    if (query.files) {
+      // Checked before anything is carried over or removed.
+      await this.library.sameFiles(sceneId, query.files);
+    }
     if (query.carryTo) {
       // Nothing is removed if carrying the details over fails.
       await this.library.carryDetails(sceneId, query.carryTo);
@@ -272,6 +276,8 @@ export class LocalLibraryController {
       sceneId,
       query.deleteFile === 'true',
       query.onlyFile === 'true',
+      query.filePath,
+      query.files,
     );
   }
 

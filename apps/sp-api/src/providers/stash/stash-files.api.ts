@@ -44,12 +44,46 @@ export abstract class StashFilesApi extends StashJobsApi {
       payload as unknown as { data?: { findDuplicateScenes?: unknown } }
     ).data?.findDuplicateScenes ?? []) as Array<Array<Record<string, unknown>>>;
     return groups
-      .map((group) =>
-        (Array.isArray(group) ? group : []).flatMap((scene) => {
-          const parsed = this.toDuplicateScene(scene);
+      .map((group) => {
+        const scenes = Array.isArray(group) ? group : [];
+        const hashes = scenes.map(phashesOf);
+        return scenes.flatMap((scene, index) => {
+          // Of a scene's files, the one that made it a copy: its only file
+          // within the asked-for closeness of another copy's file. When more
+          // than one of its files matches, which one is the copy can't be
+          // told, so none is picked.
+          const others = hashes.flatMap((list, at) =>
+            at === index
+              ? []
+              : list.filter((hash): hash is bigint => hash !== null),
+          );
+          const matching = hashes[index].flatMap((hash, at) =>
+            hash !== null &&
+            others.some((other) => hammingDistance(hash, other) <= distance)
+              ? [at]
+              : [],
+          );
+          const pick = matching.length === 1 ? matching[0] : null;
+          // For each of its files, the copies it's near. Stash chains a group
+          // (A near B, B near C), so only a file near the kept copy is a copy
+          // of it; which that is depends on the copy you keep.
+          const near = hashes[index].map((mine) =>
+            mine === null
+              ? []
+              : scenes.flatMap((other, at) =>
+                  at !== index &&
+                  hashes[at].some(
+                    (hash) =>
+                      hash !== null && hammingDistance(hash, mine) <= distance,
+                  )
+                    ? [this.normalizeOptionalString(other.id) ?? '']
+                    : [],
+                ),
+          );
+          const parsed = this.toDuplicateScene(scene, pick, near);
           return parsed ? [parsed] : [];
-        }),
-      )
+        });
+      })
       .filter((group) => group.length > 1);
   }
 
@@ -83,6 +117,8 @@ export abstract class StashFilesApi extends StashJobsApi {
   async sceneIdsForPaths(
     config: StashAdapterBaseConfig,
     paths: string[],
+    /** Throw when Stash can't be asked, instead of counting it as not found. */
+    strict = false,
   ): Promise<string[]> {
     const ids = new Set<string>();
     for (const filePath of paths.slice(0, 100)) {
@@ -94,16 +130,27 @@ export abstract class StashFilesApi extends StashJobsApi {
         )) as unknown as {
           data?: { findScenes?: { scenes?: Array<{ id?: unknown }> } };
         };
-        for (const scene of payload.data?.findScenes?.scenes ?? []) {
+        const found = payload.data?.findScenes?.scenes;
+        if (strict && !Array.isArray(found)) {
+          throw new BadGatewayException('Stash gave no answer about the path.');
+        }
+        for (const scene of found ?? []) {
           const id =
-            typeof scene.id === 'string' || typeof scene.id === 'number'
+            typeof scene?.id === 'string' || typeof scene?.id === 'number'
               ? this.normalizeEntityId(String(scene.id))
               : null;
           if (id) {
             ids.add(id);
+          } else if (strict) {
+            throw new BadGatewayException(
+              'Stash gave no answer about the path.',
+            );
           }
         }
-      } catch {
+      } catch (error) {
+        if (strict) {
+          throw error;
+        }
         // Not found this time; the created-since lookup may still have it.
       }
     }
@@ -157,8 +204,14 @@ export abstract class StashFilesApi extends StashJobsApi {
     return found;
   }
 
+  /**
+   * `matchedFile`: which of its files made it a copy, when that's known;
+   * shown instead of its first.
+   */
   protected toDuplicateScene(
     scene: Record<string, unknown>,
+    matchedFile: number | null = null,
+    near: string[][] = [],
   ): StashDuplicateScene | null {
     const num = (value: unknown) =>
       typeof value === 'number'
@@ -170,7 +223,8 @@ export abstract class StashFilesApi extends StashJobsApi {
     if (!id) {
       return null;
     }
-    const file = (Array.isArray(scene.files) ? scene.files[0] : null) as Record<
+    const files = Array.isArray(scene.files) ? scene.files : [];
+    const file = (files[matchedFile ?? 0] ?? null) as Record<
       string,
       unknown
     > | null;
@@ -184,7 +238,17 @@ export abstract class StashFilesApi extends StashJobsApi {
       studio: this.normalizeOptionalString(studio?.name),
       playCount: typeof scene.play_count === 'number' ? scene.play_count : 0,
       organized: scene.organized === true,
-      fileCount: Array.isArray(scene.files) ? scene.files.length : 0,
+      fileCount: files.length,
+      fileMatched: files.length <= 1 || matchedFile !== null,
+      filesNear:
+        files.length > 1
+          ? files.map((entry: unknown, at) => ({
+              path: this.normalizeOptionalString(
+                (entry as { path?: unknown } | null)?.path,
+              ),
+              scenes: (near[at] ?? []).filter(Boolean),
+            }))
+          : [],
       file: file
         ? {
             path: this.normalizeOptionalString(file.path),
@@ -268,8 +332,16 @@ export abstract class StashFilesApi extends StashJobsApi {
         { id },
         false,
       )) as unknown as { data?: { findFile?: { path?: unknown } | null } };
+      // Only Stash saying "no such file" counts as gone; an answer without
+      // the file at all is no answer.
+      if (payload.data?.findFile === null) {
+        return null;
+      }
       const found = payload.data?.findFile?.path;
-      return typeof found === 'string' && found.length > 0 ? found : null;
+      if (typeof found === 'string' && found.length > 0) {
+        return found;
+      }
+      throw new BadGatewayException('Stash gave no answer about the file.');
     } catch (error) {
       // Stash answers a missing file with an error saying so.
       if (error instanceof Error && /not found|no rows/i.test(error.message)) {
@@ -514,4 +586,32 @@ export abstract class StashFilesApi extends StashJobsApi {
     }
     return { plays: plays.length, os: os.length, chapters };
   }
+}
+
+/** Each file's perceptual hash, as a number to compare by; null without one. */
+function phashesOf(scene: Record<string, unknown>): Array<bigint | null> {
+  const files = Array.isArray(scene.files) ? scene.files : [];
+  return files.map((file: unknown) => {
+    const prints = (file as { fingerprints?: unknown })?.fingerprints;
+    const phash = Array.isArray(prints)
+      ? (prints as Array<{ type?: unknown; value?: unknown }>).find(
+          (print) => print.type === 'phash',
+        )?.value
+      : undefined;
+    if (typeof phash !== 'string' || !/^[0-9a-f]{1,16}$/i.test(phash)) {
+      return null;
+    }
+    return BigInt(`0x${phash}`);
+  });
+}
+
+/** How many bits two hashes differ by. */
+function hammingDistance(a: bigint, b: bigint): number {
+  let diff = a ^ b;
+  let count = 0;
+  while (diff > 0n) {
+    count += Number(diff & 1n);
+    diff >>= 1n;
+  }
+  return count;
 }

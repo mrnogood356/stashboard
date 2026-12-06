@@ -217,6 +217,7 @@ ol {
   background: var(--surface-2);
   font-size: 0.8rem;
   overflow-wrap: anywhere;
+  word-break: break-word;
   user-select: all;
   -webkit-user-select: all;
 }
