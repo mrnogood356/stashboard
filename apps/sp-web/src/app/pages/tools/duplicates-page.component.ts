@@ -1,5 +1,6 @@
 import { SheetComponent } from '../../shared/sheet/sheet.component';
 import { Component, OnInit, inject, signal } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { Router, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
@@ -272,6 +273,9 @@ export class DuplicatesPageComponent implements OnInit {
       deleteFile ? this.multiFile(scenes).filter((scene) => plans.get(scene) !== 'scene') : [],
     );
     let failed: DuplicateScene | null = null;
+    // Set when the server refused because the list is out of date (a file
+    // was added or removed since): trying the same again can't work.
+    let stale: string | null = null;
     for (const scene of scenes) {
       if (skipped.includes(scene)) {
         continue;
@@ -309,15 +313,24 @@ export class DuplicatesPageComponent implements OnInit {
           filesOnly++;
         }
         this.progress.update((value) => (value ? { ...value, done: value.done + 1 } : value));
-      } catch {
+      } catch (error: unknown) {
         failed = scene;
+        if (
+          error instanceof HttpErrorResponse &&
+          error.status === 400 &&
+          typeof error.error?.message === 'string'
+        ) {
+          stale = error.error.message as string;
+        }
         break;
       }
     }
     this.deleting.set(false);
     this.progress.set(null);
-    // After a failure the sheet stays open with what's left, to try again.
-    this.pending.set(failed ? scenes.filter((scene) => !removed.has(scene.id)) : null);
+    // After a failure the sheet stays open with what's left, to try again;
+    // unless the list was out of date, when it's loaded again and the copies
+    // are confirmed afresh.
+    this.pending.set(failed && !stale ? scenes.filter((scene) => !removed.has(scene.id)) : null);
     this.groups.update((groups) =>
       groups
         .map((group) => ({
@@ -326,7 +339,7 @@ export class DuplicatesPageComponent implements OnInit {
         }))
         .filter((group) => group.scenes.length > 1),
     );
-    if (this.loadRequest !== loadAtStart || filesOnly > 0) {
+    if (this.loadRequest !== loadAtStart || filesOnly > 0 || stale) {
       this.load();
     }
     if (removed.size > 0) {
@@ -346,7 +359,12 @@ export class DuplicatesPageComponent implements OnInit {
         `${skipped.length === 1 ? 'Its scene has' : 'Their scenes have'} more than one file, and deleting from disk would delete them all. Remove ${skipped.length === 1 ? 'it' : 'them'} from Stash only, or delete the extra file in Stash.`,
       );
     }
-    if (failed) {
+    if (failed && stale) {
+      this.notifications.error(
+        "Couldn't delete that scene",
+        `${removed.size > 0 ? `Stopped at ${failed.file?.basename ?? failed.title}. ` : ''}${stale.replace(/ Refresh and try again\.$/, '')} The list has been loaded again, so check it and try again.`,
+      );
+    } else if (failed) {
       this.notifications.error(
         "Couldn't delete that scene",
         removed.size > 0

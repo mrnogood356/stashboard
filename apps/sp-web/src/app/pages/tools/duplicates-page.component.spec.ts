@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { Subject, of, throwError } from 'rxjs';
@@ -421,6 +422,46 @@ describe('DuplicatesPageComponent', () => {
       'Deleted',
       'Scene c and its 2 files were deleted.',
     );
+  });
+
+  it('loads the list again when the scene’s files changed since it was loaded', async () => {
+    const multi = {
+      ...scene('c', 480),
+      fileCount: 2,
+      fileMatched: false,
+      filesNear: [
+        { path: '/data/c.mp4', scenes: ['a'] },
+        { path: '/data/c-720.mp4', scenes: ['a'] },
+      ],
+    };
+    const groups: DuplicateGroup[] = [{ suggestedKeepId: 'a', scenes: [scene('a', 1080), multi] }];
+    const message =
+      'This scene’s files have changed since the list was loaded, so nothing was deleted. Refresh and try again.';
+    const library = {
+      duplicates: vi.fn().mockReturnValue(of(groups)),
+      deleteScene: vi
+        .fn()
+        .mockReturnValue(
+          throwError(
+            () => new HttpErrorResponse({ status: 400, error: { statusCode: 400, message } }),
+          ),
+        ),
+    };
+    const { fixture, root, notifications } = await render(library);
+    const loads = library.duplicates.mock.calls.length;
+
+    root.querySelectorAll<HTMLButtonElement>('.copy .btn.danger')[0].click();
+    fixture.detectChanges();
+    button(root, 'Delete the file from disk').click();
+    await settle(fixture);
+
+    // Not "check Stash and try again": the same files would be refused again.
+    expect(notifications.error).toHaveBeenCalledWith(
+      "Couldn't delete that scene",
+      'This scene’s files have changed since the list was loaded, so nothing was deleted. The list has been loaded again, so check it and try again.',
+    );
+    expect(library.duplicates.mock.calls.length).toBe(loads + 1);
+    expect(button(root, 'Delete the file from disk')).toBeUndefined();
   });
 
   it('says which scenes go whole and which lose one file before removing extras', async () => {
