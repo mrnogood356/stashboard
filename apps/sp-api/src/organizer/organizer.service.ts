@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
   OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common';
@@ -372,21 +373,38 @@ export class OrganizerService
     const store = await this.proposalStore();
     const wrong = sceneIds.flatMap((sceneId) => {
       const entry = store.get(sceneId);
-      return entry
-        ? [entry.dto.match, ...entry.dto.alternatives].map((candidate) => ({
-            sceneId,
-            candidateId: candidate.id,
-          }))
-        : [];
+      if (!entry) {
+        return [];
+      }
+      return [entry.dto.match, ...entry.dto.alternatives].flatMap(
+        (candidate) => {
+          const choice = entry.choices[candidate.id];
+          return choice
+            ? [
+                {
+                  sceneId,
+                  candidateId: dismissKey(
+                    choice.source.endpoint,
+                    choice.scene.id,
+                  ),
+                },
+              ]
+            : [];
+        },
+      );
     });
     if (wrong.length > 0) {
+      // Not remembered, not forgotten: the cards stay to answer again.
       await this.prisma.dismissedMatch
         .createMany({ data: wrong, skipDuplicates: true })
-        .catch((error: unknown) =>
+        .catch((error: unknown) => {
           this.logger.warn(
             `Couldn't remember the dismissed matches: ${messageOf(error)}`,
-          ),
-        );
+          );
+          throw new ServiceUnavailableException(
+            'Couldn’t save that. Try again.',
+          );
+        });
     }
     await this.forgetProposals(sceneIds);
     this.logger.log(`Dismissed ${sceneIds.length} found match(es).`);
@@ -429,11 +447,7 @@ export class OrganizerService
     candidates: MatchCandidateDto[],
   ): Promise<boolean> {
     const choices: StoredProposal['choices'] = {};
-    const dismissed = await this.dismissedFor(scene.id);
     const listed = candidates.filter((candidate) => {
-      if (dismissed.has(candidate.id)) {
-        return false;
-      }
       const cached = this.candidates.get(cacheKey(scene.id, candidate.id));
       if (cached) {
         choices[candidate.id] = {
@@ -463,17 +477,24 @@ export class OrganizerService
     return true;
   }
 
-  /** The matches you said were wrong for a scene. */
-  private async dismissedFor(sceneId: string): Promise<Set<string>> {
-    const rows = await this.prisma.dismissedMatch
-      .findMany({ where: { sceneId }, select: { candidateId: true } })
-      .catch((error: unknown) => {
-        this.logger.warn(
-          `Couldn't read the dismissed matches: ${messageOf(error)}`,
-        );
-        return [];
+  /**
+   * The matches you said were wrong for a scene (see dismissKey). Null when
+   * they can't be read: the scene is left for next time rather than offered
+   * them again.
+   */
+  private async dismissedFor(sceneId: string): Promise<Set<string> | null> {
+    try {
+      const rows = await this.prisma.dismissedMatch.findMany({
+        where: { sceneId },
+        select: { candidateId: true },
       });
-    return new Set(rows.map((row) => row.candidateId));
+      return new Set(rows.map((row) => row.candidateId));
+    } catch (error) {
+      this.logger.warn(
+        `Couldn't read the dismissed matches: ${messageOf(error)}`,
+      );
+      return null;
+    }
   }
 
   /** The found matches, read from the database the first time. */
@@ -723,7 +744,7 @@ export class OrganizerService
         const toMatch = scenes.filter((scene) => !linked.includes(scene.id));
         let results: SceneMatchesDto[] = [];
         try {
-          results = await this.findMatches(context, toMatch);
+          results = await this.findMatches(context, toMatch, undefined, true);
         } catch (error) {
           this.runState.failed += chunk.length;
           this.logger.warn(`Match lookup failed: ${messageOf(error)}`);
@@ -836,6 +857,9 @@ export class OrganizerService
     context: Context,
     scenes: StashOrganizerScene[],
     query?: string,
+    // Automatic runs leave out matches you said were wrong; looking one up
+    // yourself still shows them.
+    leaveOutDismissed = false,
   ): Promise<Array<SceneMatchesDto & { sure: MatchCandidateDto | null }>> {
     const groups = query
       ? scenes.map(() => [])
@@ -959,6 +983,27 @@ export class OrganizerService
             }
           }
         }
+      }
+      if (leaveOutDismissed) {
+        const dismissed = await this.dismissedFor(scene.id);
+        if (!dismissed) {
+          results.push({
+            sceneId: scene.id,
+            searchedFor,
+            candidates: [],
+            sure: null,
+          });
+          continue;
+        }
+        // Before the six are picked, so one not offered yet gets its turn,
+        // and before the surest, so a wrong one is never saved by itself.
+        candidates = candidates.filter((candidate) => {
+          const entry = pool.get(candidate.id);
+          return (
+            !entry ||
+            !dismissed.has(dismissKey(entry.source.endpoint, entry.scene.id))
+          );
+        });
       }
       // Surest first, then best score: a likely match isn't hidden behind a
       // weak one that scored a little higher. On a tie, the earlier source
@@ -1240,12 +1285,15 @@ export class OrganizerService
 
     for (let index = 0; index < rest.length; index += LOOKUP_LIMIT) {
       const chunk = rest.slice(index, index + LOOKUP_LIMIT);
-      const results = await this.findMatches(context, chunk).catch(
-        (error: unknown) => {
-          this.logger.warn(`Match lookup failed: ${messageOf(error)}`);
-          return [];
-        },
-      );
+      const results = await this.findMatches(
+        context,
+        chunk,
+        undefined,
+        true,
+      ).catch((error: unknown) => {
+        this.logger.warn(`Match lookup failed: ${messageOf(error)}`);
+        return [];
+      });
       for (const result of results) {
         // The same video fingerprint is saved unseen; a name match only when
         // asked to and it's sure (see trustNames). Others wait in the
@@ -2393,6 +2441,14 @@ interface StoredProposal {
   dto: MatchProposalDto;
   /** Every listed match by candidate id; the chosen one is dto.match. */
   choices: Record<string, { scene: StashdbMatchScene; source: StoredSource }>;
+}
+
+/**
+ * A dismissed match: the catalog it came from and its scene there. Not the
+ * candidate id, whose source part is its place in today's list of sources.
+ */
+function dismissKey(endpoint: string, remoteSceneId: string): string {
+  return `${endpoint}|${remoteSceneId}`;
 }
 
 function storedSource(source: MatchSource): StoredSource {

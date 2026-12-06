@@ -178,7 +178,7 @@ describe('OrganizerService', () => {
             data: Array<{ sceneId: string; candidateId: string }>;
           }) => {
             data.forEach((row) =>
-              dismissedRows.add(`${row.sceneId}|${row.candidateId}`),
+              dismissedRows.add(JSON.stringify([row.sceneId, row.candidateId])),
             );
             return Promise.resolve({ count: data.length });
           },
@@ -186,7 +186,7 @@ describe('OrganizerService', () => {
         findMany: jest.fn(({ where }: { where: { sceneId: string } }) =>
           Promise.resolve(
             [...dismissedRows]
-              .map((key) => key.split('|'))
+              .map((key) => JSON.parse(key) as [string, string])
               .filter(([sceneId]) => sceneId === where.sceneId)
               .map(([, candidateId]) => ({ candidateId })),
           ),
@@ -1178,6 +1178,56 @@ describe('OrganizerService', () => {
     const proposals = await service.matchProposals();
     expect(proposals.map((entry) => entry.match.title)).toEqual(['Newer']);
     expect(proposals[0].alternatives).toEqual([]);
+  });
+
+  it('never saves a match you dismissed when identifying new scenes', async () => {
+    service.startAutoMatch();
+    await waitUntilIdle(service);
+    await service.dismissProposals(['7']);
+
+    const result = await service.identifyNewScenes(['7']);
+
+    expect(result.matched).toEqual([]);
+    expect(stash.applySceneMatch).not.toHaveBeenCalled();
+  });
+
+  it('offers a seventh match once you’ve said no to the first six', async () => {
+    const many = Array.from({ length: 7 }, (_, i) => ({
+      ...remote,
+      id: `remote-${i + 1}`,
+      title: `Scene ${i + 1}`,
+    }));
+    stashdb.findScenesByFingerprints.mockResolvedValue([many]);
+    service.startAutoMatch();
+    await waitUntilIdle(service);
+    const [first] = await service.matchProposals();
+    expect(1 + first.alternatives.length).toBe(6);
+    await service.dismissProposals(['7']);
+
+    service.startAutoMatch();
+    await waitUntilIdle(service);
+
+    const [next] = await service.matchProposals();
+    expect(next.match.title).toBe('Scene 7');
+  });
+
+  it('keeps the card when the dismissal can’t be saved', async () => {
+    service.startAutoMatch();
+    await waitUntilIdle(service);
+    prisma.dismissedMatch.createMany.mockRejectedValueOnce(new Error('down'));
+
+    await expect(service.dismissProposals(['7'])).rejects.toThrow(/Try again/);
+
+    await expect(service.proposalCount()).resolves.toBe(1);
+  });
+
+  it('leaves a scene for next time when its dismissed matches can’t be read', async () => {
+    prisma.dismissedMatch.findMany.mockRejectedValue(new Error('down'));
+
+    service.startAutoMatch();
+    await waitUntilIdle(service);
+
+    await expect(service.matchProposals()).resolves.toEqual([]);
   });
 
   it('keeps found matches through a restart, without any API key', async () => {
