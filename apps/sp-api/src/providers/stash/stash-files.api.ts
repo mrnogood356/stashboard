@@ -135,11 +135,15 @@ export abstract class StashFilesApi extends StashJobsApi {
         }
         for (const scene of found ?? []) {
           const id =
-            typeof scene.id === 'string' || typeof scene.id === 'number'
+            typeof scene?.id === 'string' || typeof scene?.id === 'number'
               ? this.normalizeEntityId(String(scene.id))
               : null;
           if (id) {
             ids.add(id);
+          } else if (strict) {
+            throw new BadGatewayException(
+              'Stash gave no answer about the path.',
+            );
           }
         }
       } catch (error) {

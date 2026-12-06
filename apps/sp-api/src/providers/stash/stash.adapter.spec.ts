@@ -3187,6 +3187,12 @@ describe('StashAdapter', () => {
         adapter.sceneIdsForPaths(config, ['/a.mkv'], true),
       ).rejects.toThrow('no answer');
 
+      // A scene without an id is no answer either.
+      fetchMock.mockResolvedValueOnce(ok({ findScenes: { scenes: [{}] } }));
+      await expect(
+        adapter.sceneIdsForPaths(config, ['/a.mkv'], true),
+      ).rejects.toThrow('no answer');
+
       fetchMock.mockResolvedValueOnce(ok({ findScenes: {} }));
       await expect(
         adapter.sceneIdsForPaths(config, ['/a.mkv']),
