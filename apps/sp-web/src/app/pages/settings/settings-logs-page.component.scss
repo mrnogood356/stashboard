@@ -45,6 +45,7 @@ p {
 .block {
   display: block;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .group {
@@ -153,6 +154,7 @@ p {
 .context {
   font-weight: 600;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .has-detail {
@@ -201,6 +203,7 @@ p {
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 [data-level='error'] .message {
@@ -239,6 +242,7 @@ p {
   line-height: 1.4;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  word-break: break-word;
   overflow: auto;
   box-sizing: border-box;
 }
@@ -260,6 +264,7 @@ p {
 
 .file-copy strong {
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .pill {

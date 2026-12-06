@@ -329,6 +329,7 @@ form {
 
 .discover-list code {
   overflow-wrap: anywhere;
+  word-break: break-word;
   color: var(--text-secondary);
 }
 

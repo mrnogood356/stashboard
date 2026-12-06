@@ -60,6 +60,7 @@ p {
 
 .meta-item strong {
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .update {
@@ -157,6 +158,7 @@ p {
   font-size: 0.88rem;
   line-height: 1.45;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .errors .message {

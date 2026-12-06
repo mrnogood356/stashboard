@@ -30,6 +30,7 @@ h4 {
 .hint {
   font-size: 0.78rem;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .handoff-form {
@@ -147,5 +148,6 @@ h4 {
 
 .filing-example code {
   overflow-wrap: anywhere;
+  word-break: break-word;
   font-size: 0.85em;
 }
