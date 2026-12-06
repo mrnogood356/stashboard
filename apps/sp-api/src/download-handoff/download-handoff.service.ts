@@ -597,18 +597,26 @@ export class DownloadHandoffService {
   }
 
   private async applyReview(
-    row: DownloadHandoff,
+    given: DownloadHandoff,
     answer: DownloadReviewAnswer,
     now: Date,
   ): Promise<DownloadHandoffDto> {
+    let row = given;
+    // Its link is only changed on the Stash scene that holds it now:
+    // followed there when Stash moved it to another scene since. A delete
+    // only ever takes the file where it was saved (see deleteDownloadedFile),
+    // never one found elsewhere.
+    if (answer !== 'wrong-delete') {
+      const found = await this.followToItsScene(row, now);
+      if (found === 'gone') {
+        return this.finishGone(row, answer, now);
+      }
+      row = found;
+    }
     const stashSceneId = row.stashSceneId!;
     const wantedId = row.sceneId!;
     const provider = providerOf(row.provider);
     const label = getCatalogProviderLabel(provider);
-    // Its link is only changed on the Stash scene that still holds it.
-    if (answer !== 'wrong-delete') {
-      await this.stillOnItsScene(row);
-    }
     if (answer === 'right') {
       await this.ownClaim(row.id, now, { reviewClaimedAt: now });
       if (row.verdict === 'different' && row.actualSceneId) {
@@ -719,31 +727,118 @@ export class DownloadHandoffService {
   }
 
   /**
-   * Refuses to change a scene's links unless it still holds the download:
-   * by its saved Stash file id, else by its path. Moved to another scene
-   * since (merged in Stash, say), it's left for you to sort out there.
+   * The download as it is in Stash now. Still on its saved scene: as it is.
+   * Moved since (Stash made it a new scene after it was moved or renamed,
+   * say): followed to the one scene that holds it, by its Stash file id,
+   * else by its path, and saved. Deleted from Stash: 'gone'. Refuses when
+   * it can't be told where it is, or when the scene it's on now also holds
+   * other files (merged into another scene), since changing that scene's
+   * links would change them for those files too.
    */
-  private async stillOnItsScene(row: DownloadHandoff): Promise<void> {
+  private async followToItsScene(
+    row: DownloadHandoff,
+    claimedAt: Date,
+  ): Promise<DownloadHandoff | 'gone'> {
     const config = await this.stashConfig();
     if (!config) {
       throw new ConflictException(
         'Stash isn’t set up, so its link can’t be changed.',
       );
     }
-    const scene = await this.stash.getOrganizerScene(config, row.stashSceneId!);
-    const there =
-      !!scene &&
-      (row.stashFileId
+    const holds = (scene: { files: Array<{ id: string; path: string }> }) =>
+      row.stashFileId
         ? scene.files.some((candidate) => candidate.id === row.stashFileId)
         : !row.finalPath ||
           scene.files.some((candidate) =>
             exactSamePath(candidate.path, row.finalPath!),
-          ));
-    if (!there) {
+          );
+    const saved = await this.stash.getOrganizerScene(config, row.stashSceneId!);
+    if (saved && holds(saved)) {
+      return row;
+    }
+    // Where the file is now: by its Stash id, which survives a move.
+    let path = row.finalPath;
+    if (row.stashFileId) {
+      try {
+        path = await this.stash.fileInStash(config, row.stashFileId);
+      } catch (error) {
+        throw new ConflictException(
+          `Stash couldn’t say where the download is now (${messageOf(error)}), so nothing was changed. Try again.`,
+        );
+      }
+      if (!path) {
+        return 'gone';
+      }
+    }
+    const candidates = path
+      ? await this.stash.sceneIdsForPaths(config, [path])
+      : [];
+    const scenes = (
+      await Promise.all(
+        candidates.map((id) => this.stash.getOrganizerScene(config, id)),
+      )
+    ).filter(
+      (scene): scene is NonNullable<typeof scene> => !!scene && holds(scene),
+    );
+    if (scenes.length !== 1) {
+      if (!row.stashFileId && !saved) {
+        // No file id to ask Stash by, its scene is gone and nothing holds
+        // its path: deleted along with its scene.
+        if (scenes.length === 0) {
+          return 'gone';
+        }
+      }
       throw new ConflictException(
-        'The download isn’t on its Stash scene any more (moved or merged in Stash), so nothing was changed. Sort it out in Stash.',
+        'The download isn’t on its Stash scene any more and it can’t be told which scene has it now, so nothing was changed. Sort it out in Stash.',
       );
     }
+    const current = scenes[0];
+    if (current.files.length > 1) {
+      throw new ConflictException(
+        `The download was merged into Stash scene ${current.id}, which has other files too, so its links weren’t changed. Sort it out in Stash.`,
+      );
+    }
+    if (row.replacesStashSceneId && current.id === row.replacesStashSceneId) {
+      throw new ConflictException(
+        'It already took the old copy’s place in Better copies; look at it there.',
+      );
+    }
+    const moved = {
+      stashSceneId: current.id,
+      finalPath: current.files[0]?.path ?? path,
+    };
+    await this.ownClaim(row.id, claimedAt, moved);
+    this.logger.log(
+      `“${row.releaseTitle}” moved in Stash from scene ${row.stashSceneId} to ${current.id}; your answer is applied there.`,
+    );
+    return { ...row, ...moved };
+  }
+
+  /**
+   * Your answer on a download that's no longer in Stash (deleted there):
+   * nothing in Stash to change, so it's noted and taken off the list. Its
+   * scene stays wanted either way, since there's no file for it.
+   */
+  private async finishGone(
+    row: DownloadHandoff,
+    answer: DownloadReviewAnswer,
+    now: Date,
+  ): Promise<DownloadHandoffDto> {
+    const right = answer === 'right';
+    const updated = await this.finishReview(row, now, {
+      // Wrong: marked so the same release isn't grabbed for it again.
+      verdict: right ? 'confirmed' : 'different',
+      verdictDetail: right
+        ? 'You said it’s the scene it was grabbed for, but it was no longer in Stash.'
+        : 'You said it’s not the scene it was grabbed for. It was no longer in Stash.',
+      ...(right ? { actualSceneId: null, actualTitle: null } : {}),
+      clearedAt: now,
+      stashSceneId: null,
+    });
+    this.logger.log(
+      `“${row.releaseTitle}” is no longer in Stash, so your answer was noted and it's off the list; the scene it was grabbed for is still wanted.`,
+    );
+    return toDto(updated);
   }
 
   /** Marks a review done, under its claim (see ownClaim). */
