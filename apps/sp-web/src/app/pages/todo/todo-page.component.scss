@@ -191,6 +191,18 @@ a.btn {
   margin-top: 0.6rem;
 }
 
+/* A long scene name in a label wraps rather than running off the screen. */
+.todo-actions .btn {
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  padding-block: 0.35rem;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 .todo-more {
   margin: 0.5rem 0 0;
   font-size: 0.9rem;
