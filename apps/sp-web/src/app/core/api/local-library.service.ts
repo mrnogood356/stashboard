@@ -477,6 +477,8 @@ export class LocalLibraryService {
     carryTo?: string,
     /** Duplicates: on a scene with more files, delete only this one. */
     filePath?: string,
+    /** Duplicates: the files it was checked to have; refused if they differ now. */
+    files?: string[],
   ): Observable<void> {
     let params = new HttpParams().set('deleteFile', String(deleteFile));
     if (onlyFile) {
@@ -487,6 +489,9 @@ export class LocalLibraryService {
     }
     if (filePath) {
       params = params.set('filePath', filePath);
+    }
+    for (const file of files ?? []) {
+      params = params.append('files', file);
     }
     return this.http.delete<void>(`/api/local/scenes/${enc(sceneId)}`, { params });
   }

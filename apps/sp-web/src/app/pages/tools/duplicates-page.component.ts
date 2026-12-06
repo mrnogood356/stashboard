@@ -262,13 +262,23 @@ export class DuplicatesPageComponent implements OnInit {
                 undefined,
                 (plans.get(scene) as { path: string }).path,
               )
-            : this.library.deleteScene(
-                scene.id,
-                deleteFile,
-                // All its files are copies: the whole scene goes on purpose.
-                deleteFile && (scene.fileCount ?? 1) <= 1,
-                this.carryOver ? keeperOf.get(scene.id) : undefined,
-              ),
+            : deleteFile && (scene.fileCount ?? 1) > 1
+              ? // All its files are copies: the whole scene goes on purpose,
+                // and only while it still has just those files.
+                this.library.deleteScene(
+                  scene.id,
+                  true,
+                  false,
+                  this.carryOver ? keeperOf.get(scene.id) : undefined,
+                  undefined,
+                  (scene.filesNear ?? []).map((file) => file.path ?? ''),
+                )
+              : this.library.deleteScene(
+                  scene.id,
+                  deleteFile,
+                  deleteFile,
+                  this.carryOver ? keeperOf.get(scene.id) : undefined,
+                ),
         );
         removed.add(scene.id);
         if (fileOnly.has(scene)) {

@@ -407,7 +407,9 @@ describe('DuplicatesPageComponent', () => {
     button(root, 'Delete the file from disk').click();
     await settle(fixture);
     // The whole scene, with its details carried to the kept one.
-    expect(library.deleteScene.mock.calls).toEqual([['c', true, false, 'a']]);
+    expect(library.deleteScene.mock.calls).toEqual([
+      ['c', true, false, 'a', undefined, ['/data/c.mp4', '/data/c-720.mp4']],
+    ]);
   });
 
   it('never deletes from disk a file that isn’t a copy of the kept one', async () => {
