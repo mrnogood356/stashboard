@@ -1074,6 +1074,10 @@ export class OrganizerService
         ...scene.stashIds.filter((entry) => entry.endpoint !== endpoint),
         { endpoint, stashId: match.id },
       ],
+      // Stash's Identify setting: this source's own, else the default.
+      organized:
+        (identify?.setOrganizedFor?.[endpoint] ?? identify?.setOrganized) ===
+        true,
     });
   }
 

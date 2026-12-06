@@ -297,6 +297,10 @@ export interface Context {
   identify?: {
     includeMalePerformers: boolean | null;
     createMissing: Record<'performers' | 'studio' | 'tags', boolean | null>;
+    /** "Set organized": mark a matched scene organized. */
+    setOrganized?: boolean | null;
+    /** A source's own "Set organized", by its stash-box endpoint. */
+    setOrganizedFor?: Record<string, boolean>;
   };
 }
 

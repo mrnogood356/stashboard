@@ -509,6 +509,8 @@ export interface StashSceneMatchInput {
   tagIds: string[];
   coverImageUrl: string | null;
   stashIds: Array<{ endpoint: string; stashId: string }>;
+  /** Mark the scene organized too (Stash's Identify "Set organized"). */
+  organized?: boolean;
 }
 
 export interface StashTagSummary {
