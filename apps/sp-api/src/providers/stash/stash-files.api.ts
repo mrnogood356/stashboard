@@ -44,12 +44,33 @@ export abstract class StashFilesApi extends StashJobsApi {
       payload as unknown as { data?: { findDuplicateScenes?: unknown } }
     ).data?.findDuplicateScenes ?? []) as Array<Array<Record<string, unknown>>>;
     return groups
-      .map((group) =>
-        (Array.isArray(group) ? group : []).flatMap((scene) => {
-          const parsed = this.toDuplicateScene(scene);
+      .map((group) => {
+        const scenes = Array.isArray(group) ? group : [];
+        const hashes = scenes.map(phashesOf);
+        return scenes.flatMap((scene, index) => {
+          // Of a scene's files, the one that made it a copy: nearest by
+          // fingerprint to any other copy's file.
+          const others = hashes.flatMap((list, at) =>
+            at === index ? [] : list.filter((hash): hash is bigint => !!hash),
+          );
+          let pick: number | null = null;
+          let best = Infinity;
+          hashes[index].forEach((hash, at) => {
+            if (hash === null) {
+              return;
+            }
+            for (const other of others) {
+              const distance = hammingDistance(hash, other);
+              if (distance < best) {
+                best = distance;
+                pick = at;
+              }
+            }
+          });
+          const parsed = this.toDuplicateScene(scene, pick);
           return parsed ? [parsed] : [];
-        }),
-      )
+        });
+      })
       .filter((group) => group.length > 1);
   }
 
@@ -83,6 +104,8 @@ export abstract class StashFilesApi extends StashJobsApi {
   async sceneIdsForPaths(
     config: StashAdapterBaseConfig,
     paths: string[],
+    /** Throw when Stash can't be asked, instead of counting it as not found. */
+    strict = false,
   ): Promise<string[]> {
     const ids = new Set<string>();
     for (const filePath of paths.slice(0, 100)) {
@@ -103,7 +126,10 @@ export abstract class StashFilesApi extends StashJobsApi {
             ids.add(id);
           }
         }
-      } catch {
+      } catch (error) {
+        if (strict) {
+          throw error;
+        }
         // Not found this time; the created-since lookup may still have it.
       }
     }
@@ -157,8 +183,13 @@ export abstract class StashFilesApi extends StashJobsApi {
     return found;
   }
 
+  /**
+   * `matchedFile`: which of its files made it a copy, when that's known;
+   * shown instead of its first.
+   */
   protected toDuplicateScene(
     scene: Record<string, unknown>,
+    matchedFile: number | null = null,
   ): StashDuplicateScene | null {
     const num = (value: unknown) =>
       typeof value === 'number'
@@ -170,7 +201,8 @@ export abstract class StashFilesApi extends StashJobsApi {
     if (!id) {
       return null;
     }
-    const file = (Array.isArray(scene.files) ? scene.files[0] : null) as Record<
+    const files = Array.isArray(scene.files) ? scene.files : [];
+    const file = (files[matchedFile ?? 0] ?? null) as Record<
       string,
       unknown
     > | null;
@@ -184,7 +216,8 @@ export abstract class StashFilesApi extends StashJobsApi {
       studio: this.normalizeOptionalString(studio?.name),
       playCount: typeof scene.play_count === 'number' ? scene.play_count : 0,
       organized: scene.organized === true,
-      fileCount: Array.isArray(scene.files) ? scene.files.length : 0,
+      fileCount: files.length,
+      fileMatched: files.length <= 1 || matchedFile !== null,
       file: file
         ? {
             path: this.normalizeOptionalString(file.path),
@@ -514,4 +547,32 @@ export abstract class StashFilesApi extends StashJobsApi {
     }
     return { plays: plays.length, os: os.length, chapters };
   }
+}
+
+/** Each file's perceptual hash, as a number to compare by; null without one. */
+function phashesOf(scene: Record<string, unknown>): Array<bigint | null> {
+  const files = Array.isArray(scene.files) ? scene.files : [];
+  return files.map((file: unknown) => {
+    const prints = (file as { fingerprints?: unknown })?.fingerprints;
+    const phash = Array.isArray(prints)
+      ? (prints as Array<{ type?: unknown; value?: unknown }>).find(
+          (print) => print.type === 'phash',
+        )?.value
+      : undefined;
+    if (typeof phash !== 'string' || !/^[0-9a-f]{1,16}$/i.test(phash)) {
+      return null;
+    }
+    return BigInt(`0x${phash}`);
+  });
+}
+
+/** How many bits two hashes differ by. */
+function hammingDistance(a: bigint, b: bigint): number {
+  let diff = a ^ b;
+  let count = 0;
+  while (diff > 0n) {
+    count += Number(diff & 1n);
+    diff >>= 1n;
+  }
+  return count;
 }

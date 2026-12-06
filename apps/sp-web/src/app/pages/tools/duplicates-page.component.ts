@@ -172,9 +172,12 @@ export class DuplicatesPageComponent implements OnInit {
     return (scenes ?? []).filter((scene) => (scene.fileCount ?? 1) > 1);
   }
 
-  /** Scenes with more files whose copy's own file isn't known: never deleted from disk. */
+  /**
+   * Scenes with more files where it isn't known which one made it a copy:
+   * never deleted from disk, so a file that isn't a copy can't go.
+   */
   protected cantDelete(scenes: DuplicateScene[] | null): DuplicateScene[] {
-    return this.multiFile(scenes).filter((scene) => !scene.file?.path);
+    return this.multiFile(scenes).filter((scene) => !scene.fileMatched || !scene.file?.path);
   }
 
   protected pendingBytes(): number {

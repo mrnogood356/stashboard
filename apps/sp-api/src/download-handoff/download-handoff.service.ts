@@ -608,8 +608,8 @@ export class DownloadHandoffService {
     // never one found elsewhere.
     if (answer !== 'wrong-delete') {
       const found = await this.followToItsScene(row, now);
-      if (found === 'gone') {
-        return this.finishGone(row, answer, now);
+      if ('gone' in found) {
+        return this.finishGone(row, answer, now, found.gone);
       }
       row = found;
     }
@@ -730,7 +730,8 @@ export class DownloadHandoffService {
    * The download as it is in Stash now. Still on its saved scene: as it is.
    * Moved since (Stash made it a new scene after it was moved or renamed,
    * say): followed to the one scene that holds it, by its Stash file id,
-   * else by its path, and saved. Deleted from Stash: 'gone'. Refuses when
+   * else by its path, and saved. Deleted from Stash: `gone`, with its saved
+   * scene when that's still there (holding other files). Refuses when
    * it can't be told where it is, or when the scene it's on now also holds
    * other files (merged into another scene), since changing that scene's
    * links would change them for those files too.
@@ -738,7 +739,7 @@ export class DownloadHandoffService {
   private async followToItsScene(
     row: DownloadHandoff,
     claimedAt: Date,
-  ): Promise<DownloadHandoff | 'gone'> {
+  ): Promise<DownloadHandoff | { gone: string | null }> {
     const config = await this.stashConfig();
     if (!config) {
       throw new ConflictException(
@@ -767,12 +768,20 @@ export class DownloadHandoffService {
         );
       }
       if (!path) {
-        return 'gone';
+        return { gone: saved?.id ?? null };
       }
     }
-    const candidates = path
-      ? await this.stash.sceneIdsForPaths(config, [path])
-      : [];
+    let candidates: string[] = [];
+    if (path) {
+      try {
+        // Strict: Stash not answering mustn't read as the file being gone.
+        candidates = await this.stash.sceneIdsForPaths(config, [path], true);
+      } catch (error) {
+        throw new ConflictException(
+          `Stash couldn’t say where the download is now (${messageOf(error)}), so nothing was changed. Try again.`,
+        );
+      }
+    }
     const scenes = (
       await Promise.all(
         candidates.map((id) => this.stash.getOrganizerScene(config, id)),
@@ -785,7 +794,7 @@ export class DownloadHandoffService {
         // No file id to ask Stash by, its scene is gone and nothing holds
         // its path: deleted along with its scene.
         if (scenes.length === 0) {
-          return 'gone';
+          return { gone: null };
         }
       }
       throw new ConflictException(
@@ -816,15 +825,25 @@ export class DownloadHandoffService {
 
   /**
    * Your answer on a download that's no longer in Stash (deleted there):
-   * nothing in Stash to change, so it's noted and taken off the list. Its
-   * scene stays wanted either way, since there's no file for it.
+   * noted, and it's taken off the list. Its scene stays wanted either way,
+   * since there's no file for it. Said wrong, the wanted scene's link comes
+   * off the scene it was on when that's still there with other files, as it
+   * would have with the download on it, so that scene doesn't count as it.
    */
   private async finishGone(
     row: DownloadHandoff,
     answer: DownloadReviewAnswer,
     now: Date,
+    savedSceneId: string | null,
   ): Promise<DownloadHandoffDto> {
     const right = answer === 'right';
+    if (!right && savedSceneId) {
+      await this.ownClaim(row.id, now, { reviewClaimedAt: now });
+      await this.organizer.unlinkDownloadedScene(savedSceneId, {
+        provider: providerOf(row.provider),
+        sceneId: row.sceneId!,
+      });
+    }
     const updated = await this.finishReview(row, now, {
       // Wrong: marked so the same release isn't grabbed for it again.
       verdict: right ? 'confirmed' : 'different',

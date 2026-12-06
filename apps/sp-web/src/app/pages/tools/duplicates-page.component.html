@@ -203,7 +203,10 @@
           <p class="notice multi-file" data-testid="multi-file-note">
             <i class="pi pi-info-circle" aria-hidden="true"></i>
             <span>
-              @if (scenes.length === 1) {
+              @if (scenes.length === 1 && cantDelete(scenes).length === 1) {
+                This scene has more than one file, and which one is the copy can’t be told (Stash
+                has no fingerprints for them), so only removing from Stash is offered.
+              } @else if (scenes.length === 1) {
                 This scene has more than one file. Deleting from disk deletes only this copy’s file;
                 the scene stays with its other files, plays and details.
               } @else {

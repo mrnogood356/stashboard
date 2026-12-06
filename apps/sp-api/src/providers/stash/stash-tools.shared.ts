@@ -82,7 +82,7 @@ export function mergedValues(
 export const DUPLICATE_SCENE_FIELDS = `id title date play_count organized
   paths { screenshot }
   studio { name }
-  files { path basename size width height duration video_codec bit_rate frame_rate }`;
+  files { path basename size width height duration video_codec bit_rate frame_rate fingerprints { type value } }`;
 
 export const STASH_ORGANIZER_SCENE_FIELDS = `
   id title code date organized created_at

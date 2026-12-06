@@ -210,6 +210,8 @@ export interface DuplicateScene {
   imageUrl: string | null;
   /** Deleting the scene from disk deletes all of its files. */
   fileCount?: number;
+  /** Whether `file` is surely the one that made it a copy (of several, by fingerprint). */
+  fileMatched?: boolean;
   file: {
     path: string | null;
     basename: string | null;

@@ -350,7 +350,7 @@ describe('DuplicatesPageComponent', () => {
   });
 
   it('deletes only the copy’s own file from a scene with more than one file', async () => {
-    const multi = { ...scene('c', 480), fileCount: 2 };
+    const multi = { ...scene('c', 480), fileCount: 2, fileMatched: true };
     const groups: DuplicateGroup[] = [
       { suggestedKeepId: 'a', scenes: [scene('a', 1080), scene('b', 720), multi] },
     ];
@@ -371,8 +371,9 @@ describe('DuplicatesPageComponent', () => {
     expect(library.deleteScene.mock.calls).toEqual([['c', true, true, undefined, '/data/c.mp4']]);
   });
 
-  it('never deletes from disk a scene with more than one file when its file isn’t known', async () => {
-    const multi = { ...scene('c', 480), fileCount: 2, file: null };
+  it('never deletes from disk a scene with more than one file when the matching one isn’t known', async () => {
+    // Which of its files made it a copy isn't known.
+    const multi = { ...scene('c', 480), fileCount: 2, fileMatched: false };
     const groups: DuplicateGroup[] = [
       { suggestedKeepId: 'a', scenes: [scene('a', 1080), scene('b', 720), multi] },
     ];

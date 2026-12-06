@@ -1436,18 +1436,24 @@ export class LocalLibraryService {
     if (deleteFile && onlyFile) {
       const scene = await this.stash.getOrganizerScene(config, sceneId);
       const count = scene?.files.length ?? 0;
-      if (scene && count > 1) {
-        const file = filePath
-          ? scene.files.find((candidate) => candidate.path === filePath)
-          : undefined;
+      // The copy's own file, checked before anything else: gone from the
+      // scene since (removed already, say), nothing is deleted, so the
+      // scene's other files never go in its place.
+      const file = filePath
+        ? scene?.files.find((candidate) => candidate.path === filePath)
+        : undefined;
+      if (filePath && !file) {
+        throw new BadRequestException(
+          'That file isn’t on this scene any more, so nothing was deleted. Refresh and try again.',
+        );
+      }
+      if (count > 1) {
         if (!file) {
           throw new BadRequestException(
-            filePath
-              ? 'That file isn’t on this scene any more, so nothing was deleted. Refresh and try again.'
-              : `This scene has ${count} files, and deleting it from disk would delete all of them. Remove it from Stash only, or delete the extra file in Stash.`,
+            `This scene has ${count} files, and deleting it from disk would delete all of them. Remove it from Stash only, or delete the extra file in Stash.`,
           );
         }
-        await this.deleteOneFile(config, sceneId, scene.files, file);
+        await this.deleteOneFile(config, sceneId, scene!.files, file);
         return 'file';
       }
     }

@@ -2307,9 +2307,11 @@ describe('DownloadHandoffService', () => {
 
       await service.review('h1', 'right');
 
-      expect(stash.sceneIdsForPaths).toHaveBeenCalledWith(expect.anything(), [
-        '/library/moved/x.mkv',
-      ]);
+      expect(stash.sceneIdsForPaths).toHaveBeenCalledWith(
+        expect.anything(),
+        ['/library/moved/x.mkv'],
+        true,
+      );
       expect(organizer.linkDownloadedScene).toHaveBeenCalledWith('88', {
         provider: 'FANSDB',
         sceneId: 'fdb-scene-1',
@@ -2361,6 +2363,45 @@ describe('DownloadHandoffService', () => {
       expect(organizer.linkDownloadedScene).not.toHaveBeenCalled();
       expect(row()).toMatchObject({
         verdict: 'confirmed',
+        stashSceneId: null,
+        clearedAt: expect.any(Date) as unknown,
+      });
+    });
+
+    it('changes nothing when Stash can’t be asked where the download is', async () => {
+      rows.push(imported({ verdict: 'different', finalPath: '/x.mkv' }));
+      stash.getOrganizerScene.mockResolvedValue(null);
+      stash.sceneIdsForPaths.mockRejectedValue(new Error('Stash is down'));
+
+      await expect(service.review('h1', 'wrong')).rejects.toThrow(
+        'couldn’t say where the download is now',
+      );
+      expect(row()).toMatchObject({ stashSceneId: '77', reviewedAt: null });
+    });
+
+    it('takes the wanted link off the scene it was on when it’s gone but the scene stays', async () => {
+      rows.push(
+        imported({
+          verdict: 'unconfirmed',
+          stashFileId: 'f1',
+          finalPath: '/x.mkv',
+        }),
+      );
+      // Its file is deleted; its scene stays with another file.
+      stash.getOrganizerScene.mockResolvedValue({
+        id: '77',
+        files: [{ id: 'f9', path: '/other.mkv' }],
+      });
+      stash.fileInStash.mockResolvedValue(null);
+
+      await service.review('h1', 'wrong');
+
+      expect(organizer.unlinkDownloadedScene).toHaveBeenCalledWith('77', {
+        provider: 'FANSDB',
+        sceneId: 'fdb-scene-1',
+      });
+      expect(row()).toMatchObject({
+        verdict: 'different',
         stashSceneId: null,
         clearedAt: expect.any(Date) as unknown,
       });
