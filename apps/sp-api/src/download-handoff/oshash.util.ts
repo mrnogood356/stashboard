@@ -18,15 +18,16 @@ export async function oshash(path: string): Promise<string | null> {
     if (size === 0) {
       return null;
     }
-    const length = Math.min(CHUNK, size);
+    // Stash reads whole 8-byte numbers, so a small file's pieces are cut
+    // down to a multiple of 8 bytes.
+    const length = Math.min(CHUNK, size - (size % 8));
     const head = Buffer.alloc(length);
     const tail = Buffer.alloc(length);
     await file.read(head, 0, length, 0);
     await file.read(tail, 0, length, size - length);
-    const both = Buffer.concat([head, tail]);
     let sum = BigInt(size);
-    for (let at = 0; at + 8 <= both.length; at += 8) {
-      sum += both.readBigUInt64LE(at);
+    for (let at = 0; at < length; at += 8) {
+      sum += head.readBigUInt64LE(at) + tail.readBigUInt64LE(at);
     }
     return BigInt.asUintN(64, sum).toString(16).padStart(16, '0');
   } catch {

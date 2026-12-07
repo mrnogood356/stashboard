@@ -375,7 +375,10 @@ export class OrganizerService
    * them for that scene again.
    */
   async dismissProposals(sceneIds: string[]): Promise<{ left: number }> {
-    await this.inTurn(sceneIds, () => this.dismissNow(sceneIds));
+    // The matches on the cards you answered, as they are now: a run that
+    // replaces a card while this waits its turn doesn't add to them.
+    const wrong = await this.shownMatches(sceneIds);
+    await this.inTurn(sceneIds, () => this.dismissNow(sceneIds, wrong));
     this.logger.log(`Dismissed ${sceneIds.length} found match(es).`);
     return { left: (await this.proposalStore()).size };
   }
@@ -402,9 +405,11 @@ export class OrganizerService
     }
   }
 
-  private async dismissNow(sceneIds: string[]): Promise<void> {
+  private async shownMatches(
+    sceneIds: string[],
+  ): Promise<Array<{ sceneId: string; candidateId: string }>> {
     const store = await this.proposalStore();
-    const wrong = sceneIds.flatMap((sceneId) => {
+    return sceneIds.flatMap((sceneId) => {
       const entry = store.get(sceneId);
       if (!entry) {
         return [];
@@ -426,6 +431,12 @@ export class OrganizerService
         },
       );
     });
+  }
+
+  private async dismissNow(
+    sceneIds: string[],
+    wrong: Array<{ sceneId: string; candidateId: string }>,
+  ): Promise<void> {
     if (wrong.length > 0) {
       // Not remembered, not forgotten: the cards stay to answer again.
       await this.prisma.dismissedMatch
@@ -917,7 +928,25 @@ export class OrganizerService
     const withPrints = groups
       .map((group, index) => ({ group, index }))
       .filter((entry) => entry.group.length > 0);
-    // Scene index → the first source that knows its fingerprint, and what it found.
+    // Automatic runs leave out what you said was wrong as soon as it's
+    // found: before a source counts as having found the scene, before a
+    // strong one ends the searches, before the six are picked, and before the
+    // surest, so a wrong one is never saved by itself. If they can't be read,
+    // the scene waits for the next run.
+    const dismissedFor = new Map<string, Set<string> | null>();
+    if (leaveOutDismissed) {
+      for (const scene of scenes) {
+        dismissedFor.set(scene.id, await this.dismissedFor(scene.id));
+      }
+    }
+    const isWrong = (
+      scene: StashOrganizerScene,
+      source: MatchSource,
+      match: StashdbMatchScene,
+    ) =>
+      !!dismissedFor.get(scene.id)?.has(dismissKey(source.endpoint, match.id));
+    // Scene index → the first source that knows its fingerprint, and what it
+    // found that you haven't said no to.
     const byPrint = new Map<
       number,
       { source: MatchSource; matches: StashdbMatchScene[] }
@@ -934,7 +963,10 @@ export class OrganizerService
           source.primary,
         );
         pending.forEach((entry, position) => {
-          const matches = lists[position] ?? [];
+          const scene = scenes[entry.index];
+          const matches = (lists[position] ?? []).filter(
+            (match) => !isWrong(scene, source, match),
+          );
           if (matches.length > 0) {
             byPrint.set(entry.index, { source, matches });
           }
@@ -952,27 +984,18 @@ export class OrganizerService
       const file = scene.files[0] ?? null;
       const duration = file?.duration ?? null;
       const printed = byPrint.get(index);
-      // Automatic runs leave out what you said was wrong as soon as it's
-      // found: before a strong one ends the searches, before the six are
-      // picked, and before the surest, so a wrong one is never saved by
-      // itself. If they can't be read, the scene waits for the next run.
-      let dismissed: Set<string> | null = null;
-      if (leaveOutDismissed) {
-        dismissed = await this.dismissedFor(scene.id);
-        if (!dismissed) {
-          results.push({
-            sceneId: scene.id,
-            searchedFor: null,
-            candidates: [],
-            sure: null,
-          });
-          continue;
-        }
+      if (leaveOutDismissed && !dismissedFor.get(scene.id)) {
+        results.push({
+          sceneId: scene.id,
+          searchedFor: null,
+          candidates: [],
+          sure: null,
+        });
+        continue;
       }
       const wrong = (source: MatchSource, match: StashdbMatchScene) =>
-        !!dismissed?.has(dismissKey(source.endpoint, match.id));
-      const prints =
-        printed?.matches.filter((match) => !wrong(printed.source, match)) ?? [];
+        isWrong(scene, source, match);
+      const prints = printed?.matches ?? [];
       const pool = new Map<
         string,
         { scene: StashdbMatchScene; source: MatchSource }
@@ -1368,7 +1391,22 @@ export class OrganizerService
           continue;
         }
         try {
-          await this.applyMatch(context, scene, cached.scene, cached.source);
+          // Saved in the scene's turn, after checking again that you haven't
+          // said no to it while this was looking.
+          const saved = await this.inTurn([scene.id], async () => {
+            const dismissed = await this.dismissedFor(scene.id);
+            if (
+              !dismissed ||
+              dismissed.has(dismissKey(cached.source.endpoint, cached.scene.id))
+            ) {
+              return false;
+            }
+            await this.applyMatch(context, scene, cached.scene, cached.source);
+            return true;
+          });
+          if (!saved) {
+            continue;
+          }
           done.matched.push(scene.id);
           if (pick?.confidence !== 'exact') {
             done.byName.push(scene.id);

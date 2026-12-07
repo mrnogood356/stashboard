@@ -31,6 +31,28 @@ describe('oshash', () => {
     await expect(oshash(file)).resolves.toBe(expected.padStart(16, '0'));
   });
 
+  it('cuts a small file’s pieces down to whole 8-byte numbers, as Stash does', async () => {
+    const file = join(dir, 'twelve.bin');
+    // 12 bytes: the pieces are 8 bytes each, the first 8 and bytes 4 to 11.
+    const data = Buffer.alloc(12);
+    data.writeUInt32LE(1, 0);
+    data.writeUInt32LE(2, 4);
+    data.writeUInt32LE(3, 8);
+    await writeFile(file, data);
+
+    const head = 1n + (2n << 32n);
+    const tail = 2n + (3n << 32n);
+    const expected = (head + tail + 12n).toString(16).padStart(16, '0');
+    await expect(oshash(file)).resolves.toBe(expected);
+  });
+
+  it('is just the size for a file under 8 bytes', async () => {
+    const file = join(dir, 'tiny.bin');
+    await writeFile(file, 'abc');
+
+    await expect(oshash(file)).resolves.toBe('0000000000000003');
+  });
+
   it('wraps around at 64 bits', async () => {
     const file = join(dir, 'wrap.bin');
     const data = Buffer.alloc(8);

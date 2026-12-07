@@ -22,6 +22,7 @@ import {
   timeLeftText,
 } from '../../shared/stage-track/stage-track';
 import { StageTrackComponent } from '../../shared/stage-track/stage-track.component';
+import { BrokenImages } from '../../shared/broken-images/broken-images';
 
 /** How often the page refreshes while it's on screen. */
 const POLL_MS = 5_000;
@@ -63,12 +64,8 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
     }
   };
 
-  /** Pictures that didn't load (a frame that couldn't be taken): shown as none. */
-  protected readonly brokenImages = signal<ReadonlySet<string>>(new Set());
-
-  protected imageFailed(url: string): void {
-    this.brokenImages.update((urls) => new Set(urls).add(url));
-  }
+  /** Pictures that didn't load (a frame that couldn't be taken yet). */
+  protected readonly brokenImages = new BrokenImages();
 
   protected readonly data = signal<Processing | null>(null);
   protected readonly loadError = signal(false);

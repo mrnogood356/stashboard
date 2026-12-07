@@ -1306,6 +1306,84 @@ describe('OrganizerService', () => {
     expect(proposalRows.size).toBe(0);
   });
 
+  it('asks the next site when everything the first found is a match you dismissed', async () => {
+    service.startAutoMatch();
+    await waitUntilIdle(service);
+    await service.dismissProposals(['7']);
+    stash.listStashBoxes.mockResolvedValue([
+      { name: 'StashDB', endpoint: 'https://stashdb.org/graphql', apiKey: 'k' },
+      { name: 'FansDB', endpoint: 'https://fansdb.cc/graphql', apiKey: 'f' },
+    ]);
+    stashdb.findScenesByFingerprints
+      .mockResolvedValueOnce([[remote]])
+      .mockResolvedValueOnce([
+        [{ ...remote, id: 'fans-1', title: 'On FansDB' }],
+      ]);
+
+    service.startAutoMatch();
+    await waitUntilIdle(service);
+
+    const proposals = await service.matchProposals();
+    expect(proposals.map((entry) => entry.match.title)).toEqual(['On FansDB']);
+  });
+
+  it('only remembers the matches on the card you said no to', async () => {
+    service.startAutoMatch();
+    await waitUntilIdle(service);
+
+    // A run replaces the card with one that has another match while your
+    // answer waits its turn.
+    const added: StashdbMatchScene = {
+      ...remote,
+      id: 'remote-2',
+      title: 'Added While You Answered',
+    };
+    stashdb.findScenesByFingerprints.mockResolvedValue([[remote, added]]);
+    let reached!: () => void;
+    const atRead = new Promise<void>((resolve) => (reached = resolve));
+    let release!: (rows: Array<{ candidateId: string }>) => void;
+    prisma.dismissedMatch.findMany
+      .mockResolvedValueOnce([])
+      .mockImplementationOnce(() => {
+        reached();
+        return new Promise((resolve) => (release = resolve));
+      });
+    service.startAutoMatch();
+    await atRead;
+    const dismissing = service.dismissProposals(['7']);
+    release([]);
+    await dismissing;
+    await waitUntilIdle(service);
+
+    expect(
+      [...dismissedRows].map((row) => JSON.parse(row) as string[]),
+    ).toEqual([['7', 'https://stashdb.org/graphql|remote-1']]);
+  });
+
+  it('doesn’t save a match you said no to while new scenes were being identified', async () => {
+    service.startAutoMatch();
+    await waitUntilIdle(service);
+
+    // Identifying reads what you've dismissed, then you say no before it
+    // saves the match.
+    let reached!: () => void;
+    const atRead = new Promise<void>((resolve) => (reached = resolve));
+    let release!: (rows: Array<{ candidateId: string }>) => void;
+    prisma.dismissedMatch.findMany.mockImplementationOnce(() => {
+      reached();
+      return new Promise((resolve) => (release = resolve));
+    });
+    const identifying = service.identifyNewScenes(['7']);
+    await atRead;
+    const dismissing = service.dismissProposals(['7']);
+    release([]);
+    await dismissing;
+    const result = await identifying;
+
+    expect(result.matched).toEqual([]);
+    expect(stash.applySceneMatch).not.toHaveBeenCalled();
+  });
+
   it('keeps the card when the dismissal can’t be saved', async () => {
     service.startAutoMatch();
     await waitUntilIdle(service);
