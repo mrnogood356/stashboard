@@ -128,16 +128,19 @@ export class MatchReviewComponent implements OnChanges {
       return;
     }
     this.working.set(true);
-    this.api.dismissProposals(sceneIds).subscribe({
-      next: () => {
-        this.working.set(false);
-        this.drop(sceneIds);
-      },
-      error: () => {
-        this.working.set(false);
-        this.notifications.error('Couldn’t dismiss them', 'Try again in a moment.');
-      },
-    });
+    const answered = new Set(sceneIds);
+    this.api
+      .dismissProposals(this.proposals().filter((entry) => answered.has(entry.scene.id)))
+      .subscribe({
+        next: () => {
+          this.working.set(false);
+          this.drop(sceneIds);
+        },
+        error: () => {
+          this.working.set(false);
+          this.notifications.error('Couldn’t dismiss them', 'Try again in a moment.');
+        },
+      });
   }
 
   /** The performers to show: with photos when the source sent them. */

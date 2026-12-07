@@ -325,7 +325,7 @@ export class TodoPageComponent implements OnInit {
     }
     this.answer(
       key,
-      this.organizer.dismissProposals([proposal.scene.id]),
+      this.organizer.dismissProposals([proposal]),
       () => {
         this.dropAnswered(key, this.proposals, (row) => row.scene.id);
         this.notifications.success('Left it unmatched');

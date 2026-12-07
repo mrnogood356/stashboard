@@ -374,10 +374,20 @@ export class OrganizerService
    * matches it offered are remembered, so the next Match all doesn't offer
    * them for that scene again.
    */
-  async dismissProposals(sceneIds: string[]): Promise<{ left: number }> {
-    // The matches on the cards you answered, as they are now: a run that
-    // replaces a card while this waits its turn doesn't add to them.
-    const wrong = await this.shownMatches(sceneIds);
+  async dismissProposals(
+    sceneIds: string[],
+    /** The matches each card showed; when given, only those are remembered. */
+    shown?: Array<{ sceneId: string; candidateIds: string[] }>,
+  ): Promise<{ left: number }> {
+    // The matches on the cards you answered: only the ones the page showed,
+    // and taken before waiting a turn, so a run that replaced a card since
+    // doesn't add matches you never saw.
+    const wrong = await this.shownMatches(
+      sceneIds,
+      new Map(
+        shown?.map((entry) => [entry.sceneId, new Set(entry.candidateIds)]),
+      ),
+    );
     await this.inTurn(sceneIds, () => this.dismissNow(sceneIds, wrong));
     this.logger.log(`Dismissed ${sceneIds.length} found match(es).`);
     return { left: (await this.proposalStore()).size };
@@ -407,6 +417,7 @@ export class OrganizerService
 
   private async shownMatches(
     sceneIds: string[],
+    shown: Map<string, Set<string>>,
   ): Promise<Array<{ sceneId: string; candidateId: string }>> {
     const store = await this.proposalStore();
     return sceneIds.flatMap((sceneId) => {
@@ -414,10 +425,11 @@ export class OrganizerService
       if (!entry) {
         return [];
       }
+      const onCard = shown.get(sceneId);
       return [entry.dto.match, ...entry.dto.alternatives].flatMap(
         (candidate) => {
           const choice = entry.choices[candidate.id];
-          return choice
+          return choice && (!onCard || onCard.has(candidate.id))
             ? [
                 {
                   sceneId,

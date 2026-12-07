@@ -253,7 +253,9 @@ describe('OrganizePageComponent', () => {
 
     button(root, 'Wrong').click();
     fixture.detectChanges();
-    expect(dismissProposals).toHaveBeenCalledWith(['8']);
+    expect(dismissProposals).toHaveBeenCalledWith([
+      expect.objectContaining({ scene: expect.objectContaining({ id: '8' }) }),
+    ]);
     expect(root.textContent).not.toContain('Check these matches');
   });
 

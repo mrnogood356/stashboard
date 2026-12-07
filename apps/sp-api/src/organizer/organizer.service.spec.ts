@@ -1384,6 +1384,30 @@ describe('OrganizerService', () => {
     expect(stash.applySceneMatch).not.toHaveBeenCalled();
   });
 
+  it('only remembers the matches the page showed on the card', async () => {
+    const other: StashdbMatchScene = {
+      ...remote,
+      id: 'remote-2',
+      title: 'Not On Your Screen',
+    };
+    stashdb.findScenesByFingerprints.mockResolvedValue([[remote, other]]);
+    service.startAutoMatch();
+    await waitUntilIdle(service);
+    const [card] = await service.matchProposals();
+    const shownId = [card.match, ...card.alternatives].find(
+      (candidate) => candidate.title !== 'Not On Your Screen',
+    )!.id;
+
+    await service.dismissProposals(
+      ['7'],
+      [{ sceneId: '7', candidateIds: [shownId] }],
+    );
+
+    expect(
+      [...dismissedRows].map((row) => JSON.parse(row) as string[]),
+    ).toEqual([['7', 'https://stashdb.org/graphql|remote-1']]);
+  });
+
   it('keeps the card when the dismissal can’t be saved', async () => {
     service.startAutoMatch();
     await waitUntilIdle(service);

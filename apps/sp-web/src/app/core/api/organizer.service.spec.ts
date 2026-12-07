@@ -45,6 +45,26 @@ describe('OrganizerApiService', () => {
     expect(custom.request.body).toEqual({ sceneIds: ['3'], query: 'custom' });
   });
 
+  it('sends the matches each card showed when you say they’re wrong', () => {
+    const candidate = (id: string) => ({ id }) as never;
+    service
+      .dismissProposals([
+        {
+          scene: { id: '7' },
+          match: candidate('a'),
+          alternatives: [candidate('b')],
+        } as never,
+      ])
+      .subscribe();
+
+    const request = http.expectOne('/api/organizer/proposals/dismiss');
+    expect(request.request.body).toEqual({
+      sceneIds: ['7'],
+      shown: [{ sceneId: '7', candidateIds: ['a', 'b'] }],
+    });
+    request.flush({ left: 0 });
+  });
+
   it('applies a match for one scene', () => {
     service.apply('7', 'stashdb-abc').subscribe();
     const request = http.expectOne('/api/organizer/apply');

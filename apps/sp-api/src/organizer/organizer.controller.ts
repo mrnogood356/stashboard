@@ -15,6 +15,7 @@ import {
   MoveUnmatchedDto,
   OrganizerPageQueryDto,
   PickedScenesDto,
+  DismissProposalsDto,
   RenamePreviewDto,
   FilingExampleQueryDto,
   RenameScenesDto,
@@ -190,8 +191,8 @@ export class OrganizerController {
 
   @Post('proposals/dismiss')
   @HttpCode(200)
-  dismissProposals(@Body() body: PickedScenesDto) {
-    return this.organizer.dismissProposals(body.sceneIds);
+  dismissProposals(@Body() body: DismissProposalsDto) {
+    return this.organizer.dismissProposals(body.sceneIds, body.shown);
   }
 
   @Post('match-selected')

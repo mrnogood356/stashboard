@@ -437,8 +437,15 @@ export class OrganizerApiService {
     });
   }
 
-  dismissProposals(sceneIds: string[]): Observable<{ left: number }> {
-    return this.http.post<{ left: number }>('/api/organizer/proposals/dismiss', { sceneIds });
+  /** Says these found matches are wrong; the cards' matches are sent so only those are remembered. */
+  dismissProposals(proposals: MatchProposal[]): Observable<{ left: number }> {
+    return this.http.post<{ left: number }>('/api/organizer/proposals/dismiss', {
+      sceneIds: proposals.map((entry) => entry.scene.id),
+      shown: proposals.map((entry) => ({
+        sceneId: entry.scene.id,
+        candidateIds: [entry.match, ...entry.alternatives].map((candidate) => candidate.id),
+      })),
+    });
   }
 
   matchAll(): Observable<OrganizerRun> {
