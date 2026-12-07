@@ -1248,7 +1248,7 @@ describe('OrganizerService', () => {
     service.startAutoMatch();
     await waitUntilIdle(service);
 
-    // The next run reads what you've dismissed, then you say no to the card
+    // The next run reads what you've dismissed, and you say no to the card
     // before that read comes back.
     let reached!: () => void;
     const atRead = new Promise<void>((resolve) => (reached = resolve));
@@ -1261,11 +1261,49 @@ describe('OrganizerService', () => {
       });
     service.startAutoMatch();
     await atRead;
-    await service.dismissProposals(['7']);
+    const dismissing = service.dismissProposals(['7']);
     release([]);
+    await dismissing;
     await waitUntilIdle(service);
 
     await expect(service.matchProposals()).resolves.toEqual([]);
+    expect(proposalRows.size).toBe(0);
+  });
+
+  it('doesn’t bring back a match whose dismissal is still being saved when a run lists it', async () => {
+    service.startAutoMatch();
+    await waitUntilIdle(service);
+
+    // You say no, and while that's being saved a run starts. Its last read
+    // of what you've dismissed happens before the save lands.
+    let saved!: () => void;
+    const saving = new Promise<void>((resolve) => (saved = resolve));
+    const save = prisma.dismissedMatch.createMany.getMockImplementation()!;
+    prisma.dismissedMatch.createMany.mockImplementationOnce(async (args) => {
+      await saving;
+      return save(args);
+    });
+    const answer: { dismissing?: Promise<unknown> } = {};
+    const read = prisma.dismissedMatch.findMany.getMockImplementation()!;
+    prisma.dismissedMatch.findMany
+      .mockImplementationOnce(read)
+      .mockImplementationOnce(async (args) => {
+        const before = await read(args);
+        // The read comes back only after your answer is fully saved.
+        saved();
+        await answer.dismissing;
+        return before;
+      });
+    answer.dismissing = service.dismissProposals(['7']);
+    service.startAutoMatch();
+    // If the run waits its turn, that read never comes first.
+    const fallback = setTimeout(() => saved(), 200);
+    await answer.dismissing;
+    await waitUntilIdle(service);
+    clearTimeout(fallback);
+
+    await expect(service.matchProposals()).resolves.toEqual([]);
+    expect(proposalRows.size).toBe(0);
   });
 
   it('keeps the card when the dismissal can’t be saved', async () => {

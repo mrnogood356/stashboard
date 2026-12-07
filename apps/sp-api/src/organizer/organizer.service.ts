@@ -100,8 +100,11 @@ export class OrganizerService
 {
   /** Why linking a Whisparr import last failed, by its StashDB id. */
   private readonly linkProblems = new Map<string, string>();
-  /** How many times you've said no to each scene's matches since start. */
-  private readonly dismissals = new Map<string, number>();
+  /**
+   * Saying no to a scene's match and listing a match for it take turns, so
+   * a run never lists one you've just said no to.
+   */
+  private readonly sceneTurns = new Map<string, Promise<unknown>>();
   /**
    * Matches "Match all" found that you haven't checked yet, by scene. Kept
    * in the database so they last through restarts; this is a copy of it,
@@ -372,10 +375,34 @@ export class OrganizerService
    * them for that scene again.
    */
   async dismissProposals(sceneIds: string[]): Promise<{ left: number }> {
-    // Tell any run that's about to list these scenes not to.
-    for (const sceneId of sceneIds) {
-      this.dismissals.set(sceneId, (this.dismissals.get(sceneId) ?? 0) + 1);
+    await this.inTurn(sceneIds, () => this.dismissNow(sceneIds));
+    this.logger.log(`Dismissed ${sceneIds.length} found match(es).`);
+    return { left: (await this.proposalStore()).size };
+  }
+
+  /** Waits for anything else on these scenes, then does the work alone. */
+  private async inTurn<T>(
+    sceneIds: string[],
+    work: () => Promise<T>,
+  ): Promise<T> {
+    const before = sceneIds.map(
+      (id) => this.sceneTurns.get(id) ?? Promise.resolve(),
+    );
+    const run = Promise.allSettled(before).then(work);
+    const done = run.catch(() => undefined);
+    sceneIds.forEach((id) => this.sceneTurns.set(id, done));
+    try {
+      return await run;
+    } finally {
+      sceneIds.forEach((id) => {
+        if (this.sceneTurns.get(id) === done) {
+          this.sceneTurns.delete(id);
+        }
+      });
     }
+  }
+
+  private async dismissNow(sceneIds: string[]): Promise<void> {
     const store = await this.proposalStore();
     const wrong = sceneIds.flatMap((sceneId) => {
       const entry = store.get(sceneId);
@@ -413,8 +440,6 @@ export class OrganizerService
         });
     }
     await this.forgetProposals(sceneIds);
-    this.logger.log(`Dismissed ${sceneIds.length} found match(es).`);
-    return { left: (await this.proposalStore()).size };
   }
 
   /** Picks one of a found match's alternatives instead; it's still only saved when you save. */
@@ -448,14 +473,18 @@ export class OrganizerService
    * Lists a scene's best match for you to check, with the rest as
    * alternatives. False when the matches have already expired.
    */
-  private async propose(
+  private propose(
+    scene: StashOrganizerScene,
+    candidates: MatchCandidateDto[],
+  ): Promise<boolean> {
+    return this.inTurn([scene.id], () => this.proposeNow(scene, candidates));
+  }
+
+  private async proposeNow(
     scene: StashOrganizerScene,
     candidates: MatchCandidateDto[],
   ): Promise<boolean> {
     const choices: StoredProposal['choices'] = {};
-    const dismissedBefore = this.dismissals.get(scene.id) ?? 0;
-    const dismissedSince = () =>
-      (this.dismissals.get(scene.id) ?? 0) !== dismissedBefore;
     // Read again just before it's listed: you may have said no to it while
     // this run was looking it up.
     const dismissed = await this.dismissedFor(scene.id);
@@ -493,17 +522,8 @@ export class OrganizerService
       },
       choices,
     };
-    const store = await this.proposalStore();
-    if (dismissedSince()) {
-      return false;
-    }
-    store.set(scene.id, entry);
+    (await this.proposalStore()).set(scene.id, entry);
     await this.storeProposal(scene.id, entry);
-    // Said no while it was being saved: take it back off the list.
-    if (dismissedSince()) {
-      await this.forgetProposals([scene.id]);
-      return false;
-    }
     return true;
   }
 
