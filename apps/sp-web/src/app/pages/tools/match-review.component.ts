@@ -55,9 +55,9 @@ export class MatchReviewComponent implements OnChanges {
 
   protected readonly confidenceLabel = CONFIDENCE;
   protected readonly proposals = signal<MatchProposal[]>([]);
-  /** Cards answered here so far, and when each was: see load(). */
+  /** Cards answered here so far, which version each was and when: see load(). */
   private drops = 0;
-  private readonly droppedAt = new Map<string, number>();
+  private readonly dropped = new Map<string, { at: number; foundAt: string }>();
   protected readonly picked = signal<ReadonlySet<string>>(new Set());
   protected readonly working = signal(false);
   /** Scenes whose whole tag list is open. */
@@ -197,8 +197,12 @@ export class MatchReviewComponent implements OnChanges {
 
   private drop(sceneIds: string[]): void {
     this.drops += 1;
-    sceneIds.forEach((id) => this.droppedAt.set(id, this.drops));
     const gone = new Set(sceneIds);
+    for (const entry of this.proposals()) {
+      if (gone.has(entry.scene.id)) {
+        this.dropped.set(entry.scene.id, { at: this.drops, foundAt: entry.foundAt });
+      }
+    }
     this.proposals.update((list) => list.filter((entry) => !gone.has(entry.scene.id)));
     this.counted.emit(this.proposals().length);
     this.picked.update((current) => new Set([...current].filter((id) => !gone.has(id))));
@@ -209,8 +213,12 @@ export class MatchReviewComponent implements OnChanges {
     this.api.proposals().subscribe({
       next: (loaded) => {
         // A card answered after this list was asked for (say, by a later
-        // Dismiss batch) stays gone; one found again after that shows.
-        const list = loaded.filter((entry) => (this.droppedAt.get(entry.scene.id) ?? 0) <= asked);
+        // Dismiss batch) stays gone. A new card for that scene still shows,
+        // and so does one found again after that.
+        const list = loaded.filter((entry) => {
+          const answered = this.dropped.get(entry.scene.id);
+          return !answered || answered.at <= asked || answered.foundAt !== entry.foundAt;
+        });
         this.proposals.set(list);
         this.counted.emit(list.length);
         const ids = new Set(list.map((entry) => entry.scene.id));

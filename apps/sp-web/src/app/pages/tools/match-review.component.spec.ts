@@ -88,4 +88,48 @@ describe('MatchReviewComponent', () => {
     fixture.detectChanges();
     expect(shown()).toEqual(['file-1.mp4', 'file-3.mp4']);
   });
+
+  it('still shows a new card that the stale reload brought for a dismissed scene', async () => {
+    const cards = ['1', '2'].map(card);
+    const reload = new Subject<unknown[]>();
+    const proposals = vi.fn().mockReturnValueOnce(of(cards)).mockReturnValueOnce(reload);
+    const batches = new Subject<{ left: number; sceneIds: string[] }>();
+    await TestBed.configureTestingModule({
+      imports: [MatchReviewComponent],
+      providers: [
+        provideRouter([]),
+        {
+          provide: OrganizerApiService,
+          useValue: { proposals, dismissProposals: vi.fn().mockReturnValue(batches) },
+        },
+        {
+          provide: AppNotificationsService,
+          useValue: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
+        },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(MatchReviewComponent);
+    fixture.componentRef.setInput('reloadKey', 1);
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    const shown = () =>
+      [...root.querySelectorAll('[aria-label^="Select the match for "]')].map((entry) =>
+        entry.getAttribute('aria-label')!.replace('Select the match for ', ''),
+      );
+
+    // Dismiss scene 1; a run finds a new card for it and asks for the list
+    // before the dismissal is done, and that list arrives after it.
+    root.querySelector<HTMLInputElement>('[aria-label="Select the match for file-1.mp4"]')!.click();
+    fixture.detectChanges();
+    [...root.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Dismiss')!.click();
+    fixture.componentRef.setInput('reloadKey', 2);
+    fixture.detectChanges();
+    batches.next({ left: 0, sceneIds: ['1'] });
+    batches.complete();
+    reload.next([{ ...card('1'), foundAt: '2026-01-02T00:00:00Z' }, card('2')]);
+    reload.complete();
+    fixture.detectChanges();
+
+    expect(shown()).toEqual(['file-1.mp4', 'file-2.mp4']);
+  });
 });
