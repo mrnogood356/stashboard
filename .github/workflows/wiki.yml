@@ -1,0 +1,35 @@
+name: Sync Wiki
+
+# The wiki is written in docs/wiki and copied to the GitHub wiki when it
+# changes on main. Edits made on the wiki itself are overwritten.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - docs/wiki/**
+      - scripts/sync-wiki.sh
+      - .github/workflows/wiki.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wiki
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Copy docs/wiki to the wiki
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Sync the wiki
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: bash scripts/sync-wiki.sh
