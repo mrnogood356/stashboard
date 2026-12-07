@@ -55,6 +55,9 @@ export class MatchReviewComponent implements OnChanges {
 
   protected readonly confidenceLabel = CONFIDENCE;
   protected readonly proposals = signal<MatchProposal[]>([]);
+  /** Cards answered here so far, and when each was: see load(). */
+  private drops = 0;
+  private readonly droppedAt = new Map<string, number>();
   protected readonly picked = signal<ReadonlySet<string>>(new Set());
   protected readonly working = signal(false);
   /** Scenes whose whole tag list is open. */
@@ -193,6 +196,8 @@ export class MatchReviewComponent implements OnChanges {
   }
 
   private drop(sceneIds: string[]): void {
+    this.drops += 1;
+    sceneIds.forEach((id) => this.droppedAt.set(id, this.drops));
     const gone = new Set(sceneIds);
     this.proposals.update((list) => list.filter((entry) => !gone.has(entry.scene.id)));
     this.counted.emit(this.proposals().length);
@@ -200,8 +205,12 @@ export class MatchReviewComponent implements OnChanges {
   }
 
   private load(): void {
+    const asked = this.drops;
     this.api.proposals().subscribe({
-      next: (list) => {
+      next: (loaded) => {
+        // A card answered after this list was asked for (say, by a later
+        // Dismiss batch) stays gone; one found again after that shows.
+        const list = loaded.filter((entry) => (this.droppedAt.get(entry.scene.id) ?? 0) <= asked);
         this.proposals.set(list);
         this.counted.emit(list.length);
         const ids = new Set(list.map((entry) => entry.scene.id));
