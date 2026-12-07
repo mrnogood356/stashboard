@@ -828,6 +828,7 @@ describe('DownloadProcessingService frames', () => {
     row: DownloadHandoff | null,
     path: string,
     otherPath = '/library/other.mkv',
+    size: number | null = 'not really a video'.length,
   ) {
     return new DownloadProcessingService(
       {
@@ -846,7 +847,13 @@ describe('DownloadProcessingService frames', () => {
         getOrganizerScene: jest.fn().mockResolvedValue({
           id: '77',
           files: [
-            { id: 'f1', path, duration: 1800, basename: 'Renamed.mkv' },
+            {
+              id: 'f1',
+              path,
+              duration: 1800,
+              size,
+              basename: 'Renamed.mkv',
+            },
             { id: 'f2', path: otherPath, duration: 600 },
           ],
         }),
@@ -906,6 +913,15 @@ describe('DownloadProcessingService frames', () => {
 
     await expect(
       service(saved, '/moved/away.mkv', video).reviewFrame('h9'),
+    ).resolves.toBeNull();
+    expect(videoFrame).not.toHaveBeenCalled();
+
+    // Something else is there now: not the size Stash has for the file.
+    await expect(
+      service(saved, '/moved/away.mkv', undefined, 999).reviewFrame('h9'),
+    ).resolves.toBeNull();
+    await expect(
+      service(saved, '/moved/away.mkv', undefined, null).reviewFrame('h9'),
     ).resolves.toBeNull();
     expect(videoFrame).not.toHaveBeenCalled();
 

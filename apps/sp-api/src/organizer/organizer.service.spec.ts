@@ -1244,6 +1244,30 @@ describe('OrganizerService', () => {
     await expect(service.matchProposals()).resolves.toEqual([]);
   });
 
+  it('doesn’t bring back a match you dismiss while a run is listing it', async () => {
+    service.startAutoMatch();
+    await waitUntilIdle(service);
+
+    // The next run reads what you've dismissed, then you say no to the card
+    // before that read comes back.
+    let reached!: () => void;
+    const atRead = new Promise<void>((resolve) => (reached = resolve));
+    let release!: (rows: Array<{ candidateId: string }>) => void;
+    prisma.dismissedMatch.findMany
+      .mockResolvedValueOnce([])
+      .mockImplementationOnce(() => {
+        reached();
+        return new Promise((resolve) => (release = resolve));
+      });
+    service.startAutoMatch();
+    await atRead;
+    await service.dismissProposals(['7']);
+    release([]);
+    await waitUntilIdle(service);
+
+    await expect(service.matchProposals()).resolves.toEqual([]);
+  });
+
   it('keeps the card when the dismissal can’t be saved', async () => {
     service.startAutoMatch();
     await waitUntilIdle(service);

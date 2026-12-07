@@ -100,6 +100,8 @@ export class OrganizerService
 {
   /** Why linking a Whisparr import last failed, by its StashDB id. */
   private readonly linkProblems = new Map<string, string>();
+  /** How many times you've said no to each scene's matches since start. */
+  private readonly dismissals = new Map<string, number>();
   /**
    * Matches "Match all" found that you haven't checked yet, by scene. Kept
    * in the database so they last through restarts; this is a copy of it,
@@ -370,6 +372,10 @@ export class OrganizerService
    * them for that scene again.
    */
   async dismissProposals(sceneIds: string[]): Promise<{ left: number }> {
+    // Tell any run that's about to list these scenes not to.
+    for (const sceneId of sceneIds) {
+      this.dismissals.set(sceneId, (this.dismissals.get(sceneId) ?? 0) + 1);
+    }
     const store = await this.proposalStore();
     const wrong = sceneIds.flatMap((sceneId) => {
       const entry = store.get(sceneId);
@@ -447,6 +453,9 @@ export class OrganizerService
     candidates: MatchCandidateDto[],
   ): Promise<boolean> {
     const choices: StoredProposal['choices'] = {};
+    const dismissedBefore = this.dismissals.get(scene.id) ?? 0;
+    const dismissedSince = () =>
+      (this.dismissals.get(scene.id) ?? 0) !== dismissedBefore;
     // Read again just before it's listed: you may have said no to it while
     // this run was looking it up.
     const dismissed = await this.dismissedFor(scene.id);
@@ -484,8 +493,17 @@ export class OrganizerService
       },
       choices,
     };
-    (await this.proposalStore()).set(scene.id, entry);
+    const store = await this.proposalStore();
+    if (dismissedSince()) {
+      return false;
+    }
+    store.set(scene.id, entry);
     await this.storeProposal(scene.id, entry);
+    // Said no while it was being saved: take it back off the list.
+    if (dismissedSince()) {
+      await this.forgetProposals([scene.id]);
+      return false;
+    }
     return true;
   }
 

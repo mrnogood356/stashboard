@@ -414,7 +414,12 @@ export class DownloadProcessingService {
         continue;
       }
       const info = await stat(candidate).catch(() => null);
-      if (info?.isFile()) {
+      // Where it was put is only trusted while it's still the same size as
+      // the file Stash has: anything else there now is another video.
+      const same =
+        candidate === main.path ||
+        (main.size != null && info?.size === main.size);
+      if (info?.isFile() && same) {
         found = { path: candidate, mtimeMs: info.mtimeMs };
         break;
       }
