@@ -76,6 +76,8 @@ export class DownloadProcessingService {
   private readonly pendingLookups = new Map<string, Promise<void>>();
   /** Frames taken from downloads waiting for your answer, newest last. */
   private readonly frames = new Map<string, { key: string; frame: Buffer }>();
+  /** Frames being taken now, so two requests for one share the work. */
+  private readonly takingFrames = new Map<string, Promise<Buffer | null>>();
   /** Scenes for review cards, with their date, performers and length. */
   private readonly reviewScenes = new Map<
     string,
@@ -425,7 +427,15 @@ export class DownloadProcessingService {
     if (kept?.key === key) {
       return kept.frame;
     }
-    const frame = await videoFrame(found.path, frameTime(main.duration));
+    const taking = `${id}|${key}`;
+    let pending = this.takingFrames.get(taking);
+    if (!pending) {
+      pending = videoFrame(found.path, frameTime(main.duration)).finally(() =>
+        this.takingFrames.delete(taking),
+      );
+      this.takingFrames.set(taking, pending);
+    }
+    const frame = await pending;
     if (!frame) {
       this.logger.debug(
         `Couldn't take a frame of ${found.path} for a download check.`,

@@ -867,6 +867,26 @@ describe('DownloadProcessingService frames', () => {
     expect(videoFrame).toHaveBeenCalledWith(video, 600);
   });
 
+  it('takes the frame once when it’s asked for twice at the same time', async () => {
+    jest
+      .mocked(videoFrame)
+      .mockImplementation(
+        () =>
+          new Promise((resolve) =>
+            setTimeout(() => resolve(Buffer.from('jpeg')), 50),
+          ),
+      );
+    const processing = service(held, video);
+
+    const frames = await Promise.all([
+      processing.reviewFrame('h9'),
+      processing.reviewFrame('h9'),
+    ]);
+
+    expect(frames).toEqual([Buffer.from('jpeg'), Buffer.from('jpeg')]);
+    expect(videoFrame).toHaveBeenCalledTimes(1);
+  });
+
   it('has no frame when the file isn’t here, or the download isn’t waiting for you', async () => {
     jest.mocked(videoFrame).mockResolvedValue(Buffer.from('jpeg'));
 
