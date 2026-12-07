@@ -377,11 +377,9 @@ export class OrganizerService
   async dismissProposals(
     sceneIds: string[],
     /** The matches each card showed; only those are remembered. */
-    shown: Array<{ sceneId: string; candidateIds: string[] }>,
+    shown: Array<{ sceneId: string; foundAt: string; candidateIds: string[] }>,
   ): Promise<{ left: number }> {
-    const onCards = new Map(
-      shown.map((entry) => [entry.sceneId, new Set(entry.candidateIds)]),
-    );
+    const onCards = new Map(shown.map((entry) => [entry.sceneId, entry]));
     if (sceneIds.some((sceneId) => !onCards.has(sceneId))) {
       throw new BadRequestException('Reload the page and try again.');
     }
@@ -418,7 +416,7 @@ export class OrganizerService
 
   private async shownMatches(
     sceneIds: string[],
-    shown: Map<string, Set<string>>,
+    shown: Map<string, { foundAt: string; candidateIds: string[] }>,
   ): Promise<Array<{ sceneId: string; candidateId: string }>> {
     const store = await this.proposalStore();
     return sceneIds.flatMap((sceneId) => {
@@ -426,12 +424,17 @@ export class OrganizerService
       if (!entry) {
         return [];
       }
-      const onCard = shown.get(sceneId) ?? new Set<string>();
+      const page = shown.get(sceneId);
+      const onCard = new Set(page?.candidateIds);
       const candidates = [entry.dto.match, ...entry.dto.alternatives];
       const listed = new Set(candidates.map((candidate) => candidate.id));
-      if ([...onCard].some((id) => !listed.has(id))) {
-        // A run changed the card after the page showed it, and a match you
-        // saw isn't on it now, so it can't be told which one that was.
+      if (
+        page?.foundAt !== entry.dto.foundAt ||
+        [...onCard].some((id) => !listed.has(id))
+      ) {
+        // A run changed the card after the page showed it. Its matches'
+        // ids name a site by its place in the list, so they can't be
+        // trusted to mean the same matches on the new card.
         throw new ConflictException('That card changed. Look at it again.');
       }
       return candidates.flatMap((candidate) => {
@@ -541,13 +544,14 @@ export class OrganizerService
     if (!best || best.confidence === 'weak') {
       return false;
     }
+    const before = (await this.proposalStore()).get(scene.id);
     const entry: StoredProposal = {
       dto: {
         scene: this.toUnmatched(scene),
         match: best,
         alternatives,
         others: alternatives.length,
-        foundAt: new Date().toISOString(),
+        foundAt: cardVersion(before, listed, choices),
       },
       choices,
     };
@@ -2555,6 +2559,48 @@ interface StoredProposal {
  */
 function dismissKey(endpoint: string, remoteSceneId: string): string {
   return `${endpoint}|${remoteSceneId}`;
+}
+
+/**
+ * When the card was found: what the page sends back when you say no, so a
+ * card a run changed since isn't answered by mistake. A run that finds the
+ * very same matches keeps it; a changed card always gets a new one.
+ */
+function cardVersion(
+  before: StoredProposal | undefined,
+  listed: MatchCandidateDto[],
+  choices: StoredProposal['choices'],
+): string {
+  const keys = (
+    ids: string[],
+    from: StoredProposal['choices'],
+  ): string | null => {
+    const parts = ids.map((id) => {
+      const choice = from[id];
+      return choice
+        ? `${id}=${dismissKey(choice.source.endpoint, choice.scene.id)}`
+        : null;
+    });
+    return parts.includes(null) ? null : parts.join(',');
+  };
+  if (before) {
+    const was = keys(
+      [before.dto.match, ...before.dto.alternatives].map((c) => c.id),
+      before.choices,
+    );
+    if (
+      was !== null &&
+      was ===
+        keys(
+          listed.map((c) => c.id),
+          choices,
+        )
+    ) {
+      return before.dto.foundAt;
+    }
+  }
+  const after = before ? Date.parse(before.dto.foundAt) + 1 : 0;
+  return new Date(Math.max(Date.now(), after || 0)).toISOString();
 }
 
 function storedSource(source: MatchSource): StoredSource {

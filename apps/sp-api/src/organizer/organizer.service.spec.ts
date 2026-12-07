@@ -39,12 +39,15 @@ import type { WhisparrHandoffService } from './whisparr-handoff.service';
 async function shownOnPage(
   service: OrganizerService,
   sceneIds: string[],
-): Promise<Array<{ sceneId: string; candidateIds: string[] }>> {
+): Promise<
+  Array<{ sceneId: string; foundAt: string; candidateIds: string[] }>
+> {
   const cards = await service.matchProposals();
   return cards
     .filter((card) => sceneIds.includes(card.scene.id))
     .map((card) => ({
       sceneId: card.scene.id,
+      foundAt: card.foundAt,
       candidateIds: [card.match, ...card.alternatives].map((c) => c.id),
     }));
 }
@@ -1428,7 +1431,7 @@ describe('OrganizerService', () => {
 
     await service.dismissProposals(
       ['7'],
-      [{ sceneId: '7', candidateIds: [shownId] }],
+      [{ sceneId: '7', foundAt: card.foundAt, candidateIds: [shownId] }],
     );
 
     expect(
@@ -1469,6 +1472,48 @@ describe('OrganizerService', () => {
 
     expect(dismissedRows.size).toBe(0);
     await expect(service.proposalCount()).resolves.toBe(1);
+  });
+
+  it('keeps a card whose match ids now mean another site’s matches', async () => {
+    service.startAutoMatch();
+    await waitUntilIdle(service);
+    const shown = await shownOnPage(service, ['7']);
+
+    // The main catalog becomes FansDB, which has a scene with the same id,
+    // so the new card's match has the same id as the one you saw.
+    catalog.getInstanceCatalogProvider.mockResolvedValue({
+      baseUrl: 'https://fansdb.cc',
+      apiKey: 'f',
+    });
+    stash.listStashBoxes.mockResolvedValue([
+      { name: 'FansDB', endpoint: 'https://fansdb.cc/graphql', apiKey: 'f' },
+      { name: 'StashDB', endpoint: 'https://stashdb.org/graphql', apiKey: 'k' },
+    ]);
+    service.startAutoMatch();
+    await waitUntilIdle(service);
+    const [card] = await service.matchProposals();
+    expect(card.match.id).toBe(shown[0].candidateIds[0]);
+    expect(card.match.source).toBe('FansDB');
+
+    await expect(service.dismissProposals(['7'], shown)).rejects.toThrow(
+      /changed/,
+    );
+
+    expect(dismissedRows.size).toBe(0);
+  });
+
+  it('still takes your answer when a run found the very same card again', async () => {
+    service.startAutoMatch();
+    await waitUntilIdle(service);
+    const shown = await shownOnPage(service, ['7']);
+
+    service.startAutoMatch();
+    await waitUntilIdle(service);
+    await service.dismissProposals(['7'], shown);
+
+    expect(
+      [...dismissedRows].map((row) => JSON.parse(row) as string[]),
+    ).toEqual([['7', 'https://stashdb.org/graphql|remote-1']]);
   });
 
   it('keeps the card when the dismissal can’t be saved', async () => {

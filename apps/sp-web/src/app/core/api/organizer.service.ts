@@ -443,6 +443,7 @@ export class OrganizerApiService {
       sceneIds: proposals.map((entry) => entry.scene.id),
       shown: proposals.map((entry) => ({
         sceneId: entry.scene.id,
+        foundAt: entry.foundAt,
         candidateIds: [entry.match, ...entry.alternatives].map((candidate) => candidate.id),
       })),
     });

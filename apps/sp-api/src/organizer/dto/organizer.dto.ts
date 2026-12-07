@@ -189,6 +189,10 @@ export class PickedScenesDto {
 /** The matches a found-match card showed when you answered it. */
 export class ShownMatchesDto {
   @IsString()
+  @MaxLength(40)
+  foundAt!: string;
+
+  @IsString()
   @Matches(ID)
   sceneId!: string;
 

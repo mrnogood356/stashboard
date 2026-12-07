@@ -51,6 +51,7 @@ describe('OrganizerApiService', () => {
       .dismissProposals([
         {
           scene: { id: '7' },
+          foundAt: '2026-01-01T00:00:00Z',
           match: candidate('a'),
           alternatives: [candidate('b')],
         } as never,
@@ -60,7 +61,7 @@ describe('OrganizerApiService', () => {
     const request = http.expectOne('/api/organizer/proposals/dismiss');
     expect(request.request.body).toEqual({
       sceneIds: ['7'],
-      shown: [{ sceneId: '7', candidateIds: ['a', 'b'] }],
+      shown: [{ sceneId: '7', foundAt: '2026-01-01T00:00:00Z', candidateIds: ['a', 'b'] }],
     });
     request.flush({ left: 0 });
   });
