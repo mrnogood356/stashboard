@@ -136,8 +136,14 @@ export class MatchReviewComponent implements OnChanges {
           this.working.set(false);
           this.drop(sceneIds);
         },
-        error: () => {
+        error: (error: { status?: number; error?: { message?: string } }) => {
           this.working.set(false);
+          if (error?.status === 409) {
+            // A card changed since it was shown: show the new one to answer.
+            this.notifications.error('Couldn’t dismiss them', error.error?.message ?? 'Try again.');
+            this.load();
+            return;
+          }
           this.notifications.error('Couldn’t dismiss them', 'Try again in a moment.');
         },
       });

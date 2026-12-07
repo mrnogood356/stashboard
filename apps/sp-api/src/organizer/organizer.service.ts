@@ -376,18 +376,19 @@ export class OrganizerService
    */
   async dismissProposals(
     sceneIds: string[],
-    /** The matches each card showed; when given, only those are remembered. */
-    shown?: Array<{ sceneId: string; candidateIds: string[] }>,
+    /** The matches each card showed; only those are remembered. */
+    shown: Array<{ sceneId: string; candidateIds: string[] }>,
   ): Promise<{ left: number }> {
+    const onCards = new Map(
+      shown.map((entry) => [entry.sceneId, new Set(entry.candidateIds)]),
+    );
+    if (sceneIds.some((sceneId) => !onCards.has(sceneId))) {
+      throw new BadRequestException('Reload the page and try again.');
+    }
     // The matches on the cards you answered: only the ones the page showed,
     // and taken before waiting a turn, so a run that replaced a card since
     // doesn't add matches you never saw.
-    const wrong = await this.shownMatches(
-      sceneIds,
-      new Map(
-        shown?.map((entry) => [entry.sceneId, new Set(entry.candidateIds)]),
-      ),
-    );
+    const wrong = await this.shownMatches(sceneIds, onCards);
     await this.inTurn(sceneIds, () => this.dismissNow(sceneIds, wrong));
     this.logger.log(`Dismissed ${sceneIds.length} found match(es).`);
     return { left: (await this.proposalStore()).size };
@@ -425,23 +426,28 @@ export class OrganizerService
       if (!entry) {
         return [];
       }
-      const onCard = shown.get(sceneId);
-      return [entry.dto.match, ...entry.dto.alternatives].flatMap(
-        (candidate) => {
-          const choice = entry.choices[candidate.id];
-          return choice && (!onCard || onCard.has(candidate.id))
-            ? [
-                {
-                  sceneId,
-                  candidateId: dismissKey(
-                    choice.source.endpoint,
-                    choice.scene.id,
-                  ),
-                },
-              ]
-            : [];
-        },
-      );
+      const onCard = shown.get(sceneId) ?? new Set<string>();
+      const candidates = [entry.dto.match, ...entry.dto.alternatives];
+      const listed = new Set(candidates.map((candidate) => candidate.id));
+      if ([...onCard].some((id) => !listed.has(id))) {
+        // A run changed the card after the page showed it, and a match you
+        // saw isn't on it now, so it can't be told which one that was.
+        throw new ConflictException('That card changed. Look at it again.');
+      }
+      return candidates.flatMap((candidate) => {
+        const choice = entry.choices[candidate.id];
+        return choice && onCard.has(candidate.id)
+          ? [
+              {
+                sceneId,
+                candidateId: dismissKey(
+                  choice.source.endpoint,
+                  choice.scene.id,
+                ),
+              },
+            ]
+          : [];
+      });
     });
   }
 

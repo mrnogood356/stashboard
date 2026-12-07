@@ -259,6 +259,41 @@ describe('OrganizePageComponent', () => {
     expect(root.textContent).not.toContain('Check these matches');
   });
 
+  it('shows the card again when it changed before you said no', async () => {
+    const card = {
+      scene,
+      match: candidate,
+      alternatives: [],
+      others: 0,
+      foundAt: '2026-01-01T00:00:00Z',
+    };
+    const proposals = vi.fn().mockReturnValue(of([card]));
+    const dismissProposals = vi.fn().mockReturnValue(
+      throwError(() => ({
+        status: 409,
+        error: { message: 'That card changed. Look at it again.' },
+      })),
+    );
+    const { fixture, root, notifications } = await render({
+      settings: vi.fn().mockReturnValue(of(settings)),
+      unmatched: vi.fn().mockReturnValue(of({ total: 1, page: 1, hasMore: false, items: [scene] })),
+      status: vi.fn().mockReturnValue(of(idle)),
+      proposals,
+      dismissProposals,
+    });
+    const reads = proposals.mock.calls.length;
+
+    button(root, 'Wrong').click();
+    fixture.detectChanges();
+
+    expect(notifications.error).toHaveBeenCalledWith(
+      'Couldn’t dismiss them',
+      'That card changed. Look at it again.',
+    );
+    expect(proposals.mock.calls.length).toBe(reads + 1);
+    expect(root.textContent).toContain('Check these matches');
+  });
+
   it('finds a match for a scene and saves it', async () => {
     const api = {
       settings: vi.fn().mockReturnValue(of(settings)),

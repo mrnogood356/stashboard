@@ -201,12 +201,11 @@ export class ShownMatchesDto {
 
 /** Found matches you said are wrong; only the ones the card showed are remembered. */
 export class DismissProposalsDto extends PickedScenesDto {
-  @IsOptional()
   @IsArray()
   @ArrayMaxSize(500)
   @ValidateNested({ each: true })
   @Type(() => ShownMatchesDto)
-  shown?: ShownMatchesDto[];
+  shown!: ShownMatchesDto[];
 }
 
 /** Taken files to fix, with the fix the preview showed and was agreed to. */

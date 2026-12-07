@@ -35,6 +35,31 @@ import { checkKeepFolders } from './organizer-core';
 import type { WhisparrHandoffService } from './whisparr-handoff.service';
 
 /** Background runs finish on their own; wait for that rather than a fixed time. */
+/** The matches each card shows, as the page sends them when you say no. */
+async function shownOnPage(
+  service: OrganizerService,
+  sceneIds: string[],
+): Promise<Array<{ sceneId: string; candidateIds: string[] }>> {
+  const cards = await service.matchProposals();
+  return cards
+    .filter((card) => sceneIds.includes(card.scene.id))
+    .map((card) => ({
+      sceneId: card.scene.id,
+      candidateIds: [card.match, ...card.alternatives].map((c) => c.id),
+    }));
+}
+
+/** Says no to the cards as the page does. */
+async function sayNo(
+  service: OrganizerService,
+  sceneIds: string[] = ['7'],
+): Promise<{ left: number }> {
+  return service.dismissProposals(
+    sceneIds,
+    await shownOnPage(service, sceneIds),
+  );
+}
+
 async function waitUntilIdle(service: OrganizerService): Promise<void> {
   for (
     let attempt = 0;
@@ -1144,7 +1169,7 @@ describe('OrganizerService', () => {
   it('forgets found matches you dismiss', async () => {
     service.startAutoMatch();
     await waitUntilIdle(service);
-    await expect(service.dismissProposals(['7'])).resolves.toEqual({
+    await expect(sayNo(service)).resolves.toEqual({
       left: 0,
     });
     await expect(service.startSaveProposals(['7'])).rejects.toThrow(/gone/);
@@ -1160,7 +1185,7 @@ describe('OrganizerService', () => {
     stashdb.findScenesByFingerprints.mockResolvedValue([[remote, other]]);
     service.startAutoMatch();
     await waitUntilIdle(service);
-    await service.dismissProposals(['7']);
+    await sayNo(service);
 
     service.startAutoMatch();
     await waitUntilIdle(service);
@@ -1183,7 +1208,7 @@ describe('OrganizerService', () => {
   it('never saves a match you dismissed when identifying new scenes', async () => {
     service.startAutoMatch();
     await waitUntilIdle(service);
-    await service.dismissProposals(['7']);
+    await sayNo(service);
 
     const result = await service.identifyNewScenes(['7']);
 
@@ -1202,7 +1227,7 @@ describe('OrganizerService', () => {
     await waitUntilIdle(service);
     const [first] = await service.matchProposals();
     expect(1 + first.alternatives.length).toBe(6);
-    await service.dismissProposals(['7']);
+    await sayNo(service);
 
     service.startAutoMatch();
     await waitUntilIdle(service);
@@ -1214,7 +1239,7 @@ describe('OrganizerService', () => {
   it('looks further when the sure match it found is one you dismissed', async () => {
     service.startAutoMatch();
     await waitUntilIdle(service);
-    await service.dismissProposals(['7']);
+    await sayNo(service);
     const other: StashdbMatchScene = {
       ...remote,
       id: 'remote-9',
@@ -1259,9 +1284,10 @@ describe('OrganizerService', () => {
         reached();
         return new Promise((resolve) => (release = resolve));
       });
+    const shown = await shownOnPage(service, ['7']);
     service.startAutoMatch();
     await atRead;
-    const dismissing = service.dismissProposals(['7']);
+    const dismissing = service.dismissProposals(['7'], shown);
     release([]);
     await dismissing;
     await waitUntilIdle(service);
@@ -1294,7 +1320,7 @@ describe('OrganizerService', () => {
         await answer.dismissing;
         return before;
       });
-    answer.dismissing = service.dismissProposals(['7']);
+    answer.dismissing = sayNo(service);
     service.startAutoMatch();
     // If the run waits its turn, that read never comes first.
     const fallback = setTimeout(() => saved(), 200);
@@ -1309,7 +1335,7 @@ describe('OrganizerService', () => {
   it('asks the next site when everything the first found is a match you dismissed', async () => {
     service.startAutoMatch();
     await waitUntilIdle(service);
-    await service.dismissProposals(['7']);
+    await sayNo(service);
     stash.listStashBoxes.mockResolvedValue([
       { name: 'StashDB', endpoint: 'https://stashdb.org/graphql', apiKey: 'k' },
       { name: 'FansDB', endpoint: 'https://fansdb.cc/graphql', apiKey: 'f' },
@@ -1348,9 +1374,10 @@ describe('OrganizerService', () => {
         reached();
         return new Promise((resolve) => (release = resolve));
       });
+    const shown = await shownOnPage(service, ['7']);
     service.startAutoMatch();
     await atRead;
-    const dismissing = service.dismissProposals(['7']);
+    const dismissing = service.dismissProposals(['7'], shown);
     release([]);
     await dismissing;
     await waitUntilIdle(service);
@@ -1373,9 +1400,10 @@ describe('OrganizerService', () => {
       reached();
       return new Promise((resolve) => (release = resolve));
     });
+    const shown = await shownOnPage(service, ['7']);
     const identifying = service.identifyNewScenes(['7']);
     await atRead;
-    const dismissing = service.dismissProposals(['7']);
+    const dismissing = service.dismissProposals(['7'], shown);
     release([]);
     await dismissing;
     const result = await identifying;
@@ -1408,12 +1436,47 @@ describe('OrganizerService', () => {
     ).toEqual([['7', 'https://stashdb.org/graphql|remote-1']]);
   });
 
+  it('won’t forget a card without the matches the page showed on it', async () => {
+    service.startAutoMatch();
+    await waitUntilIdle(service);
+
+    await expect(service.dismissProposals(['7'], [])).rejects.toThrow(
+      /Reload the page/,
+    );
+
+    expect(dismissedRows.size).toBe(0);
+    await expect(service.proposalCount()).resolves.toBe(1);
+  });
+
+  it('keeps a card that changed since the page showed it', async () => {
+    service.startAutoMatch();
+    await waitUntilIdle(service);
+    const shown = await shownOnPage(service, ['7']);
+
+    // A run replaces the card with one that no longer has the match you saw.
+    stashdb.findScenesByFingerprints.mockResolvedValue([
+      [{ ...remote, id: 'remote-2', title: 'Found Later' }],
+    ]);
+    stashdb.searchScenesByText.mockResolvedValue([]);
+    service.startAutoMatch();
+    await waitUntilIdle(service);
+    const [card] = await service.matchProposals();
+    expect(card.match.title).toBe('Found Later');
+
+    await expect(service.dismissProposals(['7'], shown)).rejects.toThrow(
+      /changed/,
+    );
+
+    expect(dismissedRows.size).toBe(0);
+    await expect(service.proposalCount()).resolves.toBe(1);
+  });
+
   it('keeps the card when the dismissal can’t be saved', async () => {
     service.startAutoMatch();
     await waitUntilIdle(service);
     prisma.dismissedMatch.createMany.mockRejectedValueOnce(new Error('down'));
 
-    await expect(service.dismissProposals(['7'])).rejects.toThrow(/Try again/);
+    await expect(sayNo(service)).rejects.toThrow(/Try again/);
 
     await expect(service.proposalCount()).resolves.toBe(1);
   });
