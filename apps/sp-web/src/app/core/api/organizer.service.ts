@@ -1,6 +1,6 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { Observable, concatMap, from, last } from 'rxjs';
+import { Observable, concatMap, from, map } from 'rxjs';
 
 /** Cards per dismiss request: well under the server's 100 KB body limit. */
 const DISMISS_BATCH = 100;
@@ -442,25 +442,28 @@ export class OrganizerApiService {
   /**
    * Says these found matches are wrong; the cards' matches are sent so only
    * those are remembered. Sent 100 cards at a time, so a big selection stays
-   * under the server's request size limit.
+   * under the server's request size limit; each batch's scenes are reported
+   * as soon as it's done, so a later failed batch doesn't hide them.
    */
-  dismissProposals(proposals: MatchProposal[]): Observable<{ left: number }> {
+  dismissProposals(proposals: MatchProposal[]): Observable<{ left: number; sceneIds: string[] }> {
     const batches: MatchProposal[][] = [];
     for (let start = 0; start < proposals.length; start += DISMISS_BATCH) {
       batches.push(proposals.slice(start, start + DISMISS_BATCH));
     }
     return from(batches).pipe(
-      concatMap((batch) =>
-        this.http.post<{ left: number }>('/api/organizer/proposals/dismiss', {
-          sceneIds: batch.map((entry) => entry.scene.id),
-          shown: batch.map((entry) => ({
-            sceneId: entry.scene.id,
-            foundAt: entry.foundAt,
-            candidateIds: [entry.match, ...entry.alternatives].map((candidate) => candidate.id),
-          })),
-        }),
-      ),
-      last(),
+      concatMap((batch) => {
+        const sceneIds = batch.map((entry) => entry.scene.id);
+        return this.http
+          .post<{ left: number }>('/api/organizer/proposals/dismiss', {
+            sceneIds,
+            shown: batch.map((entry) => ({
+              sceneId: entry.scene.id,
+              foundAt: entry.foundAt,
+              candidateIds: [entry.match, ...entry.alternatives].map((candidate) => candidate.id),
+            })),
+          })
+          .pipe(map((result) => ({ left: result.left, sceneIds })));
+      }),
     );
   }
 

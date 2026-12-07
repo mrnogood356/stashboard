@@ -77,8 +77,8 @@ describe('OrganizerApiService', () => {
           alternatives: Array.from({ length: 9 }, () => ({ id: `s1-${'y'.repeat(60)}` })),
         }) as never,
     );
-    let left: number | undefined;
-    service.dismissProposals(cards).subscribe((result) => (left = result.left));
+    const done: Array<{ left: number; sceneIds: string[] }> = [];
+    service.dismissProposals(cards).subscribe((batch) => done.push(batch));
 
     const sizes: number[] = [];
     for (const answer of [150, 50, 0]) {
@@ -91,7 +91,10 @@ describe('OrganizerApiService', () => {
     }
 
     expect(sizes).toEqual([100, 100, 50]);
-    expect(left).toBe(0);
+    // Each batch is reported when it's done, with its own scenes.
+    expect(done.map((batch) => batch.left)).toEqual([150, 50, 0]);
+    expect(done.map((batch) => batch.sceneIds.length)).toEqual([100, 100, 50]);
+    expect(done[2].sceneIds[0]).toBe('201');
   });
 
   it('applies a match for one scene', () => {

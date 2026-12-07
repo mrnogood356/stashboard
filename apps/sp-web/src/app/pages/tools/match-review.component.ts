@@ -132,10 +132,10 @@ export class MatchReviewComponent implements OnChanges {
     this.api
       .dismissProposals(this.proposals().filter((entry) => answered.has(entry.scene.id)))
       .subscribe({
-        next: () => {
-          this.working.set(false);
-          this.drop(sceneIds);
-        },
+        // Each batch's cards go as soon as it's done, so a later failure
+        // (and a failed reload after it) doesn't leave dismissed ones showing.
+        next: (done) => this.drop(done.sceneIds),
+        complete: () => this.working.set(false),
         error: (error: { status?: number; error?: { message?: string } }) => {
           this.working.set(false);
           // A card changed since it was shown (409), or a big selection went
