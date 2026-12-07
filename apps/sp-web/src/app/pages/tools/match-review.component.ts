@@ -110,10 +110,11 @@ export class MatchReviewComponent implements OnChanges {
       return;
     }
     this.working.set(true);
+    const sent = this.versionsOf(sceneIds);
     this.api.saveProposals(sceneIds).subscribe({
       next: (run) => {
         this.working.set(false);
-        this.drop(sceneIds);
+        this.drop(sceneIds, sent);
         this.started.emit(run);
       },
       error: (error: { error?: { message?: string } }) => {
@@ -132,12 +133,13 @@ export class MatchReviewComponent implements OnChanges {
     }
     this.working.set(true);
     const answered = new Set(sceneIds);
+    const sent = this.versionsOf(sceneIds);
     this.api
       .dismissProposals(this.proposals().filter((entry) => answered.has(entry.scene.id)))
       .subscribe({
         // Each batch's cards go as soon as it's done, so a later failure
         // (and a failed reload after it) doesn't leave dismissed ones showing.
-        next: (done) => this.drop(done.sceneIds),
+        next: (done) => this.drop(done.sceneIds, sent),
         complete: () => this.working.set(false),
         error: (error: { status?: number; error?: { message?: string } }) => {
           this.working.set(false);
@@ -195,15 +197,34 @@ export class MatchReviewComponent implements OnChanges {
     return proposal.scene.folder;
   }
 
-  private drop(sceneIds: string[]): void {
+  /** Which version of each card is being answered, as it was sent. */
+  private versionsOf(sceneIds: string[]): Map<string, string> {
+    const wanted = new Set(sceneIds);
+    return new Map(
+      this.proposals()
+        .filter((entry) => wanted.has(entry.scene.id))
+        .map((entry) => [entry.scene.id, entry.foundAt]),
+    );
+  }
+
+  /**
+   * Takes away the answered cards. Only the version that was sent goes: a
+   * reload that already brought a new card for the scene keeps it.
+   */
+  private drop(sceneIds: string[], sent: ReadonlyMap<string, string>): void {
     this.drops += 1;
     const gone = new Set(sceneIds);
-    for (const entry of this.proposals()) {
-      if (gone.has(entry.scene.id)) {
-        this.dropped.set(entry.scene.id, { at: this.drops, foundAt: entry.foundAt });
+    for (const id of sceneIds) {
+      const foundAt = sent.get(id);
+      if (foundAt !== undefined) {
+        this.dropped.set(id, { at: this.drops, foundAt });
       }
     }
-    this.proposals.update((list) => list.filter((entry) => !gone.has(entry.scene.id)));
+    this.proposals.update((list) =>
+      list.filter(
+        (entry) => !gone.has(entry.scene.id) || entry.foundAt !== sent.get(entry.scene.id),
+      ),
+    );
     this.counted.emit(this.proposals().length);
     this.picked.update((current) => new Set([...current].filter((id) => !gone.has(id))));
   }
