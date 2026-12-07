@@ -138,13 +138,15 @@ export class MatchReviewComponent implements OnChanges {
         },
         error: (error: { status?: number; error?: { message?: string } }) => {
           this.working.set(false);
-          if (error?.status === 409) {
-            // A card changed since it was shown: show the new one to answer.
-            this.notifications.error('Couldn’t dismiss them', error.error?.message ?? 'Try again.');
-            this.load();
-            return;
-          }
-          this.notifications.error('Couldn’t dismiss them', 'Try again in a moment.');
+          // A card changed since it was shown (409), or a big selection went
+          // partly through: show the cards as they are now.
+          this.notifications.error(
+            'Couldn’t dismiss them',
+            error?.status === 409
+              ? (error.error?.message ?? 'Try again.')
+              : 'Try again in a moment.',
+          );
+          this.load();
         },
       });
   }

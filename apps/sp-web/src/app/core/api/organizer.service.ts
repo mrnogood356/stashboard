@@ -1,7 +1,9 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { Observable } from 'rxjs';
+import { Observable, concatMap, from, last } from 'rxjs';
 
+/** Cards per dismiss request: well under the server's 100 KB body limit. */
+const DISMISS_BATCH = 100;
 export type MatchConfidence = 'exact' | 'strong' | 'likely' | 'weak';
 export type RenameState =
   | 'ready'
@@ -437,16 +439,29 @@ export class OrganizerApiService {
     });
   }
 
-  /** Says these found matches are wrong; the cards' matches are sent so only those are remembered. */
+  /**
+   * Says these found matches are wrong; the cards' matches are sent so only
+   * those are remembered. Sent 100 cards at a time, so a big selection stays
+   * under the server's request size limit.
+   */
   dismissProposals(proposals: MatchProposal[]): Observable<{ left: number }> {
-    return this.http.post<{ left: number }>('/api/organizer/proposals/dismiss', {
-      sceneIds: proposals.map((entry) => entry.scene.id),
-      shown: proposals.map((entry) => ({
-        sceneId: entry.scene.id,
-        foundAt: entry.foundAt,
-        candidateIds: [entry.match, ...entry.alternatives].map((candidate) => candidate.id),
-      })),
-    });
+    const batches: MatchProposal[][] = [];
+    for (let start = 0; start < proposals.length; start += DISMISS_BATCH) {
+      batches.push(proposals.slice(start, start + DISMISS_BATCH));
+    }
+    return from(batches).pipe(
+      concatMap((batch) =>
+        this.http.post<{ left: number }>('/api/organizer/proposals/dismiss', {
+          sceneIds: batch.map((entry) => entry.scene.id),
+          shown: batch.map((entry) => ({
+            sceneId: entry.scene.id,
+            foundAt: entry.foundAt,
+            candidateIds: [entry.match, ...entry.alternatives].map((candidate) => candidate.id),
+          })),
+        }),
+      ),
+      last(),
+    );
   }
 
   matchAll(): Observable<OrganizerRun> {

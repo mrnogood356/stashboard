@@ -66,6 +66,34 @@ describe('OrganizerApiService', () => {
     request.flush({ left: 0 });
   });
 
+  it('sends a big selection 100 cards at a time, one after another', () => {
+    const cards = Array.from(
+      { length: 250 },
+      (_, i) =>
+        ({
+          scene: { id: String(i + 1) },
+          foundAt: '2026-01-01T00:00:00Z',
+          match: { id: `s0-${'x'.repeat(60)}` },
+          alternatives: Array.from({ length: 9 }, () => ({ id: `s1-${'y'.repeat(60)}` })),
+        }) as never,
+    );
+    let left: number | undefined;
+    service.dismissProposals(cards).subscribe((result) => (left = result.left));
+
+    const sizes: number[] = [];
+    for (const answer of [150, 50, 0]) {
+      const requests = http.match('/api/organizer/proposals/dismiss');
+      expect(requests).toHaveLength(1);
+      const body = requests[0].request.body as { sceneIds: string[] };
+      sizes.push(body.sceneIds.length);
+      expect(JSON.stringify(body).length).toBeLessThan(100 * 1024);
+      requests[0].flush({ left: answer });
+    }
+
+    expect(sizes).toEqual([100, 100, 50]);
+    expect(left).toBe(0);
+  });
+
   it('applies a match for one scene', () => {
     service.apply('7', 'stashdb-abc').subscribe();
     const request = http.expectOne('/api/organizer/apply');
