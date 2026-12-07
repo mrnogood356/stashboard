@@ -58,6 +58,9 @@ export class MatchReviewComponent implements OnChanges {
   /** Cards answered here so far, which version each was and when: see load(). */
   private drops = 0;
   private readonly dropped = new Map<string, Map<string, number>>();
+  /** Lists asked for so far, and the newest one shown: an older one is ignored. */
+  private loads = 0;
+  private shownLoad = 0;
   protected readonly picked = signal<ReadonlySet<string>>(new Set());
   protected readonly working = signal(false);
   /** Scenes whose whole tag list is open. */
@@ -236,8 +239,14 @@ export class MatchReviewComponent implements OnChanges {
 
   private load(): void {
     const asked = this.drops;
+    const load = ++this.loads;
     this.api.proposals().subscribe({
       next: (loaded) => {
+        // A newer list already showed: this older one would only undo it.
+        if (load < this.shownLoad) {
+          return;
+        }
+        this.shownLoad = load;
         // A card answered after this list was asked for (say, by a later
         // Dismiss batch) stays gone. A new card for that scene still shows,
         // and so does one found again after that.

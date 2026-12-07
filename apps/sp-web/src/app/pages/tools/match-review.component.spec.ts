@@ -181,12 +181,13 @@ describe('MatchReviewComponent', () => {
   async function setUp(
     proposals: ReturnType<typeof vi.fn>,
     dismissProposals: ReturnType<typeof vi.fn>,
+    more: Record<string, unknown> = {},
   ) {
     await TestBed.configureTestingModule({
       imports: [MatchReviewComponent],
       providers: [
         provideRouter([]),
-        { provide: OrganizerApiService, useValue: { proposals, dismissProposals } },
+        { provide: OrganizerApiService, useValue: { proposals, dismissProposals, ...more } },
         {
           provide: AppNotificationsService,
           useValue: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
@@ -268,5 +269,33 @@ describe('MatchReviewComponent', () => {
 
     expect(shown()).toEqual(['file-1.mp4', 'file-2.mp4']);
     expect(box('file-1.mp4')!.checked).toBe(true);
+  });
+
+  it('doesn’t let an older list hide a card a newer list brought back', async () => {
+    const slow = new Subject<unknown[]>();
+    const proposals = vi
+      .fn()
+      .mockReturnValueOnce(of([card('1'), card('2')]))
+      .mockReturnValueOnce(slow)
+      .mockReturnValueOnce(of([card('1'), card('2')]));
+    const saveProposals = vi.fn().mockReturnValue(of({ id: 'run-1' }));
+    const { fixture, shown } = await setUp(proposals, vi.fn(), { saveProposals });
+    const root = fixture.nativeElement as HTMLElement;
+
+    // A list is asked for and is slow. The first card is saved, but the save
+    // fails on the server, and the list asked for after that brings it back.
+    fixture.componentRef.setInput('reloadKey', 2);
+    fixture.detectChanges();
+    root.querySelector<HTMLButtonElement>('[aria-label="Save Scene 1 for file-1.mp4"]')!.click();
+    fixture.detectChanges();
+    expect(shown()).toEqual(['file-2.mp4']);
+    fixture.componentRef.setInput('reloadKey', 3);
+    fixture.detectChanges();
+    expect(shown()).toEqual(['file-1.mp4', 'file-2.mp4']);
+    slow.next([card('1'), card('2')]);
+    slow.complete();
+    fixture.detectChanges();
+
+    expect(shown()).toEqual(['file-1.mp4', 'file-2.mp4']);
   });
 });
