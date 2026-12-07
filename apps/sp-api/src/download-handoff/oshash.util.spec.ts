@@ -12,11 +12,15 @@ describe('oshash', () => {
   afterAll(() => rm(dir, { recursive: true, force: true }));
 
   it('adds the size to the first and last pieces, as Stash does', async () => {
-    const file = join(dir, 'one.bin');
-    // One 64-bit 1, read once as the head and once as the tail, plus 8 bytes.
-    await writeFile(file, Buffer.from([1, 0, 0, 0, 0, 0, 0, 0]));
+    const file = join(dir, 'sixteen.bin');
+    // Two 64-bit numbers, 1 and 2; the head and the tail are both the whole file.
+    const data = Buffer.alloc(16);
+    data.writeBigUInt64LE(1n, 0);
+    data.writeBigUInt64LE(2n, 8);
+    await writeFile(file, data);
 
-    await expect(oshash(file)).resolves.toBe('000000000000000a');
+    // (1 + 2) twice, plus 16 bytes.
+    await expect(oshash(file)).resolves.toBe('0000000000000016');
   });
 
   it('reads only the first and last 64 KB of a larger file', async () => {
@@ -46,21 +50,21 @@ describe('oshash', () => {
     await expect(oshash(file)).resolves.toBe(expected);
   });
 
-  it('is just the size for a file under 8 bytes', async () => {
-    const file = join(dir, 'tiny.bin');
-    await writeFile(file, 'abc');
+  it('has none for a file of 8 bytes or less, as in Stash', async () => {
+    const file = join(dir, 'eight.bin');
+    await writeFile(file, Buffer.alloc(8));
 
-    await expect(oshash(file)).resolves.toBe('0000000000000003');
+    await expect(oshash(file)).resolves.toBeNull();
   });
 
   it('wraps around at 64 bits', async () => {
     const file = join(dir, 'wrap.bin');
-    const data = Buffer.alloc(8);
+    const data = Buffer.alloc(16);
     data.writeBigUInt64LE(2n ** 64n - 1n, 0);
     await writeFile(file, data);
 
-    // (2^64 - 1) twice, plus 8, wrapped to 64 bits.
-    await expect(oshash(file)).resolves.toBe('0000000000000006');
+    // (2^64 - 1) twice, plus 16, wrapped to 64 bits.
+    await expect(oshash(file)).resolves.toBe('000000000000000e');
   });
 
   it('has no hash for a missing or empty file', async () => {

@@ -6,7 +6,7 @@ const CHUNK = 64 * 1024;
  * A file's oshash the way Stash works it out: its size plus the first and
  * last 64 KB read as little-endian 64-bit numbers, as 16 hex digits. Only
  * those two pieces are read, so it's quick even for a large video. Null
- * when the file can't be read or is empty.
+ * when the file can't be read or is 8 bytes or less, as in Stash.
  */
 export async function oshash(path: string): Promise<string | null> {
   const file = await open(path, 'r').catch(() => null);
@@ -15,7 +15,8 @@ export async function oshash(path: string): Promise<string | null> {
   }
   try {
     const { size } = await file.stat();
-    if (size === 0) {
+    // Stash gives no oshash to a file of 8 bytes or less.
+    if (size <= 8) {
       return null;
     }
     // Stash reads whole 8-byte numbers, so a small file's pieces are cut
