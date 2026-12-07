@@ -23,6 +23,14 @@ describe('oshash', () => {
     await expect(oshash(file)).resolves.toBe('0000000000000016');
   });
 
+  it('gives the same hash as Stash’s own test for “hello world”', async () => {
+    const file = join(dir, 'hello.txt');
+    await writeFile(file, 'hello world');
+
+    // The expected value comes from Stash's oshash_test.go.
+    await expect(oshash(file)).resolves.toBe('d3e392dee38cd4df');
+  });
+
   it('reads only the first and last 64 KB of a larger file', async () => {
     const file = join(dir, 'big.bin');
     const data = Buffer.alloc(200 * 1024);
