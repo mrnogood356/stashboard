@@ -24,6 +24,7 @@ import type {
   StashOrganizerFile,
   StashOrganizerScene,
 } from '../providers/stash/stash.types';
+import { oshash } from './oshash.util';
 import { frameTime, videoFrame } from './video-frame.util';
 import {
   DEFAULT_HANDOFF_CATEGORY,
@@ -414,15 +415,26 @@ export class DownloadProcessingService {
         continue;
       }
       const info = await stat(candidate).catch(() => null);
-      // Where it was put is only trusted while it's still the same size as
-      // the file Stash has: anything else there now is another video.
-      const same =
-        candidate === main.path ||
-        (main.size != null && info?.size === main.size);
-      if (info?.isFile() && same) {
-        found = { path: candidate, mtimeMs: info.mtimeMs };
-        break;
+      if (!info?.isFile()) {
+        continue;
       }
+      // Where it was put is only trusted while the file there is the one
+      // Stash has: same size and same oshash. Anything else is another video.
+      if (candidate !== main.path) {
+        const want = main.fingerprints.find(
+          (print) => print.type === 'oshash',
+        )?.value;
+        if (
+          !want ||
+          main.size == null ||
+          info.size !== main.size ||
+          (await oshash(candidate)) !== want.toLowerCase()
+        ) {
+          continue;
+        }
+      }
+      found = { path: candidate, mtimeMs: info.mtimeMs };
+      break;
     }
     if (!found) {
       return null;

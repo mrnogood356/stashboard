@@ -17,6 +17,7 @@ import {
   DownloadProcessingService,
   handoffItem,
 } from './download-processing.service';
+import { oshash } from './oshash.util';
 import { videoFrame } from './video-frame.util';
 
 jest.mock('./video-frame.util', () => ({
@@ -813,11 +814,13 @@ describe('DownloadProcessingService frames', () => {
   });
   let dir: string;
   let video: string;
+  let videoHash: string;
 
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), 'frames-'));
     video = join(dir, 'Renamed.mkv');
     await writeFile(video, 'not really a video');
+    videoHash = (await oshash(video))!;
   });
   afterAll(() => rm(dir, { recursive: true, force: true }));
   beforeEach(() => {
@@ -829,6 +832,7 @@ describe('DownloadProcessingService frames', () => {
     path: string,
     otherPath = '/library/other.mkv',
     size: number | null = 'not really a video'.length,
+    print: string | null = videoHash,
   ) {
     return new DownloadProcessingService(
       {
@@ -853,6 +857,7 @@ describe('DownloadProcessingService frames', () => {
               duration: 1800,
               size,
               basename: 'Renamed.mkv',
+              fingerprints: print ? [{ type: 'oshash', value: print }] : [],
             },
             { id: 'f2', path: otherPath, duration: 600 },
           ],
@@ -922,6 +927,21 @@ describe('DownloadProcessingService frames', () => {
     ).resolves.toBeNull();
     await expect(
       service(saved, '/moved/away.mkv', undefined, null).reviewFrame('h9'),
+    ).resolves.toBeNull();
+    // The same size, but not the same file.
+    await expect(
+      service(
+        saved,
+        '/moved/away.mkv',
+        undefined,
+        undefined,
+        'ffffffffffffffff',
+      ).reviewFrame('h9'),
+    ).resolves.toBeNull();
+    await expect(
+      service(saved, '/moved/away.mkv', undefined, undefined, null).reviewFrame(
+        'h9',
+      ),
     ).resolves.toBeNull();
     expect(videoFrame).not.toHaveBeenCalled();
 
