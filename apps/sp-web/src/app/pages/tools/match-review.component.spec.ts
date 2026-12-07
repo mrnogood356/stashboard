@@ -177,4 +177,96 @@ describe('MatchReviewComponent', () => {
 
     expect(shown()).toEqual(['file-1.mp4', 'file-2.mp4']);
   });
+
+  async function setUp(
+    proposals: ReturnType<typeof vi.fn>,
+    dismissProposals: ReturnType<typeof vi.fn>,
+  ) {
+    await TestBed.configureTestingModule({
+      imports: [MatchReviewComponent],
+      providers: [
+        provideRouter([]),
+        { provide: OrganizerApiService, useValue: { proposals, dismissProposals } },
+        {
+          provide: AppNotificationsService,
+          useValue: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
+        },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(MatchReviewComponent);
+    fixture.componentRef.setInput('reloadKey', 1);
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    const box = (file: string) =>
+      root.querySelector<HTMLInputElement>(`[aria-label="Select the match for ${file}"]`);
+    const shown = () =>
+      [...root.querySelectorAll('[aria-label^="Select the match for "]')].map((entry) =>
+        entry.getAttribute('aria-label')!.replace('Select the match for ', ''),
+      );
+    const dismiss = () =>
+      [...root.querySelectorAll('button')]
+        .find((b) => b.textContent?.trim() === 'Dismiss')!
+        .click();
+    return { fixture, box, shown, dismiss };
+  }
+
+  it('doesn’t bring back an answered card after its replacement was answered too', async () => {
+    const newer = { ...card('1'), foundAt: '2026-01-02T00:00:00Z' };
+    const slow = new Subject<unknown[]>();
+    const proposals = vi
+      .fn()
+      .mockReturnValueOnce(of([card('1'), card('2')]))
+      .mockReturnValueOnce(slow)
+      .mockReturnValueOnce(of([newer, card('2')]));
+    const dismissProposals = vi.fn().mockReturnValue(of({ left: 0, sceneIds: ['1'] }));
+    const { fixture, box, shown, dismiss } = await setUp(proposals, dismissProposals);
+
+    // A list is asked for and is slow; meanwhile the first card is dismissed,
+    // a newer card for it shows up, and that one is dismissed too.
+    fixture.componentRef.setInput('reloadKey', 2);
+    fixture.detectChanges();
+    box('file-1.mp4')!.click();
+    fixture.detectChanges();
+    dismiss();
+    fixture.componentRef.setInput('reloadKey', 3);
+    fixture.detectChanges();
+    expect(shown()).toEqual(['file-1.mp4', 'file-2.mp4']);
+    box('file-1.mp4')!.click();
+    fixture.detectChanges();
+    dismiss();
+    fixture.detectChanges();
+    slow.next([card('1'), card('2')]);
+    slow.complete();
+    fixture.detectChanges();
+
+    expect(shown()).toEqual(['file-2.mp4']);
+  });
+
+  it('keeps a new card picked when the Dismiss of the card it replaced finishes', async () => {
+    const batches = new Subject<{ left: number; sceneIds: string[] }>();
+    const proposals = vi
+      .fn()
+      .mockReturnValueOnce(of([card('1'), card('2')]))
+      .mockReturnValueOnce(of([{ ...card('1'), foundAt: '2026-01-02T00:00:00Z' }, card('2')]));
+    const { fixture, box, shown, dismiss } = await setUp(
+      proposals,
+      vi.fn().mockReturnValue(batches),
+    );
+
+    box('file-1.mp4')!.click();
+    fixture.detectChanges();
+    dismiss();
+    fixture.componentRef.setInput('reloadKey', 2);
+    fixture.detectChanges();
+    if (!box('file-1.mp4')!.checked) {
+      box('file-1.mp4')!.click();
+      fixture.detectChanges();
+    }
+    batches.next({ left: 0, sceneIds: ['1'] });
+    batches.complete();
+    fixture.detectChanges();
+
+    expect(shown()).toEqual(['file-1.mp4', 'file-2.mp4']);
+    expect(box('file-1.mp4')!.checked).toBe(true);
+  });
 });

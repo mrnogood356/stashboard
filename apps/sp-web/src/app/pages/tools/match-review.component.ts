@@ -57,7 +57,7 @@ export class MatchReviewComponent implements OnChanges {
   protected readonly proposals = signal<MatchProposal[]>([]);
   /** Cards answered here so far, which version each was and when: see load(). */
   private drops = 0;
-  private readonly dropped = new Map<string, { at: number; foundAt: string }>();
+  private readonly dropped = new Map<string, Map<string, number>>();
   protected readonly picked = signal<ReadonlySet<string>>(new Set());
   protected readonly working = signal(false);
   /** Scenes whose whole tag list is open. */
@@ -217,7 +217,11 @@ export class MatchReviewComponent implements OnChanges {
     for (const id of sceneIds) {
       const foundAt = sent.get(id);
       if (foundAt !== undefined) {
-        this.dropped.set(id, { at: this.drops, foundAt });
+        // Each answered version is kept, so a replacement answered later
+        // doesn't let an older list bring this one back.
+        const versions = this.dropped.get(id) ?? new Map<string, number>();
+        versions.set(foundAt, this.drops);
+        this.dropped.set(id, versions);
       }
     }
     this.proposals.update((list) =>
@@ -226,7 +230,8 @@ export class MatchReviewComponent implements OnChanges {
       ),
     );
     this.counted.emit(this.proposals().length);
-    this.picked.update((current) => new Set([...current].filter((id) => !gone.has(id))));
+    const showing = new Set(this.proposals().map((entry) => entry.scene.id));
+    this.picked.update((current) => new Set([...current].filter((id) => showing.has(id))));
   }
 
   private load(): void {
@@ -237,8 +242,8 @@ export class MatchReviewComponent implements OnChanges {
         // Dismiss batch) stays gone. A new card for that scene still shows,
         // and so does one found again after that.
         const list = loaded.filter((entry) => {
-          const answered = this.dropped.get(entry.scene.id);
-          return !answered || answered.at <= asked || answered.foundAt !== entry.foundAt;
+          const answeredAt = this.dropped.get(entry.scene.id)?.get(entry.foundAt) ?? 0;
+          return answeredAt <= asked;
         });
         this.proposals.set(list);
         this.counted.emit(list.length);
