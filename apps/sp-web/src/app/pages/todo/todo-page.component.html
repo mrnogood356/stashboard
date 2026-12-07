@@ -62,7 +62,14 @@
               <i class="pi pi-arrow-right todo-arrow" aria-hidden="true"></i>
               <div class="thumb">
                 @if (entry.review?.actual?.imageUrl ?? entry.review?.arrived?.imageUrl; as image) {
-                  <img [src]="image" alt="What arrived" loading="lazy" />
+                  @if (!brokenImages().has(image)) {
+                    <img
+                      [src]="image"
+                      alt="What arrived"
+                      loading="lazy"
+                      (error)="imageFailed(image)"
+                    />
+                  }
                 }
               </div>
             </div>

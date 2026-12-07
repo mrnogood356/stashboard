@@ -63,6 +63,13 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
     }
   };
 
+  /** Pictures that didn't load (a frame that couldn't be taken): shown as none. */
+  protected readonly brokenImages = signal<ReadonlySet<string>>(new Set());
+
+  protected imageFailed(url: string): void {
+    this.brokenImages.update((urls) => new Set(urls).add(url));
+  }
+
   protected readonly data = signal<Processing | null>(null);
   protected readonly loadError = signal(false);
   protected readonly checking = signal(false);

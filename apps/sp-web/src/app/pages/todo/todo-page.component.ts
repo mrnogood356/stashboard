@@ -68,6 +68,13 @@ const KIND_NAMES: Record<TodoKind, string> = {
   styleUrls: ['../tools/tools-shared.scss', './todo-page.component.scss'],
 })
 export class TodoPageComponent implements OnInit {
+  /** Pictures that didn't load (a frame that couldn't be taken): shown as none. */
+  protected readonly brokenImages = signal<ReadonlySet<string>>(new Set());
+
+  protected imageFailed(url: string): void {
+    this.brokenImages.update((urls) => new Set(urls).add(url));
+  }
+
   private readonly destroyRef = inject(DestroyRef);
   private readonly downloads = inject(DownloadHandoffApiService);
   private readonly findMissing = inject(FindMissingApiService);

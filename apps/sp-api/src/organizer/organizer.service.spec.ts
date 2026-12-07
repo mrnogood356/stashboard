@@ -1211,6 +1211,39 @@ describe('OrganizerService', () => {
     expect(next.match.title).toBe('Scene 7');
   });
 
+  it('looks further when the sure match it found is one you dismissed', async () => {
+    service.startAutoMatch();
+    await waitUntilIdle(service);
+    await service.dismissProposals(['7']);
+    const other: StashdbMatchScene = {
+      ...remote,
+      id: 'remote-9',
+      title: 'Found By Name',
+    };
+    stashdb.searchScenesByText.mockResolvedValue([other]);
+
+    service.startAutoMatch();
+    await waitUntilIdle(service);
+
+    const proposals = await service.matchProposals();
+    expect(proposals.map((entry) => entry.match.title)).toEqual([
+      'Found By Name',
+    ]);
+  });
+
+  it('doesn’t bring back a match you dismiss while a run is going', async () => {
+    // The run looks the scene up, then you say no before it lists the match.
+    prisma.dismissedMatch.findMany.mockResolvedValueOnce([]);
+    dismissedRows.add(
+      JSON.stringify(['7', 'https://stashdb.org/graphql|remote-1']),
+    );
+
+    service.startAutoMatch();
+    await waitUntilIdle(service);
+
+    await expect(service.matchProposals()).resolves.toEqual([]);
+  });
+
   it('keeps the card when the dismissal can’t be saved', async () => {
     service.startAutoMatch();
     await waitUntilIdle(service);

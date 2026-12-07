@@ -447,8 +447,20 @@ export class OrganizerService
     candidates: MatchCandidateDto[],
   ): Promise<boolean> {
     const choices: StoredProposal['choices'] = {};
+    // Read again just before it's listed: you may have said no to it while
+    // this run was looking it up.
+    const dismissed = await this.dismissedFor(scene.id);
+    if (!dismissed) {
+      return false;
+    }
     const listed = candidates.filter((candidate) => {
       const cached = this.candidates.get(cacheKey(scene.id, candidate.id));
+      if (
+        cached &&
+        dismissed.has(dismissKey(cached.source.endpoint, cached.scene.id))
+      ) {
+        return false;
+      }
       if (cached) {
         choices[candidate.id] = {
           scene: cached.scene,
@@ -902,14 +914,35 @@ export class OrganizerService
       const file = scene.files[0] ?? null;
       const duration = file?.duration ?? null;
       const printed = byPrint.get(index);
+      // Automatic runs leave out what you said was wrong as soon as it's
+      // found: before a strong one ends the searches, before the six are
+      // picked, and before the surest, so a wrong one is never saved by
+      // itself. If they can't be read, the scene waits for the next run.
+      let dismissed: Set<string> | null = null;
+      if (leaveOutDismissed) {
+        dismissed = await this.dismissedFor(scene.id);
+        if (!dismissed) {
+          results.push({
+            sceneId: scene.id,
+            searchedFor: null,
+            candidates: [],
+            sure: null,
+          });
+          continue;
+        }
+      }
+      const wrong = (source: MatchSource, match: StashdbMatchScene) =>
+        !!dismissed?.has(dismissKey(source.endpoint, match.id));
+      const prints =
+        printed?.matches.filter((match) => !wrong(printed.source, match)) ?? [];
       const pool = new Map<
         string,
         { scene: StashdbMatchScene; source: MatchSource }
       >();
       let candidates: MatchCandidateDto[] = [];
       let searchedFor: string | null = null;
-      if (printed) {
-        candidates = printed.matches.map((match) => {
+      if (printed && prints.length > 0) {
+        candidates = prints.map((match) => {
           pool.set(candidateId(printed.source, match), {
             scene: match,
             source: printed.source,
@@ -964,7 +997,7 @@ export class OrganizerService
               let strong = false;
               for (const match of found) {
                 const id = candidateId(source, match);
-                if (seen.has(id)) {
+                if (seen.has(id) || wrong(source, match)) {
                   continue;
                 }
                 seen.add(id);
@@ -983,27 +1016,6 @@ export class OrganizerService
             }
           }
         }
-      }
-      if (leaveOutDismissed) {
-        const dismissed = await this.dismissedFor(scene.id);
-        if (!dismissed) {
-          results.push({
-            sceneId: scene.id,
-            searchedFor,
-            candidates: [],
-            sure: null,
-          });
-          continue;
-        }
-        // Before the six are picked, so one not offered yet gets its turn,
-        // and before the surest, so a wrong one is never saved by itself.
-        candidates = candidates.filter((candidate) => {
-          const entry = pool.get(candidate.id);
-          return (
-            !entry ||
-            !dismissed.has(dismissKey(entry.source.endpoint, entry.scene.id))
-          );
-        });
       }
       // Surest first, then best score: a likely match isn't hidden behind a
       // weak one that scored a little higher. On a tie, the earlier source

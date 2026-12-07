@@ -93,8 +93,9 @@ export class DownloadProcessingController {
     }
     response.setHeader('Content-Type', 'image/jpeg');
     response.setHeader('Content-Length', String(frame.byteLength));
-    // Behind the login like every image; the address names the file.
-    response.setHeader('Cache-Control', 'private, max-age=86400');
+    // Asked for again each time: a file replaced at the same path keeps its
+    // address, and the server keeps the frame anyway.
+    response.setHeader('Cache-Control', 'private, no-cache');
     response.status(200).end(frame);
   }
 

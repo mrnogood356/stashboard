@@ -399,7 +399,15 @@ export class DownloadProcessingService {
     }
     // Where Stash has it now (renamed or not), else where it was put.
     let found: { path: string; mtimeMs: number } | null = null;
-    for (const candidate of [main.path, row.finalPath]) {
+    // Where it was put, only while Stash has no other file there.
+    const saved =
+      row.finalPath &&
+      !scene!.files.some(
+        (file) => file.id !== main.id && samePath(file.path, row.finalPath!),
+      )
+        ? row.finalPath
+        : null;
+    for (const candidate of [main.path, saved]) {
       if (!candidate) {
         continue;
       }

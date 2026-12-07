@@ -824,7 +824,11 @@ describe('DownloadProcessingService frames', () => {
     jest.mocked(videoFrame).mockReset();
   });
 
-  function service(row: DownloadHandoff | null, path: string) {
+  function service(
+    row: DownloadHandoff | null,
+    path: string,
+    otherPath = '/library/other.mkv',
+  ) {
     return new DownloadProcessingService(
       {
         downloadHandoff: { findUnique: jest.fn().mockResolvedValue(row) },
@@ -843,7 +847,7 @@ describe('DownloadProcessingService frames', () => {
           id: '77',
           files: [
             { id: 'f1', path, duration: 1800, basename: 'Renamed.mkv' },
-            { id: 'f2', path: '/library/other.mkv', duration: 600 },
+            { id: 'f2', path: otherPath, duration: 600 },
           ],
         }),
       } as unknown as StashAdapter,
@@ -874,6 +878,21 @@ describe('DownloadProcessingService frames', () => {
     ).resolves.toBeNull();
     await expect(service(null, video).reviewFrame('h9')).resolves.toBeNull();
     expect(videoFrame).not.toHaveBeenCalled();
+  });
+
+  it('uses where the download was saved only when no other file of the scene is there', async () => {
+    jest.mocked(videoFrame).mockResolvedValue(Buffer.from('jpeg'));
+    const saved = { ...held, finalPath: video };
+
+    await expect(
+      service(saved, '/moved/away.mkv', video).reviewFrame('h9'),
+    ).resolves.toBeNull();
+    expect(videoFrame).not.toHaveBeenCalled();
+
+    await expect(
+      service(saved, '/moved/away.mkv').reviewFrame('h9'),
+    ).resolves.toEqual(Buffer.from('jpeg'));
+    expect(videoFrame).toHaveBeenCalledWith(video, 600);
   });
 });
 
