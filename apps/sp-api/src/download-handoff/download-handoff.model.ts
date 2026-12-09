@@ -252,6 +252,10 @@ export interface HandoffReviewDto {
     duration: number | null;
     /** e.g. "1080p". */
     resolution: string | null;
+    /**
+     * Set only when the download's own file was found, so a picture with
+     * no file name is the scene's, not a frame of the download.
+     */
     fileName: string | null;
   };
   actual: ReviewSceneDto | null;
