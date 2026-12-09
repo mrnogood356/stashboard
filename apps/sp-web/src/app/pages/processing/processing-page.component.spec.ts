@@ -319,6 +319,10 @@ describe('ProcessingPageComponent', () => {
     expect(text(card.querySelector('[data-testid="review-actual"]'))).toContain('Pool Day');
     expect(text(card.querySelector('[data-testid="review-wrong"]'))).toContain('“Pool Day”');
     expect(cards[1].querySelector('[data-testid="review-actual"]')).toBeNull();
+    // With no file name to show, the release it grabbed is named instead.
+    expect(text(cards[1].querySelector('[data-testid="review-file"]'))).toBe(
+      'Jane.Doe.Beach.Day.1080p',
+    );
 
     // A tap shows the whole file name; another trails it off again.
     const file = card.querySelector('[data-testid="review-file"]') as HTMLButtonElement;

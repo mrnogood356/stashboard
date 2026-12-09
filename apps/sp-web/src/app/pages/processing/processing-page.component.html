@@ -111,17 +111,17 @@
                       @if (review.arrived.resolution) {
                         <span>{{ review.arrived.resolution }}</span>
                       }
-                      @if (review.arrived.fileName) {
+                      @if (review.arrived.fileName ?? entry.releaseTitle; as name) {
                         <button
                           type="button"
                           class="review-file"
                           data-testid="review-file"
                           [class.open]="openFiles().has(entry.id)"
                           [attr.aria-expanded]="openFiles().has(entry.id)"
-                          [title]="review.arrived.fileName"
+                          [title]="name"
                           (click)="toggleFile(entry.id)"
                         >
-                          {{ review.arrived.fileName }}
+                          {{ name }}
                         </button>
                       }
                     </p>

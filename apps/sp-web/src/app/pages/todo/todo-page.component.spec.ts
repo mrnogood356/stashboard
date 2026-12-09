@@ -288,6 +288,16 @@ describe('TodoPageComponent', () => {
     expect(all('[data-testid="todo-cleanup"]').length).toBe(0);
   });
 
+  it('names what arrived: the file, or the release when the file is unknown', async () => {
+    const named = handoff('h1');
+    named.review!.arrived.fileName = 'beach.house.mp4';
+    const { all } = await render({ handoffs: [named, handoff('h2')] });
+    const lines = Array.from(all('[data-testid="todo-arrived"]')).map((el) =>
+      el.textContent?.trim(),
+    );
+    expect(lines).toEqual(['beach.house.mp4', 'Release.h2']);
+  });
+
   it('answers a wrong scene here, asking twice before deleting', async () => {
     const { click, all, downloads, notifications } = await render({
       handoffs: [handoff('h1'), handoff('h2')],

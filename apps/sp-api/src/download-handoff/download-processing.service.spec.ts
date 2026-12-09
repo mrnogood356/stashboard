@@ -617,6 +617,84 @@ describe('DownloadProcessingService', () => {
     });
   });
 
+  it('shows the scene’s picture when the download’s own file isn’t on it', async () => {
+    const { prisma } = setup({ open: [], done: [], placed: [], recent: [] });
+    const held = handoff({
+      id: 'h9',
+      status: 'imported',
+      sceneId: 'wanted-1',
+      stashSceneId: '77',
+      stashFileId: 'gone',
+      finalPath: '/library/x.mkv',
+      verdict: 'held',
+      finishedAt: at,
+    });
+    prisma.downloadHandoff.findMany.mockImplementation(
+      ({ where }: { where: { status: string | Record<string, unknown> } }) =>
+        Promise.resolve(
+          typeof where.status === 'string'
+            ? [held]
+            : 'in' in where.status
+              ? []
+              : [held],
+        ),
+    );
+    const stash = {
+      getOrganizerScene: jest.fn().mockResolvedValue({
+        id: '77',
+        screenshotVersion: '5',
+        files: [
+          {
+            id: 'f1',
+            path: '/library/Studio/Renamed.mkv',
+            duration: 1795,
+            height: 1080,
+            basename: 'Renamed.mkv',
+          },
+          {
+            id: 'f2',
+            path: '/library/x.mkv',
+            duration: 600,
+            height: 480,
+            basename: 'x.mkv',
+          },
+        ],
+      }),
+    };
+    const service = new DownloadProcessingService(
+      prisma as unknown as PrismaService,
+      {
+        getSettings: jest
+          .fn()
+          .mockResolvedValue({ enabled: true, category: 'stashboard' }),
+        sabConfig: jest.fn().mockResolvedValue(null),
+        stashConfig: jest
+          .fn()
+          .mockResolvedValue({ baseUrl: 'http://stash', apiKey: null }),
+      } as unknown as DownloadHandoffService,
+      {
+        status: jest.fn().mockReturnValue(watching),
+      } as unknown as DownloadDropInService,
+      {} as unknown as SabnzbdAdapter,
+      undefined,
+      undefined,
+      stash as unknown as StashAdapter,
+    );
+
+    const snapshot = await service.snapshot(at.getTime());
+
+    expect(
+      snapshot.recentHandoffs.find((item) => item.id === 'h9')!.review!.arrived,
+    ).toEqual({
+      // The same release came in twice: its own file can't be told, so the
+      // scene's picture, as on Find missing, with nothing about a file.
+      imageUrl: expect.stringContaining('scenes/77/screenshot'),
+      duration: null,
+      resolution: null,
+      fileName: null,
+    });
+  });
+
   it('keeps a card for an older held download behind ten newer unconfirmed ones', async () => {
     const { prisma } = setup({ open: [], done: [], placed: [], recent: [] });
     const unsure = Array.from({ length: 10 }, (_, i) =>

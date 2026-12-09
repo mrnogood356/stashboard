@@ -92,6 +92,9 @@
                   }
                 </span>
               </p>
+              <p class="todo-file" data-testid="todo-arrived">
+                {{ entry.review?.arrived?.fileName ?? entry.releaseTitle }}
+              </p>
               @if (entry.verdictDetail) {
                 <p class="todo-detail">{{ entry.verdictDetail }}</p>
               }
