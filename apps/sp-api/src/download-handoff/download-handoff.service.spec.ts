@@ -3162,6 +3162,45 @@ describe('DownloadHandoffService', () => {
       );
     });
 
+    it('takes the download’s folder when SABnzbd names the video inside it', async () => {
+      await write(manualVideo(), 5_000);
+      await write(path.join(manualFolder(), 'Manual.Release.nfo'));
+      sabnzbd.history.mockResolvedValue([
+        manualEntry({
+          storage:
+            '/downloads/complete/stashboard-downloads/Manual.Release/Manual.Release.mkv',
+        }),
+      ]);
+
+      await service.checkOpen();
+
+      expect(manualRows()[0]).toMatchObject({
+        status: 'imported',
+        error: null,
+      });
+      expect(await exists(path.join(destination, 'Manual.Release.mkv'))).toBe(
+        true,
+      );
+      // Its folder is only leftovers now: gone.
+      expect(await exists(manualFolder())).toBe(false);
+    });
+
+    it('leaves a video loose in the category’s folder alone', async () => {
+      const loose = path.join(sabFolder, 'Loose.mkv');
+      await write(loose, 5_000);
+      sabnzbd.history.mockResolvedValue([
+        manualEntry({
+          storage: '/downloads/complete/stashboard-downloads/Loose.mkv',
+        }),
+      ]);
+
+      await service.checkOpen();
+
+      expect(manualRows()[0]).toMatchObject({ status: 'failed' });
+      expect(manualRows()[0].error).toContain('isn’t a download’s own folder');
+      expect(await exists(loose)).toBe(true);
+    });
+
     it('never takes the category’s whole folder', async () => {
       // SABnzbd claims the job is the category folder itself.
       sabnzbd.history.mockResolvedValue([

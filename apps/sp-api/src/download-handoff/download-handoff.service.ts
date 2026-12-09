@@ -1459,12 +1459,19 @@ export class DownloadHandoffService {
       );
       return null;
     }
-    const folder = mapPath(
+    const storage = mapPath(
       entry.storage,
       settings.sabPathFrom,
       settings.sabPathTo,
     );
     try {
+      // SABnzbd sometimes names the video inside a download's folder rather
+      // than the folder; one added by hand is then taken by that folder,
+      // which must pass the same checks.
+      const folder =
+        row.source === MANUAL_HANDOFF_SOURCE
+          ? await jobFolderOf(storage)
+          : storage;
       if (row.source === MANUAL_HANDOFF_SOURCE) {
         const problem = await this.manualFolderProblem(
           config,
@@ -3049,6 +3056,15 @@ export interface SabFolders {
  * its own inside a folder of the category's own, so nothing else SABnzbd
  * finishes (other categories, the shared completed folder) can be taken.
  */
+/**
+ * The folder a download is in when SABnzbd names a file in it (never
+ * following a link); otherwise what it named.
+ */
+async function jobFolderOf(storage: string): Promise<string> {
+  const stat = await fs.lstat(storage).catch(() => null);
+  return stat?.isFile() ? path.dirname(storage) : storage;
+}
+
 export function manualLayoutProblem(
   folders: Pick<SabFolders, 'found' | 'category' | 'ownFolder' | 'jobFolders'>,
   category: string,
