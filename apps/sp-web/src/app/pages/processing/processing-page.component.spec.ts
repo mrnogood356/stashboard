@@ -258,6 +258,46 @@ describe('ProcessingPageComponent', () => {
     expect(root.querySelector('[data-testid="held-download"]')?.textContent).toContain('8 min');
   });
 
+  it('marks the scene picture shown when the download’s own file can’t be told', async () => {
+    const { root } = await render(
+      processing({
+        recentHandoffs: [
+          handoff({
+            id: 'h1',
+            status: 'imported',
+            stage: 'done',
+            verdict: 'unconfirmed',
+            review: {
+              wanted: {
+                id: 'want-1',
+                title: 'Beach House',
+                imageUrl: null,
+                studio: null,
+                date: null,
+                performers: [],
+                duration: null,
+              },
+              arrived: {
+                imageUrl: 'http://img/scene.jpg',
+                duration: null,
+                resolution: null,
+                fileName: null,
+              },
+              actual: null,
+            },
+          }),
+        ],
+      }),
+    );
+    const arrived = root.querySelector('[data-testid="review-arrived"]');
+    expect(arrived?.querySelector('img')?.getAttribute('alt')).toBe(
+      'The picture of the Stash scene it landed on',
+    );
+    expect(text(arrived?.querySelector('[data-testid="review-scene-picture"]'))).toBe(
+      'Scene picture',
+    );
+  });
+
   it('shows a download that may be the wrong scene beside the scene it was grabbed for', async () => {
     const wanted = {
       id: 'want-1',
@@ -319,6 +359,12 @@ describe('ProcessingPageComponent', () => {
     expect(text(card.querySelector('[data-testid="review-actual"]'))).toContain('Pool Day');
     expect(text(card.querySelector('[data-testid="review-wrong"]'))).toContain('“Pool Day”');
     expect(cards[1].querySelector('[data-testid="review-actual"]')).toBeNull();
+    // A frame of the download isn't marked as the scene's picture.
+    expect(card.querySelector('[data-testid="review-scene-picture"]')).toBeNull();
+    // With no file name to show, the release it grabbed is named instead.
+    expect(text(cards[1].querySelector('[data-testid="review-file"]'))).toBe(
+      'Jane.Doe.Beach.Day.1080p',
+    );
 
     // A tap shows the whole file name; another trails it off again.
     const file = card.querySelector('[data-testid="review-file"]') as HTMLButtonElement;

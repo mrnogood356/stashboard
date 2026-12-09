@@ -358,6 +358,9 @@ export class DownloadProcessingService {
             // when the download is its only file.
             // With other files there, Stash's picture may be of another
             // one: a frame is taken from the download itself instead.
+            // When the download's own file can't be told apart on the scene
+            // (say, the same release came in twice), the scene's picture is
+            // shown, as Find missing does, rather than nothing.
             imageUrl:
               file && main && file.files.length === 1
                 ? stashMediaUrl(
@@ -367,7 +370,13 @@ export class DownloadProcessingService {
                   )
                 : main
                   ? `/api/downloads/processing/handoffs/${encodeURIComponent(row.id)}/frame?f=${encodeURIComponent(main.id)}`
-                  : null,
+                  : file
+                    ? stashMediaUrl(
+                        `scenes/${encodeURIComponent(file.id)}/screenshot`,
+                        file.screenshotVersion,
+                        640,
+                      )
+                    : null,
             duration: main?.duration ?? null,
             resolution: main?.height ? `${main.height}p` : null,
             fileName: main?.basename ?? null,

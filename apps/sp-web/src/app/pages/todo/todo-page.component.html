@@ -65,10 +65,18 @@
                   @if (!brokenImages.has(image)) {
                     <img
                       [src]="image"
-                      alt="What arrived"
+                      [alt]="
+                        entry.review?.actual?.imageUrl || entry.review?.arrived?.fileName
+                          ? 'What arrived'
+                          : 'The picture of the Stash scene it landed on'
+                      "
                       loading="lazy"
                       (error)="brokenImages.failed(image)"
                     />
+                    @if (!entry.review?.actual?.imageUrl && !entry.review?.arrived?.fileName) {
+                      <!-- Not a frame of the download: its own file couldn't be told apart. -->
+                      <span class="thumb-note" data-testid="todo-scene-picture">Scene picture</span>
+                    }
                   }
                 }
               </div>
@@ -91,6 +99,9 @@
                     }
                   }
                 </span>
+              </p>
+              <p class="todo-file" data-testid="todo-arrived">
+                {{ entry.review?.arrived?.fileName ?? entry.releaseTitle }}
               </p>
               @if (entry.verdictDetail) {
                 <p class="todo-detail">{{ entry.verdictDetail }}</p>

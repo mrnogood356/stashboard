@@ -779,7 +779,8 @@ a.source-tag {
   font-size: 0.8rem;
 }
 
-.review-length {
+.review-length,
+.review-image__note {
   position: absolute;
   right: 0.35rem;
   bottom: 0.35rem;
@@ -789,6 +790,14 @@ a.source-tag {
   color: #fff;
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
+}
+
+/* Says the picture is the scene's, not a frame of the download. */
+.review-image__note {
+  right: auto;
+  bottom: auto;
+  top: 0.35rem;
+  left: 0.35rem;
 }
 
 .review-title {

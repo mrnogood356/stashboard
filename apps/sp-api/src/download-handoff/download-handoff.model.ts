@@ -244,11 +244,18 @@ export interface ReviewSceneDto {
 export interface HandoffReviewDto {
   wanted: ReviewSceneDto | null;
   arrived: {
-    /** A frame from the downloaded file (Stash's screenshot of it). */
+    /**
+     * A frame from the downloaded file, or the picture of the Stash scene it
+     * landed on when its own file there can't be told.
+     */
     imageUrl: string | null;
     duration: number | null;
     /** e.g. "1080p". */
     resolution: string | null;
+    /**
+     * Set only when the download's own file was found, so a picture with
+     * no file name is the scene's, not a frame of the download.
+     */
     fileName: string | null;
   };
   actual: ReviewSceneDto | null;

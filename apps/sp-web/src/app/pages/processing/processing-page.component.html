@@ -45,7 +45,8 @@
             </div>
             <p>
               Each one may not be the scene it was grabbed for. Compare the scene you wanted with a
-              frame from the file that arrived.
+              frame from the file that arrived, or with the picture of the scene it landed on when
+              its own file can't be picked out there.
             </p>
           </div>
         </div>
@@ -96,10 +97,19 @@
                       @if (review.arrived.imageUrl && !brokenImages.has(review.arrived.imageUrl)) {
                         <img
                           [src]="review.arrived.imageUrl"
-                          alt="A frame from the downloaded file"
+                          [alt]="
+                            review.arrived.fileName
+                              ? 'A frame from the downloaded file'
+                              : 'The picture of the Stash scene it landed on'
+                          "
                           loading="lazy"
                           (error)="brokenImages.failed(review.arrived.imageUrl)"
                         />
+                        @if (!review.arrived.fileName) {
+                          <span class="review-image__note" data-testid="review-scene-picture"
+                            >Scene picture</span
+                          >
+                        }
                       } @else {
                         <span class="review-image__none">No frame yet</span>
                       }
@@ -111,17 +121,17 @@
                       @if (review.arrived.resolution) {
                         <span>{{ review.arrived.resolution }}</span>
                       }
-                      @if (review.arrived.fileName) {
+                      @if (review.arrived.fileName ?? entry.releaseTitle; as name) {
                         <button
                           type="button"
                           class="review-file"
                           data-testid="review-file"
                           [class.open]="openFiles().has(entry.id)"
                           [attr.aria-expanded]="openFiles().has(entry.id)"
-                          [title]="review.arrived.fileName"
+                          [title]="name"
                           (click)="toggleFile(entry.id)"
                         >
-                          {{ review.arrived.fileName }}
+                          {{ name }}
                         </button>
                       }
                     </p>
