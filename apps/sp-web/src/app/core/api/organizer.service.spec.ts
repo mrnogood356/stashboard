@@ -45,6 +45,58 @@ describe('OrganizerApiService', () => {
     expect(custom.request.body).toEqual({ sceneIds: ['3'], query: 'custom' });
   });
 
+  it('sends the matches each card showed when you say they’re wrong', () => {
+    const candidate = (id: string) => ({ id }) as never;
+    service
+      .dismissProposals([
+        {
+          scene: { id: '7' },
+          foundAt: '2026-01-01T00:00:00Z',
+          match: candidate('a'),
+          alternatives: [candidate('b')],
+        } as never,
+      ])
+      .subscribe();
+
+    const request = http.expectOne('/api/organizer/proposals/dismiss');
+    expect(request.request.body).toEqual({
+      sceneIds: ['7'],
+      shown: [{ sceneId: '7', foundAt: '2026-01-01T00:00:00Z', candidateIds: ['a', 'b'] }],
+    });
+    request.flush({ left: 0 });
+  });
+
+  it('sends a big selection 100 cards at a time, one after another', () => {
+    const cards = Array.from(
+      { length: 250 },
+      (_, i) =>
+        ({
+          scene: { id: String(i + 1) },
+          foundAt: '2026-01-01T00:00:00Z',
+          match: { id: `s0-${'x'.repeat(60)}` },
+          alternatives: Array.from({ length: 9 }, () => ({ id: `s1-${'y'.repeat(60)}` })),
+        }) as never,
+    );
+    const done: Array<{ left: number; sceneIds: string[] }> = [];
+    service.dismissProposals(cards).subscribe((batch) => done.push(batch));
+
+    const sizes: number[] = [];
+    for (const answer of [150, 50, 0]) {
+      const requests = http.match('/api/organizer/proposals/dismiss');
+      expect(requests).toHaveLength(1);
+      const body = requests[0].request.body as { sceneIds: string[] };
+      sizes.push(body.sceneIds.length);
+      expect(JSON.stringify(body).length).toBeLessThan(100 * 1024);
+      requests[0].flush({ left: answer });
+    }
+
+    expect(sizes).toEqual([100, 100, 50]);
+    // Each batch is reported when it's done, with its own scenes.
+    expect(done.map((batch) => batch.left)).toEqual([150, 50, 0]);
+    expect(done.map((batch) => batch.sceneIds.length)).toEqual([100, 100, 50]);
+    expect(done[2].sceneIds[0]).toBe('201');
+  });
+
   it('applies a match for one scene', () => {
     service.apply('7', 'stashdb-abc').subscribe();
     const request = http.expectOne('/api/organizer/apply');

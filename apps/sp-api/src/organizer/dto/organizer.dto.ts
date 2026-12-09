@@ -11,6 +11,7 @@ import {
   Matches,
   MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
 
 const ID = /^[A-Za-z0-9-]{1,64}$/;
@@ -183,6 +184,32 @@ export class PickedScenesDto {
   @IsString({ each: true })
   @Matches(ID, { each: true })
   sceneIds!: string[];
+}
+
+/** The matches a found-match card showed when you answered it. */
+export class ShownMatchesDto {
+  @IsString()
+  @MaxLength(40)
+  foundAt!: string;
+
+  @IsString()
+  @Matches(ID)
+  sceneId!: string;
+
+  @IsArray()
+  @ArrayMaxSize(10)
+  @IsString({ each: true })
+  @Matches(ID, { each: true })
+  candidateIds!: string[];
+}
+
+/** Found matches you said are wrong; only the ones the card showed are remembered. */
+export class DismissProposalsDto extends PickedScenesDto {
+  @IsArray()
+  @ArrayMaxSize(500)
+  @ValidateNested({ each: true })
+  @Type(() => ShownMatchesDto)
+  shown!: ShownMatchesDto[];
 }
 
 /** Taken files to fix, with the fix the preview showed and was agreed to. */

@@ -438,6 +438,15 @@ model MatchProposal {
   updatedAt DateTime @updatedAt
 }
 
+/// A found match you said was wrong, so Match all doesn't offer it for that scene again.
+model DismissedMatch {
+  sceneId     String
+  candidateId String
+  createdAt   DateTime @default(now())
+
+  @@id([sceneId, candidateId])
+}
+
 /// App Lock: a PIN (and optional Face ID passkeys) required to reopen Stashboard.
 model AppLock {
   userId         String    @id

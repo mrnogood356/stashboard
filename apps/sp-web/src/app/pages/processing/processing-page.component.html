@@ -93,11 +93,12 @@
                   <figure class="review-side" data-testid="review-arrived">
                     <figcaption>What arrived</figcaption>
                     <div class="review-image">
-                      @if (review.arrived.imageUrl) {
+                      @if (review.arrived.imageUrl && !brokenImages.has(review.arrived.imageUrl)) {
                         <img
                           [src]="review.arrived.imageUrl"
                           alt="A frame from the downloaded file"
                           loading="lazy"
+                          (error)="brokenImages.failed(review.arrived.imageUrl)"
                         />
                       } @else {
                         <span class="review-image__none">No frame yet</span>

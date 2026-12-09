@@ -4,7 +4,7 @@ import { OrganizeListStore } from './organize-list.store';
 import { OrganizeFilesStore } from './organize-files.store';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { Subject, of, throwError } from 'rxjs';
+import { Subject, concat, of, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OrganizerApiService } from '../../core/api/organizer.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
@@ -193,7 +193,7 @@ describe('OrganizePageComponent', () => {
 
   it('lists the matches Match all found and saves only the ones you tick', async () => {
     const saveProposals = vi.fn().mockReturnValue(of({ ...idle, running: true, kind: 'match' }));
-    const dismissProposals = vi.fn().mockReturnValue(of({ left: 0 }));
+    const dismissProposals = vi.fn().mockReturnValue(of({ left: 0, sceneIds: ['8'] }));
     const chooseProposal = vi.fn();
     const proposal = {
       scene: { ...scene, id: '8', fileName: 'other.mp4' },
@@ -253,8 +253,89 @@ describe('OrganizePageComponent', () => {
 
     button(root, 'Wrong').click();
     fixture.detectChanges();
-    expect(dismissProposals).toHaveBeenCalledWith(['8']);
+    expect(dismissProposals).toHaveBeenCalledWith([
+      expect.objectContaining({ scene: expect.objectContaining({ id: '8' }) }),
+    ]);
     expect(root.textContent).not.toContain('Check these matches');
+  });
+
+  it('shows the card again when it changed before you said no', async () => {
+    const card = {
+      scene,
+      match: candidate,
+      alternatives: [],
+      others: 0,
+      foundAt: '2026-01-01T00:00:00Z',
+    };
+    const proposals = vi.fn().mockReturnValue(of([card]));
+    const dismissProposals = vi.fn().mockReturnValue(
+      throwError(() => ({
+        status: 409,
+        error: { message: 'That card changed. Look at it again.' },
+      })),
+    );
+    const { fixture, root, notifications } = await render({
+      settings: vi.fn().mockReturnValue(of(settings)),
+      unmatched: vi.fn().mockReturnValue(of({ total: 1, page: 1, hasMore: false, items: [scene] })),
+      status: vi.fn().mockReturnValue(of(idle)),
+      proposals,
+      dismissProposals,
+    });
+    const reads = proposals.mock.calls.length;
+
+    button(root, 'Wrong').click();
+    fixture.detectChanges();
+
+    expect(notifications.error).toHaveBeenCalledWith(
+      'Couldn’t dismiss them',
+      'That card changed. Look at it again.',
+    );
+    expect(proposals.mock.calls.length).toBe(reads + 1);
+    expect(root.textContent).toContain('Check these matches');
+  });
+
+  it('drops the cards a big Dismiss got through, even when the rest and the reload fail', async () => {
+    const cards = Array.from({ length: 150 }, (_, i) => ({
+      scene: { ...scene, id: String(i + 1), fileName: `file-${i + 1}.mp4` },
+      match: { ...candidate, id: `c${i + 1}` },
+      alternatives: [],
+      others: 0,
+      foundAt: '2026-01-01T00:00:00Z',
+    }));
+    const proposals = vi.fn().mockReturnValue(of(cards));
+    const firstHundred = cards.slice(0, 100).map((card) => card.scene.id);
+    const dismissProposals = vi.fn().mockReturnValue(
+      concat(
+        of({ left: 50, sceneIds: firstHundred }),
+        throwError(() => ({ status: 502 })),
+      ),
+    );
+    const { fixture, root, notifications } = await render({
+      settings: vi.fn().mockReturnValue(of(settings)),
+      unmatched: vi
+        .fn()
+        .mockReturnValue(of({ total: 150, page: 1, hasMore: false, items: [scene] })),
+      status: vi.fn().mockReturnValue(of(idle)),
+      proposals,
+      dismissProposals,
+    });
+    proposals.mockReturnValue(throwError(() => new Error('down')));
+
+    button(root, 'Select all').click();
+    fixture.detectChanges();
+    button(root, 'Dismiss').click();
+    fixture.detectChanges();
+
+    const left = () =>
+      [...root.querySelectorAll('[aria-label^="Select the match for "]')].map((entry) =>
+        entry.getAttribute('aria-label')!.replace('Select the match for ', ''),
+      );
+    expect(notifications.error).toHaveBeenCalledWith(
+      'Couldn’t dismiss them',
+      'Try again in a moment.',
+    );
+    expect(left()).toHaveLength(50);
+    expect(left()[0]).toBe('file-101.mp4');
   });
 
   it('finds a match for a scene and saves it', async () => {

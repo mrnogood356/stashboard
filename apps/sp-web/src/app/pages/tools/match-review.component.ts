@@ -55,6 +55,12 @@ export class MatchReviewComponent implements OnChanges {
 
   protected readonly confidenceLabel = CONFIDENCE;
   protected readonly proposals = signal<MatchProposal[]>([]);
+  /** Cards answered here so far, which version each was and when: see load(). */
+  private drops = 0;
+  private readonly dropped = new Map<string, Map<string, number>>();
+  /** Lists asked for so far, and the newest one shown: an older one is ignored. */
+  private loads = 0;
+  private shownLoad = 0;
   protected readonly picked = signal<ReadonlySet<string>>(new Set());
   protected readonly working = signal(false);
   /** Scenes whose whole tag list is open. */
@@ -107,10 +113,11 @@ export class MatchReviewComponent implements OnChanges {
       return;
     }
     this.working.set(true);
+    const sent = this.versionsOf(sceneIds);
     this.api.saveProposals(sceneIds).subscribe({
       next: (run) => {
         this.working.set(false);
-        this.drop(sceneIds);
+        this.drop(sceneIds, sent);
         this.started.emit(run);
       },
       error: (error: { error?: { message?: string } }) => {
@@ -128,16 +135,28 @@ export class MatchReviewComponent implements OnChanges {
       return;
     }
     this.working.set(true);
-    this.api.dismissProposals(sceneIds).subscribe({
-      next: () => {
-        this.working.set(false);
-        this.drop(sceneIds);
-      },
-      error: () => {
-        this.working.set(false);
-        this.notifications.error('Couldn’t dismiss them', 'Try again in a moment.');
-      },
-    });
+    const answered = new Set(sceneIds);
+    const sent = this.versionsOf(sceneIds);
+    this.api
+      .dismissProposals(this.proposals().filter((entry) => answered.has(entry.scene.id)))
+      .subscribe({
+        // Each batch's cards go as soon as it's done, so a later failure
+        // (and a failed reload after it) doesn't leave dismissed ones showing.
+        next: (done) => this.drop(done.sceneIds, sent),
+        complete: () => this.working.set(false),
+        error: (error: { status?: number; error?: { message?: string } }) => {
+          this.working.set(false);
+          // A card changed since it was shown (409), or a big selection went
+          // partly through: show the cards as they are now.
+          this.notifications.error(
+            'Couldn’t dismiss them',
+            error?.status === 409
+              ? (error.error?.message ?? 'Try again.')
+              : 'Try again in a moment.',
+          );
+          this.load();
+        },
+      });
   }
 
   /** The performers to show: with photos when the source sent them. */
@@ -181,16 +200,60 @@ export class MatchReviewComponent implements OnChanges {
     return proposal.scene.folder;
   }
 
-  private drop(sceneIds: string[]): void {
+  /** Which version of each card is being answered, as it was sent. */
+  private versionsOf(sceneIds: string[]): Map<string, string> {
+    const wanted = new Set(sceneIds);
+    return new Map(
+      this.proposals()
+        .filter((entry) => wanted.has(entry.scene.id))
+        .map((entry) => [entry.scene.id, entry.foundAt]),
+    );
+  }
+
+  /**
+   * Takes away the answered cards. Only the version that was sent goes: a
+   * reload that already brought a new card for the scene keeps it.
+   */
+  private drop(sceneIds: string[], sent: ReadonlyMap<string, string>): void {
+    this.drops += 1;
     const gone = new Set(sceneIds);
-    this.proposals.update((list) => list.filter((entry) => !gone.has(entry.scene.id)));
+    for (const id of sceneIds) {
+      const foundAt = sent.get(id);
+      if (foundAt !== undefined) {
+        // Each answered version is kept, so a replacement answered later
+        // doesn't let an older list bring this one back.
+        const versions = this.dropped.get(id) ?? new Map<string, number>();
+        versions.set(foundAt, this.drops);
+        this.dropped.set(id, versions);
+      }
+    }
+    this.proposals.update((list) =>
+      list.filter(
+        (entry) => !gone.has(entry.scene.id) || entry.foundAt !== sent.get(entry.scene.id),
+      ),
+    );
     this.counted.emit(this.proposals().length);
-    this.picked.update((current) => new Set([...current].filter((id) => !gone.has(id))));
+    const showing = new Set(this.proposals().map((entry) => entry.scene.id));
+    this.picked.update((current) => new Set([...current].filter((id) => showing.has(id))));
   }
 
   private load(): void {
+    const asked = this.drops;
+    const load = ++this.loads;
     this.api.proposals().subscribe({
-      next: (list) => {
+      next: (loaded) => {
+        // A newer list already showed: this older one would only undo it.
+        if (load < this.shownLoad) {
+          return;
+        }
+        this.shownLoad = load;
+        // A card answered after this list was asked for (say, by a later
+        // Dismiss batch) stays gone. A new card for that scene still shows,
+        // and so does one found again after that.
+        const list = loaded.filter((entry) => {
+          const answeredAt = this.dropped.get(entry.scene.id)?.get(entry.foundAt) ?? 0;
+          return answeredAt <= asked;
+        });
         this.proposals.set(list);
         this.counted.emit(list.length);
         const ids = new Set(list.map((entry) => entry.scene.id));

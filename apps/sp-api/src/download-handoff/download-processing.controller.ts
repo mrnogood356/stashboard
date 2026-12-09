@@ -4,9 +4,12 @@ import {
   Controller,
   Get,
   HttpCode,
+  NotFoundException,
   Param,
   Post,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import {
   DOWNLOAD_REVIEW_ANSWERS,
   type DownloadReviewAnswer,
@@ -76,6 +79,24 @@ export class DownloadProcessingController {
   async retryHandoff(@Param('id') id: string) {
     await this.handoff.retry(id);
     return this.processing.snapshot();
+  }
+
+  /** A frame of a download waiting for your answer, from the file itself. */
+  @Get('handoffs/:id/frame')
+  async handoffFrame(
+    @Param('id') id: string,
+    @Res() response: Response,
+  ): Promise<void> {
+    const frame = await this.processing.reviewFrame(id);
+    if (!frame) {
+      throw new NotFoundException('No frame of this download.');
+    }
+    response.setHeader('Content-Type', 'image/jpeg');
+    response.setHeader('Content-Length', String(frame.byteLength));
+    // Asked for again each time: a file replaced at the same path keeps its
+    // address, and the server keeps the frame anyway.
+    response.setHeader('Cache-Control', 'private, no-cache');
+    response.status(200).end(frame);
   }
 
   /** Your answer on a download that may be the wrong scene: right, wrong, or wrong and delete it. */

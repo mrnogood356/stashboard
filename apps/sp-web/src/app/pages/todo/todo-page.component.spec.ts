@@ -159,7 +159,7 @@ async function render(
     proposals: vi.fn().mockReturnValue(of(options.proposals ?? [])),
     saveProposals: vi.fn().mockReturnValue(of({})),
     status: vi.fn().mockReturnValue(of({ running: false, failed: 0 })),
-    dismissProposals: vi.fn().mockReturnValue(of({ left: 0 })),
+    dismissProposals: vi.fn().mockReturnValue(of({ left: 0, sceneIds: ['7'] })),
   };
   const failed = options.failed ?? [];
   const acquisition = {

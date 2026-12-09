@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
   OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common';
@@ -99,6 +100,11 @@ export class OrganizerService
 {
   /** Why linking a Whisparr import last failed, by its StashDB id. */
   private readonly linkProblems = new Map<string, string>();
+  /**
+   * Saying no to a scene's match and listing a match for it take turns, so
+   * a run never lists one you've just said no to.
+   */
+  private readonly sceneTurns = new Map<string, Promise<unknown>>();
   /**
    * Matches "Match all" found that you haven't checked yet, by scene. Kept
    * in the database so they last through restarts; this is a copy of it,
@@ -363,11 +369,109 @@ export class OrganizerService
     return (await this.proposalStore()).size;
   }
 
-  /** Forgets found matches you said no to; the scenes stay unmatched. */
-  async dismissProposals(sceneIds: string[]): Promise<{ left: number }> {
-    await this.forgetProposals(sceneIds);
+  /**
+   * Forgets found matches you said no to; the scenes stay unmatched. The
+   * matches it offered are remembered, so the next Match all doesn't offer
+   * them for that scene again.
+   */
+  async dismissProposals(
+    sceneIds: string[],
+    /** The matches each card showed; only those are remembered. */
+    shown: Array<{ sceneId: string; foundAt: string; candidateIds: string[] }>,
+  ): Promise<{ left: number }> {
+    const onCards = new Map(shown.map((entry) => [entry.sceneId, entry]));
+    if (sceneIds.some((sceneId) => !onCards.has(sceneId))) {
+      throw new BadRequestException('Reload the page and try again.');
+    }
+    // The matches on the cards you answered: only the ones the page showed,
+    // and taken before waiting a turn, so a run that replaced a card since
+    // doesn't add matches you never saw.
+    const wrong = await this.shownMatches(sceneIds, onCards);
+    await this.inTurn(sceneIds, () => this.dismissNow(sceneIds, wrong));
     this.logger.log(`Dismissed ${sceneIds.length} found match(es).`);
     return { left: (await this.proposalStore()).size };
+  }
+
+  /** Waits for anything else on these scenes, then does the work alone. */
+  private async inTurn<T>(
+    sceneIds: string[],
+    work: () => Promise<T>,
+  ): Promise<T> {
+    const before = sceneIds.map(
+      (id) => this.sceneTurns.get(id) ?? Promise.resolve(),
+    );
+    const run = Promise.allSettled(before).then(work);
+    const done = run.catch(() => undefined);
+    sceneIds.forEach((id) => this.sceneTurns.set(id, done));
+    try {
+      return await run;
+    } finally {
+      sceneIds.forEach((id) => {
+        if (this.sceneTurns.get(id) === done) {
+          this.sceneTurns.delete(id);
+        }
+      });
+    }
+  }
+
+  private async shownMatches(
+    sceneIds: string[],
+    shown: Map<string, { foundAt: string; candidateIds: string[] }>,
+  ): Promise<Array<{ sceneId: string; candidateId: string }>> {
+    const store = await this.proposalStore();
+    return sceneIds.flatMap((sceneId) => {
+      const entry = store.get(sceneId);
+      if (!entry) {
+        return [];
+      }
+      const page = shown.get(sceneId);
+      const onCard = new Set(page?.candidateIds);
+      const candidates = [entry.dto.match, ...entry.dto.alternatives];
+      const listed = new Set(candidates.map((candidate) => candidate.id));
+      if (
+        page?.foundAt !== entry.dto.foundAt ||
+        [...onCard].some((id) => !listed.has(id))
+      ) {
+        // A run changed the card after the page showed it. Its matches'
+        // ids name a site by its place in the list, so they can't be
+        // trusted to mean the same matches on the new card.
+        throw new ConflictException('That card changed. Look at it again.');
+      }
+      return candidates.flatMap((candidate) => {
+        const choice = entry.choices[candidate.id];
+        return choice && onCard.has(candidate.id)
+          ? [
+              {
+                sceneId,
+                candidateId: dismissKey(
+                  choice.source.endpoint,
+                  choice.scene.id,
+                ),
+              },
+            ]
+          : [];
+      });
+    });
+  }
+
+  private async dismissNow(
+    sceneIds: string[],
+    wrong: Array<{ sceneId: string; candidateId: string }>,
+  ): Promise<void> {
+    if (wrong.length > 0) {
+      // Not remembered, not forgotten: the cards stay to answer again.
+      await this.prisma.dismissedMatch
+        .createMany({ data: wrong, skipDuplicates: true })
+        .catch((error: unknown) => {
+          this.logger.warn(
+            `Couldn't remember the dismissed matches: ${messageOf(error)}`,
+          );
+          throw new ServiceUnavailableException(
+            'Couldn’t save that. Try again.',
+          );
+        });
+    }
+    await this.forgetProposals(sceneIds);
   }
 
   /** Picks one of a found match's alternatives instead; it's still only saved when you save. */
@@ -401,13 +505,32 @@ export class OrganizerService
    * Lists a scene's best match for you to check, with the rest as
    * alternatives. False when the matches have already expired.
    */
-  private async propose(
+  private propose(
+    scene: StashOrganizerScene,
+    candidates: MatchCandidateDto[],
+  ): Promise<boolean> {
+    return this.inTurn([scene.id], () => this.proposeNow(scene, candidates));
+  }
+
+  private async proposeNow(
     scene: StashOrganizerScene,
     candidates: MatchCandidateDto[],
   ): Promise<boolean> {
     const choices: StoredProposal['choices'] = {};
+    // Read again just before it's listed: you may have said no to it while
+    // this run was looking it up.
+    const dismissed = await this.dismissedFor(scene.id);
+    if (!dismissed) {
+      return false;
+    }
     const listed = candidates.filter((candidate) => {
       const cached = this.candidates.get(cacheKey(scene.id, candidate.id));
+      if (
+        cached &&
+        dismissed.has(dismissKey(cached.source.endpoint, cached.scene.id))
+      ) {
+        return false;
+      }
       if (cached) {
         choices[candidate.id] = {
           scene: cached.scene,
@@ -417,22 +540,44 @@ export class OrganizerService
       return !!cached;
     });
     const [best, ...alternatives] = listed;
-    if (!best) {
+    // With the wrong ones left out, a weak guess isn't worth checking either.
+    if (!best || best.confidence === 'weak') {
       return false;
     }
+    const before = (await this.proposalStore()).get(scene.id);
     const entry: StoredProposal = {
       dto: {
         scene: this.toUnmatched(scene),
         match: best,
         alternatives,
         others: alternatives.length,
-        foundAt: new Date().toISOString(),
+        foundAt: cardVersion(before, listed, choices),
       },
       choices,
     };
     (await this.proposalStore()).set(scene.id, entry);
     await this.storeProposal(scene.id, entry);
     return true;
+  }
+
+  /**
+   * The matches you said were wrong for a scene (see dismissKey). Null when
+   * they can't be read: the scene is left for next time rather than offered
+   * them again.
+   */
+  private async dismissedFor(sceneId: string): Promise<Set<string> | null> {
+    try {
+      const rows = await this.prisma.dismissedMatch.findMany({
+        where: { sceneId },
+        select: { candidateId: true },
+      });
+      return new Set(rows.map((row) => row.candidateId));
+    } catch (error) {
+      this.logger.warn(
+        `Couldn't read the dismissed matches: ${messageOf(error)}`,
+      );
+      return null;
+    }
   }
 
   /** The found matches, read from the database the first time. */
@@ -682,7 +827,7 @@ export class OrganizerService
         const toMatch = scenes.filter((scene) => !linked.includes(scene.id));
         let results: SceneMatchesDto[] = [];
         try {
-          results = await this.findMatches(context, toMatch);
+          results = await this.findMatches(context, toMatch, undefined, true);
         } catch (error) {
           this.runState.failed += chunk.length;
           this.logger.warn(`Match lookup failed: ${messageOf(error)}`);
@@ -795,6 +940,9 @@ export class OrganizerService
     context: Context,
     scenes: StashOrganizerScene[],
     query?: string,
+    // Automatic runs leave out matches you said were wrong; looking one up
+    // yourself still shows them.
+    leaveOutDismissed = false,
   ): Promise<Array<SceneMatchesDto & { sure: MatchCandidateDto | null }>> {
     const groups = query
       ? scenes.map(() => [])
@@ -802,7 +950,25 @@ export class OrganizerService
     const withPrints = groups
       .map((group, index) => ({ group, index }))
       .filter((entry) => entry.group.length > 0);
-    // Scene index → the first source that knows its fingerprint, and what it found.
+    // Automatic runs leave out what you said was wrong as soon as it's
+    // found: before a source counts as having found the scene, before a
+    // strong one ends the searches, before the six are picked, and before the
+    // surest, so a wrong one is never saved by itself. If they can't be read,
+    // the scene waits for the next run.
+    const dismissedFor = new Map<string, Set<string> | null>();
+    if (leaveOutDismissed) {
+      for (const scene of scenes) {
+        dismissedFor.set(scene.id, await this.dismissedFor(scene.id));
+      }
+    }
+    const isWrong = (
+      scene: StashOrganizerScene,
+      source: MatchSource,
+      match: StashdbMatchScene,
+    ) =>
+      !!dismissedFor.get(scene.id)?.has(dismissKey(source.endpoint, match.id));
+    // Scene index → the first source that knows its fingerprint, and what it
+    // found that you haven't said no to.
     const byPrint = new Map<
       number,
       { source: MatchSource; matches: StashdbMatchScene[] }
@@ -819,7 +985,10 @@ export class OrganizerService
           source.primary,
         );
         pending.forEach((entry, position) => {
-          const matches = lists[position] ?? [];
+          const scene = scenes[entry.index];
+          const matches = (lists[position] ?? []).filter(
+            (match) => !isWrong(scene, source, match),
+          );
           if (matches.length > 0) {
             byPrint.set(entry.index, { source, matches });
           }
@@ -837,14 +1006,26 @@ export class OrganizerService
       const file = scene.files[0] ?? null;
       const duration = file?.duration ?? null;
       const printed = byPrint.get(index);
+      if (leaveOutDismissed && !dismissedFor.get(scene.id)) {
+        results.push({
+          sceneId: scene.id,
+          searchedFor: null,
+          candidates: [],
+          sure: null,
+        });
+        continue;
+      }
+      const wrong = (source: MatchSource, match: StashdbMatchScene) =>
+        isWrong(scene, source, match);
+      const prints = printed?.matches ?? [];
       const pool = new Map<
         string,
         { scene: StashdbMatchScene; source: MatchSource }
       >();
       let candidates: MatchCandidateDto[] = [];
       let searchedFor: string | null = null;
-      if (printed) {
-        candidates = printed.matches.map((match) => {
+      if (printed && prints.length > 0) {
+        candidates = prints.map((match) => {
           pool.set(candidateId(printed.source, match), {
             scene: match,
             source: printed.source,
@@ -899,7 +1080,7 @@ export class OrganizerService
               let strong = false;
               for (const match of found) {
                 const id = candidateId(source, match);
-                if (seen.has(id)) {
+                if (seen.has(id) || wrong(source, match)) {
                   continue;
                 }
                 seen.add(id);
@@ -1199,12 +1380,15 @@ export class OrganizerService
 
     for (let index = 0; index < rest.length; index += LOOKUP_LIMIT) {
       const chunk = rest.slice(index, index + LOOKUP_LIMIT);
-      const results = await this.findMatches(context, chunk).catch(
-        (error: unknown) => {
-          this.logger.warn(`Match lookup failed: ${messageOf(error)}`);
-          return [];
-        },
-      );
+      const results = await this.findMatches(
+        context,
+        chunk,
+        undefined,
+        true,
+      ).catch((error: unknown) => {
+        this.logger.warn(`Match lookup failed: ${messageOf(error)}`);
+        return [];
+      });
       for (const result of results) {
         // The same video fingerprint is saved unseen; a name match only when
         // asked to and it's sure (see trustNames). Others wait in the
@@ -1229,7 +1413,22 @@ export class OrganizerService
           continue;
         }
         try {
-          await this.applyMatch(context, scene, cached.scene, cached.source);
+          // Saved in the scene's turn, after checking again that you haven't
+          // said no to it while this was looking.
+          const saved = await this.inTurn([scene.id], async () => {
+            const dismissed = await this.dismissedFor(scene.id);
+            if (
+              !dismissed ||
+              dismissed.has(dismissKey(cached.source.endpoint, cached.scene.id))
+            ) {
+              return false;
+            }
+            await this.applyMatch(context, scene, cached.scene, cached.source);
+            return true;
+          });
+          if (!saved) {
+            continue;
+          }
           done.matched.push(scene.id);
           if (pick?.confidence !== 'exact') {
             done.byName.push(scene.id);
@@ -2352,6 +2551,56 @@ interface StoredProposal {
   dto: MatchProposalDto;
   /** Every listed match by candidate id; the chosen one is dto.match. */
   choices: Record<string, { scene: StashdbMatchScene; source: StoredSource }>;
+}
+
+/**
+ * A dismissed match: the catalog it came from and its scene there. Not the
+ * candidate id, whose source part is its place in today's list of sources.
+ */
+function dismissKey(endpoint: string, remoteSceneId: string): string {
+  return `${endpoint}|${remoteSceneId}`;
+}
+
+/**
+ * When the card was found: what the page sends back when you say no, so a
+ * card a run changed since isn't answered by mistake. A run that finds the
+ * very same matches keeps it; a changed card always gets a new one.
+ */
+function cardVersion(
+  before: StoredProposal | undefined,
+  listed: MatchCandidateDto[],
+  choices: StoredProposal['choices'],
+): string {
+  const keys = (
+    ids: string[],
+    from: StoredProposal['choices'],
+  ): string | null => {
+    const parts = ids.map((id) => {
+      const choice = from[id];
+      return choice
+        ? `${id}=${dismissKey(choice.source.endpoint, choice.scene.id)}`
+        : null;
+    });
+    return parts.includes(null) ? null : parts.join(',');
+  };
+  if (before) {
+    const was = keys(
+      [before.dto.match, ...before.dto.alternatives].map((c) => c.id),
+      before.choices,
+    );
+    if (
+      was !== null &&
+      was ===
+        keys(
+          listed.map((c) => c.id),
+          choices,
+        )
+    ) {
+      return before.dto.foundAt;
+    }
+  }
+  const after = before ? Date.parse(before.dto.foundAt) + 1 : 0;
+  return new Date(Math.max(Date.now(), after || 0)).toISOString();
 }
 
 function storedSource(source: MatchSource): StoredSource {

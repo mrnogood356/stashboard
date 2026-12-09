@@ -30,6 +30,7 @@ import { ReleaseSearchService } from '../../core/releases/release-search.service
 import { OrganizerRunWatch } from '../../core/todo/organizer-run-watch';
 import { TodoCountsStore } from '../../core/todo/todo-counts.store';
 import { failureReason } from '../acquisition/failure-reason';
+import { BrokenImages } from '../../shared/broken-images/broken-images';
 
 export type TodoKind = 'wrong-scene' | 'grab-or-skip' | 'check-match' | 'stuck';
 type Filter = 'all' | TodoKind;
@@ -68,6 +69,9 @@ const KIND_NAMES: Record<TodoKind, string> = {
   styleUrls: ['../tools/tools-shared.scss', './todo-page.component.scss'],
 })
 export class TodoPageComponent implements OnInit {
+  /** Pictures that didn't load (a frame that couldn't be taken yet). */
+  protected readonly brokenImages = new BrokenImages();
+
   private readonly destroyRef = inject(DestroyRef);
   private readonly downloads = inject(DownloadHandoffApiService);
   private readonly findMissing = inject(FindMissingApiService);
@@ -321,7 +325,7 @@ export class TodoPageComponent implements OnInit {
     }
     this.answer(
       key,
-      this.organizer.dismissProposals([proposal.scene.id]),
+      this.organizer.dismissProposals([proposal]),
       () => {
         this.dropAnswered(key, this.proposals, (row) => row.scene.id);
         this.notifications.success('Left it unmatched');
