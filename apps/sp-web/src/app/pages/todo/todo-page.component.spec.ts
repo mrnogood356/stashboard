@@ -298,6 +298,28 @@ describe('TodoPageComponent', () => {
     expect(lines).toEqual(['beach.house.mp4', 'Release.h2']);
   });
 
+  it('marks the scene picture shown when the download’s own file can’t be told', async () => {
+    const unknown = handoff('h1');
+    unknown.review!.actual = null;
+    unknown.review!.arrived.imageUrl = 'http://img/scene.jpg';
+    const framed = handoff('h2');
+    framed.review!.actual = null;
+    framed.review!.arrived = {
+      ...framed.review!.arrived,
+      imageUrl: 'http://img/frame.jpg',
+      fileName: 'x.mp4',
+    };
+    const { all } = await render({ handoffs: [unknown, framed] });
+    const cards = all('[data-testid="todo-wrong-scene-item"]');
+    expect(cards[0].querySelector('[data-testid="todo-scene-picture"]')?.textContent?.trim()).toBe(
+      'Scene picture',
+    );
+    expect(cards[0].querySelector('img[src="http://img/scene.jpg"]')?.getAttribute('alt')).toBe(
+      'The picture of the Stash scene it landed on',
+    );
+    expect(cards[1].querySelector('[data-testid="todo-scene-picture"]')).toBeNull();
+  });
+
   it('answers a wrong scene here, asking twice before deleting', async () => {
     const { click, all, downloads, notifications } = await render({
       handoffs: [handoff('h1'), handoff('h2')],
