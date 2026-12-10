@@ -723,18 +723,24 @@ export class DownloadDropInService {
         : (
             await this.prisma.downloadHandoff.findMany({
               where: { nzoId: { in: ids } },
-              select: { nzoId: true, source: true },
+              select: { nzoId: true, source: true, status: true, error: true },
             })
-          ).map((row) => [row.nzoId, row.source]),
+          ).map((row) => [row.nzoId, row]),
     );
     const on = settings.sabManualJobs;
     const tracked = new Set(followed.keys());
     const cutoff = manualCutoff(settings);
     const kinds = new Map<string, string>();
-    const followedDetail = (id: string) =>
-      followed.get(id) === MANUAL_HANDOFF_SOURCE
+    const followedDetail = (id: string) => {
+      const row = followed.get(id)!;
+      // Taken in charge but not brought in: say why, not that it's handled.
+      if (row.status === 'failed') {
+        return `Finished downloads couldn’t bring it in: ${row.error ?? 'no reason given'} Retry it on Downloads once that’s fixed.`;
+      }
+      return row.source === MANUAL_HANDOFF_SOURCE
         ? SAB_JOB_DETAILS.manual
         : SAB_JOB_DETAILS.sent;
+    };
     for (const entry of queue) {
       kinds.set(
         entry.nzoId,
