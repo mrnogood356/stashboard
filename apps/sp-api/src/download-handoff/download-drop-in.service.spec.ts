@@ -1077,7 +1077,12 @@ describe('DownloadDropInService', () => {
       expect(skipped?.reason).toBe('sab-job');
       return skipped?.detail ?? '';
     };
-    let followed: Array<{ nzoId: string; source: string }>;
+    let followed: Array<{
+      nzoId: string;
+      source: string;
+      status?: string;
+      error?: string | null;
+    }>;
 
     beforeEach(() => {
       followed = [];
@@ -1109,6 +1114,22 @@ describe('DownloadDropInService', () => {
       followed = [{ nzoId: 'SABnzbd_nzo_1', source: 'stashboard' }];
       await expect(saysAboutRelease([historyEntry()])).resolves.toBe(
         'Sent to SABnzbd by Stashboard; Finished downloads takes care of it.',
+      );
+    });
+
+    it('says why when Finished downloads couldn’t bring it in', async () => {
+      followed = [
+        {
+          nzoId: 'SABnzbd_nzo_1',
+          source: 'sabnzbd-manual',
+          status: 'failed',
+          error: 'No video file in /downloads/x.',
+        },
+      ];
+      await expect(
+        saysAboutRelease([historyEntry({ completedAt: new Date() })]),
+      ).resolves.toBe(
+        'Finished downloads couldn’t bring it in: No video file in /downloads/x. Retry it on Downloads once that’s fixed.',
       );
     });
 
