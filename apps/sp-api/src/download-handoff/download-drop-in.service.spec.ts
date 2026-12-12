@@ -1147,7 +1147,7 @@ describe('DownloadDropInService', () => {
       await expect(
         saysAboutRelease([historyEntry({ completedAt: new Date() })]),
       ).resolves.toBe(
-        'Finished downloads couldn’t bring it in: No video file in /downloads/x. You cleared it from Downloads, so it’s left here.',
+        'Finished downloads couldn’t bring it in: No video file in /downloads/x. It was cleared from Downloads, so it’s left here.',
       );
     });
 

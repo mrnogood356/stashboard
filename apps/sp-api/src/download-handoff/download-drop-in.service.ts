@@ -744,7 +744,7 @@ export class DownloadDropInService {
         const why = `Finished downloads couldn’t bring it in: ${row.error ?? 'no reason given'}`;
         // Cleared from Downloads, it has no Retry there any more.
         return row.clearedAt
-          ? `${why} You cleared it from Downloads, so it’s left here.`
+          ? `${why} It was cleared from Downloads, so it’s left here.`
           : `${why} Retry it on Downloads once that’s fixed.`;
       }
       return row.source === MANUAL_HANDOFF_SOURCE
