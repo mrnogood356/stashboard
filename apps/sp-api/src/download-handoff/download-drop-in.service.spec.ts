@@ -1082,6 +1082,7 @@ describe('DownloadDropInService', () => {
       source: string;
       status?: string;
       error?: string | null;
+      clearedAt?: Date | null;
     }>;
 
     beforeEach(() => {
@@ -1130,6 +1131,23 @@ describe('DownloadDropInService', () => {
         saysAboutRelease([historyEntry({ completedAt: new Date() })]),
       ).resolves.toBe(
         'Finished downloads couldn’t bring it in: No video file in /downloads/x. Retry it on Downloads once that’s fixed.',
+      );
+    });
+
+    it('doesn’t offer Retry for one cleared from Downloads', async () => {
+      followed = [
+        {
+          nzoId: 'SABnzbd_nzo_1',
+          source: 'sabnzbd-manual',
+          status: 'failed',
+          error: 'No video file in /downloads/x.',
+          clearedAt: new Date(),
+        },
+      ];
+      await expect(
+        saysAboutRelease([historyEntry({ completedAt: new Date() })]),
+      ).resolves.toBe(
+        'Finished downloads couldn’t bring it in: No video file in /downloads/x. You cleared it from Downloads, so it’s left here.',
       );
     });
 

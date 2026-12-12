@@ -723,7 +723,13 @@ export class DownloadDropInService {
         : (
             await this.prisma.downloadHandoff.findMany({
               where: { nzoId: { in: ids } },
-              select: { nzoId: true, source: true, status: true, error: true },
+              select: {
+                nzoId: true,
+                source: true,
+                status: true,
+                error: true,
+                clearedAt: true,
+              },
             })
           ).map((row) => [row.nzoId, row]),
     );
@@ -735,7 +741,11 @@ export class DownloadDropInService {
       const row = followed.get(id)!;
       // Taken in charge but not brought in: say why, not that it's handled.
       if (row.status === 'failed') {
-        return `Finished downloads couldn’t bring it in: ${row.error ?? 'no reason given'} Retry it on Downloads once that’s fixed.`;
+        const why = `Finished downloads couldn’t bring it in: ${row.error ?? 'no reason given'}`;
+        // Cleared from Downloads, it has no Retry there any more.
+        return row.clearedAt
+          ? `${why} You cleared it from Downloads, so it’s left here.`
+          : `${why} Retry it on Downloads once that’s fixed.`;
       }
       return row.source === MANUAL_HANDOFF_SOURCE
         ? SAB_JOB_DETAILS.manual
