@@ -160,6 +160,8 @@ export class DownloadDropInService {
   private nextCheckAt = Date.now() + TICK_MS;
   private lastError: { message: string; at: number } | null = null;
   private skipped: DropInSkippedDto[] = [];
+  /** Originals a move left behind that still can't be removed, and why. */
+  private readonly leftWarned = new Map<string, string>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -699,10 +701,18 @@ export class DownloadDropInService {
             where: { id: row.id },
             data: { placedAt: removedAt },
           });
+          this.leftWarned.delete(file);
           this.logger.log(
             `Removed ${file}: it was already brought in, to ${row.finalPath}.`,
           );
         } else {
+          // Said once per reason, not on every check.
+          if (this.leftWarned.get(file) !== left) {
+            this.leftWarned.set(file, left);
+            this.logger.warn(
+              `Couldn't remove ${file}, already brought in to ${row.finalPath}: ${left}`,
+            );
+          }
           skipped.push(
             skippedDto(
               file,

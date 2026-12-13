@@ -514,11 +514,18 @@ describe('DownloadDropInService', () => {
       try {
         await twoChecks();
         await service.check(later());
+        await service.check(later());
       } finally {
         restore();
       }
 
       expect(await exists(source)).toBe(true);
+      // Logged once, not on every check.
+      expect(
+        (Logger.prototype.warn as jest.Mock).mock.calls.filter(([line]) =>
+          String(line).startsWith(`Couldn't remove ${source}`),
+        ),
+      ).toHaveLength(1);
       expect(detailOf('Locked.mp4')).toBe(
         'Already brought in, but this original couldn’t be removed: permission denied. Give Stashboard’s user (its PUID/PGID) permission to delete files in that folder.',
       );
