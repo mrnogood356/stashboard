@@ -448,6 +448,118 @@ describe('DownloadDropInService', () => {
     expect(prisma.downloadDropIn.upsert).toHaveBeenCalledTimes(1);
   });
 
+  describe('an original a move left behind', () => {
+    /** Another disk: the rename fails, the copy works, deleting fails as given. */
+    const acrossDisks = async (source: string, unlinkError: Error) => {
+      const realRename = fs.rename.bind(fs);
+      const realUnlink = fs.unlink.bind(fs);
+      const rename = jest
+        .spyOn(fs, 'rename')
+        .mockImplementation((from, to) =>
+          String(from) === source
+            ? Promise.reject(
+                Object.assign(new Error('cross-device'), { code: 'EXDEV' }),
+              )
+            : realRename(from, to),
+        );
+      const unlink = jest
+        .spyOn(fs, 'unlink')
+        .mockImplementation((target) =>
+          String(target) === source
+            ? Promise.reject(unlinkError)
+            : realUnlink(target),
+        );
+      return () => {
+        rename.mockRestore();
+        unlink.mockRestore();
+      };
+    };
+    const detailOf = (name: string) =>
+      service.status().skipped.find((entry) => entry.name === name)?.detail;
+
+    it('is removed on a later check, and its folder tidied with its leftovers', async () => {
+      const folder = path.join(sabFolder, 'Inked');
+      const source = path.join(folder, 'Inked.2160p.mp4');
+      await write(source);
+      await write(path.join(folder, 'Table of Contents.html'));
+      const restore = await acrossDisks(source, new Error('busy'));
+      try {
+        await twoChecks();
+      } finally {
+        restore();
+      }
+      expect(await exists(source)).toBe(true);
+      expect(await exists(path.join(destination, 'Inked.2160p.mp4'))).toBe(
+        true,
+      );
+
+      await service.check(later());
+
+      expect(await exists(folder)).toBe(false);
+      expect(await exists(path.join(destination, 'Inked.2160p.mp4'))).toBe(
+        true,
+      );
+      expect(dropIns[0].placedAt).not.toBeNull();
+      expect(detailOf('Inked.2160p.mp4')).toBeUndefined();
+      expect(prisma.downloadDropIn.upsert).toHaveBeenCalledTimes(1);
+    });
+
+    it('says why when it still can’t be removed', async () => {
+      const source = path.join(sabFolder, 'Locked', 'Locked.mp4');
+      await write(source);
+      const restore = await acrossDisks(
+        source,
+        Object.assign(new Error('denied'), { code: 'EACCES' }),
+      );
+      try {
+        await twoChecks();
+        await service.check(later());
+      } finally {
+        restore();
+      }
+
+      expect(await exists(source)).toBe(true);
+      expect(detailOf('Locked.mp4')).toBe(
+        'Already brought in, but this original couldn’t be removed: permission denied. Give Stashboard’s user (its PUID/PGID) permission to delete files in that folder.',
+      );
+      expect(prisma.downloadDropIn.upsert).toHaveBeenCalledTimes(1);
+    });
+
+    it('is kept when it isn’t the same as the library’s copy', async () => {
+      const source = path.join(sabFolder, 'Differs', 'Differs.mp4');
+      await write(source);
+      const restore = await acrossDisks(source, new Error('busy'));
+      try {
+        await twoChecks();
+      } finally {
+        restore();
+      }
+      // Same size, different bytes.
+      await fs.writeFile(
+        path.join(destination, 'Differs.mp4'),
+        Buffer.alloc(100, 2),
+      );
+
+      await service.check(later());
+
+      expect(await exists(source)).toBe(true);
+      expect(detailOf('Differs.mp4')).toContain(
+        'it isn’t the same as the copy in your library',
+      );
+    });
+
+    it('is left alone when copying', async () => {
+      settings.importMode = 'copy';
+      const source = path.join(sabFolder, 'Copied', 'Copied.mp4');
+      await write(source);
+      await twoChecks();
+      await service.check(later());
+
+      expect(await exists(source)).toBe(true);
+      expect(detailOf('Copied.mp4')).toBe('Already brought in (same file).');
+    });
+  });
+
   it('leaves a file that is still the one brought in, when its move left it behind', async () => {
     const source = path.join(sabFolder, 'Stayed.mp4');
     await write(source);
