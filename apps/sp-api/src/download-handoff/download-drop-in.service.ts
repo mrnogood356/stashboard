@@ -8,7 +8,7 @@ import {
 import { Interval } from '@nestjs/schedule';
 import { DownloadDropIn, DownloadHandoffSettings } from '@prisma/client';
 import { createHash } from 'node:crypto';
-import { promises as fs } from 'node:fs';
+import { promises as fs, type Stats } from 'node:fs';
 import * as path from 'node:path';
 import { ActivityService } from '../activity/activity.service';
 import { SettleTracker } from '../automation/folder-watch.util';
@@ -160,6 +160,8 @@ export class DownloadDropInService {
   private nextCheckAt = Date.now() + TICK_MS;
   private lastError: { message: string; at: number } | null = null;
   private skipped: DropInSkippedDto[] = [];
+  /** Originals a move left behind that still can't be removed, and why. */
+  private readonly leftWarned = new Map<string, string>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -640,16 +642,20 @@ export class DownloadDropInService {
             await this.prisma.downloadDropIn.findMany({
               where: { sourcePath: { in: scan.videos } },
               select: {
+                id: true,
                 sourcePath: true,
                 size: true,
                 status: true,
                 error: true,
+                finalPath: true,
                 placedAt: true,
               },
             })
           ).map((row) => [row.sourcePath, row]),
     );
     const fresh: string[] = [];
+    /** Originals a move left behind that still can't be removed. */
+    const stuck: DropInSkippedDto[] = [];
     for (const file of scan.videos) {
       const row = known.get(file);
       if (!row) {
@@ -679,6 +685,44 @@ export class DownloadDropInService {
             `Couldn’t be brought in before${row.error ? `: ${row.error}` : ''}. Retry it on the Processing page.`,
           ),
         );
+      } else if (
+        settings.importMode !== 'copy' &&
+        movedOutAt === null &&
+        // Drop-ins off, only a finished download's other videos are
+        // Stashboard's to tidy.
+        (!extrasOnly || [...released].some((job) => isInside(file, job)))
+      ) {
+        // Moved, but its original stayed behind (deleting it after the
+        // copy across disks failed): tried again, once the library's copy
+        // is checked to be the same file.
+        // Timed before the delete, so a file put there after counts as new.
+        const removedAt = new Date();
+        const left = await removeLeftOriginal(file, row.finalPath);
+        if (left === null) {
+          await this.prisma.downloadDropIn.update({
+            where: { id: row.id },
+            data: { placedAt: removedAt },
+          });
+          this.leftWarned.delete(file);
+          this.logger.log(
+            `Removed ${file}: it was already brought in, to ${row.finalPath}.`,
+          );
+        } else {
+          // Said once per reason, not on every check.
+          if (this.leftWarned.get(file) !== left) {
+            this.leftWarned.set(file, left);
+            this.logger.warn(
+              `Couldn't remove ${file}, already brought in to ${row.finalPath}: ${left}`,
+            );
+          }
+          const entry = skippedDto(
+            file,
+            'brought-in',
+            `Already brought in, but this original couldn’t be removed: ${left}`,
+          );
+          skipped.push(entry);
+          stuck.push(entry);
+        }
       } else {
         skipped.push(
           skippedDto(file, 'brought-in', 'Already brought in (same file).'),
@@ -693,9 +737,9 @@ export class DownloadDropInService {
     const files = extrasOnly
       ? fresh.filter((file) => [...released].some((job) => isInside(file, job)))
       : fresh;
-    if (!extrasOnly) {
-      this.skipped = skipped;
-    }
+    // Drop-ins off, only why a finished download's leftover original is
+    // still there is said; nothing else in the folder is Stashboard's.
+    this.skipped = extrasOnly ? stuck : skipped;
     return {
       folder,
       sabFolder,
@@ -968,6 +1012,11 @@ export class DownloadDropInService {
     this.logger.log(
       `${mode === 'copy' ? 'Copied' : 'Moved'} drop-in “${name}” to ${finalPath}.`,
     );
+    if (mode === 'move' && !sourceRemoved) {
+      this.logger.warn(
+        `Couldn't remove the original of “${name}” after copying it to ${finalPath}; trying again on the next check.`,
+      );
+    }
 
     // Moved out of a folder of its own: tidy that folder away, like a
     // finished download's. Other videos in it are brought in next, and the
@@ -1211,6 +1260,71 @@ export function toDropInDto(row: DownloadDropIn): DownloadDropInDto {
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
+}
+
+/** How much of each end of a file is compared to tell it's the same one. */
+const SAME_FILE_BYTES = 1024 * 1024;
+
+/**
+ * Removes the original of a video already moved into the library, once the
+ * library's copy is checked to be the same file (same size, same start and
+ * end). Null once it's gone; otherwise why it was left, in plain words.
+ */
+export async function removeLeftOriginal(
+  source: string,
+  finalPath: string | null,
+): Promise<string | null> {
+  let original: Stats;
+  try {
+    original = await fs.stat(source);
+  } catch (error) {
+    // Already gone; anything else, it may still be there.
+    return codeOf(error) === 'ENOENT' ? null : `${fsProblem(error)}.`;
+  }
+  const copy = finalPath ? await fs.stat(finalPath).catch(() => null) : null;
+  if (!finalPath || !copy?.isFile()) {
+    return `the copy in your library isn’t at ${finalPath ?? 'a known place'} any more to check it against. Delete it yourself if you don’t need it.`;
+  }
+  if (
+    copy.size !== original.size ||
+    !(await sameEnds(source, finalPath, original.size))
+  ) {
+    return `it isn’t the same as the copy in your library (${finalPath}). Delete it yourself if you don’t need it.`;
+  }
+  try {
+    await fs.unlink(source);
+    return null;
+  } catch (error) {
+    return codeOf(error) === 'EACCES' || codeOf(error) === 'EPERM'
+      ? 'permission denied. Give Stashboard’s user (its PUID/PGID) permission to delete files in that folder.'
+      : `${fsProblem(error)}.`;
+  }
+}
+
+/** True when both files start and end with the same bytes. */
+async function sameEnds(a: string, b: string, size: number): Promise<boolean> {
+  const length = Math.min(SAME_FILE_BYTES, size);
+  const starts = [0, Math.max(0, size - length)];
+  const read = async (file: string) => {
+    const handle = await fs.open(file, 'r');
+    try {
+      return await Promise.all(
+        starts.map(async (start) => {
+          const buffer = Buffer.alloc(length);
+          await handle.read(buffer, 0, length, start);
+          return buffer;
+        }),
+      );
+    } finally {
+      await handle.close();
+    }
+  };
+  try {
+    const [left, right] = await Promise.all([read(a), read(b)]);
+    return left.every((part, index) => part.equals(right[index]));
+  } catch {
+    return false;
+  }
 }
 
 function fsProblem(error: unknown): string {

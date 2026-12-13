@@ -14,7 +14,7 @@ const MAX_ENTRIES = 5_000;
  * sample videos and system files) are removed with the folder.
  */
 const LEFTOVER =
-  /\.(nfo|par2|txt|sfv|srr|srs|nzb|md5|sha1|url|log|jpe?g|png|gif|webp)$/i;
+  /\.(nfo|par2|txt|sfv|srr|srs|nzb|md5|sha1|url|log|html?|jpe?g|png|gif|webp)$/i;
 /** SABnzbd's folders for a download it's still unpacking, or that failed. */
 const SAB_WORK_FOLDER = /^_(UNPACK|FAILED)_/i;
 
