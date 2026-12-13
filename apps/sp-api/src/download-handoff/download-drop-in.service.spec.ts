@@ -837,6 +837,52 @@ describe('DownloadDropInService', () => {
       expect(await exists(job())).toBe(false);
     });
 
+    it('says why one’s original is still there, drop-ins off too', async () => {
+      settings.dropIns = false;
+      finished();
+      const source = path.join(job(), 'Second.Scene.mp4');
+      await write(source);
+      await write(path.join(sabFolder, 'Loose.mp4'));
+      const realRename = fs.rename.bind(fs);
+      const realUnlink = fs.unlink.bind(fs);
+      const rename = jest
+        .spyOn(fs, 'rename')
+        .mockImplementation((from, to) =>
+          String(from) === source
+            ? Promise.reject(
+                Object.assign(new Error('cross-device'), { code: 'EXDEV' }),
+              )
+            : realRename(from, to),
+        );
+      const unlink = jest
+        .spyOn(fs, 'unlink')
+        .mockImplementation((target) =>
+          String(target) === source
+            ? Promise.reject(
+                Object.assign(new Error('denied'), { code: 'EACCES' }),
+              )
+            : realUnlink(target),
+        );
+      try {
+        await twoChecks();
+        await service.check(later());
+      } finally {
+        rename.mockRestore();
+        unlink.mockRestore();
+      }
+
+      expect(await exists(source)).toBe(true);
+      // Only the stuck original is listed, not your own files.
+      expect(
+        service.status().skipped.map((entry) => [entry.name, entry.detail]),
+      ).toEqual([
+        [
+          'Second.Scene.mp4',
+          'Already brought in, but this original couldn’t be removed: permission denied. Give Stashboard’s user (its PUID/PGID) permission to delete files in that folder.',
+        ],
+      ]);
+    });
+
     it('leaves them while the main video is still being brought in', async () => {
       finished('completed');
       await write(path.join(job(), 'Second.Scene.mp4'));

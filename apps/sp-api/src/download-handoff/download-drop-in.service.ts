@@ -654,6 +654,8 @@ export class DownloadDropInService {
           ).map((row) => [row.sourcePath, row]),
     );
     const fresh: string[] = [];
+    /** Originals a move left behind that still can't be removed. */
+    const stuck: DropInSkippedDto[] = [];
     for (const file of scan.videos) {
       const row = known.get(file);
       if (!row) {
@@ -713,13 +715,13 @@ export class DownloadDropInService {
               `Couldn't remove ${file}, already brought in to ${row.finalPath}: ${left}`,
             );
           }
-          skipped.push(
-            skippedDto(
-              file,
-              'brought-in',
-              `Already brought in, but this original couldn’t be removed: ${left}`,
-            ),
+          const entry = skippedDto(
+            file,
+            'brought-in',
+            `Already brought in, but this original couldn’t be removed: ${left}`,
           );
+          skipped.push(entry);
+          stuck.push(entry);
         }
       } else {
         skipped.push(
@@ -735,9 +737,9 @@ export class DownloadDropInService {
     const files = extrasOnly
       ? fresh.filter((file) => [...released].some((job) => isInside(file, job)))
       : fresh;
-    if (!extrasOnly) {
-      this.skipped = skipped;
-    }
+    // Drop-ins off, only why a finished download's leftover original is
+    // still there is said; nothing else in the folder is Stashboard's.
+    this.skipped = extrasOnly ? stuck : skipped;
     return {
       folder,
       sabFolder,
