@@ -548,6 +548,54 @@ describe('DownloadDropInService', () => {
       );
     });
 
+    it('is kept when it can’t be looked at', async () => {
+      const source = path.join(sabFolder, 'Hidden', 'Hidden.mp4');
+      await write(source);
+      const restore = await acrossDisks(source, new Error('busy'));
+      try {
+        await twoChecks();
+      } finally {
+        restore();
+      }
+      const realStat = fs.stat.bind(fs);
+      const stat = jest
+        .spyOn(fs, 'stat')
+        .mockImplementation(((target: string) =>
+          String(target) === source
+            ? Promise.reject(
+                Object.assign(new Error('denied'), { code: 'EACCES' }),
+              )
+            : realStat(target)) as typeof fs.stat);
+      try {
+        await service.check(later());
+      } finally {
+        stat.mockRestore();
+      }
+
+      expect(await exists(source)).toBe(true);
+      expect(dropIns[0].placedAt).toBeNull();
+      expect(detailOf('Hidden.mp4')).toBe(
+        'Already brought in, but this original couldn’t be removed: permission denied.',
+      );
+    });
+
+    it('is left alone with drop-ins off, outside a finished download', async () => {
+      const source = path.join(sabFolder, 'Off', 'Off.mp4');
+      await write(source);
+      const restore = await acrossDisks(source, new Error('busy'));
+      try {
+        await twoChecks();
+      } finally {
+        restore();
+      }
+      settings.dropIns = false;
+
+      await service.check(later());
+
+      expect(await exists(source)).toBe(true);
+      expect(dropIns[0].placedAt).toBeNull();
+    });
+
     it('is left alone when copying', async () => {
       settings.importMode = 'copy';
       const source = path.join(sabFolder, 'Copied', 'Copied.mp4');

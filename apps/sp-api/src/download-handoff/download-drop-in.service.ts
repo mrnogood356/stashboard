@@ -8,7 +8,7 @@ import {
 import { Interval } from '@nestjs/schedule';
 import { DownloadDropIn, DownloadHandoffSettings } from '@prisma/client';
 import { createHash } from 'node:crypto';
-import { promises as fs } from 'node:fs';
+import { promises as fs, type Stats } from 'node:fs';
 import * as path from 'node:path';
 import { ActivityService } from '../activity/activity.service';
 import { SettleTracker } from '../automation/folder-watch.util';
@@ -681,15 +681,23 @@ export class DownloadDropInService {
             `Couldn’t be brought in before${row.error ? `: ${row.error}` : ''}. Retry it on the Processing page.`,
           ),
         );
-      } else if (settings.importMode !== 'copy' && movedOutAt === null) {
+      } else if (
+        settings.importMode !== 'copy' &&
+        movedOutAt === null &&
+        // Drop-ins off, only a finished download's other videos are
+        // Stashboard's to tidy.
+        (!extrasOnly || [...released].some((job) => isInside(file, job)))
+      ) {
         // Moved, but its original stayed behind (deleting it after the
         // copy across disks failed): tried again, once the library's copy
         // is checked to be the same file.
+        // Timed before the delete, so a file put there after counts as new.
+        const removedAt = new Date();
         const left = await removeLeftOriginal(file, row.finalPath);
         if (left === null) {
           await this.prisma.downloadDropIn.update({
             where: { id: row.id },
-            data: { placedAt: new Date() },
+            data: { placedAt: removedAt },
           });
           this.logger.log(
             `Removed ${file}: it was already brought in, to ${row.finalPath}.`,
@@ -1254,9 +1262,12 @@ export async function removeLeftOriginal(
   source: string,
   finalPath: string | null,
 ): Promise<string | null> {
-  const original = await fs.stat(source).catch(() => null);
-  if (!original) {
-    return null;
+  let original: Stats;
+  try {
+    original = await fs.stat(source);
+  } catch (error) {
+    // Already gone; anything else, it may still be there.
+    return codeOf(error) === 'ENOENT' ? null : `${fsProblem(error)}.`;
   }
   const copy = finalPath ? await fs.stat(finalPath).catch(() => null) : null;
   if (!finalPath || !copy?.isFile()) {
