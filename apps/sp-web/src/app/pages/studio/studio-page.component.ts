@@ -57,6 +57,9 @@ import {
 } from '../../core/api/discover.types';
 import { SceneCardComponent } from '../../shared/scene-card/scene-card.component';
 import { HideOwnedService, isOwned } from '../../core/preferences/hide-owned.service';
+import { CollectionSwitchComponent } from '../../shared/collection-switch/collection-switch.component';
+import { LocalLibraryService, LocalMatch } from '../../core/api/local-library.service';
+import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
 import { OwnedNoteComponent } from '../../shared/owned-note/owned-note.component';
 import { HiddenCountComponent } from '../../shared/hidden-count/hidden-count.component';
 import { HideToggleComponent } from '../../shared/hide-toggle/hide-toggle.component';
@@ -91,6 +94,7 @@ interface MultiSelectOption {
     FilterChipComponent,
     FilterPanelDirective,
     FilterOptionsComponent,
+    CollectionSwitchComponent,
   ],
   templateUrl: './studio-page.component.html',
   styleUrl: './studio-page.component.scss',
@@ -206,8 +210,11 @@ export class StudioPageComponent implements OnInit, AfterViewInit, OnDestroy {
   protected readonly scenesHasMore = signal(true);
   /** Show scenes Settings → Hidden content leaves out, for this list only. */
   protected readonly showHidden = signal(false);
+  /** Only the scenes you don't have yet, for this list. */
+  protected readonly missingOnly = signal(false);
   protected readonly activeFilters = computed(
     () =>
+      (this.missingOnly() ? 1 : 0) +
       (this.selectedFavorites() !== StudioPageComponent.DEFAULT_FAVORITES ? 1 : 0) +
       this.tagSelectedIdsModel().length,
   );
@@ -217,8 +224,32 @@ export class StudioPageComponent implements OnInit, AfterViewInit, OnDestroy {
   protected readonly scenes = signal<DiscoverItem[]>([]);
   private readonly hideOwned = inject(HideOwnedService);
   /** What the grid shows: every scene, or only the ones you don't have. */
-  protected readonly shownScenes = computed(() => this.hideOwned.filter(this.scenes()));
+  protected readonly shownScenes = computed(() => {
+    const shown = this.hideOwned.filter(this.scenes());
+    return this.missingOnly() ? shown.filter((item) => !isOwned(item)) : shown;
+  });
   protected readonly ownedCount = computed(() => this.scenes().filter(isOwned).length);
+  /** Settings → Hidden already leaves out the scenes you have, everywhere. */
+  protected readonly hidingOwned = this.hideOwned.hideOwned;
+  private readonly localLibrary = inject(LocalLibraryService);
+  private readonly catalogBrowse = inject(CatalogBrowseService);
+  /** This studio in your Stash library, for the Your library switch. */
+  protected readonly libraryMatch = signal<LocalMatch | null>(null);
+  private libraryMatchRequest: Subscription | null = null;
+  /** The address's provider and returnTo, as of the last navigation. */
+  private readonly addressProvider = signal<string | null>(null);
+  private readonly addressReturnTo = signal<string | null>(null);
+  /** The catalog these scenes come from, like StashDB. */
+  protected readonly catalogLabel = computed(() => {
+    const provider = this.studio()?.provider ?? this.addressProvider()?.toUpperCase() ?? null;
+    if (provider === 'FANSDB') {
+      return 'FansDB';
+    }
+    if (provider === 'STASHDB') {
+      return 'StashDB';
+    }
+    return this.catalogBrowse.instanceLabel();
+  });
 
   protected readonly requestModalOpen = signal(false);
   protected readonly requestContext = signal<SceneRequestContext | null>(null);
@@ -297,6 +328,12 @@ export class StudioPageComponent implements OnInit, AfterViewInit, OnDestroy {
         this.loadStudio();
       }
 
+      this.missingOnly.set(queryParamMap.get('missing') === '1');
+      this.addressProvider.set(queryParamMap.get('provider'));
+      this.addressReturnTo.set(queryParamMap.get('returnTo'));
+      if (studioChanged) {
+        this.findInLibrary(nextStudioId);
+      }
       const changedByUrl = this.applyUrlFilterState(this.readUrlFilterState(queryParamMap));
       if (!this.hasHydratedFilterState || studioChanged || changedByUrl) {
         this.hasHydratedFilterState = true;
@@ -316,6 +353,7 @@ export class StudioPageComponent implements OnInit, AfterViewInit, OnDestroy {
     this.destroyed = true;
     this.routeSubscription?.unsubscribe();
     this.detailsRequest?.unsubscribe();
+    this.libraryMatchRequest?.unsubscribe();
     this.facetsRequest?.unsubscribe();
     this.tagSearchSubscription?.unsubscribe();
     if (this.observer && this.sentinelElement) {
@@ -597,6 +635,31 @@ export class StudioPageComponent implements OnInit, AfterViewInit, OnDestroy {
     );
   }
 
+  protected onMissingOnlyChanged(missingOnly: boolean): void {
+    this.missingOnly.set(missingOnly);
+    this.syncUrlWithCurrentFilters(true);
+  }
+
+  /** Where Your library goes back to: the same place as this page's Back. */
+  protected returnToParams(): Params {
+    const returnTo = this.addressReturnTo();
+    return returnTo ? { returnTo } : {};
+  }
+
+  /** Finds this studio in your library; without Stash, there's no switch. */
+  private findInLibrary(catalogId: string): void {
+    this.libraryMatchRequest?.unsubscribe();
+    this.libraryMatch.set(null);
+    this.libraryMatchRequest = this.localLibrary.byCatalogId('studio', catalogId).subscribe({
+      next: (match) => {
+        if (this.studioId() === catalogId) {
+          this.libraryMatch.set(match);
+        }
+      },
+      error: () => undefined,
+    });
+  }
+
   protected currentRouteUrl(): string {
     return this.router.url;
   }
@@ -634,6 +697,7 @@ export class StudioPageComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   protected clearFilters(): void {
+    this.missingOnly.set(false);
     this.selectedFavorites.set(StudioPageComponent.DEFAULT_FAVORITES);
     this.selectedTagMode.set(StudioPageComponent.DEFAULT_TAG_MODE);
     this.selectedTags.set([]);
@@ -1010,8 +1074,10 @@ export class StudioPageComponent implements OnInit, AfterViewInit, OnDestroy {
           : null,
     };
 
+    const missing = this.missingOnly() ? '1' : null;
     const current = this.route.snapshot.queryParamMap;
     if (
+      (current.get('missing') ?? null) === missing &&
       (current.get('sort') ?? null) === next.sort &&
       (current.get('dir') ?? null) === next.dir &&
       (current.get('fav') ?? null) === next.fav &&
@@ -1024,7 +1090,7 @@ export class StudioPageComponent implements OnInit, AfterViewInit, OnDestroy {
 
     void this.router.navigate([], {
       relativeTo: this.route,
-      queryParams: next,
+      queryParams: { ...next, missing },
       queryParamsHandling: 'merge',
       replaceUrl,
     });

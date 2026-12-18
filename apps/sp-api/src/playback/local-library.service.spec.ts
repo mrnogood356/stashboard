@@ -41,6 +41,8 @@ describe('LocalLibraryService', () => {
     searchLocalPeople: jest.fn(),
     setSceneWatched: jest.fn().mockResolvedValue(undefined),
     getLocalPerformer: jest.fn(),
+    findLocalByCatalogId: jest.fn(),
+    countUnlinked: jest.fn(),
     getLocalStudio: jest.fn(),
     setPerformerFavorite: jest.fn().mockResolvedValue(undefined),
     searchTags: jest.fn(),
@@ -929,17 +931,45 @@ describe('LocalLibraryService', () => {
     expect(playback.getSceneDetails).toHaveBeenCalledWith('1');
   });
 
-  it('returns a performer with a proxied picture', async () => {
+  it('returns a performer with a proxied picture and names each catalog link', async () => {
     stash.getLocalPerformer.mockResolvedValue({
       id: 'p1',
       name: 'Ana',
       imageVersion: '1',
       favorite: false,
+      catalogLinks: [
+        { endpoint: 'https://stashdb.org/graphql', id: 'sdb-1' },
+        { endpoint: 'https://theporndb.net/graphql', id: 'tpdb-1' },
+        { endpoint: 'https://fansdb.cc/graphql', id: 'fdb-1' },
+        { endpoint: 'https://boxes.example/graphql', id: 'x-1' },
+      ],
     });
     await expect(service.performer('p1')).resolves.toEqual(
       expect.objectContaining({
         imageUrl: '/api/media/stash/performers/p1/image?v=1&w=640',
+        catalogLinks: [
+          { id: 'sdb-1', source: 'StashDB', provider: 'STASHDB' },
+          { id: 'tpdb-1', source: 'ThePornDB', provider: null },
+          { id: 'fdb-1', source: 'FansDB', provider: 'FANSDB' },
+          { id: 'x-1', source: 'boxes.example', provider: null },
+        ],
       }),
+    );
+  });
+
+  it('finds the library performer linked to a catalog id', async () => {
+    stash.findLocalByCatalogId.mockResolvedValue({
+      id: '7',
+      name: 'Ana',
+      sceneCount: 3,
+    });
+    await expect(service.byCatalogId('performer', 'sdb-1')).resolves.toEqual({
+      match: { id: '7', name: 'Ana', sceneCount: 3 },
+    });
+    expect(stash.findLocalByCatalogId).toHaveBeenCalledWith(
+      config,
+      'performer',
+      'sdb-1',
     );
   });
 

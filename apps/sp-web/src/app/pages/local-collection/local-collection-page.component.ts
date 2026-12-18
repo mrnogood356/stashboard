@@ -25,6 +25,15 @@ import {
 import { facetOptions, pickedLabel } from '../../shared/filter-bar/filter-values';
 import { PlaybackSettingsService } from '../../core/playback/playback-settings.service';
 import { PerformerFact, readableCountry, readableDate } from '../performer/performer-facts';
+import { DiscoverService } from '../../core/api/discover.service';
+import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
+import {
+  CatalogPage,
+  NoCatalogPage,
+  findCatalogPage,
+} from '../../core/catalog/library-catalog-link';
+import { CollectionSwitchComponent } from '../../shared/collection-switch/collection-switch.component';
+import { FollowButtonComponent } from '../../shared/follow-button/follow-button.component';
 
 export type LocalCollectionKind = 'performer' | 'studio';
 
@@ -63,6 +72,8 @@ const SORTS: Array<{ value: LocalSceneSort; label: string }> = [
     FilterChipComponent,
     FilterPanelDirective,
     FilterOptionsComponent,
+    CollectionSwitchComponent,
+    FollowButtonComponent,
   ],
   templateUrl: './local-collection-page.component.html',
   styleUrl: './local-collection-page.component.scss',
@@ -72,6 +83,8 @@ export class LocalCollectionPageComponent implements OnInit, OnDestroy {
   private readonly router = inject(Router);
   private readonly library = inject(LocalLibraryService);
   private readonly libraryOptions = inject(LibraryService);
+  private readonly discover = inject(DiscoverService);
+  private readonly browse = inject(CatalogBrowseService);
   /** Settings → Playback: off hides Shuffle, which plays a random scene. */
   protected readonly playbackOn = inject(PlaybackSettingsService).playbackEnabled;
   private subscription: Subscription | null = null;
@@ -94,6 +107,29 @@ export class LocalCollectionPageComponent implements OnInit, OnDestroy {
   protected readonly favoriteBusy = signal(false);
   protected readonly shuffling = signal(false);
   protected readonly detailsExpanded = signal(false);
+  /** Their catalog page, for All scenes and Follow; null while looking or without one. */
+  protected readonly catalogPage = signal<CatalogPage | null>(null);
+  /** Why there's no catalog page. */
+  protected readonly noCatalog = signal<NoCatalogPage | null>(null);
+  protected readonly checkingCatalog = signal(false);
+  /**
+   * Follow, only for the main catalog's page: a follow is kept against the
+   * catalog requests go to, so a FansDB id mustn't be saved as a StashDB one.
+   */
+  protected readonly followId = computed(() => {
+    const page = this.catalogPage();
+    const main = this.browse.instanceKey();
+    return page && main && page.provider === main ? page.catalogId : null;
+  });
+  protected readonly catalogQueryParams = computed(() => {
+    const page = this.catalogPage();
+    const returnTo = this.route.snapshot.queryParamMap.get('returnTo');
+    return {
+      ...(returnTo ? { returnTo } : {}),
+      ...(page?.provider ? { provider: page.provider } : {}),
+    };
+  });
+
   protected readonly backPath = signal('/library');
   protected readonly backQueryParams = signal<Params>({});
   protected readonly backLabel = computed(() => backLabelFor(this.backPath(), 'Back'));
@@ -175,6 +211,8 @@ export class LocalCollectionPageComponent implements OnInit, OnDestroy {
     this.error.set(null);
     this.header.set(null);
     this.detailsExpanded.set(false);
+    this.catalogPage.set(null);
+    this.noCatalog.set(null);
     // The filters in the address (kept there for Back), named once the
     // choices load.
     const query = this.route.snapshot.queryParamMap;
@@ -192,6 +230,7 @@ export class LocalCollectionPageComponent implements OnInit, OnDestroy {
         }
         this.header.set(this.toHeader(entity));
         this.loading.set(false);
+        this.findCatalog(entity, token);
       },
       error: (error: unknown) => {
         if (token !== this.loadToken) {
@@ -202,6 +241,39 @@ export class LocalCollectionPageComponent implements OnInit, OnDestroy {
       },
     });
     this.loadScenes(1);
+  }
+
+  /** Their catalog page, or why there isn't one. */
+  private findCatalog(entity: LocalPerformer | LocalStudio, token: number): void {
+    const kind = this.kind();
+    this.checkingCatalog.set(true);
+    this.browse.ensureLoaded();
+    findCatalogPage(
+      kind,
+      entity,
+      (catalogId, provider) =>
+        kind === 'studio'
+          ? this.discover.getStudioDetails(catalogId, provider)
+          : this.discover.getPerformerDetails(catalogId, provider),
+      () => this.browse.providers$(),
+    ).subscribe({
+      next: (result) => {
+        if (token !== this.loadToken) {
+          return;
+        }
+        this.checkingCatalog.set(false);
+        if ('page' in result) {
+          this.catalogPage.set(result.page);
+        } else {
+          this.noCatalog.set(result.none);
+        }
+      },
+      error: () => {
+        if (token === this.loadToken) {
+          this.checkingCatalog.set(false);
+        }
+      },
+    });
   }
 
   protected onCategoriesPicked(ids: string[]): void {

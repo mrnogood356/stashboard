@@ -1,10 +1,15 @@
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
-import { BehaviorSubject, Subject, of } from 'rxjs';
+import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LibraryService } from '../../core/api/library.service';
 import { LocalLibraryService, LocalSceneCard } from '../../core/api/local-library.service';
 import { LocalCollectionPageComponent } from './local-collection-page.component';
+import { HttpErrorResponse } from '@angular/common/http';
+import { DiscoverService } from '../../core/api/discover.service';
+import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
+import { FollowsApiService } from '../../core/api/follows.service';
+import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 
 function card(id: string, playCount = 0): LocalSceneCard {
   return {
@@ -39,7 +44,11 @@ function pickSort(fixture: { detectChanges(): void }, root: HTMLElement, label: 
 describe('LocalCollectionPageComponent', () => {
   afterEach(() => TestBed.resetTestingModule());
 
-  async function render(kind: 'performer' | 'studio', query: Record<string, string> = {}) {
+  async function render(
+    kind: 'performer' | 'studio',
+    query: Record<string, string> = {},
+    overrides: { performer?: object; providers?: unknown[] } = {},
+  ) {
     const libraryOptions = {
       searchTags: vi.fn().mockReturnValue(
         of([
@@ -67,6 +76,7 @@ describe('LocalCollectionPageComponent', () => {
           favorite: false,
           imageUrl: '/img',
           sceneCount: 30,
+          ...overrides.performer,
         }),
       ),
       studio: vi.fn().mockReturnValue(
@@ -120,6 +130,7 @@ describe('LocalCollectionPageComponent', () => {
             snapshot: { queryParamMap: convertToParamMap(query) },
           },
         },
+        ...((overrides.providers ?? []) as never[]),
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(LocalCollectionPageComponent);
@@ -271,5 +282,106 @@ describe('LocalCollectionPageComponent', () => {
     );
     expect(titles).toHaveLength(1);
     expect(titles[0]).toContain('PLAYS-1');
+  });
+
+  describe('Your library / All scenes', () => {
+    const ready = {
+      instance: 'STASHDB',
+      available: [{ key: 'STASHDB', label: 'StashDB', browseOnly: false }],
+    };
+
+    function withCatalog(getPerformerDetails: ReturnType<typeof vi.fn>) {
+      return [
+        { provide: DiscoverService, useValue: { getPerformerDetails } },
+        {
+          provide: CatalogBrowseService,
+          useValue: {
+            providers$: () => of(ready),
+            providerForRequest: () => null,
+            ensureLoaded: vi.fn(),
+            instanceKey: () => 'STASHDB',
+          },
+        },
+        {
+          provide: FollowsApiService,
+          useValue: { lookup: () => of({ followable: true, follow: null }) },
+        },
+        { provide: AppNotificationsService, useValue: { show: vi.fn() } },
+      ];
+    }
+
+    it('links to all their scenes on the catalog that has them, and offers Follow', async () => {
+      const details = vi.fn().mockReturnValue(of({ id: 'sdb-1', provider: 'STASHDB' }));
+      const { root } = await render(
+        'performer',
+        { returnTo: '/library' },
+        {
+          performer: {
+            catalogLinks: [{ id: 'sdb-1', source: 'StashDB', provider: 'STASHDB' }],
+          },
+          providers: withCatalog(details),
+        },
+      );
+
+      const all = root.querySelector<HTMLAnchorElement>(
+        'a[data-testid="collection-switch-catalog"]',
+      );
+      expect(all?.textContent).toContain('All on StashDB');
+      expect(all?.getAttribute('href')).toBe(
+        '/performer/sdb-1?returnTo=%2Flibrary&provider=STASHDB',
+      );
+      expect(root.querySelector('[aria-current="page"]')?.textContent).toContain(
+        'Your library · 30',
+      );
+      expect(root.querySelector('app-follow-button')).not.toBeNull();
+      expect(root.querySelector('[data-testid="collection-note"]')).toBeNull();
+    });
+
+    it('offers no Follow for a page on a catalog other than the main one', async () => {
+      const details = vi.fn().mockReturnValue(of({ id: 'fdb-1', provider: 'FANSDB' }));
+      const { root } = await render(
+        'performer',
+        {},
+        {
+          performer: {
+            catalogLinks: [{ id: 'fdb-1', source: 'FansDB', provider: 'FANSDB' }],
+          },
+          providers: withCatalog(details),
+        },
+      );
+
+      expect(
+        root.querySelector('a[data-testid="collection-switch-catalog"]')?.textContent,
+      ).toContain('All on FansDB');
+      expect(details).toHaveBeenCalledWith('fdb-1', 'FANSDB');
+      expect(root.querySelector('app-follow-button')).toBeNull();
+    });
+
+    it('says why when they’re only linked to ThePornDB', async () => {
+      const details = vi.fn();
+      const { root } = await render(
+        'performer',
+        {},
+        {
+          performer: {
+            catalogLinks: [{ id: 'tpdb-1', source: 'ThePornDB', provider: null }],
+          },
+          providers: withCatalog(
+            details.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 404 }))),
+          ),
+        },
+      );
+
+      expect(root.querySelector('a[data-testid="collection-switch-catalog"]')).toBeNull();
+      expect(
+        root
+          .querySelector('[data-testid="collection-switch-catalog"]')
+          ?.getAttribute('aria-disabled'),
+      ).toBe('true');
+      expect(root.querySelector('[data-testid="collection-note"]')?.textContent).toContain(
+        'Linked to ThePornDB only',
+      );
+      expect(root.querySelector('app-follow-button')).toBeNull();
+    });
   });
 });

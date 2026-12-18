@@ -14,6 +14,14 @@
     <p-message severity="error" styleClass="app-page-message">{{ performerError() }}</p-message>
     <button type="button" (click)="retryPerformerLoad()">Retry</button>
   } @else if (performer(); as performer) {
+    <app-collection-switch
+      class="collection-switch-row"
+      current="catalog"
+      [libraryLink]="libraryMatch() ? ['/library/performer', libraryMatch()!.id] : null"
+      [libraryCount]="libraryMatch()?.sceneCount ?? null"
+      [catalogLabel]="catalogLabel()"
+      [queryParams]="returnToParams()"
+    />
     <section class="hero-shell">
       @if (activeCarouselImageUrl(); as backdropImage) {
         <div
@@ -196,6 +204,17 @@
         >
           Favorite studios
         </button>
+        @if (!hidingOwned()) {
+          <button
+            type="button"
+            class="filter-toggle"
+            data-testid="performer-missing-only"
+            [attr.aria-pressed]="missingOnly()"
+            (click)="onMissingOnlyChanged(!missingOnly())"
+          >
+            Not in your library
+          </button>
+        }
         <app-filter-chip label="Sort" [value]="sortValue()" neutral testId="performer-sort">
           <ng-template appFilterPanel>
             <app-filter-options
@@ -220,6 +239,16 @@
     </section>
 
     <app-owned-note [total]="scenes().length" [owned]="ownedCount()" />
+    @if (
+      missingOnly() &&
+      !hidingOwned() &&
+      !loadingScenes() &&
+      hasScenes() &&
+      shownScenes().length === 0 &&
+      !scenesHasMore()
+    ) {
+      <p class="state" data-testid="missing-only-empty">You have every one of these scenes.</p>
+    }
 
     @if (loadingScenes()) {
       <app-skeleton kind="grid" [count]="8" label="Loading scenes" />

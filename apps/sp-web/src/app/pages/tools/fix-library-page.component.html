@@ -50,6 +50,16 @@
     </a>
   }
 
+  @if (kind() === 'unmatched' && unlinkedText(); as who) {
+    <p class="notice unlinked-note" data-testid="unlinked-note">
+      <i class="pi pi-info-circle" aria-hidden="true"></i>
+      <span
+        ><strong>{{ who }}</strong> Their pages can only show the scenes in your library, not all of
+        theirs. Matching their scenes here usually links them too.</span
+      >
+    </p>
+  }
+
   @if (error(); as message) {
     <div class="notice error" role="alert">
       <i class="pi pi-exclamation-circle" aria-hidden="true"></i><span>{{ message }}</span>

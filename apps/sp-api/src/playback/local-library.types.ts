@@ -77,6 +77,28 @@ export interface LocalPerformerDto {
   sceneCount: number;
   /** Their StashDB/FansDB ids, for their catalog page. */
   catalogIds: string[];
+  /** Every catalog they're linked to in Stash, and which it is. */
+  catalogLinks: CatalogLinkDto[];
+}
+
+/** One of a library performer's or studio's catalog links. */
+export interface CatalogLinkDto {
+  id: string;
+  /** The catalog's name: StashDB, FansDB, ThePornDB, or its address. */
+  source: string;
+  /** The catalog Stashboard can browse it in, or null when it can't. */
+  provider: 'STASHDB' | 'FANSDB' | null;
+}
+
+/** The library performer or studio linked to a catalog id. */
+export interface LocalMatchDto {
+  match: { id: string; name: string; sceneCount: number } | null;
+}
+
+/** Performers and studios with scenes but not linked to any catalog. */
+export interface UnlinkedCountsDto {
+  performers: number;
+  studios: number;
 }
 
 export interface DuplicateSceneDto extends Omit<
@@ -195,6 +217,8 @@ export interface LocalStudioDto {
   children: Array<{ id: string; name: string }>;
   /** Its StashDB/FansDB ids, for its catalog page. */
   catalogIds: string[];
+  /** Every catalog it's linked to in Stash, and which it is. */
+  catalogLinks: CatalogLinkDto[];
 }
 
 export interface LocalBulkResultDto {

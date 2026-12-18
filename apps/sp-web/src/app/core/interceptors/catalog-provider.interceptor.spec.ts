@@ -91,4 +91,12 @@ describe('catalogProviderInterceptor', () => {
     await router.navigateByUrl('/scene/abc?provider=FANSDB');
     expect(providerHeaderFor('/api/scenes/abc')).toBe('FANSDB');
   });
+
+  it('keeps the provider a request names itself, like a library performer’s link', async () => {
+    await router.navigateByUrl('/scenes');
+    http.get('/api/performers/abc', { headers: { 'X-Catalog-Provider': 'STASHDB' } }).subscribe();
+    const request = httpTesting.expectOne('/api/performers/abc');
+    expect(request.request.headers.get('X-Catalog-Provider')).toBe('STASHDB');
+    request.flush({});
+  });
 });

@@ -69,8 +69,29 @@ function titles(root: HTMLElement): string[] {
 }
 
 describe('FixLibraryPageComponent', () => {
+  it('says how many performers and studios aren’t linked to a catalog', async () => {
+    const library = {
+      unlinkedCounts: vi.fn().mockReturnValue(of({ performers: 12, studios: 1 })),
+      fixCounts: vi.fn().mockReturnValue(of({ unmatched: 1, untagged: 0, unorganized: 0 })),
+      fixScenes: vi.fn(() => of(page(['u1']))),
+      identify: vi.fn(),
+      updateScene: vi.fn(),
+    };
+    const { fixture, root } = await render(library);
+
+    expect(root.querySelector('[data-testid="unlinked-note"]')?.textContent).toContain(
+      '12 performers and 1 studio aren’t linked to a catalog.',
+    );
+
+    library.unlinkedCounts.mockReturnValue(of({ performers: 0, studios: 0 }));
+    tab(root, 'No tags').click();
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="unlinked-note"]')).toBeNull();
+  });
+
   it('shows a count on each tab and loads the list for the tab picked', async () => {
     const library = {
+      unlinkedCounts: vi.fn().mockReturnValue(of({ performers: 0, studios: 0 })),
       fixCounts: vi.fn().mockReturnValue(of({ unmatched: 4, untagged: 7, unorganized: 0 })),
       fixScenes: vi.fn((kind: FixKind) => of(page(kind === 'untagged' ? ['t1'] : ['u1']))),
       identify: vi.fn(),
@@ -99,6 +120,7 @@ describe('FixLibraryPageComponent', () => {
 
   it('opens the list a Library tools count links to', async () => {
     const library = {
+      unlinkedCounts: vi.fn().mockReturnValue(of({ performers: 0, studios: 0 })),
       fixCounts: vi.fn().mockReturnValue(of({ unmatched: 0, untagged: 2, unorganized: 0 })),
       fixScenes: vi.fn(() => of(page(['t1']))),
       identify: vi.fn(),
@@ -112,6 +134,7 @@ describe('FixLibraryPageComponent', () => {
 
   it('shows more by carrying on after the scenes shown, even if some left the list', async () => {
     const library = {
+      unlinkedCounts: vi.fn().mockReturnValue(of({ performers: 0, studios: 0 })),
       fixCounts: vi.fn().mockReturnValue(of({ unmatched: 3, untagged: 0, unorganized: 0 })),
       fixScenes: vi.fn((_kind: FixKind, number: number) =>
         of(number === 1 ? page(['1', '2'], true) : page(['3'], false, 2)),
@@ -132,6 +155,7 @@ describe('FixLibraryPageComponent', () => {
 
   it('says all clear when a list is empty', async () => {
     const library = {
+      unlinkedCounts: vi.fn().mockReturnValue(of({ performers: 0, studios: 0 })),
       fixCounts: vi.fn().mockReturnValue(of({ unmatched: 0, untagged: 0, unorganized: 0 })),
       fixScenes: vi.fn().mockReturnValue(of(page([]))),
       identify: vi.fn(),
@@ -146,6 +170,7 @@ describe('FixLibraryPageComponent', () => {
 
   it('shows an error when the list cannot be loaded', async () => {
     const library = {
+      unlinkedCounts: vi.fn().mockReturnValue(of({ performers: 0, studios: 0 })),
       fixCounts: vi.fn().mockReturnValue(throwError(() => new Error('down'))),
       fixScenes: vi.fn().mockReturnValue(throwError(() => new Error('down'))),
       identify: vi.fn(),
@@ -161,6 +186,7 @@ describe('FixLibraryPageComponent', () => {
   it("ignores a list that answers after you've switched to another tab", async () => {
     const unmatched = new Subject<LocalScenePage>();
     const library = {
+      unlinkedCounts: vi.fn().mockReturnValue(of({ performers: 0, studios: 0 })),
       fixCounts: vi.fn().mockReturnValue(of({ unmatched: 1, untagged: 1, unorganized: 1 })),
       fixScenes: vi.fn((kind: FixKind) => (kind === 'unmatched' ? unmatched : of(page(['n1'])))),
       identify: vi.fn(),
@@ -180,6 +206,7 @@ describe('FixLibraryPageComponent', () => {
 
   it('reports the server reason when Identify cannot start', async () => {
     const library = {
+      unlinkedCounts: vi.fn().mockReturnValue(of({ performers: 0, studios: 0 })),
       fixCounts: vi.fn().mockReturnValue(of({ unmatched: 1, untagged: 0, unorganized: 0 })),
       fixScenes: vi.fn().mockReturnValue(of(page(['1']))),
       identify: vi
@@ -203,6 +230,7 @@ describe('FixLibraryPageComponent', () => {
 
   it('marking organized lowers the count, and a failure keeps the scene', async () => {
     const library = {
+      unlinkedCounts: vi.fn().mockReturnValue(of({ performers: 0, studios: 0 })),
       fixCounts: vi.fn().mockReturnValue(of({ unmatched: 0, untagged: 0, unorganized: 2 })),
       fixScenes: vi.fn().mockReturnValue(of(page(['1', '2']))),
       identify: vi.fn(),
@@ -232,6 +260,7 @@ describe('FixLibraryPageComponent', () => {
 
   it('reloads the list and counts once Stash finishes an Identify started here', async () => {
     const library = {
+      unlinkedCounts: vi.fn().mockReturnValue(of({ performers: 0, studios: 0 })),
       fixCounts: vi
         .fn()
         .mockReturnValueOnce(of({ unmatched: 2, untagged: 0, unorganized: 0 }))
@@ -262,6 +291,8 @@ describe('FixLibraryPageComponent', () => {
       expect(library.fixScenes).toHaveBeenLastCalledWith('unmatched', 1);
       expect(titles(root)).toEqual(['Scene 2']);
       expect(tab(root, 'Not matched').querySelector('.count-badge')?.textContent).toBe('1');
+      // Identify can link performers and studios too.
+      expect(library.unlinkedCounts).toHaveBeenCalledTimes(2);
 
       vi.advanceTimersByTime(30_000);
       expect(library.jobs).toHaveBeenCalledTimes(2);

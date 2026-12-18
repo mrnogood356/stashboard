@@ -212,6 +212,14 @@ export interface StashLocalPerformer {
   sceneCount: number;
   /** Their StashDB/FansDB ids, for their catalog page. */
   catalogIds: string[];
+  /** Every stash-box they're linked to (StashDB, FansDB, ThePornDB…). */
+  catalogLinks: StashCatalogLink[];
+}
+
+/** One stash_ids entry: the stash-box's address and the id there. */
+export interface StashCatalogLink {
+  endpoint: string;
+  id: string;
 }
 
 export interface StashLocalStudio {
@@ -224,6 +232,21 @@ export interface StashLocalStudio {
   children: Array<{ id: string; name: string }>;
   /** Its StashDB/FansDB ids (stash_ids). */
   catalogIds: string[];
+  /** Every stash-box it's linked to (StashDB, FansDB, ThePornDB…). */
+  catalogLinks: StashCatalogLink[];
+}
+
+/** A library performer or studio found by its catalog id. */
+export interface StashLocalMatch {
+  id: string;
+  name: string;
+  sceneCount: number;
+}
+
+/** Library performers and studios with scenes but no stash-box link. */
+export interface StashUnlinkedCounts {
+  performers: number;
+  studios: number;
 }
 
 export interface StashLocalSceneUpdate {
