@@ -102,10 +102,10 @@
               ></i>
               {{ header.favorite ? 'Favorite' : 'Add to favorites' }}
             </button>
-            @if (catalogPage(); as page) {
+            @if (followId(); as followId) {
               <app-follow-button
                 [kind]="kind() === 'studio' ? 'STUDIO' : 'PERFORMER'"
-                [entityId]="page.catalogId"
+                [entityId]="followId"
                 [name]="header.name"
                 [imageUrl]="header.imageUrl"
               />

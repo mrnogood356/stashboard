@@ -38,9 +38,13 @@ export interface NoCatalogPage {
 
 export type CatalogPageResult = { page: CatalogPage } | { none: NoCatalogPage };
 
-/** What a lookup needs: loads one catalog performer or studio by id. */
+/**
+ * Loads one catalog performer or studio by id, from the catalog it's linked
+ * to when that's known (null: the page's own catalog).
+ */
 export type CatalogDetailsLoader = (
   id: string,
+  provider: CatalogProviderKey | null,
 ) => Observable<{ provider?: CatalogProviderKey | null }>;
 
 const LABELS: Record<CatalogProviderKey, string> = { STASHDB: 'StashDB', FANSDB: 'FansDB' };
@@ -65,7 +69,7 @@ export function findCatalogPage(
   ];
   const failures: Array<{ link: CatalogLink; notFound: boolean }> = [];
   const lookups = ordered.map((link) =>
-    load(link.id).pipe(
+    load(link.id, link.provider).pipe(
       map((details): CatalogPageResult => {
         const provider = details.provider ?? link.provider ?? null;
         return {
@@ -170,7 +174,13 @@ const VIEW_KEY = 'stashboard.collectionView';
 /** Which side of a performer's or studio's page you picked last. */
 export type CollectionView = 'library' | 'catalog';
 
+/** This visit's pick, for when storage can't keep it (private browsing). */
+let pickedThisVisit: CollectionView | null = null;
+
 export function lastCollectionView(): CollectionView {
+  if (pickedThisVisit) {
+    return pickedThisVisit;
+  }
   try {
     return localStorage.getItem(VIEW_KEY) === 'library' ? 'library' : 'catalog';
   } catch {
@@ -179,6 +189,7 @@ export function lastCollectionView(): CollectionView {
 }
 
 export function rememberCollectionView(view: CollectionView): void {
+  pickedThisVisit = view;
   try {
     localStorage.setItem(VIEW_KEY, view);
   } catch {

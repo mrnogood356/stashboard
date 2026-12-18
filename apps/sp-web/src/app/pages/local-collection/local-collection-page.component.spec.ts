@@ -295,7 +295,12 @@ describe('LocalCollectionPageComponent', () => {
         { provide: DiscoverService, useValue: { getPerformerDetails } },
         {
           provide: CatalogBrowseService,
-          useValue: { providers$: () => of(ready), providerForRequest: () => null },
+          useValue: {
+            providers$: () => of(ready),
+            providerForRequest: () => null,
+            ensureLoaded: vi.fn(),
+            instanceKey: () => 'STASHDB',
+          },
         },
         {
           provide: FollowsApiService,
@@ -330,6 +335,26 @@ describe('LocalCollectionPageComponent', () => {
       );
       expect(root.querySelector('app-follow-button')).not.toBeNull();
       expect(root.querySelector('[data-testid="collection-note"]')).toBeNull();
+    });
+
+    it('offers no Follow for a page on a catalog other than the main one', async () => {
+      const details = vi.fn().mockReturnValue(of({ id: 'fdb-1', provider: 'FANSDB' }));
+      const { root } = await render(
+        'performer',
+        {},
+        {
+          performer: {
+            catalogLinks: [{ id: 'fdb-1', source: 'FansDB', provider: 'FANSDB' }],
+          },
+          providers: withCatalog(details),
+        },
+      );
+
+      expect(
+        root.querySelector('a[data-testid="collection-switch-catalog"]')?.textContent,
+      ).toContain('All on FansDB');
+      expect(details).toHaveBeenCalledWith('fdb-1', 'FANSDB');
+      expect(root.querySelector('app-follow-button')).toBeNull();
     });
 
     it('says why when they’re only linked to ThePornDB', async () => {

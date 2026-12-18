@@ -34,10 +34,10 @@ export function libraryCollectionRedirect(
   }
   const collection: Observable<LinkedCollection> =
     kind === 'studio' ? local.studio(id) : local.performer(id);
-  const load: CatalogDetailsLoader = (catalogId) =>
+  const load: CatalogDetailsLoader = (catalogId, provider) =>
     kind === 'studio'
-      ? discover.getStudioDetails(catalogId)
-      : discover.getPerformerDetails(catalogId);
+      ? discover.getStudioDetails(catalogId, provider)
+      : discover.getPerformerDetails(catalogId, provider);
   return collection.pipe(
     switchMap((found) => findCatalogPage(kind, found, load, () => browse.providers$())),
     // The catalog that had them, so their scenes come from it too.

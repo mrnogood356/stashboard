@@ -224,8 +224,14 @@ export class DiscoverService {
     return this.http.get<SceneFacets>(`/api/studios/${encodeURIComponent(studioId)}/facets`);
   }
 
-  getPerformerDetails(performerId: string): Observable<PerformerDetails> {
-    return this.http.get<PerformerDetails>(`/api/performers/${encodeURIComponent(performerId)}`);
+  /** With a provider, asks that catalog rather than the one the page is showing. */
+  getPerformerDetails(
+    performerId: string,
+    provider?: CatalogProviderType | null,
+  ): Observable<PerformerDetails> {
+    return this.http.get<PerformerDetails>(`/api/performers/${encodeURIComponent(performerId)}`, {
+      headers: providerHeader(provider),
+    });
   }
 
   getPerformerScenesFeed(
@@ -318,7 +324,18 @@ export class DiscoverService {
     return this.http.get<StudioFeedResponse>('/api/studios', { params });
   }
 
-  getStudioDetails(studioId: string): Observable<StudioDetails> {
-    return this.http.get<StudioDetails>(`/api/studios/${encodeURIComponent(studioId)}`);
+  /** With a provider, asks that catalog rather than the one the page is showing. */
+  getStudioDetails(
+    studioId: string,
+    provider?: CatalogProviderType | null,
+  ): Observable<StudioDetails> {
+    return this.http.get<StudioDetails>(`/api/studios/${encodeURIComponent(studioId)}`, {
+      headers: providerHeader(provider),
+    });
   }
+}
+
+/** The catalog header for one request; the interceptor keeps it. */
+function providerHeader(provider: CatalogProviderType | null | undefined): Record<string, string> {
+  return provider ? { 'X-Catalog-Provider': provider } : {};
 }

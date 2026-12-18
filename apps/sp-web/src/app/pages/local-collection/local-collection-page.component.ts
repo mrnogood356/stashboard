@@ -112,6 +112,15 @@ export class LocalCollectionPageComponent implements OnInit, OnDestroy {
   /** Why there's no catalog page. */
   protected readonly noCatalog = signal<NoCatalogPage | null>(null);
   protected readonly checkingCatalog = signal(false);
+  /**
+   * Follow, only for the main catalog's page: a follow is kept against the
+   * catalog requests go to, so a FansDB id mustn't be saved as a StashDB one.
+   */
+  protected readonly followId = computed(() => {
+    const page = this.catalogPage();
+    const main = this.browse.instanceKey();
+    return page && main && page.provider === main ? page.catalogId : null;
+  });
   protected readonly catalogQueryParams = computed(() => {
     const page = this.catalogPage();
     const returnTo = this.route.snapshot.queryParamMap.get('returnTo');
@@ -238,13 +247,14 @@ export class LocalCollectionPageComponent implements OnInit, OnDestroy {
   private findCatalog(entity: LocalPerformer | LocalStudio, token: number): void {
     const kind = this.kind();
     this.checkingCatalog.set(true);
+    this.browse.ensureLoaded();
     findCatalogPage(
       kind,
       entity,
-      (catalogId) =>
+      (catalogId, provider) =>
         kind === 'studio'
-          ? this.discover.getStudioDetails(catalogId)
-          : this.discover.getPerformerDetails(catalogId),
+          ? this.discover.getStudioDetails(catalogId, provider)
+          : this.discover.getPerformerDetails(catalogId, provider),
       () => this.browse.providers$(),
     ).subscribe({
       next: (result) => {

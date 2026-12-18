@@ -61,17 +61,14 @@ export class FixLibraryPageComponent implements OnInit, OnDestroy {
   private page = 1;
   private loadRequest = 0;
   private countsRequest = 0;
+  private unlinkedRequest = 0;
   /** Identify jobs started here; the list reloads as each one ends. */
   private readonly watchedJobs = new Set<string>();
   private watch: Subscription | null = null;
 
   ngOnInit(): void {
     this.refreshCounts();
-    this.library.unlinkedCounts().subscribe({
-      next: (unlinked) => this.unlinked.set(unlinked),
-      // Only a hint: without it the page works the same.
-      error: () => undefined,
-    });
+    this.refreshUnlinked();
     this.load(1);
   }
 
@@ -259,8 +256,23 @@ export class FixLibraryPageComponent implements OnInit, OnDestroy {
           this.watch = null;
         }
         this.refreshCounts();
+        this.refreshUnlinked();
         this.load(1, true);
       });
+  }
+
+  /** Identify can link performers and studios too, so this is redone after it. */
+  private refreshUnlinked(): void {
+    const request = ++this.unlinkedRequest;
+    this.library.unlinkedCounts().subscribe({
+      next: (unlinked) => {
+        if (request === this.unlinkedRequest) {
+          this.unlinked.set(unlinked);
+        }
+      },
+      // Only a hint: without it the page works the same.
+      error: () => undefined,
+    });
   }
 
   private refreshCounts(): void {

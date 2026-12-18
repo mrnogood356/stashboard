@@ -10,7 +10,8 @@ const CATALOG_API_PATTERN = /^\/api\/(scenes|performers|studios|discover)(\/|\?|
  * and settings never carry it, so they always use the instance provider.
  */
 export const catalogProviderInterceptor: HttpInterceptorFn = (request, next) => {
-  if (!CATALOG_API_PATTERN.test(request.url)) {
+  // A request that names its catalog (a library performer's link) keeps it.
+  if (!CATALOG_API_PATTERN.test(request.url) || request.headers.has('X-Catalog-Provider')) {
     return next(request);
   }
 

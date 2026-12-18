@@ -47,6 +47,19 @@ describe('findCatalogPage', () => {
     });
   });
 
+  it('asks each link’s own catalog for it', async () => {
+    const load = vi.fn((id: string) =>
+      id === 'fdb' ? of({ provider: 'FANSDB' as const }) : throwError(() => new Error('down')),
+    );
+    await firstValueFrom(
+      findCatalogPage('performer', { catalogLinks: [STASHDB, FANSDB] }, load, () =>
+        of(onlyStashDb),
+      ),
+    );
+    expect(load).toHaveBeenCalledWith('sdb', 'STASHDB');
+    expect(load).toHaveBeenCalledWith('fdb', 'FANSDB');
+  });
+
   it('says they aren’t linked when Stash has no catalog link', async () => {
     expect(reason(await find([], {}))).toContain('They aren’t linked to a catalog in Stash');
     expect(reason(await find([], {}, onlyStashDb, 'studio'))).toContain(
@@ -90,6 +103,19 @@ describe('findCatalogPage', () => {
 });
 
 describe('collection view', () => {
+  it('remembers the pick for this visit when storage can’t keep it', () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('private browsing');
+    });
+    try {
+      rememberCollectionView('library');
+      expect(lastCollectionView()).toBe('library');
+    } finally {
+      setItem.mockRestore();
+      rememberCollectionView('catalog');
+    }
+  });
+
   it('remembers the side picked last, the catalog until one is picked', () => {
     localStorage.removeItem('stashboard.collectionView');
     expect(lastCollectionView()).toBe('catalog');

@@ -291,6 +291,8 @@ describe('FixLibraryPageComponent', () => {
       expect(library.fixScenes).toHaveBeenLastCalledWith('unmatched', 1);
       expect(titles(root)).toEqual(['Scene 2']);
       expect(tab(root, 'Not matched').querySelector('.count-badge')?.textContent).toBe('1');
+      // Identify can link performers and studios too.
+      expect(library.unlinkedCounts).toHaveBeenCalledTimes(2);
 
       vi.advanceTimersByTime(30_000);
       expect(library.jobs).toHaveBeenCalledTimes(2);
