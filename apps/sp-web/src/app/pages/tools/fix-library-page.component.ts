@@ -3,6 +3,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { EMPTY, Subscription, catchError, interval, switchMap } from 'rxjs';
 import {
   FixCounts,
+  UnlinkedCounts,
   FixKind,
   LocalLibraryService,
   LocalSceneCard,
@@ -49,6 +50,8 @@ export class FixLibraryPageComponent implements OnInit, OnDestroy {
     listFromQuery(inject(ActivatedRoute, { optional: true })),
   );
   protected readonly counts = signal<FixCounts | null>(null);
+  /** Performers and studios no catalog link reaches; their pages show only your library. */
+  protected readonly unlinked = signal<UnlinkedCounts | null>(null);
   protected readonly items = signal<LocalSceneCard[]>([]);
   protected readonly loading = signal(false);
   protected readonly error = signal<string | null>(null);
@@ -64,11 +67,37 @@ export class FixLibraryPageComponent implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     this.refreshCounts();
+    this.library.unlinkedCounts().subscribe({
+      next: (unlinked) => this.unlinked.set(unlinked),
+      // Only a hint: without it the page works the same.
+      error: () => undefined,
+    });
     this.load(1);
   }
 
   ngOnDestroy(): void {
     this.watch?.unsubscribe();
+  }
+
+  /** "12 performers and 3 studios aren’t linked…", or null when every one is linked. */
+  protected unlinkedText(): string | null {
+    const unlinked = this.unlinked();
+    if (!unlinked) {
+      return null;
+    }
+    const parts = [
+      unlinked.performers > 0
+        ? `${unlinked.performers} ${unlinked.performers === 1 ? 'performer' : 'performers'}`
+        : null,
+      unlinked.studios > 0
+        ? `${unlinked.studios} ${unlinked.studios === 1 ? 'studio' : 'studios'}`
+        : null,
+    ].filter((part): part is string => part !== null);
+    if (parts.length === 0) {
+      return null;
+    }
+    const one = unlinked.performers + unlinked.studios === 1;
+    return `${parts.join(' and ')} ${one ? 'isn’t' : 'aren’t'} linked to a catalog.`;
   }
 
   protected hint(): string {

@@ -4,6 +4,7 @@ import { Observable, firstValueFrom, of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import { DiscoverService } from '../api/discover.service';
 import { LocalLibraryService } from '../api/local-library.service';
+import { CatalogBrowseService } from '../catalog/catalog-browse.service';
 import { libraryStudioRedirectGuard } from './library-studio-redirect.guard';
 
 function run(catalogIds: string[] | undefined, known: string[], fails = false): Promise<string> {
@@ -16,6 +17,7 @@ function run(catalogIds: string[] | undefined, known: string[], fails = false): 
             fails ? throwError(() => new Error('down')) : of({ id: '5', name: 'S', catalogIds }),
         },
       },
+      { provide: CatalogBrowseService, useValue: { providers$: () => of(null) } },
       {
         provide: DiscoverService,
         useValue: {
@@ -50,5 +52,16 @@ describe('libraryStudioRedirectGuard', () => {
     expect(await run(['x'], [])).toBe('/library/studio/5?returnTo=%2Flibrary');
     TestBed.resetTestingModule();
     expect(await run(undefined, [], true)).toBe('/library/studio/5?returnTo=%2Flibrary');
+  });
+
+  it('opens the library page when you last picked Your library', async () => {
+    localStorage.setItem('stashboard.collectionView', 'library');
+    try {
+      expect(await run(['stashdb-id'], ['stashdb-id'])).toBe(
+        '/library/studio/5?returnTo=%2Flibrary',
+      );
+    } finally {
+      localStorage.removeItem('stashboard.collectionView');
+    }
   });
 });

@@ -9,9 +9,12 @@ import {
 } from './tag-cleanup.util';
 import type {
   StashBackgroundProblemKind,
+  StashCatalogLink,
   StashProblemKind,
   StashCheckScene,
 } from '../providers/stash/stash.types';
+import { resolveCatalogProviderKey } from '../providers/catalog/catalog-provider.util';
+import { labelFor } from '../organizer/organizer-plan.util';
 import {
   computeLibraryStats,
   type LibraryStatsDto,
@@ -52,7 +55,10 @@ import {
   ChapterDto,
   MergeCandidatesDto,
   LocalScenePageDto,
+  CatalogLinkDto,
+  LocalMatchDto,
   LocalPerformerDto,
+  UnlinkedCountsDto,
   SampleSceneDto,
   PROBLEM_KINDS,
   BACKGROUND_KINDS,
@@ -372,9 +378,10 @@ export class LocalLibraryService {
         'That performer is not in your Stash library.',
       );
     }
-    const { imageVersion, ...rest } = performer;
+    const { imageVersion, catalogLinks, ...rest } = performer;
     return {
       ...rest,
+      catalogLinks: catalogLinks.map(toCatalogLinkDto),
       imageUrl: imageVersion
         ? stashMediaUrl(
             `performers/${encodeURIComponent(performer.id)}/image`,
@@ -391,9 +398,10 @@ export class LocalLibraryService {
     if (!studio) {
       throw new NotFoundException('That studio is not in your Stash library.');
     }
-    const { imageVersion, ...rest } = studio;
+    const { imageVersion, catalogLinks, ...rest } = studio;
     return {
       ...rest,
+      catalogLinks: catalogLinks.map(toCatalogLinkDto),
       imageUrl: imageVersion
         ? stashMediaUrl(
             `studios/${encodeURIComponent(studio.id)}/logo`,
@@ -401,6 +409,23 @@ export class LocalLibraryService {
           )
         : null,
     };
+  }
+
+  /** The library performer or studio linked to this catalog id, if any. */
+  async byCatalogId(
+    kind: 'performer' | 'studio',
+    catalogId: string,
+  ): Promise<LocalMatchDto> {
+    const config = await this.playback.getStashConfig();
+    return {
+      match: await this.stash.findLocalByCatalogId(config, kind, catalogId),
+    };
+  }
+
+  /** Performers and studios in the library that no catalog link reaches. */
+  async unlinkedCounts(): Promise<UnlinkedCountsDto> {
+    const config = await this.playback.getStashConfig();
+    return this.stash.countUnlinked(config);
   }
 
   performerScenes(
@@ -1646,5 +1671,14 @@ function withoutSkipped(
     scenes: left,
     count: list.count === null ? null : Math.max(0, list.count - dropped),
     ...(skipped?.size ? { skipped: skipped.size } : {}),
+  };
+}
+
+/** Names a catalog link's stash-box, and whether Stashboard can browse it. */
+function toCatalogLinkDto(link: StashCatalogLink): CatalogLinkDto {
+  return {
+    id: link.id,
+    source: labelFor(link.endpoint) || 'another catalog',
+    provider: resolveCatalogProviderKey(link.endpoint),
   };
 }

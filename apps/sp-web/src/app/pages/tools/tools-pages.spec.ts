@@ -52,6 +52,7 @@ describe('Library tools', () => {
 
   it('fix my library: shows counts, identifies a scene, and marks one organized', async () => {
     const library = {
+      unlinkedCounts: vi.fn().mockReturnValue(of({ performers: 0, studios: 0 })),
       fixCounts: vi.fn().mockReturnValue(of({ unmatched: 2, untagged: 1, unorganized: 1 })),
       fixScenes: vi.fn((kind: string) =>
         of({

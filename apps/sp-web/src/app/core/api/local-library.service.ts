@@ -1,6 +1,6 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { Observable } from 'rxjs';
+import { Observable, map } from 'rxjs';
 import { LocalSceneDetails } from './playback.service';
 
 /** A scene from your Stash library, shaped for scene cards. */
@@ -91,6 +91,30 @@ export interface LocalPerformer {
   sceneCount: number;
   /** Their StashDB/FansDB ids. Older APIs: missing. */
   catalogIds?: string[];
+  /** Every catalog they're linked to in Stash. Older APIs: missing. */
+  catalogLinks?: CatalogLink[];
+}
+
+/** One of a library performer's or studio's catalog links. */
+export interface CatalogLink {
+  id: string;
+  /** The catalog's name: StashDB, FansDB, ThePornDB, or its address. */
+  source: string;
+  /** The catalog Stashboard can browse it in, or null when it can't. */
+  provider: 'STASHDB' | 'FANSDB' | null;
+}
+
+/** The library performer or studio linked to a catalog id. */
+export interface LocalMatch {
+  id: string;
+  name: string;
+  sceneCount: number;
+}
+
+/** Performers and studios with scenes that aren't linked to any catalog. */
+export interface UnlinkedCounts {
+  performers: number;
+  studios: number;
 }
 
 export interface LocalStudio {
@@ -103,6 +127,8 @@ export interface LocalStudio {
   children: Array<{ id: string; name: string }>;
   /** Its StashDB/FansDB ids. Older APIs: missing. */
   catalogIds?: string[];
+  /** Every catalog it's linked to in Stash. Older APIs: missing. */
+  catalogLinks?: CatalogLink[];
 }
 
 export interface LocalSceneUpdate {
@@ -357,6 +383,19 @@ export class LocalLibraryService {
     return this.http.get<LocalScenePage>('/api/local/feed', {
       params: new HttpParams().set('page', page).set('seed', seed),
     });
+  }
+
+  /** The library performer or studio linked to this catalog id, or null. */
+  byCatalogId(kind: 'performer' | 'studio', catalogId: string): Observable<LocalMatch | null> {
+    return this.http
+      .get<{
+        match: LocalMatch | null;
+      }>(`/api/local/${kind === 'studio' ? 'studios' : 'performers'}/by-catalog/${enc(catalogId)}`)
+      .pipe(map((result) => result?.match ?? null));
+  }
+
+  unlinkedCounts(): Observable<UnlinkedCounts> {
+    return this.http.get<UnlinkedCounts>('/api/local/unlinked');
   }
 
   fixCounts(): Observable<FixCounts> {

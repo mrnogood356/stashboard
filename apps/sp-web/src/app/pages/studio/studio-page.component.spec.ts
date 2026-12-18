@@ -6,6 +6,7 @@ import { DiscoverService } from '../../core/api/discover.service';
 import { DiscoverItem, StudioDetails } from '../../core/api/discover.types';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import { StudioPageComponent } from './studio-page.component';
+import { LocalLibraryService, LocalMatch } from '../../core/api/local-library.service';
 
 function buildStudio(overrides: Partial<StudioDetails> = {}): StudioDetails {
   return {
@@ -62,7 +63,10 @@ describe('StudioPageComponent', () => {
     TestBed.resetTestingModule();
   });
 
-  async function renderPage(scene: DiscoverItem = buildScene()) {
+  async function renderPage(
+    scene: DiscoverItem = buildScene(),
+    extra: { items?: DiscoverItem[]; libraryMatch?: LocalMatch | null } = {},
+  ) {
     const paramMap$ = new BehaviorSubject(convertToParamMap({ studioId: 'studio-1' }));
     const queryParamMap$ = new BehaviorSubject(convertToParamMap({}));
     const discoverService = {
@@ -78,7 +82,7 @@ describe('StudioPageComponent', () => {
           perPage: 24,
           hasMore: false,
           hidden: 2,
-          items: [scene],
+          items: extra.items ?? [scene],
         }),
       ),
       searchSceneTags: vi.fn().mockReturnValue(of([])),
@@ -103,10 +107,15 @@ describe('StudioPageComponent', () => {
           useValue: discoverService,
         },
         {
+          provide: LocalLibraryService,
+          useValue: { byCatalogId: vi.fn(() => of(extra.libraryMatch ?? null)) },
+        },
+        {
           provide: ActivatedRoute,
           useValue: {
             paramMap: paramMap$.asObservable(),
             queryParamMap: queryParamMap$.asObservable(),
+            snapshot: { queryParamMap: convertToParamMap({}) },
           },
         },
         {
@@ -169,5 +178,29 @@ describe('StudioPageComponent', () => {
     const lastCall = discoverService.getScenesFeed.mock.calls.at(-1)!;
     expect(lastCall[7]).toEqual(['studio-1']);
     expect(lastCall[10]).toBe(true);
+  });
+
+  it('switches to the studio in your library, and leaves out scenes you have on request', async () => {
+    const { fixture } = await renderPage(buildScene(), {
+      libraryMatch: { id: '9', name: 'Studio One', sceneCount: 3 },
+      items: [
+        buildScene({ id: 'have', title: 'One you have', status: { state: 'AVAILABLE' } }),
+        buildScene({ id: 'want', title: 'One you don’t' }),
+      ],
+    });
+    const root = fixture.nativeElement as HTMLElement;
+
+    const mine = root.querySelector<HTMLAnchorElement>(
+      'a[data-testid="collection-switch-library"]',
+    );
+    expect(mine?.getAttribute('href')).toBe('/library/studio/9');
+    expect(mine?.textContent).toContain('Your library · 3');
+
+    expect(root.querySelectorAll('app-scene-card')).toHaveLength(2);
+    root.querySelector<HTMLButtonElement>('[data-testid="studio-missing-only"]')!.click();
+    fixture.detectChanges();
+    const cards = root.querySelectorAll('app-scene-card');
+    expect(cards).toHaveLength(1);
+    expect(cards[0].textContent).toContain('One you don’t');
   });
 });

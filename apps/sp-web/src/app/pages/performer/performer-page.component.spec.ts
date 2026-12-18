@@ -6,6 +6,7 @@ import { DiscoverService } from '../../core/api/discover.service';
 import { DiscoverItem, PerformerDetails, SceneFacets } from '../../core/api/discover.types';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import { PerformerPageComponent } from './performer-page.component';
+import { LocalLibraryService, LocalMatch } from '../../core/api/local-library.service';
 
 function buildPerformer(overrides: Partial<PerformerDetails> = {}): PerformerDetails {
   return {
@@ -83,6 +84,7 @@ describe('PerformerPageComponent', () => {
     performer: PerformerDetails = buildPerformer(),
     details?: (id: string) => Observable<PerformerDetails>,
     facets?: () => Observable<SceneFacets>,
+    extra: { items?: DiscoverItem[]; libraryMatch?: LocalMatch | null } = {},
   ) {
     const paramMap$ = new BehaviorSubject(convertToParamMap({ performerId: 'performer-1' }));
     const queryParamMap$ = new BehaviorSubject(convertToParamMap({}));
@@ -98,7 +100,7 @@ describe('PerformerPageComponent', () => {
           perPage: 24,
           hasMore: false,
           hidden: 2,
-          items: [scene],
+          items: extra.items ?? [scene],
         }),
       ),
       searchPerformerStudios: vi.fn().mockReturnValue(of([])),
@@ -122,6 +124,10 @@ describe('PerformerPageComponent', () => {
         {
           provide: DiscoverService,
           useValue: discoverService,
+        },
+        {
+          provide: LocalLibraryService,
+          useValue: { byCatalogId: vi.fn(() => of(extra.libraryMatch ?? null)) },
         },
         {
           provide: ActivatedRoute,
@@ -410,5 +416,57 @@ describe('PerformerPageComponent', () => {
       24,
       expect.objectContaining({ showHidden: true }),
     );
+  });
+
+  it('switches to the performer’s page in your library, and names the catalog', async () => {
+    const { fixture } = await renderPage(
+      buildScene(),
+      buildPerformer({ provider: 'STASHDB' } as never),
+      undefined,
+      undefined,
+      { libraryMatch: { id: '42', name: 'Performer One', sceneCount: 7 } },
+    );
+    const root = fixture.nativeElement as HTMLElement;
+
+    const mine = root.querySelector<HTMLAnchorElement>(
+      'a[data-testid="collection-switch-library"]',
+    );
+    expect(mine?.textContent).toContain('Your library · 7');
+    expect(mine?.getAttribute('href')).toBe('/library/performer/42');
+    expect(root.querySelector('[aria-current="page"]')?.textContent).toContain('All on StashDB');
+  });
+
+  it('only names the catalog when the performer isn’t in your library', async () => {
+    const { fixture } = await renderPage(
+      buildScene(),
+      buildPerformer({ provider: 'FANSDB' } as never),
+    );
+    const root = fixture.nativeElement as HTMLElement;
+
+    expect(root.querySelector('[data-testid="collection-switch"]')).toBeNull();
+    expect(root.querySelector('[data-testid="collection-source"]')?.textContent).toContain(
+      'Scenes from FansDB',
+    );
+  });
+
+  it('shows only the scenes you don’t have with Not in your library', async () => {
+    const { fixture } = await renderPage(buildScene(), buildPerformer(), undefined, undefined, {
+      items: [
+        buildScene({ id: 'have', title: 'One you have', status: { state: 'AVAILABLE' } }),
+        buildScene({ id: 'want', title: 'One you don’t' }),
+      ],
+    });
+    const root = fixture.nativeElement as HTMLElement;
+    const titles = () =>
+      Array.from(root.querySelectorAll('app-scene-card')).map((card) => card.textContent ?? '');
+    expect(titles()).toHaveLength(2);
+
+    const toggle = root.querySelector<HTMLButtonElement>('[data-testid="performer-missing-only"]')!;
+    toggle.click();
+    fixture.detectChanges();
+
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    expect(titles()).toHaveLength(1);
+    expect(titles()[0]).toContain('One you don’t');
   });
 });

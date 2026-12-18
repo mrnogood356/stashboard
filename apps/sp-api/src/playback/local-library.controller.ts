@@ -59,6 +59,7 @@ import {
   LocalSearchDto,
   LocalStudioDto,
 } from './local-library.service';
+import type { LocalMatchDto, UnlinkedCountsDto } from './local-library.types';
 import { RequiresPlayback } from './playback-feature.guard';
 import { LocalSceneDetailsDto } from './playback.service';
 
@@ -328,6 +329,28 @@ export class LocalLibraryController {
   @Get('scenes/:sceneId/related')
   related(@Param('sceneId') sceneId: string): Promise<LocalSceneCardDto[]> {
     return this.library.related(sceneId);
+  }
+
+  /** The library performer linked to a catalog performer, for its page's switch. */
+  @Get('performers/by-catalog/:catalogId')
+  performerByCatalogId(
+    @Param('catalogId') catalogId: string,
+  ): Promise<LocalMatchDto> {
+    return this.library.byCatalogId('performer', catalogId);
+  }
+
+  /** The library studio linked to a catalog studio, for its page's switch. */
+  @Get('studios/by-catalog/:catalogId')
+  studioByCatalogId(
+    @Param('catalogId') catalogId: string,
+  ): Promise<LocalMatchDto> {
+    return this.library.byCatalogId('studio', catalogId);
+  }
+
+  /** Performers and studios with scenes that aren't linked to any catalog. */
+  @Get('unlinked')
+  unlinked(): Promise<UnlinkedCountsDto> {
+    return this.library.unlinkedCounts();
   }
 
   @Get('performers/:performerId')

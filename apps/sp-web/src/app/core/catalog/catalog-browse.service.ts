@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { NavigationEnd, NavigationStart, Router } from '@angular/router';
-import { filter } from 'rxjs';
+import { Observable, catchError, filter, of, shareReplay, tap } from 'rxjs';
 
 export type CatalogProviderKey = 'STASHDB' | 'FANSDB';
 
@@ -29,6 +29,7 @@ export class CatalogBrowseService {
   private readonly providers = signal<CatalogBrowseProviders | null>(null);
   private readonly stored = signal<CatalogProviderKey | null>(readStored());
   private loadStarted = false;
+  private providersRequest: Observable<CatalogBrowseProviders | null> | null = null;
 
   readonly options = computed(() => this.providers()?.available ?? []);
   readonly hasChoice = computed(() => this.options().length > 1);
@@ -120,6 +121,23 @@ export class CatalogBrowseService {
         this.loadStarted = false;
       },
     });
+  }
+
+  /** The ready providers, loaded once; null when they couldn't be loaded. */
+  providers$(): Observable<CatalogBrowseProviders | null> {
+    const loaded = this.providers();
+    if (loaded) {
+      return of(loaded);
+    }
+    this.providersRequest ??= this.http.get<CatalogBrowseProviders>('/api/catalog/providers').pipe(
+      tap((providers) => this.providers.set(providers)),
+      catchError(() => {
+        this.providersRequest = null;
+        return of(null);
+      }),
+      shareReplay(1),
+    );
+    return this.providersRequest;
   }
 
   select(key: CatalogProviderKey): void {

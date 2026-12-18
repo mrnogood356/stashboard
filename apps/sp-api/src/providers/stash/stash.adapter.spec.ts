@@ -2764,6 +2764,87 @@ describe('StashAdapter', () => {
       });
     });
 
+    it('reads where each of a performer’s catalog links is from', async () => {
+      fetchMock.mockResolvedValueOnce(
+        ok({
+          findPerformer: {
+            id: '9',
+            name: 'Ana',
+            scene_count: 4,
+            stash_ids: [
+              { endpoint: 'https://stashdb.org/graphql', stash_id: 'sdb-1' },
+              { endpoint: 'https://theporndb.net/graphql', stash_id: 'tpdb-1' },
+              { endpoint: 'https://stashdb.org/graphql', stash_id: '' },
+            ],
+          },
+        }),
+      );
+
+      await expect(adapter.getLocalPerformer(config, '9')).resolves.toEqual(
+        expect.objectContaining({
+          catalogIds: ['sdb-1', 'tpdb-1'],
+          catalogLinks: [
+            { endpoint: 'https://stashdb.org/graphql', id: 'sdb-1' },
+            { endpoint: 'https://theporndb.net/graphql', id: 'tpdb-1' },
+          ],
+        }),
+      );
+      expect(sentBody(0).query).toContain('stash_ids { endpoint stash_id }');
+    });
+
+    it('finds the library studio linked to a catalog id, the one with most scenes', async () => {
+      fetchMock.mockResolvedValueOnce(
+        ok({
+          findStudios: {
+            studios: [
+              { id: '1', name: 'Harbor', scene_count: 2 },
+              { id: '2', name: 'Harbor Light', scene_count: 9 },
+            ],
+          },
+        }),
+      );
+
+      await expect(
+        adapter.findLocalByCatalogId(config, 'studio', 'sdb-9'),
+      ).resolves.toEqual({ id: '2', name: 'Harbor Light', sceneCount: 9 });
+      expect(sentBody(0).query).toContain('findStudios(');
+      expect(sentBody(0).variables).toEqual({
+        filter: {
+          stash_id_endpoint: { stash_id: 'sdb-9', modifier: 'EQUALS' },
+        },
+      });
+    });
+
+    it('finds no library performer for a catalog id nobody is linked to', async () => {
+      fetchMock.mockResolvedValueOnce(
+        ok({ findPerformers: { performers: [] } }),
+      );
+
+      await expect(
+        adapter.findLocalByCatalogId(config, 'performer', 'sdb-9'),
+      ).resolves.toBeNull();
+      expect(sentBody(0).query).toContain('performer_filter: $filter');
+    });
+
+    it('counts performers and studios with scenes but no catalog link', async () => {
+      fetchMock.mockResolvedValueOnce(
+        ok({ findPerformers: { count: 12 }, findStudios: { count: 3 } }),
+      );
+
+      await expect(adapter.countUnlinked(config)).resolves.toEqual({
+        performers: 12,
+        studios: 3,
+      });
+      const unlinked = {
+        stash_id_endpoint: { modifier: 'IS_NULL' },
+        scene_count: { value: 0, modifier: 'GREATER_THAN' },
+      };
+      expect(sentBody(0).variables).toEqual({
+        performers: unlinked,
+        studios: unlinked,
+      });
+    });
+
     it('falls back to fewer performer fields on older Stash', async () => {
       fetchMock
         .mockResolvedValueOnce(

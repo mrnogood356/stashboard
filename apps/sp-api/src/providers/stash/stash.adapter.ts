@@ -14,6 +14,8 @@ import {
   type StashLocalLibrarySceneItem,
   type StashLocalLibraryScenePage,
   type StashLocalLibraryScenePageConfig,
+  type StashCatalogLink,
+  type StashLocalMatch,
   type StashLocalPerformer,
   type StashLocalSceneCard,
   type StashLocalSceneDetails,
@@ -27,6 +29,7 @@ import {
   type StashLocalStudioOption,
   type StashLocalTagOption,
   type StashProtectedAssetResponse,
+  type StashUnlinkedCounts,
   type StashSceneFeedDirection,
   type StashSceneFeedSort,
   type StashSceneMarker,
@@ -886,7 +889,7 @@ export class StashAdapter extends StashLibraryToolsApi {
     if (!id) {
       return null;
     }
-    const full = `id name disambiguation gender birthdate death_date country details favorite image_path scene_count stash_ids { stash_id }`;
+    const full = `id name disambiguation gender birthdate death_date country details favorite image_path scene_count stash_ids { endpoint stash_id }`;
     const basic = `id name gender favorite image_path scene_count`;
     const performer = await this.queryWithFallback(
       config,
@@ -916,14 +919,7 @@ export class StashAdapter extends StashLibraryToolsApi {
       imageVersion: stashImageVersion(performer.image_path, { realOnly: true }),
       sceneCount:
         typeof performer.scene_count === 'number' ? performer.scene_count : 0,
-      catalogIds: Array.isArray(performer.stash_ids)
-        ? performer.stash_ids.flatMap((entry) => {
-            const stashId = this.normalizeOptionalString(
-              (entry as { stash_id?: unknown } | null)?.stash_id,
-            );
-            return stashId ? [stashId] : [];
-          })
-        : [],
+      ...this.catalogLinksOf(performer.stash_ids),
     };
   }
 
@@ -935,7 +931,7 @@ export class StashAdapter extends StashLibraryToolsApi {
     if (!id) {
       return null;
     }
-    const full = `id name favorite image_path scene_count stash_ids { stash_id } parent_studio { id name } child_studios { id name }`;
+    const full = `id name favorite image_path scene_count stash_ids { endpoint stash_id } parent_studio { id name } child_studios { id name }`;
     const basic = `id name image_path scene_count parent_studio { id name } child_studios { id name }`;
     const studio = await this.queryWithFallback(
       config,
@@ -971,14 +967,104 @@ export class StashAdapter extends StashLibraryToolsApi {
             return entry ? [entry] : [];
           })
         : [],
-      catalogIds: Array.isArray(studio.stash_ids)
-        ? studio.stash_ids.flatMap((entry) => {
-            const stashId = this.normalizeOptionalString(
-              (entry as { stash_id?: unknown } | null)?.stash_id,
-            );
-            return stashId ? [stashId] : [];
-          })
-        : [],
+      ...this.catalogLinksOf(studio.stash_ids),
+    };
+  }
+
+  /** Their stash_ids: the ids alone (for the catalog page) and where each is from. */
+  private catalogLinksOf(value: unknown): {
+    catalogIds: string[];
+    catalogLinks: StashCatalogLink[];
+  } {
+    const catalogLinks = (Array.isArray(value) ? value : []).flatMap(
+      (entry) => {
+        const link = entry as { stash_id?: unknown; endpoint?: unknown } | null;
+        const id = this.normalizeOptionalString(link?.stash_id);
+        return id
+          ? [
+              {
+                id,
+                endpoint: this.normalizeOptionalString(link?.endpoint) ?? '',
+              },
+            ]
+          : [];
+      },
+    );
+    return { catalogIds: catalogLinks.map((link) => link.id), catalogLinks };
+  }
+
+  /**
+   * The library performer or studio linked to this catalog id, if any. With
+   * more than one, the one with the most scenes.
+   */
+  async findLocalByCatalogId(
+    config: StashAdapterBaseConfig,
+    kind: 'performer' | 'studio',
+    catalogId: string,
+  ): Promise<StashLocalMatch | null> {
+    const stashId = this.normalizeOptionalString(catalogId);
+    if (!stashId) {
+      return null;
+    }
+    const [query, list, filterName] =
+      kind === 'studio'
+        ? ['findStudios', 'studios', 'StudioFilterType']
+        : ['findPerformers', 'performers', 'PerformerFilterType'];
+    const payload = await this.executeQuery(
+      config,
+      `query LocalByCatalogId($filter: ${filterName}) {
+        ${query}(filter: { per_page: 10 }, ${kind}_filter: $filter) {
+          ${list} { id name scene_count }
+        }
+      }`,
+      {
+        filter: {
+          stash_id_endpoint: { stash_id: stashId, modifier: 'EQUALS' },
+        },
+      },
+      false,
+    );
+    const data = payload.data as Record<string, unknown> | null | undefined;
+    const rows = (data?.[query] as Record<string, unknown> | undefined)?.[list];
+    const matches = (Array.isArray(rows) ? rows : []).flatMap((row) => {
+      const entry = row as Record<string, unknown> | null;
+      const id = this.normalizeOptionalString(entry?.id);
+      const name = this.normalizeOptionalString(entry?.name);
+      if (!id || !name) {
+        return [];
+      }
+      const sceneCount =
+        typeof entry?.scene_count === 'number' ? entry.scene_count : 0;
+      return [{ id, name, sceneCount }];
+    });
+    return matches.sort((a, b) => b.sceneCount - a.sceneCount)[0] ?? null;
+  }
+
+  /** Performers and studios with scenes in the library but no stash-box link. */
+  async countUnlinked(
+    config: StashAdapterBaseConfig,
+  ): Promise<StashUnlinkedCounts> {
+    const unlinked = {
+      stash_id_endpoint: { modifier: 'IS_NULL' },
+      scene_count: { value: 0, modifier: 'GREATER_THAN' },
+    };
+    const payload = await this.executeQuery(
+      config,
+      `query UnlinkedCounts($performers: PerformerFilterType, $studios: StudioFilterType) {
+        findPerformers(filter: { per_page: 1 }, performer_filter: $performers) { count }
+        findStudios(filter: { per_page: 1 }, studio_filter: $studios) { count }
+      }`,
+      { performers: unlinked, studios: unlinked },
+      false,
+    );
+    const data = payload.data as Record<string, unknown> | null | undefined;
+    const count = (key: string) => {
+      const value = (data?.[key] as { count?: unknown } | undefined)?.count;
+      return typeof value === 'number' ? value : 0;
+    };
+    return {
+      performers: count('findPerformers'),
+      studios: count('findStudios'),
     };
   }
 

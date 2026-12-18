@@ -14,6 +14,14 @@
     <p-message severity="error" styleClass="app-page-message">{{ studioError() }}</p-message>
     <button pButton type="button" (click)="retryStudioLoad()">Retry</button>
   } @else if (studio(); as studio) {
+    <app-collection-switch
+      class="collection-switch-row"
+      current="catalog"
+      [libraryLink]="libraryMatch() ? ['/library/studio', libraryMatch()!.id] : null"
+      [libraryCount]="libraryMatch()?.sceneCount ?? null"
+      [catalogLabel]="catalogLabel()"
+      [queryParams]="returnToParams()"
+    />
     <section class="hero-shell">
       @if (activeStudioImageUrl(); as backdropImage) {
         <div
@@ -242,6 +250,17 @@
             />
           </ng-template>
         </app-filter-chip>
+        @if (!hidingOwned()) {
+          <button
+            type="button"
+            class="filter-toggle"
+            data-testid="studio-missing-only"
+            [attr.aria-pressed]="missingOnly()"
+            (click)="onMissingOnlyChanged(!missingOnly())"
+          >
+            Not in your library
+          </button>
+        }
         <app-filter-chip label="Sort" [value]="sortValue()" neutral testId="studio-sort">
           <ng-template appFilterPanel>
             <app-filter-options
@@ -266,6 +285,16 @@
     </section>
 
     <app-owned-note [total]="scenes().length" [owned]="ownedCount()" />
+    @if (
+      missingOnly() &&
+      !hidingOwned() &&
+      !loadingScenes() &&
+      hasScenes() &&
+      shownScenes().length === 0 &&
+      !scenesHasMore()
+    ) {
+      <p class="state" data-testid="missing-only-empty">You have every one of these scenes.</p>
+    }
 
     @if (loadingScenes()) {
       <app-skeleton kind="grid" [count]="8" label="Loading scenes" />

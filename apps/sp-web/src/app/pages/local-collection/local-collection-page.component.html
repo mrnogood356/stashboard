@@ -8,6 +8,20 @@
     {{ backLabel() }}
   </a>
 
+  @if (!loading() && !error()) {
+    <app-collection-switch
+      class="collection-switch-row"
+      current="library"
+      [libraryCount]="header()?.sceneCount ?? null"
+      [catalogLink]="catalogPage() ? ['/' + kind(), catalogPage()!.catalogId] : null"
+      [catalogQueryParams]="catalogQueryParams()"
+      [catalogLabel]="catalogPage()?.label ?? null"
+      [checking]="checkingCatalog()"
+      [note]="noCatalog()?.reason ?? null"
+      [offerSettings]="noCatalog()?.offerSettings ?? false"
+    />
+  }
+
   @if (loading()) {
     <div class="hero-skeleton" role="status" aria-label="Loading">
       <div class="avatar-skeleton" [class.studio]="kind() === 'studio'"></div>
@@ -88,6 +102,14 @@
               ></i>
               {{ header.favorite ? 'Favorite' : 'Add to favorites' }}
             </button>
+            @if (catalogPage(); as page) {
+              <app-follow-button
+                [kind]="kind() === 'studio' ? 'STUDIO' : 'PERFORMER'"
+                [entityId]="page.catalogId"
+                [name]="header.name"
+                [imageUrl]="header.imageUrl"
+              />
+            }
             @if (kind() === 'performer' && playbackOn()) {
               <a
                 class="action secondary"
