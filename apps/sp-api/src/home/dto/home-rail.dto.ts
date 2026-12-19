@@ -8,6 +8,7 @@ import {
   type SceneTagMatchMode,
   type SortDirection,
 } from '../../scenes/dto/scenes-query.dto';
+import type { HomeRowSort, HomeRowSortOption } from '../home-row-sort';
 
 export const HOME_RAIL_KEY_VALUES = [
   'FAVORITE_STUDIOS',
@@ -111,6 +112,8 @@ export class HomeRowDisplayDto {
   seeAll!: boolean;
   /** How many scenes; null keeps the row's own count. */
   limit!: number | null;
+  /** The order of its scenes; null keeps the row's own. */
+  sort!: HomeRowSort | null;
 }
 
 export const DEFAULT_HOME_ROW_DISPLAY: HomeRowDisplayDto = {
@@ -124,6 +127,7 @@ export const DEFAULT_HOME_ROW_DISPLAY: HomeRowDisplayDto = {
   devices: 'all',
   seeAll: true,
   limit: null,
+  sort: null,
 };
 
 export class HomeRailDto {
@@ -140,4 +144,8 @@ export class HomeRailDto {
   deletable!: boolean;
   config!: HomeRailSceneConfigDto;
   display!: HomeRowDisplayDto;
+  /** The orders this row can show its scenes in. */
+  sortOptions!: HomeRowSortOption[];
+  /** The order it uses until another is picked. */
+  defaultSort!: HomeRowSort;
 }

@@ -27,6 +27,8 @@ import {
   HomeRailItem,
   HomeRowDisplay,
   HomeRowGalleryItem,
+  HomeRowSort,
+  HomeRowSortOption,
   NO_SEE_ALL_ROW_KEYS,
 } from '../../core/api/home.types';
 
@@ -147,7 +149,13 @@ export class HomeRowsEditorComponent implements OnChanges, OnDestroy {
                 ? 'Your library'
                 : 'Catalog';
     const parts = [from];
-    if (row.kind === 'CUSTOM') {
+    const chosen = this.display(row).sort;
+    if (chosen && chosen !== row.defaultSort) {
+      const label = this.sortOptions(row).find((option) => option.value === chosen)?.label;
+      if (label) {
+        parts.push(label.toLowerCase());
+      }
+    } else if (row.kind === 'CUSTOM') {
       parts.push(SORT_LABEL[row.config.sort] ?? row.config.sort.toLowerCase());
       const filters = row.config.tagIds.length + row.config.studioIds.length;
       if (filters > 0) {
@@ -279,6 +287,21 @@ export class HomeRowsEditorComponent implements OnChanges, OnDestroy {
   protected setCount(row: HomeRailConfig, value: string): void {
     const count = Number(value);
     this.setDisplay(row, { limit: count === row.config.limit ? null : count });
+  }
+
+  protected sortOptions(row: HomeRailConfig): HomeRowSortOption[] {
+    return row.sortOptions ?? [];
+  }
+
+  /** The order the row shows now: the one picked, or its own. */
+  protected sortOf(row: HomeRailConfig): HomeRowSort | null {
+    return this.display(row).sort ?? row.defaultSort ?? null;
+  }
+
+  protected setSort(row: HomeRailConfig, value: string): void {
+    const sort = value as HomeRowSort;
+    // The row's own order is saved as no choice, so it follows the row.
+    this.setDisplay(row, { sort: sort === row.defaultSort ? null : sort });
   }
 
   protected remove(row: HomeRailConfig): void {

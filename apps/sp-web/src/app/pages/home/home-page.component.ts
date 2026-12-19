@@ -61,6 +61,12 @@ import {
   HomeRowDisplay,
   SaveHomeRailPayload,
 } from '../../core/api/home.types';
+import {
+  catalogSortFor,
+  chosenRowSort,
+  librarySortFor,
+  wantedSortFor,
+} from '../../core/api/home-row-sort';
 import { AuthStateStore } from '../../core/api/auth-state.store';
 import { readUserCache, writeUserCache } from '../../core/cache/user-cache';
 import { RuntimeHealthService } from '../../core/api/runtime-health.service';
@@ -728,7 +734,10 @@ export class HomePageComponent implements OnInit, OnDestroy {
     const before = this.railConfigs().find((r) => r.id === row.id);
     this.railConfigs.update((rows) => rows.map((r) => (r.id === row.id ? row : r)));
     writeUserCache(this.cacheUser(), HOME_CACHE_RAILS_KEY, this.railConfigs());
-    if (before && rowLimit(before) !== rowLimit(row)) {
+    if (
+      before &&
+      (rowLimit(before) !== rowLimit(row) || chosenRowSort(before) !== chosenRowSort(row))
+    ) {
       this.loadSingleRailSafe(row).subscribe((result) => this.applyRailResult(result));
     }
   }
@@ -1180,12 +1189,13 @@ export class HomePageComponent implements OnInit, OnDestroy {
       );
     }
 
+    const chosen = catalogSortFor(chosenRowSort(rail));
     return this.discoverService
       .getScenesFeed(
         1,
         rowLimit(rail),
-        rail.config.sort,
-        rail.config.direction,
+        chosen?.sort ?? rail.config.sort,
+        chosen?.direction ?? rail.config.direction,
         rail.config.tagIds,
         rail.config.tagIds.length > 0 ? (rail.config.tagMode ?? 'OR') : undefined,
         rail.config.favorites ?? undefined,
@@ -1209,7 +1219,8 @@ export class HomePageComponent implements OnInit, OnDestroy {
     queryParams: Record<string, string>;
   } | null {
     if (rail.key === 'STILL_WAITING') {
-      return { path: '/acquisition', queryParams: {} };
+      const sort = wantedSortFor(chosenRowSort(rail));
+      return { path: '/acquisition', queryParams: sort ? { sort } : {} };
     }
 
     if (rail.key === 'COMING_SOON') {
@@ -1229,16 +1240,24 @@ export class HomePageComponent implements OnInit, OnDestroy {
     }
 
     if (rail.source === 'STASHDB') {
+      const chosen = catalogSortFor(chosenRowSort(rail));
       return {
         path: '/scenes',
-        queryParams: this.buildDiscoverySeeAllQueryParams(rail.config),
+        queryParams: {
+          ...this.buildDiscoverySeeAllQueryParams(rail.config),
+          ...(chosen ? { sort: chosen.sort, dir: chosen.direction } : {}),
+        },
       };
     }
 
     if (rail.source === 'STASH') {
+      const chosen = librarySortFor(chosenRowSort(rail));
       return {
         path: '/library',
-        queryParams: this.buildLibrarySeeAllQueryParams(rail.config),
+        queryParams: {
+          ...this.buildLibrarySeeAllQueryParams(rail.config),
+          ...(chosen ? { sort: chosen.sort, dir: chosen.direction } : {}),
+        },
       };
     }
 

@@ -3,6 +3,14 @@ import { FollowsService } from '../follows/follows.service';
 import { SuggestionsService } from '../suggestions/suggestions.service';
 import { HomeRowCache, rulesStamp } from './home-row-cache';
 import {
+  HOME_ROW_SORT_VALUES,
+  type HomeRowSort,
+  librarySortFor,
+  reorderPicked,
+  rowSortChoices,
+  wantedSortFor,
+} from './home-row-sort';
+import {
   BadRequestException,
   ConflictException,
   Injectable,
@@ -443,6 +451,8 @@ export class HomeService {
           existingRail.source,
           payload.config,
         ) as unknown as Prisma.InputJsonValue,
+        // The order picked in the form wins over one picked in Customize.
+        display: { ...readRowDisplay(existingRail.display), sort: null },
       },
     });
     this.logger.log(`Saved the Home rail “${updated.title}”.`);
@@ -480,6 +490,14 @@ export class HomeService {
     // An empty name, or the row's own name, means "use the row's own name".
     const title = next.title?.trim() ?? '';
     next.title = title && title !== rail.title ? title : null;
+    if (change.sort !== undefined && change.sort !== null) {
+      const choices = rowSortChoices(this.toDto(rail));
+      if (!choices.options.some((option) => option.value === change.sort)) {
+        throw new BadRequestException('This row can’t be sorted that way.');
+      }
+      // The row's own order is kept as "no choice", so it follows the row.
+      next.sort = change.sort === choices.defaultSort ? null : change.sort;
+    }
     const updated = await this.prisma.homeRail.update({
       where: { id },
       data: { display: next as unknown as Prisma.InputJsonValue },
@@ -645,7 +663,23 @@ export class HomeService {
     };
   }
 
-  private loadRailContent(rail: HomeRail): Promise<HomeRailContentDto> {
+  private async loadRailContent(rail: HomeRail): Promise<HomeRailContentDto> {
+    const content = await this.loadRailScenes(rail);
+    if (
+      (rail.key && PICKED_ROW_KEYS.has(rail.key)) ||
+      rail.source === HomeRailSource.HYBRID
+    ) {
+      // These rows pick their scenes their own way; a chosen order only
+      // changes the order of the ones picked.
+      return {
+        ...content,
+        items: reorderPicked(content.items, readRowDisplay(rail.display).sort),
+      };
+    }
+    return content;
+  }
+
+  private loadRailScenes(rail: HomeRail): Promise<HomeRailContentDto> {
     switch (rail.key) {
       case HomeRailKey.STILL_WAITING:
         return this.getStillWaitingRailContent(rail);
@@ -1001,6 +1035,7 @@ export class HomeService {
         1,
         this.railLimit(rail),
         'ANY',
+        { sort: wantedSortFor(readRowDisplay(rail.display).sort) },
       );
 
       return {
@@ -1179,11 +1214,13 @@ export class HomeService {
         ?.config ?? null,
     );
 
+    const chosen = librarySortFor(readRowDisplay(rail.display).sort);
+
     try {
       const items = await this.libraryService.getScenesPreview(
         this.railLimit(rail),
-        config.sort,
-        config.direction,
+        chosen?.sort ?? config.sort,
+        chosen?.direction ?? config.direction,
         config.titleQuery ?? undefined,
         config.tagIds,
         config.tagIds.length > 0 ? (config.tagMode ?? 'OR') : undefined,
@@ -1386,6 +1423,17 @@ export class HomeService {
     const source = this.ensureInSet(rail.source, HOME_RAIL_SOURCE_VALUES);
     const display = readRowDisplay(rail.display);
 
+    const config = this.normalizeSceneRailConfig(
+      source,
+      rail.config,
+      defaults?.config ?? null,
+    );
+    const { options: sortOptions, defaultSort } = rowSortChoices({
+      key: rail.key ?? null,
+      source,
+      config,
+    });
+
     return {
       id: rail.id,
       key: rail.key ?? null,
@@ -1401,12 +1449,10 @@ export class HomeService {
       sortOrder: rail.sortOrder,
       editable: rail.kind === HomeRailKind.CUSTOM,
       deletable: rail.kind === HomeRailKind.CUSTOM || isStockRow(rail.key),
-      config: this.normalizeSceneRailConfig(
-        source,
-        rail.config,
-        defaults?.config ?? null,
-      ),
+      config,
       display,
+      sortOptions,
+      defaultSort,
     };
   }
 
@@ -2063,6 +2109,20 @@ export class HomeService {
   }
 }
 
+/** Rows that pick their own scenes (most played, shuffled, soonest…). */
+const PICKED_ROW_KEYS: ReadonlySet<HomeRailKey> = new Set([
+  HomeRailKey.UNWATCHED_LIBRARY,
+  HomeRailKey.MOST_PLAYED_LIBRARY,
+  HomeRailKey.CONTINUE_WATCHING,
+  HomeRailKey.REDISCOVER,
+  HomeRailKey.TOP_RATED,
+  HomeRailKey.QUICK_PICKS,
+  HomeRailKey.LIBRARY_4K,
+  HomeRailKey.COMING_SOON,
+  HomeRailKey.YOU_MAY_ENJOY,
+  HomeRailKey.FOLLOWING,
+]);
+
 function isStockRow(key: HomeRailKey | null): boolean {
   return STOCK_HOME_ROWS.some((row) => row.key === key);
 }
@@ -2106,6 +2166,9 @@ export function readRowDisplay(value: unknown): HomeRowDisplayDto {
     devices: oneOf('devices', HOME_ROW_DEVICE_VALUES),
     seeAll: bool('seeAll'),
     limit,
+    sort: HOME_ROW_SORT_VALUES.includes(saved.sort as HomeRowSort)
+      ? (saved.sort as HomeRowSort)
+      : null,
   };
 }
 

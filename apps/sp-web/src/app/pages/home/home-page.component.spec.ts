@@ -9,7 +9,13 @@ import { DownloadHandoffApiService } from '../../core/api/download-handoff.servi
 import { SceneExplorerItem, ScenesFeedResponse } from '../../core/api/discover.types';
 import { HomeService } from '../../core/api/home.service';
 import { LocalLibraryService } from '../../core/api/local-library.service';
-import { HomeRailConfig, HomeRailContentResponse, HomeRailItem } from '../../core/api/home.types';
+import {
+  DEFAULT_HOME_ROW_DISPLAY,
+  HomeRailConfig,
+  HomeRailContentResponse,
+  HomeRailItem,
+  HomeRowDisplay,
+} from '../../core/api/home.types';
 import { RuntimeHealthService } from '../../core/api/runtime-health.service';
 import { RuntimeHealthResponse } from '../../core/api/runtime-health.types';
 import { SetupStatusStore } from '../../core/api/setup-status.store';
@@ -141,8 +147,12 @@ describe('HomePageComponent', () => {
     username?: string;
     /** Settings → Hidden → "Scenes you already have". */
     hideOwned?: boolean;
+    /** Each row's look, by row id. */
+    display?: Record<string, Partial<HomeRowDisplay>>;
+    /** Rows after the two every test has. */
+    extraRails?: HomeRailConfig[];
   }) {
-    const rails: HomeRailConfig[] = [
+    const baseRails: HomeRailConfig[] = [
       {
         id: 'rail-stashdb',
         key: null,
@@ -194,7 +204,13 @@ describe('HomePageComponent', () => {
           limit: 16,
         },
       },
+      ...(options?.extraRails ?? []),
     ];
+    const rails = baseRails.map((rail) =>
+      options?.display?.[rail.id]
+        ? { ...rail, display: { ...DEFAULT_HOME_ROW_DISPLAY, ...options.display[rail.id] } }
+        : rail,
+    );
 
     const homeRailItemsById: Record<string, HomeRailContentResponse> =
       options?.homeRailItemsById ?? {
@@ -345,6 +361,66 @@ describe('HomePageComponent', () => {
     expect(libraryLink?.getAttribute('href')).toContain('tags=tag-2');
     expect(libraryLink?.getAttribute('href')).toContain('studios=studio-2');
     expect(runtimeHealthService.ensureStarted).toHaveBeenCalledTimes(1);
+  });
+
+  it('loads and links each row in the order picked for it', async () => {
+    const stillWaiting: HomeRailConfig = {
+      id: 'rail-waiting',
+      key: 'STILL_WAITING',
+      kind: 'BUILTIN',
+      source: 'STASH',
+      contentType: 'SCENES',
+      title: 'Still Waiting',
+      subtitle: null,
+      enabled: true,
+      sortOrder: 2,
+      editable: false,
+      deletable: false,
+      config: {
+        sort: 'CREATED_AT',
+        direction: 'DESC',
+        titleQuery: null,
+        tagIds: [],
+        tagNames: [],
+        tagMode: null,
+        studioIds: [],
+        studioNames: [],
+        favoritePerformersOnly: false,
+        favoriteStudiosOnly: false,
+        favoriteTagsOnly: false,
+        limit: 16,
+      },
+    };
+    const { fixture, discoverService } = await renderPage({
+      extraRails: [stillWaiting],
+      homeRailItemsById: {
+        'rail-stash': { items: [buildRailItem()], message: null },
+        'rail-waiting': { items: [buildRailItem({ id: 'w-1' })], message: null },
+      },
+      display: {
+        'rail-stashdb': { sort: 'RELEASED_OLD' },
+        'rail-stash': { sort: 'TITLE' },
+        'rail-waiting': { sort: 'ADDED' },
+      },
+    });
+
+    expect(discoverService.getScenesFeed).toHaveBeenCalledWith(
+      1,
+      16,
+      'DATE',
+      'ASC',
+      ['tag-1'],
+      'AND',
+      'ALL',
+      ['studio-1'],
+    );
+    const link = (title: string) =>
+      railSectionByTitle(fixture, title).querySelector('.see-all-link')?.getAttribute('href') ?? '';
+    expect(link('Discovery Rail')).toContain('sort=DATE');
+    expect(link('Discovery Rail')).toContain('dir=ASC');
+    expect(link('Library Rail')).toContain('sort=TITLE');
+    expect(link('Library Rail')).toContain('dir=ASC');
+    expect(link('Still Waiting')).toContain('/acquisition?sort=requested-desc');
   });
 
   it('renders Home rails through the shared scene card and preserves request routing', async () => {

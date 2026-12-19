@@ -1635,7 +1635,9 @@ describe('HomeService', () => {
       const result = await service.getRailContent('waiting');
 
       // Same list, filter and order as /acquisition, cut to the rail's size.
-      expect(acquisitionGetScenesFeedMock).toHaveBeenCalledWith(1, 16, 'ANY');
+      expect(acquisitionGetScenesFeedMock).toHaveBeenCalledWith(1, 16, 'ANY', {
+        sort: 'status',
+      });
       expect(sceneIndexFindManyMock).not.toHaveBeenCalled();
       expect(result.message).toBeNull();
       expect(result.items.map((item) => item.id)).toEqual([

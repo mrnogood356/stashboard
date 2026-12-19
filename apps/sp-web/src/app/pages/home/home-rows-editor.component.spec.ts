@@ -42,13 +42,16 @@ describe('HomeRowsEditorComponent', () => {
     vi.restoreAllMocks();
   });
 
-  async function render(service: Partial<Record<keyof HomeService, unknown>>) {
+  async function render(
+    service: Partial<Record<keyof HomeService, unknown>>,
+    rows: HomeRailConfig[] = [row('a'), row('b', { enabled: false }), row('c')],
+  ) {
     await TestBed.configureTestingModule({
       imports: [HomeRowsEditorComponent],
       providers: [{ provide: HomeService, useValue: service }],
     }).compileComponents();
     const fixture = TestBed.createComponent(HomeRowsEditorComponent);
-    fixture.componentRef.setInput('rows', [row('a'), row('b', { enabled: false }), row('c')]);
+    fixture.componentRef.setInput('rows', rows);
     fixture.detectChanges();
     // The sheet sits at the end of the page while it's open.
     return { fixture, root: document.body };
@@ -221,5 +224,46 @@ describe('HomeRowsEditorComponent', () => {
       .click();
 
     expect(deleteRail).toHaveBeenCalledWith('x');
+  });
+
+  it('sorts a row its own way, and saves the row’s own order as no choice', async () => {
+    const stillWaiting = row('w', {
+      key: 'STILL_WAITING',
+      title: 'Still Waiting',
+      defaultSort: 'OWN',
+      sortOptions: [
+        { value: 'OWN', label: 'Download status' },
+        { value: 'ADDED', label: 'Recently added' },
+        { value: 'TITLE', label: 'Title A–Z' },
+      ],
+    });
+    const updateRowDisplay = vi
+      .fn()
+      .mockImplementation((id: string, change: object) =>
+        of({ ...stillWaiting, display: { ...change } }),
+      );
+    const { fixture, root } = await render({ updateRowDisplay }, [stillWaiting]);
+
+    (
+      root.querySelector('[aria-label="Change how Still Waiting looks"]') as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    const select = root.querySelector('[data-testid="sort-by"]') as HTMLSelectElement;
+    expect(Array.from(select.options).map((option) => option.textContent?.trim())).toEqual([
+      'Download status',
+      'Recently added',
+      'Title A–Z',
+    ]);
+    expect(select.value).toBe('OWN');
+
+    select.value = 'ADDED';
+    select.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(updateRowDisplay).toHaveBeenCalledWith('w', { sort: 'ADDED' });
+    expect(root.textContent).toContain('Wanted · recently added · 16 scenes');
+
+    select.value = 'OWN';
+    select.dispatchEvent(new Event('change'));
+    expect(updateRowDisplay).toHaveBeenLastCalledWith('w', { sort: null });
   });
 });
