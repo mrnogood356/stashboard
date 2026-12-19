@@ -164,7 +164,7 @@ describe('PerformerPageComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
 
-    return { fixture, discoverService, paramMap$ };
+    return { fixture, discoverService, paramMap$, queryParamMap$ };
   }
 
   it('shows one photo at a time, with arrows and a swipe to the others', async () => {
@@ -529,5 +529,25 @@ describe('PerformerPageComponent', () => {
     expect(root.querySelector('[data-testid="performer-studio"]')?.textContent).toContain(
       'Old Studio',
     );
+  });
+
+  it('names a studio picked after the facets failed to load', async () => {
+    const { fixture, discoverService, queryParamMap$ } = await renderPage(
+      buildScene(),
+      buildPerformer(),
+      undefined,
+      () => throwError(() => new Error('facets down')),
+      { studioDetails: (id) => of({ id, name: 'Old Studio' } as StudioDetails) },
+    );
+    expect(discoverService.getStudioDetails).not.toHaveBeenCalled();
+
+    queryParamMap$.next(convertToParamMap({ studios: 'studio-old' }));
+    fixture.detectChanges();
+
+    expect(discoverService.getStudioDetails.mock.calls[0][0]).toBe('studio-old');
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelector('[data-testid="performer-studio"]')
+        ?.textContent,
+    ).toContain('Old Studio');
   });
 });

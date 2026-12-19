@@ -145,6 +145,8 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
   /** Name lookups for picked studios the facets left unnamed. */
   private studioNameRequests = new Subscription();
   private readonly studioNamesAsked = new Set<string>();
+  /** This performer's facets came back or failed: they'll name no more studios. */
+  private facetsSettled = false;
   /** Closed: a catalog switch still finishing does nothing more. */
   private destroyed = false;
   private studioSearchSubscription: Subscription | null = null;
@@ -782,6 +784,7 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
     this.studioNameRequests.unsubscribe();
     this.studioNameRequests = new Subscription();
     this.studioNamesAsked.clear();
+    this.facetsSettled = false;
     this.facets.set(null);
     this.facetsLoading.set(true);
     this.facetsRequest = this.discoverService
@@ -791,12 +794,16 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
         next: (facets) => {
           if (this.performerId() === performerId) {
             this.facets.set(facets);
+            this.facetsSettled = true;
             this.nameStudiosFromFacets(facets);
             this.lookUpUnnamedStudios(performerId);
           }
         },
         // Without counts the lists still hold what's picked.
-        error: () => this.lookUpUnnamedStudios(performerId),
+        error: () => {
+          this.facetsSettled = true;
+          this.lookUpUnnamedStudios(performerId);
+        },
       });
   }
 
@@ -1172,9 +1179,9 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
         })),
       );
       this.studioSelectedIds.set(state.studioIds);
-      // Facets already in: they won't name these, so ask now.
+      // Facets already in (or failed): they won't name these, so ask now.
       const performerId = this.performerId();
-      if (performerId && this.facets() && !this.facetsLoading()) {
+      if (performerId && this.facetsSettled) {
         this.lookUpUnnamedStudios(performerId);
       }
     }
