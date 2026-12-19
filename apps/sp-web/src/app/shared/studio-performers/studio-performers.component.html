@@ -41,7 +41,7 @@
             <a
               class="performer"
               [routerLink]="['/performer', performer.id]"
-              [queryParams]="returnTo ? { returnTo: returnTo } : {}"
+              [queryParams]="performerQueryParams()"
               [attr.data-testid]="'studio-performer-' + performer.id"
             >
               @if (performer.cardImageUrl || performer.imageUrl) {

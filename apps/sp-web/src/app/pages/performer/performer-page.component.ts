@@ -754,6 +754,24 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
     this.resetScenesAndReload();
   }
 
+  /**
+   * A studio picked from the address (a studio's Performers list) is known
+   * only by its id until now: name it, so the Studio chip doesn't show the id.
+   */
+  private nameStudiosFromFacets(facets: SceneFacets): void {
+    const names = new Map(facets.studios.map((studio) => [studio.id, studio.name]));
+    const picked = this.selectedStudios();
+    if (picked.some((studio) => studio.label === studio.id && names.has(studio.id))) {
+      this.selectedStudios.set(
+        picked.map((studio) =>
+          studio.label === studio.id && names.has(studio.id)
+            ? { ...studio, label: names.get(studio.id)! }
+            : studio,
+        ),
+      );
+    }
+  }
+
   private loadFacets(performerId: string): void {
     // Cancelled first, so its finishing doesn't end this load's spinner.
     this.facetsRequest?.unsubscribe();
@@ -766,6 +784,7 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
         next: (facets) => {
           if (this.performerId() === performerId) {
             this.facets.set(facets);
+            this.nameStudiosFromFacets(facets);
           }
         },
         // Without counts the lists still hold what's picked.
@@ -1100,10 +1119,13 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
       const previousLabels = new Map(
         this.selectedStudios().map((studio) => [studio.id, studio.label]),
       );
+      const facetNames = new Map(
+        (this.facets()?.studios ?? []).map((studio) => [studio.id, studio.name]),
+      );
       this.selectedStudios.set(
         state.studioIds.map((id) => ({
           id,
-          label: previousLabels.get(id) ?? id,
+          label: previousLabels.get(id) ?? facetNames.get(id) ?? id,
         })),
       );
       this.studioSelectedIds.set(state.studioIds);

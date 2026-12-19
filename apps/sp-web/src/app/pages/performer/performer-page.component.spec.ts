@@ -84,10 +84,14 @@ describe('PerformerPageComponent', () => {
     performer: PerformerDetails = buildPerformer(),
     details?: (id: string) => Observable<PerformerDetails>,
     facets?: () => Observable<SceneFacets>,
-    extra: { items?: DiscoverItem[]; libraryMatch?: LocalMatch | null } = {},
+    extra: {
+      items?: DiscoverItem[];
+      libraryMatch?: LocalMatch | null;
+      query?: Record<string, string>;
+    } = {},
   ) {
     const paramMap$ = new BehaviorSubject(convertToParamMap({ performerId: 'performer-1' }));
-    const queryParamMap$ = new BehaviorSubject(convertToParamMap({}));
+    const queryParamMap$ = new BehaviorSubject(convertToParamMap(extra.query ?? {}));
     const discoverService = {
       getPerformerFacets: vi.fn(
         facets ?? (() => of<SceneFacets>({ total: 0, scanned: 0, tags: [], studios: [] })),
@@ -468,5 +472,35 @@ describe('PerformerPageComponent', () => {
     expect(toggle.getAttribute('aria-pressed')).toBe('true');
     expect(titles()).toHaveLength(1);
     expect(titles()[0]).toContain('One you don’t');
+  });
+
+  it('opens on one studio’s scenes from that studio’s list, named in the Studio chip', async () => {
+    const { fixture, discoverService } = await renderPage(
+      buildScene(),
+      buildPerformer(),
+      undefined,
+      () =>
+        of<SceneFacets>({
+          total: 4,
+          scanned: 4,
+          tags: [],
+          studios: [{ id: 'studio-1', name: 'Studio One', count: 4 }],
+        }),
+      { query: { studios: 'studio-1' } },
+    );
+    const root = fixture.nativeElement as HTMLElement;
+
+    expect(discoverService.getPerformerScenesFeed).toHaveBeenLastCalledWith(
+      'performer-1',
+      1,
+      24,
+      expect.objectContaining({ studioIds: ['studio-1'] }),
+    );
+    expect(root.querySelector('[data-testid="performer-studio"]')?.textContent).toContain(
+      'Studio One',
+    );
+    expect(root.querySelector('[data-testid="performer-studio"]')?.textContent).not.toContain(
+      'studio-1',
+    );
   });
 });
