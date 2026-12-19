@@ -165,11 +165,12 @@ function librarySortOf(config: RowLike['config']): HomeRowSort | null {
 }
 
 function catalogSortOf(config: RowLike['config']): HomeRowSort | null {
-  if (config.sort === 'TRENDING') {
-    return 'TRENDING';
-  }
   const key = `${config.sort} ${config.direction}`;
   switch (key) {
+    // The Trending choice is most trending first; the other way round is
+    // the row's own order.
+    case 'TRENDING DESC':
+      return 'TRENDING';
     case 'DATE DESC':
       return 'RELEASED_NEW';
     case 'DATE ASC':

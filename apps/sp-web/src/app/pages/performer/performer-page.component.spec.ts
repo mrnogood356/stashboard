@@ -550,4 +550,32 @@ describe('PerformerPageComponent', () => {
         ?.textContent,
     ).toContain('Old Studio');
   });
+
+  it('keeps a looked-up studio name when Back brings a cleared studio back', async () => {
+    const { fixture, discoverService, queryParamMap$ } = await renderPage(
+      buildScene(),
+      buildPerformer({ provider: 'FANSDB' }),
+      undefined,
+      undefined,
+      {
+        query: { studios: 'studio-old' },
+        studioDetails: (id) => of({ id, name: 'Old Studio' } as StudioDetails),
+      },
+    );
+    const chip = () =>
+      (fixture.nativeElement as HTMLElement).querySelector('[data-testid="performer-studio"]')
+        ?.textContent ?? '';
+    fixture.detectChanges();
+    expect(chip()).toContain('Old Studio');
+    // The page's current catalog, as the facets use: none named here.
+    expect(discoverService.getStudioDetails).toHaveBeenCalledWith('studio-old');
+
+    queryParamMap$.next(convertToParamMap({}));
+    fixture.detectChanges();
+    queryParamMap$.next(convertToParamMap({ studios: 'studio-old' }));
+    fixture.detectChanges();
+
+    expect(chip()).toContain('Old Studio');
+    expect(discoverService.getStudioDetails).toHaveBeenCalledTimes(1);
+  });
 });

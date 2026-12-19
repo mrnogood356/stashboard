@@ -14,6 +14,7 @@ import type { StashAdapter } from '../providers/stash/stash.adapter';
 import type { SceneStatusService } from '../scene-status/scene-status.service';
 import type { ScenesService } from '../scenes/scenes.service';
 import { HomeService, readRowDisplay } from './home.service';
+import { rowSortChoices } from './home-row-sort';
 
 const now = new Date('2026-10-30T00:00:00.000Z');
 
@@ -482,6 +483,26 @@ describe('Home rows', () => {
           }),
         }),
       );
+    });
+
+    it('keeps a catalog row saved as least trending first as its own order', () => {
+      const own = rowSortChoices({
+        key: null,
+        source: 'STASHDB',
+        config: { sort: 'TRENDING', direction: 'ASC' },
+      });
+      expect(own.defaultSort).toBe('OWN');
+      expect(own.options[0]).toEqual({
+        value: 'OWN',
+        label: 'The row’s own order',
+      });
+      expect(
+        rowSortChoices({
+          key: null,
+          source: 'STASHDB',
+          config: { sort: 'TRENDING', direction: 'DESC' },
+        }).defaultSort,
+      ).toBe('TRENDING');
     });
   });
 });

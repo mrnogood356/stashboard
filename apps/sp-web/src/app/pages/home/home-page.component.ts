@@ -133,6 +133,8 @@ interface RailLoadResult {
    * instead of scenes ("Nothing … comes out soon"): that's its real content.
    */
   failed?: boolean;
+  /** Which load of this row it answers; only the newest is shown. */
+  load?: number;
 }
 
 interface RailContentState {
@@ -265,6 +267,8 @@ export class HomePageComponent implements OnInit, OnDestroy {
   protected readonly formStudioSelectedIdsModel = signal<string[]>([]);
 
   private readonly hideOwned = inject(HideOwnedService);
+  /** How many times each row has been asked for, so an older answer is dropped. */
+  private readonly railLoads = new Map<string, number>();
   protected readonly railItemsById = signal<Record<string, HomeRailItem[]>>({});
   protected readonly railErrorsById = signal<Record<string, string>>({});
   protected readonly requestModalOpen = signal(false);
@@ -1129,21 +1133,28 @@ export class HomePageComponent implements OnInit, OnDestroy {
 
   /** Loads one rail, never errors, and gives up after a timeout so one slow rail can't block Home. */
   private loadSingleRailSafe(rail: HomeRailConfig) {
+    const load = (this.railLoads.get(rail.id) ?? 0) + 1;
+    this.railLoads.set(rail.id, load);
     return this.loadSingleRail(rail).pipe(
       timeout({ first: HomePageComponent.RAIL_LOAD_TIMEOUT_MS }),
-      map((response): RailLoadResult => response),
+      map((response): RailLoadResult => ({ ...response, load })),
       catchError(() =>
         of<RailLoadResult>({
           id: rail.id,
           items: [],
           error: this.railLoadErrorMessage(rail),
           failed: true,
+          load,
         }),
       ),
     );
   }
 
   private applyRailResult(result: RailLoadResult): void {
+    if (result.load !== undefined && result.load !== this.railLoads.get(result.id)) {
+      // A newer load of this row (a new sort or count) is on its way.
+      return;
+    }
     const shown = this.railItemsById()[result.id];
     if (result.failed && shown && this.withoutOwned(shown).length > 0) {
       // The refresh failed, but last visit's scenes are still worth showing.

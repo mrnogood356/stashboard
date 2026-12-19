@@ -145,6 +145,8 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
   /** Name lookups for picked studios the facets left unnamed. */
   private studioNameRequests = new Subscription();
   private readonly studioNamesAsked = new Set<string>();
+  /** Names the lookups found, kept so a studio brought back by Back is named. */
+  private readonly studioNamesFound = new Map<string, string>();
   /** This performer's facets came back or failed: they'll name no more studios. */
   private facetsSettled = false;
   /** Closed: a catalog switch still finishing does nothing more. */
@@ -784,6 +786,7 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
     this.studioNameRequests.unsubscribe();
     this.studioNameRequests = new Subscription();
     this.studioNamesAsked.clear();
+    this.studioNamesFound.clear();
     this.facetsSettled = false;
     this.facets.set(null);
     this.facetsLoading.set(true);
@@ -818,15 +821,16 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
     if (unnamed.length === 0) {
       return;
     }
-    const provider = this.performer()?.provider ?? null;
     for (const studio of unnamed) {
       this.studioNamesAsked.add(studio.id);
       this.studioNameRequests.add(
-        this.discoverService.getStudioDetails(studio.id, provider).subscribe({
+        // No catalog named: like the facets, it asks the page's current one.
+        this.discoverService.getStudioDetails(studio.id).subscribe({
           next: (details) => {
             if (this.performerId() !== performerId || !details.name) {
               return;
             }
+            this.studioNamesFound.set(studio.id, details.name);
             this.selectedStudios.update((picked) =>
               picked.map((chip) =>
                 chip.id === studio.id && chip.label === chip.id
@@ -1175,7 +1179,8 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
       this.selectedStudios.set(
         state.studioIds.map((id) => ({
           id,
-          label: previousLabels.get(id) ?? facetNames.get(id) ?? id,
+          label:
+            previousLabels.get(id) ?? facetNames.get(id) ?? this.studioNamesFound.get(id) ?? id,
         })),
       );
       this.studioSelectedIds.set(state.studioIds);

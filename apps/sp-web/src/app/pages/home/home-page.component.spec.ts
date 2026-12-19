@@ -423,6 +423,28 @@ describe('HomePageComponent', () => {
     expect(link('Still Waiting')).toContain('/acquisition?sort=requested-desc');
   });
 
+  it('shows the newest sort’s scenes when an older load of the row answers last', async () => {
+    const { fixture, homeService } = await renderPage();
+    const page = fixture.componentInstance as unknown as {
+      railConfigs: () => HomeRailConfig[];
+      onRowChanged(row: HomeRailConfig): void;
+    };
+    const byTitle = new Subject<HomeRailContentResponse>();
+    const byOldest = new Subject<HomeRailContentResponse>();
+    homeService.getRailItems.mockReturnValueOnce(byTitle).mockReturnValueOnce(byOldest);
+    const row = page.railConfigs().find((rail) => rail.id === 'rail-stash')!;
+
+    page.onRowChanged({ ...row, display: { ...DEFAULT_HOME_ROW_DISPLAY, sort: 'TITLE' } });
+    page.onRowChanged({ ...row, display: { ...DEFAULT_HOME_ROW_DISPLAY, sort: 'RELEASED_OLD' } });
+    byOldest.next({ items: [buildRailItem({ id: 'o', title: 'Oldest First' })], message: null });
+    byTitle.next({ items: [buildRailItem({ id: 't', title: 'Title First' })], message: null });
+    fixture.detectChanges();
+
+    const text = railSectionByTitle(fixture, 'Library Rail').textContent ?? '';
+    expect(text).toContain('Oldest First');
+    expect(text).not.toContain('Title First');
+  });
+
   it('renders Home rails through the shared scene card and preserves request routing', async () => {
     const { fixture } = await renderPage();
     const component = fixture.componentInstance as any;
