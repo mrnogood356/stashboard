@@ -142,6 +142,9 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
   private detailsRequest: Subscription | null = null;
   /** The performer's facets on their way; a newer load cancels it. */
   private facetsRequest: Subscription | null = null;
+  /** Name lookups for picked studios the facets left unnamed. */
+  private studioNameRequests = new Subscription();
+  private readonly studioNamesAsked = new Set<string>();
   /** Closed: a catalog switch still finishing does nothing more. */
   private destroyed = false;
   private studioSearchSubscription: Subscription | null = null;
@@ -351,6 +354,7 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
     this.detailsRequest?.unsubscribe();
     this.libraryMatchRequest?.unsubscribe();
     this.facetsRequest?.unsubscribe();
+    this.studioNameRequests.unsubscribe();
     this.studioSearchSubscription?.unsubscribe();
     this.tagSearchSubscription?.unsubscribe();
     if (this.observer && this.sentinelElement) {
@@ -775,6 +779,9 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
   private loadFacets(performerId: string): void {
     // Cancelled first, so its finishing doesn't end this load's spinner.
     this.facetsRequest?.unsubscribe();
+    this.studioNameRequests.unsubscribe();
+    this.studioNameRequests = new Subscription();
+    this.studioNamesAsked.clear();
     this.facets.set(null);
     this.facetsLoading.set(true);
     this.facetsRequest = this.discoverService
@@ -785,11 +792,47 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
           if (this.performerId() === performerId) {
             this.facets.set(facets);
             this.nameStudiosFromFacets(facets);
+            this.lookUpUnnamedStudios(performerId);
           }
         },
         // Without counts the lists still hold what's picked.
-        error: () => undefined,
+        error: () => this.lookUpUnnamedStudios(performerId),
       });
+  }
+
+  /**
+   * Facets come from the performer's newest 500 scenes, so an older studio
+   * can still be known only by its id: ask the catalog for its name.
+   */
+  private lookUpUnnamedStudios(performerId: string): void {
+    const unnamed = this.selectedStudios().filter(
+      (studio) => studio.label === studio.id && !this.studioNamesAsked.has(studio.id),
+    );
+    if (unnamed.length === 0) {
+      return;
+    }
+    const provider = this.performer()?.provider ?? null;
+    for (const studio of unnamed) {
+      this.studioNamesAsked.add(studio.id);
+      this.studioNameRequests.add(
+        this.discoverService.getStudioDetails(studio.id, provider).subscribe({
+          next: (details) => {
+            if (this.performerId() !== performerId || !details.name) {
+              return;
+            }
+            this.selectedStudios.update((picked) =>
+              picked.map((chip) =>
+                chip.id === studio.id && chip.label === chip.id
+                  ? { ...chip, label: details.name }
+                  : chip,
+              ),
+            );
+          },
+          // The chip keeps the id; the filter works either way.
+          error: () => undefined,
+        }),
+      );
+    }
   }
 
   protected onMissingOnlyChanged(missingOnly: boolean): void {
@@ -1129,6 +1172,11 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
         })),
       );
       this.studioSelectedIds.set(state.studioIds);
+      // Facets already in: they won't name these, so ask now.
+      const performerId = this.performerId();
+      if (performerId && this.facets() && !this.facetsLoading()) {
+        this.lookUpUnnamedStudios(performerId);
+      }
     }
 
     if (tagsChanged) {

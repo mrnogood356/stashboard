@@ -1,9 +1,14 @@
 import { HiddenContentService } from '../../core/api/hidden-content.service';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
-import { BehaviorSubject, Observable, Subject, of } from 'rxjs';
+import { BehaviorSubject, Observable, Subject, of, throwError } from 'rxjs';
 import { DiscoverService } from '../../core/api/discover.service';
-import { DiscoverItem, PerformerDetails, SceneFacets } from '../../core/api/discover.types';
+import {
+  DiscoverItem,
+  PerformerDetails,
+  SceneFacets,
+  StudioDetails,
+} from '../../core/api/discover.types';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import { PerformerPageComponent } from './performer-page.component';
 import { LocalLibraryService, LocalMatch } from '../../core/api/local-library.service';
@@ -88,6 +93,7 @@ describe('PerformerPageComponent', () => {
       items?: DiscoverItem[];
       libraryMatch?: LocalMatch | null;
       query?: Record<string, string>;
+      studioDetails?: (id: string) => Observable<StudioDetails>;
     } = {},
   ) {
     const paramMap$ = new BehaviorSubject(convertToParamMap({ performerId: 'performer-1' }));
@@ -109,6 +115,7 @@ describe('PerformerPageComponent', () => {
       ),
       searchPerformerStudios: vi.fn().mockReturnValue(of([])),
       searchSceneTags: vi.fn().mockReturnValue(of([])),
+      getStudioDetails: vi.fn(extra.studioDetails ?? (() => throwError(() => new Error('no')))),
     };
 
     await TestBed.configureTestingModule({
@@ -501,6 +508,26 @@ describe('PerformerPageComponent', () => {
     );
     expect(root.querySelector('[data-testid="performer-studio"]')?.textContent).not.toContain(
       'studio-1',
+    );
+  });
+
+  it('names a studio the facets miss, so its chip doesn’t show the id', async () => {
+    const { fixture, discoverService } = await renderPage(
+      buildScene(),
+      buildPerformer(),
+      undefined,
+      undefined,
+      {
+        query: { studios: 'studio-old' },
+        studioDetails: (id) => of({ id, name: 'Old Studio' } as StudioDetails),
+      },
+    );
+    const root = fixture.nativeElement as HTMLElement;
+    fixture.detectChanges();
+
+    expect(discoverService.getStudioDetails.mock.calls[0][0]).toBe('studio-old');
+    expect(root.querySelector('[data-testid="performer-studio"]')?.textContent).toContain(
+      'Old Studio',
     );
   });
 });
