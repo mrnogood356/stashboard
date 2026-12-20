@@ -615,7 +615,11 @@ function createPrismaMock(config: {
     prisma: {
       sceneIndex,
       sceneStashAlias: {
-        findMany: jest.fn().mockResolvedValue(config.aliases ?? []),
+        findMany: jest.fn(async (args?: { where?: Record<string, unknown> }) =>
+          (config.aliases ?? []).filter((alias) =>
+            matchesWhere(alias as unknown as SceneIndexRow, args?.where),
+          ),
+        ),
       },
       librarySceneIndex,
       sceneIndexSummary,
@@ -1314,6 +1318,54 @@ describe('IndexingService', () => {
       await run(prisma);
 
       expect(await requestIds(prisma)).toEqual(['scene-b']);
+    });
+
+    it('follows a long chain of scenes marked the same', async () => {
+      // scene-b, link-1 … link-12, scene-a: each the same as the next.
+      const chain = [
+        'scene-b',
+        ...Array.from({ length: 12 }, (_, i) => `link-${i + 1}`),
+        'scene-a',
+      ];
+      const { prisma } = createPrismaMock({
+        sceneIndexRows: [requested('scene-b')],
+        requestRows: [requestRow('scene-b')],
+        aliases: chain
+          .slice(1)
+          .map((aliasOf, i) => ({ stashId: chain[i], aliasOf })),
+      });
+      getMovieSnapshotMock.mockResolvedValue([
+        { movieId: 5, stashId: 'scene-a', hasFile: false },
+      ]);
+
+      await run(prisma);
+
+      expect(await requestIds(prisma)).toEqual(['scene-b']);
+    });
+
+    it("keeps the request when Stash can't answer for a scene it is the same as", async () => {
+      // scene-1 is the same as scene-m, which is the same as scene-2.
+      const { prisma } = createPrismaMock({
+        sceneIndexRows: [requested('scene-1')],
+        requestRows: [requestRow('scene-1')],
+        aliases: [
+          { stashId: 'scene-1', aliasOf: 'scene-m' },
+          { stashId: 'scene-m', aliasOf: 'scene-2' },
+        ],
+      });
+      getMovieSnapshotMock.mockResolvedValue([
+        { movieId: 5, stashId: 'other', hasFile: false },
+      ]);
+      findScenesByStashIdMock.mockImplementation(async (id: string) => {
+        if (id === 'scene-2') {
+          throw new Error('Stash timed out');
+        }
+        return [];
+      });
+
+      await run(prisma);
+
+      expect(await requestIds(prisma)).toEqual(['scene-1']);
     });
 
     it('clears a scene shown as requested with no request behind it', async () => {

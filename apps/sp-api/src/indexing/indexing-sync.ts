@@ -388,7 +388,13 @@ export abstract class IndexingSync extends IndexingCore {
     // Whisparr or Stash may have the scene under one it is the same as,
     // directly or through another.
     const sameScene = await this.sameSceneGroups(candidates);
-    const groupOf = (stashId: string) => sameScene.get(stashId) ?? [stashId];
+    if (!sameScene) {
+      this.logger.warn(
+        'Kept every request this time: a chain of scenes marked the same was too long to follow.',
+      );
+      candidates = [];
+    }
+    const groupOf = (stashId: string) => sameScene?.get(stashId) ?? [stashId];
     candidates = candidates.filter(
       (stashId) => !groupOf(stashId).some((id) => whisparrStashIds.has(id)),
     );
@@ -425,20 +431,23 @@ export abstract class IndexingSync extends IndexingCore {
         groupIds(candidates),
         'whisparr-removed',
       );
-      const nowInStash = await inStash(groupIds(candidates), askedAt);
-      const answered = await this.prisma.sceneIndex.findMany({
-        where: {
-          stashId: { in: candidates },
-          stashAvailable: false,
-          stashLastSyncedAt: { gte: askedAt },
-        },
-        select: { stashId: true },
-      });
-      dropIds = answered
-        .map((row) => row.stashId)
-        .filter(
-          (stashId) => !groupOf(stashId).some((id) => nowInStash.has(id)),
-        );
+      // Every scene in the group must have a fresh "not in Stash" answer: one
+      // Stash couldn't answer for isn't known to be missing.
+      const answeredMissing = new Set(
+        (
+          await this.prisma.sceneIndex.findMany({
+            where: {
+              stashId: { in: groupIds(candidates) },
+              stashAvailable: false,
+              stashLastSyncedAt: { gte: askedAt },
+            },
+            select: { stashId: true },
+          })
+        ).map((row) => row.stashId),
+      );
+      dropIds = candidates.filter((stashId) =>
+        groupOf(stashId).every((id) => answeredMissing.has(id)),
+      );
     }
 
     // The delete and the index clear happen in one hold of the index write
@@ -490,7 +499,7 @@ export abstract class IndexingSync extends IndexingCore {
    */
   private async sameSceneGroups(
     stashIds: string[],
-  ): Promise<Map<string, string[]>> {
+  ): Promise<Map<string, string[]> | null> {
     const parent = new Map<string, string>();
     const find = (id: string): string => {
       let root = id;
@@ -506,8 +515,10 @@ export abstract class IndexingSync extends IndexingCore {
 
     const seen = new Set(stashIds);
     let frontier = [...seen];
-    // A few steps cover any real chain of merged scenes.
-    for (let step = 0; step < 8 && frontier.length > 0; step += 1) {
+    // Follow the links until no new scene turns up. The step limit only
+    // guards against a runaway; if it's hit, the group isn't known in full.
+    let step = 0;
+    for (; step < 1_000 && frontier.length > 0; step += 1) {
       const links = await this.prisma.sceneStashAlias.findMany({
         where: {
           OR: [{ stashId: { in: frontier } }, { aliasOf: { in: frontier } }],
@@ -524,6 +535,10 @@ export abstract class IndexingSync extends IndexingCore {
         }
       }
       frontier = next;
+    }
+
+    if (frontier.length > 0) {
+      return null;
     }
 
     const members = new Map<string, string[]>();
