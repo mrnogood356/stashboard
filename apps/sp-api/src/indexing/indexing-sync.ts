@@ -119,9 +119,14 @@ export abstract class IndexingSync extends IndexingCore {
     };
   }
 
+  /**
+   * `answers`, when given, gets what Stash said for each scene it answered
+   * for in this refresh (true: Stash has it). One it couldn't is left out.
+   */
   protected async refreshStashAvailabilityForStashIds(
     stashIds: string[],
     reason: string,
+    answers?: Map<string, boolean>,
   ): Promise<SyncRunSummary> {
     const [config, activeCatalogProviderKey] = await Promise.all([
       this.getStashConfig(),
@@ -215,6 +220,7 @@ export abstract class IndexingSync extends IndexingCore {
           continue;
         }
 
+        answers?.set(result.stashId, result.stashAvailable);
         patches.push({
           stashId: result.stashId,
           stashAvailable: result.stashAvailable,
@@ -400,15 +406,11 @@ export abstract class IndexingSync extends IndexingCore {
     );
     // A scene the index already shows in Stash keeps its request, so owned
     // scenes aren't looked up in Stash on every check.
-    const inStash = async (ids: string[], since?: Date) =>
+    const inStash = async (ids: string[]) =>
       new Set(
         (
           await this.prisma.sceneIndex.findMany({
-            where: {
-              stashId: { in: ids },
-              stashAvailable: true,
-              ...(since ? { stashLastSyncedAt: { gte: since } } : {}),
-            },
+            where: { stashId: { in: ids }, stashAvailable: true },
             select: { stashId: true },
           })
         ).map((row) => row.stashId),
@@ -426,27 +428,16 @@ export abstract class IndexingSync extends IndexingCore {
       // The index can be behind Stash (say, a scene that arrived while
       // Stashboard was off), so ask Stash now; a scene it couldn't answer for
       // is left for the next check.
-      const askedAt = new Date();
+      const answers = new Map<string, boolean>();
       await this.refreshStashAvailabilityForStashIds(
         groupIds(candidates),
         'whisparr-removed',
+        answers,
       );
-      // Every scene in the group must have a fresh "not in Stash" answer: one
-      // Stash couldn't answer for isn't known to be missing.
-      const answeredMissing = new Set(
-        (
-          await this.prisma.sceneIndex.findMany({
-            where: {
-              stashId: { in: groupIds(candidates) },
-              stashAvailable: false,
-              stashLastSyncedAt: { gte: askedAt },
-            },
-            select: { stashId: true },
-          })
-        ).map((row) => row.stashId),
-      );
+      // Every scene in the group must be answered "not in Stash" by this
+      // lookup: one Stash couldn't answer for isn't known to be missing.
       dropIds = candidates.filter((stashId) =>
-        groupOf(stashId).every((id) => answeredMissing.has(id)),
+        groupOf(stashId).every((id) => answers.get(id) === false),
       );
     }
 

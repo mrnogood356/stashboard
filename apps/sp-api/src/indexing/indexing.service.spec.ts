@@ -1254,6 +1254,28 @@ describe('IndexingService', () => {
       expect(await requestIds(prisma)).toEqual(['scene-1']);
     });
 
+    it("doesn't count an older Stash answer when this lookup fails", async () => {
+      // An answer saved no earlier than this check's lookup (the same
+      // millisecond, say) mustn't pass for one Stash gave now.
+      const { prisma } = createPrismaMock({
+        sceneIndexRows: [
+          requested('scene-1', {
+            stashAvailable: false,
+            stashLastSyncedAt: new Date(Date.now() + 60_000),
+          }),
+        ],
+        requestRows: [requestRow('scene-1')],
+      });
+      getMovieSnapshotMock.mockResolvedValue([
+        { movieId: 5, stashId: 'other', hasFile: false },
+      ]);
+      findScenesByStashIdMock.mockRejectedValue(new Error('Stash is down'));
+
+      await run(prisma);
+
+      expect(await requestIds(prisma)).toEqual(['scene-1']);
+    });
+
     it('keeps a request made after the check read Whisparr', async () => {
       const { prisma } = createPrismaMock({
         sceneIndexRows: [requested('scene-new', { whisparrMovieId: 99 })],
