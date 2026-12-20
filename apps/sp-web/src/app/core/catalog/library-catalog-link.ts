@@ -174,25 +174,30 @@ const VIEW_KEY = 'stashboard.collectionView';
 /** Which side of a performer's or studio's page you picked last. */
 export type CollectionView = 'library' | 'catalog';
 
-/** This visit's pick, for when storage can't keep it (private browsing). */
-let pickedThisVisit: CollectionView | null = null;
+/** A pick storage couldn't save (private browsing): it lasts for this visit. */
+let unsavedPick: CollectionView | null = null;
+/** The last pick this visit, for when storage can't be read at all. */
+let lastPick: CollectionView | null = null;
 
 export function lastCollectionView(): CollectionView {
-  if (pickedThisVisit) {
-    return pickedThisVisit;
-  }
   try {
-    return localStorage.getItem(VIEW_KEY) === 'library' ? 'library' : 'catalog';
+    const stored = localStorage.getItem(VIEW_KEY);
+    // What storage holds wins whenever it can be read.
+    if (stored === 'library' || stored === 'catalog') {
+      return stored;
+    }
+    return unsavedPick ?? 'catalog';
   } catch {
-    return 'catalog';
+    return lastPick ?? 'catalog';
   }
 }
 
 export function rememberCollectionView(view: CollectionView): void {
-  pickedThisVisit = view;
+  lastPick = view;
   try {
     localStorage.setItem(VIEW_KEY, view);
+    unsavedPick = null;
   } catch {
-    // Private browsing: it lasts for this visit only.
+    unsavedPick = view;
   }
 }

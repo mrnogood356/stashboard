@@ -43,6 +43,14 @@ describe('HomeRowCache', () => {
     });
   });
 
+  it('builds again when the row’s sort changed in the same millisecond', async () => {
+    const rows = cache();
+    const load = jest.fn().mockResolvedValue(content('x'));
+    await rows.get(rail(), load);
+    await rows.get(rail({ display: { sort: 'TITLE' } }), load);
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
   it('builds again when the row changed, it is too old, or what it hides changed', async () => {
     const rows = cache();
     const load = jest.fn().mockResolvedValue(content('x'));

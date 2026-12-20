@@ -1,9 +1,14 @@
 import { HiddenContentService } from '../../core/api/hidden-content.service';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
-import { BehaviorSubject, Observable, Subject, of } from 'rxjs';
+import { BehaviorSubject, Observable, Subject, of, throwError } from 'rxjs';
 import { DiscoverService } from '../../core/api/discover.service';
-import { DiscoverItem, PerformerDetails, SceneFacets } from '../../core/api/discover.types';
+import {
+  DiscoverItem,
+  PerformerDetails,
+  SceneFacets,
+  StudioDetails,
+} from '../../core/api/discover.types';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import { PerformerPageComponent } from './performer-page.component';
 import { LocalLibraryService, LocalMatch } from '../../core/api/local-library.service';
@@ -84,10 +89,15 @@ describe('PerformerPageComponent', () => {
     performer: PerformerDetails = buildPerformer(),
     details?: (id: string) => Observable<PerformerDetails>,
     facets?: () => Observable<SceneFacets>,
-    extra: { items?: DiscoverItem[]; libraryMatch?: LocalMatch | null } = {},
+    extra: {
+      items?: DiscoverItem[];
+      libraryMatch?: LocalMatch | null;
+      query?: Record<string, string>;
+      studioDetails?: (id: string) => Observable<StudioDetails>;
+    } = {},
   ) {
     const paramMap$ = new BehaviorSubject(convertToParamMap({ performerId: 'performer-1' }));
-    const queryParamMap$ = new BehaviorSubject(convertToParamMap({}));
+    const queryParamMap$ = new BehaviorSubject(convertToParamMap(extra.query ?? {}));
     const discoverService = {
       getPerformerFacets: vi.fn(
         facets ?? (() => of<SceneFacets>({ total: 0, scanned: 0, tags: [], studios: [] })),
@@ -105,6 +115,7 @@ describe('PerformerPageComponent', () => {
       ),
       searchPerformerStudios: vi.fn().mockReturnValue(of([])),
       searchSceneTags: vi.fn().mockReturnValue(of([])),
+      getStudioDetails: vi.fn(extra.studioDetails ?? (() => throwError(() => new Error('no')))),
     };
 
     await TestBed.configureTestingModule({
@@ -153,7 +164,7 @@ describe('PerformerPageComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
 
-    return { fixture, discoverService, paramMap$ };
+    return { fixture, discoverService, paramMap$, queryParamMap$ };
   }
 
   it('shows one photo at a time, with arrows and a swipe to the others', async () => {
@@ -468,5 +479,133 @@ describe('PerformerPageComponent', () => {
     expect(toggle.getAttribute('aria-pressed')).toBe('true');
     expect(titles()).toHaveLength(1);
     expect(titles()[0]).toContain('One you don’t');
+  });
+
+  it('opens on one studio’s scenes from that studio’s list, named in the Studio chip', async () => {
+    const { fixture, discoverService } = await renderPage(
+      buildScene(),
+      buildPerformer(),
+      undefined,
+      () =>
+        of<SceneFacets>({
+          total: 4,
+          scanned: 4,
+          tags: [],
+          studios: [{ id: 'studio-1', name: 'Studio One', count: 4 }],
+        }),
+      { query: { studios: 'studio-1' } },
+    );
+    const root = fixture.nativeElement as HTMLElement;
+
+    expect(discoverService.getPerformerScenesFeed).toHaveBeenLastCalledWith(
+      'performer-1',
+      1,
+      24,
+      expect.objectContaining({ studioIds: ['studio-1'] }),
+    );
+    expect(root.querySelector('[data-testid="performer-studio"]')?.textContent).toContain(
+      'Studio One',
+    );
+    expect(root.querySelector('[data-testid="performer-studio"]')?.textContent).not.toContain(
+      'studio-1',
+    );
+  });
+
+  it('names a studio the facets miss, so its chip doesn’t show the id', async () => {
+    const { fixture, discoverService } = await renderPage(
+      buildScene(),
+      buildPerformer(),
+      undefined,
+      undefined,
+      {
+        query: { studios: 'studio-old' },
+        studioDetails: (id) => of({ id, name: 'Old Studio' } as StudioDetails),
+      },
+    );
+    const root = fixture.nativeElement as HTMLElement;
+    fixture.detectChanges();
+
+    expect(discoverService.getStudioDetails.mock.calls[0][0]).toBe('studio-old');
+    expect(root.querySelector('[data-testid="performer-studio"]')?.textContent).toContain(
+      'Old Studio',
+    );
+  });
+
+  it('names a studio picked after the facets failed to load', async () => {
+    const { fixture, discoverService, queryParamMap$ } = await renderPage(
+      buildScene(),
+      buildPerformer(),
+      undefined,
+      () => throwError(() => new Error('facets down')),
+      { studioDetails: (id) => of({ id, name: 'Old Studio' } as StudioDetails) },
+    );
+    expect(discoverService.getStudioDetails).not.toHaveBeenCalled();
+
+    queryParamMap$.next(convertToParamMap({ studios: 'studio-old' }));
+    fixture.detectChanges();
+
+    expect(discoverService.getStudioDetails.mock.calls[0][0]).toBe('studio-old');
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelector('[data-testid="performer-studio"]')
+        ?.textContent,
+    ).toContain('Old Studio');
+  });
+
+  it('keeps a looked-up studio name when Back brings a cleared studio back', async () => {
+    const { fixture, discoverService, queryParamMap$ } = await renderPage(
+      buildScene(),
+      buildPerformer({ provider: 'FANSDB' }),
+      undefined,
+      undefined,
+      {
+        query: { studios: 'studio-old' },
+        studioDetails: (id) => of({ id, name: 'Old Studio' } as StudioDetails),
+      },
+    );
+    const chip = () =>
+      (fixture.nativeElement as HTMLElement).querySelector('[data-testid="performer-studio"]')
+        ?.textContent ?? '';
+    fixture.detectChanges();
+    expect(chip()).toContain('Old Studio');
+    // The page's current catalog, as the facets use: none named here.
+    expect(discoverService.getStudioDetails).toHaveBeenCalledWith('studio-old');
+
+    queryParamMap$.next(convertToParamMap({}));
+    fixture.detectChanges();
+    queryParamMap$.next(convertToParamMap({ studios: 'studio-old' }));
+    fixture.detectChanges();
+
+    expect(chip()).toContain('Old Studio');
+    expect(discoverService.getStudioDetails).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for a studio name again when the first lookup failed', async () => {
+    let calls = 0;
+    const { fixture, discoverService, queryParamMap$ } = await renderPage(
+      buildScene(),
+      buildPerformer(),
+      undefined,
+      undefined,
+      {
+        query: { studios: 'studio-old' },
+        studioDetails: (id) =>
+          ++calls === 1
+            ? throwError(() => new Error('busy'))
+            : of({ id, name: 'Old Studio' } as StudioDetails),
+      },
+    );
+    const chip = () =>
+      (fixture.nativeElement as HTMLElement).querySelector('[data-testid="performer-studio"]')
+        ?.textContent ?? '';
+    fixture.detectChanges();
+    expect(chip()).toContain('studio-old');
+
+    queryParamMap$.next(convertToParamMap({}));
+    fixture.detectChanges();
+    queryParamMap$.next(convertToParamMap({ studios: 'studio-old' }));
+    fixture.detectChanges();
+
+    expect(discoverService.getStudioDetails).toHaveBeenCalledTimes(2);
+    expect(chip()).toContain('Old Studio');
   });
 });

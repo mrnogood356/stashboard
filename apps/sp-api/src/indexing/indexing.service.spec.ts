@@ -1109,6 +1109,125 @@ describe('IndexingService', () => {
     );
   });
 
+  describe('a requested scene deleted in Whisparr', () => {
+    const requested = (stashId: string, movieId: number, extra = {}) =>
+      buildSceneIndexRow({
+        stashId,
+        requestStatus: RequestStatus.REQUESTED,
+        whisparrMovieId: movieId,
+        whisparrHasFile: false,
+        computedLifecycle: 'REQUESTED',
+        lifecycleSortOrder: 3,
+        ...extra,
+      });
+    const requestRow = (stashId: string) => ({
+      stashId,
+      status: RequestStatus.REQUESTED,
+      updatedAt: new Date('2026-03-27T00:00:00.000Z'),
+    });
+    const run = async (prisma: PrismaService) =>
+      new IndexingService(
+        prisma,
+        integrationsService,
+        catalogProviderService,
+        whisparrAdapter,
+        stashAdapter,
+        stashdbAdapter,
+        syncStateService,
+      ).syncWhisparrMovies('test');
+
+    it('leaves the Queue once Whisparr no longer has it', async () => {
+      const { prisma, sceneIndexStore } = createPrismaMock({
+        sceneIndexRows: [
+          requested('scene-gone', 99),
+          requested('scene-kept', 5),
+        ],
+        requestRows: [requestRow('scene-gone'), requestRow('scene-kept')],
+      });
+      getMovieSnapshotMock.mockResolvedValue([
+        { movieId: 5, stashId: 'scene-kept', hasFile: false },
+      ]);
+
+      await run(prisma);
+
+      expect(prisma.request.deleteMany).toHaveBeenCalledWith({
+        where: { stashId: { in: ['scene-gone'] } },
+      });
+      expect(sceneIndexStore.get('scene-gone')).toEqual(
+        expect.objectContaining({
+          requestStatus: null,
+          whisparrMovieId: null,
+          computedLifecycle: 'NOT_REQUESTED',
+        }),
+      );
+      expect(sceneIndexStore.get('scene-kept')).toEqual(
+        expect.objectContaining({
+          requestStatus: RequestStatus.REQUESTED,
+          computedLifecycle: 'REQUESTED',
+        }),
+      );
+    });
+
+    it('keeps the request when Stash has the scene', async () => {
+      const { prisma } = createPrismaMock({
+        sceneIndexRows: [
+          requested('scene-owned', 99, {
+            stashAvailable: true,
+            computedLifecycle: 'AVAILABLE',
+            lifecycleSortOrder: 90,
+          }),
+        ],
+        requestRows: [requestRow('scene-owned')],
+      });
+      getMovieSnapshotMock.mockResolvedValue([
+        { movieId: 5, stashId: 'other', hasFile: false },
+      ]);
+
+      await run(prisma);
+
+      expect(prisma.request.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('keeps requests when Whisparr returns no scenes at all', async () => {
+      const { prisma, sceneIndexStore } = createPrismaMock({
+        sceneIndexRows: [requested('scene-1', 99)],
+        requestRows: [requestRow('scene-1')],
+      });
+      getMovieSnapshotMock.mockResolvedValue([]);
+
+      await run(prisma);
+
+      expect(prisma.request.deleteMany).not.toHaveBeenCalled();
+      expect(sceneIndexStore.get('scene-1')).toEqual(
+        expect.objectContaining({
+          requestStatus: RequestStatus.REQUESTED,
+          computedLifecycle: 'REQUESTED',
+        }),
+      );
+    });
+
+    it('keeps the request and the new link when Whisparr added it again', async () => {
+      const { prisma, sceneIndexStore } = createPrismaMock({
+        sceneIndexRows: [requested('scene-1', 99)],
+        requestRows: [requestRow('scene-1')],
+      });
+      getMovieSnapshotMock.mockResolvedValue([
+        { movieId: 100, stashId: 'scene-1', hasFile: false },
+      ]);
+
+      await run(prisma);
+
+      expect(prisma.request.deleteMany).not.toHaveBeenCalled();
+      expect(sceneIndexStore.get('scene-1')).toEqual(
+        expect.objectContaining({
+          requestStatus: RequestStatus.REQUESTED,
+          whisparrMovieId: 100,
+          computedLifecycle: 'REQUESTED',
+        }),
+      );
+    });
+  });
+
   it('syncs the local-library projection and reconciles linked stash availability', async () => {
     const { prisma, sceneIndexStore, librarySceneIndexStore } =
       createPrismaMock({

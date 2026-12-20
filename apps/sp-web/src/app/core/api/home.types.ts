@@ -73,6 +73,17 @@ export type HomeRowSize = 'small' | 'regular' | 'large';
 /** wide: 16:9 thumbnails; poster: tall cards; spotlight: the first one big. */
 export type HomeRowStyle = 'wide' | 'poster' | 'spotlight';
 export type HomeRowDevices = 'all' | 'phone' | 'desktop';
+/**
+ * How a row orders its scenes. OWN is the row's own order (download status,
+ * most played, shuffled…); the rest mean the same on every row.
+ */
+export type HomeRowSort =
+  'OWN' | 'ADDED' | 'UPDATED' | 'RELEASED_NEW' | 'RELEASED_OLD' | 'TITLE' | 'TRENDING';
+
+export interface HomeRowSortOption {
+  value: HomeRowSort;
+  label: string;
+}
 
 /** How a Home row looks. */
 export interface HomeRowDisplay {
@@ -89,6 +100,8 @@ export interface HomeRowDisplay {
   seeAll: boolean;
   /** How many scenes; null keeps the row's own count. */
   limit: number | null;
+  /** The order of its scenes; null keeps the row's own. */
+  sort: HomeRowSort | null;
 }
 
 export const DEFAULT_HOME_ROW_DISPLAY: HomeRowDisplay = {
@@ -102,6 +115,7 @@ export const DEFAULT_HOME_ROW_DISPLAY: HomeRowDisplay = {
   devices: 'all',
   seeAll: true,
   limit: null,
+  sort: null,
 };
 
 export type HomeRowGalleryId =
@@ -134,6 +148,10 @@ interface BaseHomeRailConfig<TSource extends HomeRailSource, TConfig> {
   config: TConfig;
   /** Missing from rows cached before row settings existed. */
   display?: HomeRowDisplay;
+  /** The orders this row can show its scenes in; missing from older caches. */
+  sortOptions?: HomeRowSortOption[];
+  /** The order it uses until another is picked. */
+  defaultSort?: HomeRowSort;
 }
 
 export type HomeRailConfig =

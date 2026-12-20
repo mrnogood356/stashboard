@@ -112,6 +112,9 @@ function stampOf(rail: HomeRail): string {
     rail.key,
     rail.source,
     rail.config,
+    // The look too (its sort and length change what the row holds): two
+    // saves in the same millisecond can leave updatedAt as it was.
+    rail.display ?? null,
     rail.updatedAt?.valueOf?.() ?? null,
   ]);
 }

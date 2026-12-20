@@ -19,6 +19,7 @@ import {
   type HomeRowSize,
   type HomeRowStyle,
 } from './home-rail.dto';
+import { HOME_ROW_SORT_VALUES, type HomeRowSort } from '../home-row-sort';
 
 /** A change to how one row looks; fields left out keep their value. */
 export class UpdateHomeRowDisplayDto {
@@ -65,6 +66,11 @@ export class UpdateHomeRowDisplayDto {
   @Min(HOME_RAIL_SCENE_LIMIT_MIN)
   @Max(HOME_RAIL_SCENE_LIMIT_MAX)
   limit?: number | null;
+
+  /** The order of the row's scenes; null keeps the row's own. */
+  @IsOptional()
+  @IsIn(HOME_ROW_SORT_VALUES)
+  sort?: HomeRowSort | null;
 }
 
 export const HOME_ROW_GALLERY_IDS = [

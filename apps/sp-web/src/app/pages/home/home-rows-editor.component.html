@@ -278,6 +278,23 @@
                   </label>
                 </div>
 
+                @if (sortOptions(row).length > 1) {
+                  <label class="field">
+                    <span class="label">Sort by</span>
+                    <select
+                      class="text-input"
+                      data-testid="sort-by"
+                      (change)="setSort(row, $any($event.target).value)"
+                    >
+                      @for (option of sortOptions(row); track option.value) {
+                        <option [value]="option.value" [selected]="sortOf(row) === option.value">
+                          {{ option.label }}
+                        </option>
+                      }
+                    </select>
+                  </label>
+                }
+
                 @if (hasSeeAll(row)) {
                   <div class="switch-line">
                     <span>“See all” link</span>

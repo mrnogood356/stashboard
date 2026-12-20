@@ -65,6 +65,18 @@ export function writeUserCache<T>(
   }
 }
 
+/** Forgets one stored value for this user. */
+export function removeUserCache(username: string | null | undefined, key: string): void {
+  if (!username) {
+    return;
+  }
+  try {
+    storage()?.removeItem(fullKey(username, key));
+  } catch {
+    // Blocked storage: nothing was saved to forget.
+  }
+}
+
 /** Removes every user's cached data (sign-out, expired session). */
 export function clearUserCaches(): void {
   const store = storage();

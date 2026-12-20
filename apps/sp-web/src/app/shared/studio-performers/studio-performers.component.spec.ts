@@ -93,6 +93,10 @@ describe('StudioPerformersComponent', () => {
     expect(root.querySelector('[data-testid="studio-performer-k"]')?.textContent).toContain(
       'Khloe Kingsley',
     );
+    // Their page opens on their scenes for this studio.
+    expect(root.querySelector('[data-testid="studio-performer-k"]')?.getAttribute('href')).toBe(
+      '/performer/k?studios=studio-1',
+    );
     expect(root.querySelector('[data-testid="studio-performer-p1"]')).toBeNull();
   });
 

@@ -53,6 +53,17 @@ export class StudioPerformersComponent implements OnInit {
   /** Where a performer's page goes back to. */
   @Input() returnTo = '';
 
+  /**
+   * A performer's page opens on their scenes for this studio; clearing the
+   * Studio filter there shows all of theirs.
+   */
+  protected performerQueryParams(): Record<string, string> {
+    return {
+      studios: this.currentStudioId,
+      ...(this.returnTo ? { returnTo: this.returnTo } : {}),
+    };
+  }
+
   protected readonly query = signal('');
   /** Folded at first, so the studio's scenes come first; the count shows either way. */
   protected readonly open = signal(false);

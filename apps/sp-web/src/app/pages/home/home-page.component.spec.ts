@@ -2,14 +2,20 @@ import { HideOwnedService } from '../../core/preferences/hide-owned.service';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { NEVER, Observable, Subject, of } from 'rxjs';
+import { NEVER, Observable, Subject, of, throwError } from 'rxjs';
 import { AuthStateStore } from '../../core/api/auth-state.store';
 import { DiscoverService } from '../../core/api/discover.service';
 import { DownloadHandoffApiService } from '../../core/api/download-handoff.service';
 import { SceneExplorerItem, ScenesFeedResponse } from '../../core/api/discover.types';
 import { HomeService } from '../../core/api/home.service';
 import { LocalLibraryService } from '../../core/api/local-library.service';
-import { HomeRailConfig, HomeRailContentResponse, HomeRailItem } from '../../core/api/home.types';
+import {
+  DEFAULT_HOME_ROW_DISPLAY,
+  HomeRailConfig,
+  HomeRailContentResponse,
+  HomeRailItem,
+  HomeRowDisplay,
+} from '../../core/api/home.types';
 import { RuntimeHealthService } from '../../core/api/runtime-health.service';
 import { RuntimeHealthResponse } from '../../core/api/runtime-health.types';
 import { SetupStatusStore } from '../../core/api/setup-status.store';
@@ -141,8 +147,12 @@ describe('HomePageComponent', () => {
     username?: string;
     /** Settings → Hidden → "Scenes you already have". */
     hideOwned?: boolean;
+    /** Each row's look, by row id. */
+    display?: Record<string, Partial<HomeRowDisplay>>;
+    /** Rows after the two every test has. */
+    extraRails?: HomeRailConfig[];
   }) {
-    const rails: HomeRailConfig[] = [
+    const baseRails: HomeRailConfig[] = [
       {
         id: 'rail-stashdb',
         key: null,
@@ -194,7 +204,13 @@ describe('HomePageComponent', () => {
           limit: 16,
         },
       },
+      ...(options?.extraRails ?? []),
     ];
+    const rails = baseRails.map((rail) =>
+      options?.display?.[rail.id]
+        ? { ...rail, display: { ...DEFAULT_HOME_ROW_DISPLAY, ...options.display[rail.id] } }
+        : rail,
+    );
 
     const homeRailItemsById: Record<string, HomeRailContentResponse> =
       options?.homeRailItemsById ?? {
@@ -345,6 +361,181 @@ describe('HomePageComponent', () => {
     expect(libraryLink?.getAttribute('href')).toContain('tags=tag-2');
     expect(libraryLink?.getAttribute('href')).toContain('studios=studio-2');
     expect(runtimeHealthService.ensureStarted).toHaveBeenCalledTimes(1);
+  });
+
+  it('loads and links each row in the order picked for it', async () => {
+    const stillWaiting: HomeRailConfig = {
+      id: 'rail-waiting',
+      key: 'STILL_WAITING',
+      kind: 'BUILTIN',
+      source: 'STASH',
+      contentType: 'SCENES',
+      title: 'Still Waiting',
+      subtitle: null,
+      enabled: true,
+      sortOrder: 2,
+      editable: false,
+      deletable: false,
+      config: {
+        sort: 'CREATED_AT',
+        direction: 'DESC',
+        titleQuery: null,
+        tagIds: [],
+        tagNames: [],
+        tagMode: null,
+        studioIds: [],
+        studioNames: [],
+        favoritePerformersOnly: false,
+        favoriteStudiosOnly: false,
+        favoriteTagsOnly: false,
+        limit: 16,
+      },
+    };
+    const { fixture, discoverService } = await renderPage({
+      extraRails: [stillWaiting],
+      homeRailItemsById: {
+        'rail-stash': { items: [buildRailItem()], message: null },
+        'rail-waiting': { items: [buildRailItem({ id: 'w-1' })], message: null },
+      },
+      display: {
+        'rail-stashdb': { sort: 'RELEASED_OLD' },
+        'rail-stash': { sort: 'TITLE' },
+        'rail-waiting': { sort: 'ADDED' },
+      },
+    });
+
+    expect(discoverService.getScenesFeed).toHaveBeenCalledWith(
+      1,
+      16,
+      'DATE',
+      'ASC',
+      ['tag-1'],
+      'AND',
+      'ALL',
+      ['studio-1'],
+    );
+    const link = (title: string) =>
+      railSectionByTitle(fixture, title).querySelector('.see-all-link')?.getAttribute('href') ?? '';
+    expect(link('Discovery Rail')).toContain('sort=DATE');
+    expect(link('Discovery Rail')).toContain('dir=ASC');
+    expect(link('Library Rail')).toContain('sort=TITLE');
+    expect(link('Library Rail')).toContain('dir=ASC');
+    expect(link('Still Waiting')).toContain('/acquisition?sort=requested-desc');
+  });
+
+  it('shows the newest sort’s scenes when an older load of the row answers last', async () => {
+    const { fixture, homeService } = await renderPage();
+    const page = fixture.componentInstance as unknown as {
+      railConfigs: () => HomeRailConfig[];
+      onRowChanged(row: HomeRailConfig): void;
+    };
+    const byTitle = new Subject<HomeRailContentResponse>();
+    const byOldest = new Subject<HomeRailContentResponse>();
+    homeService.getRailItems.mockReturnValueOnce(byTitle).mockReturnValueOnce(byOldest);
+    const row = page.railConfigs().find((rail) => rail.id === 'rail-stash')!;
+
+    page.onRowChanged({ ...row, display: { ...DEFAULT_HOME_ROW_DISPLAY, sort: 'TITLE' } });
+    page.onRowChanged({ ...row, display: { ...DEFAULT_HOME_ROW_DISPLAY, sort: 'RELEASED_OLD' } });
+    byOldest.next({ items: [buildRailItem({ id: 'o', title: 'Oldest First' })], message: null });
+    byTitle.next({ items: [buildRailItem({ id: 't', title: 'Title First' })], message: null });
+    fixture.detectChanges();
+
+    const text = railSectionByTitle(fixture, 'Library Rail').textContent ?? '';
+    expect(text).toContain('Oldest First');
+    expect(text).not.toContain('Title First');
+  });
+
+  it('shows the row’s error, not its old order, when a new sort fails to load', async () => {
+    const { fixture, homeService } = await renderPage();
+    const page = fixture.componentInstance as unknown as {
+      railConfigs: () => HomeRailConfig[];
+      onRowChanged(row: HomeRailConfig): void;
+    };
+    expect(railSectionByTitle(fixture, 'Library Rail').textContent).toContain('Library Scene');
+    homeService.getRailItems.mockReturnValueOnce(throwError(() => new Error('down')));
+    const row = page.railConfigs().find((rail) => rail.id === 'rail-stash')!;
+
+    page.onRowChanged({ ...row, display: { ...DEFAULT_HOME_ROW_DISPLAY, sort: 'TITLE' } });
+    fixture.detectChanges();
+
+    const text = railSectionByTitle(fixture, 'Library Rail').textContent ?? '';
+    expect(text).not.toContain('Library Scene');
+    expect(text).toContain('Unable to load library rail right now.');
+  });
+
+  it('does not bring back the old order on the next visit after a new sort fails', async () => {
+    const { fixture, homeService } = await renderPage({ username: 'admin' });
+    const page = fixture.componentInstance as unknown as {
+      railConfigs: () => HomeRailConfig[];
+      onRowChanged(row: HomeRailConfig): void;
+    };
+    expect(railSectionByTitle(fixture, 'Library Rail').textContent).toContain('Library Scene');
+    homeService.getRailItems.mockReturnValueOnce(throwError(() => new Error('down')));
+    const row = page.railConfigs().find((rail) => rail.id === 'rail-stash')!;
+    page.onRowChanged({ ...row, display: { ...DEFAULT_HOME_ROW_DISPLAY, sort: 'TITLE' } });
+    TestBed.resetTestingModule();
+
+    // Back to Home before the rows answer: only the saved copy is on screen.
+    const again = await renderPage({ username: 'admin', rails$: new Subject() });
+
+    expect(railSectionByTitle(again.fixture, 'Library Rail').textContent).not.toContain(
+      'Library Scene',
+    );
+  });
+
+  it('stops waiting for a row reload when Home closes or a newer one starts', async () => {
+    const { fixture, homeService } = await renderPage();
+    const page = fixture.componentInstance as unknown as {
+      railConfigs: () => HomeRailConfig[];
+      onRowChanged(row: HomeRailConfig): void;
+    };
+    const first = new Subject<HomeRailContentResponse>();
+    const second = new Subject<HomeRailContentResponse>();
+    homeService.getRailItems.mockReturnValueOnce(first).mockReturnValueOnce(second);
+    const row = page.railConfigs().find((rail) => rail.id === 'rail-stash')!;
+
+    page.onRowChanged({ ...row, display: { ...DEFAULT_HOME_ROW_DISPLAY, sort: 'TITLE' } });
+    const titled = page.railConfigs().find((rail) => rail.id === 'rail-stash')!;
+    page.onRowChanged({
+      ...titled,
+      display: { ...DEFAULT_HOME_ROW_DISPLAY, sort: 'RELEASED_NEW' },
+    });
+    expect(first.observed).toBe(false);
+    expect(second.observed).toBe(true);
+
+    fixture.destroy();
+    expect(second.observed).toBe(false);
+  });
+
+  it('does not let a row list asked for before a save put the old sort back', async () => {
+    await renderPage({ username: 'admin' });
+    TestBed.resetTestingModule();
+
+    // Back to Home: the last visit shows while the row list is on its way.
+    const pending = new Subject<HomeRailConfig[]>();
+    const { fixture, homeService } = await renderPage({ username: 'admin', rails$: pending });
+    const page = fixture.componentInstance as unknown as {
+      railConfigs: () => HomeRailConfig[];
+      onRowChanged(row: HomeRailConfig): void;
+    };
+    const row = page.railConfigs().find((rail) => rail.id === 'rail-stash')!;
+    const oldList = page.railConfigs();
+    const saved = { ...row, display: { ...DEFAULT_HOME_ROW_DISPLAY, sort: 'TITLE' as const } };
+    page.onRowChanged(saved);
+    homeService.getRails.mockReturnValue(
+      of(oldList.map((rail) => (rail.id === saved.id ? saved : rail))),
+    );
+
+    pending.next(oldList);
+    // The old list must not be applied, even before the fresh one comes in.
+    expect(page.railConfigs().find((rail) => rail.id === 'rail-stash')!.display?.sort).toBe(
+      'TITLE',
+    );
+    await Promise.resolve();
+
+    const shown = page.railConfigs().find((rail) => rail.id === 'rail-stash')!;
+    expect(shown.display?.sort).toBe('TITLE');
+    expect(homeService.getRails).toHaveBeenCalledTimes(2);
   });
 
   it('renders Home rails through the shared scene card and preserves request routing', async () => {

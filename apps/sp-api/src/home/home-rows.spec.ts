@@ -14,6 +14,7 @@ import type { StashAdapter } from '../providers/stash/stash.adapter';
 import type { SceneStatusService } from '../scene-status/scene-status.service';
 import type { ScenesService } from '../scenes/scenes.service';
 import { HomeService, readRowDisplay } from './home.service';
+import { rowSortChoices } from './home-row-sort';
 
 const now = new Date('2026-10-30T00:00:00.000Z');
 
@@ -74,26 +75,37 @@ function setup() {
         apiKey: 'k',
       }),
     },
-    $transaction: jest.fn((ops: Array<Promise<unknown>>) => Promise.all(ops)),
+    $transaction: jest.fn(
+      (ops: Array<Promise<unknown>> | ((tx: unknown) => unknown)): unknown =>
+        typeof ops === 'function' ? ops(tx) : Promise.all(ops),
+    ),
+  };
+  const tx = {
+    homeRail,
+    $queryRaw: jest.fn().mockResolvedValue([{ id: 'row-1' }]),
   };
   const stash = {
     getLocalScenesMatching: jest.fn().mockResolvedValue([]),
   };
   const scenes = { getCalendar: jest.fn() };
+  const library = { getScenesPreview: jest.fn().mockResolvedValue([]) };
+  const acquisition = {
+    getScenesFeed: jest.fn().mockResolvedValue({ items: [] }),
+  };
   const service = new HomeService(
     prisma as unknown as PrismaService,
-    {} as LibraryService,
+    library as unknown as LibraryService,
     {} as CatalogProviderService,
     {
       resolveLocalSceneIds: async () => new Map(),
     } as unknown as SceneStatusService,
     {} as HybridScenesService,
-    {} as AcquisitionService,
+    acquisition as unknown as AcquisitionService,
     stash as unknown as StashAdapter,
     undefined,
     scenes as unknown as ScenesService,
   );
-  return { service, homeRail, stash, scenes };
+  return { service, prisma, tx, homeRail, stash, scenes, library, acquisition };
 }
 
 describe('Home rows', () => {
@@ -109,6 +121,7 @@ describe('Home rows', () => {
       devices: 'all',
       seeAll: true,
       limit: null,
+      sort: null,
     });
     expect(
       readRowDisplay({
@@ -116,6 +129,7 @@ describe('Home rows', () => {
         style: 'poster',
         limit: 500,
         showDate: false,
+        sort: 'SIDEWAYS',
       }),
     ).toEqual(
       expect.objectContaining({
@@ -123,6 +137,7 @@ describe('Home rows', () => {
         style: 'poster',
         limit: null,
         showDate: false,
+        sort: null,
       }),
     );
   });
@@ -344,5 +359,239 @@ describe('Home rows', () => {
     await expect(service.deleteRail('row-1')).rejects.toThrow(
       'turned off, not removed',
     );
+  });
+
+  describe('two saves at once', () => {
+    /** One stored row, and a lock that lets one transaction in at a time. */
+    function storedRow(setupResult: ReturnType<typeof setup>) {
+      const { prisma, tx, homeRail } = setupResult;
+      let stored = row({ display: { size: 'large' } });
+      homeRail.findUnique.mockImplementation(() => {
+        // Reads the row now but answers later, so overlapping saves really
+        // overlap: each sees the row as it was when it asked.
+        const seen = { ...stored };
+        return new Promise((resolve) => setTimeout(() => resolve(seen), 5));
+      });
+      homeRail.update.mockImplementation(
+        (args: { data: Record<string, unknown> }) => {
+          stored = { ...stored, ...args.data };
+          return Promise.resolve({ ...stored });
+        },
+      );
+      let queue: Promise<unknown> = Promise.resolve();
+      prisma.$transaction.mockImplementation(
+        (ops: Array<Promise<unknown>> | ((tx: unknown) => unknown)) => {
+          if (typeof ops !== 'function') {
+            return Promise.all(ops);
+          }
+          const run = queue.then(() => ops(tx));
+          queue = run.catch(() => undefined);
+          return run;
+        },
+      );
+      return () => readRowDisplay(stored.display);
+    }
+
+    it('locks the row before reading it, then saves inside that lock', async () => {
+      const setupResult = setup();
+      storedRow(setupResult);
+
+      await setupResult.service.updateRowDisplay('row-1', { size: 'small' });
+
+      const [query] = setupResult.tx.$queryRaw.mock.calls[0] as [
+        { sql: string },
+      ];
+      expect(query.sql).toContain('FOR UPDATE');
+      const locked = setupResult.tx.$queryRaw.mock.invocationCallOrder[0];
+      expect(locked).toBeLessThan(
+        setupResult.homeRail.findUnique.mock.invocationCallOrder[0],
+      );
+      expect(locked).toBeLessThan(
+        setupResult.homeRail.update.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('keeps both a form save and a Customize save made at the same time', async () => {
+      const setupResult = setup();
+      const display = storedRow(setupResult);
+
+      await Promise.all([
+        setupResult.service.updateRail('row-1', {
+          title: 'My Row',
+          subtitle: null,
+          enabled: true,
+          source: 'STASH',
+          config: { sort: 'UPDATED_AT', direction: 'DESC', limit: 16 },
+        } as never),
+        setupResult.service.updateRowDisplay('row-1', { size: 'small' }),
+        setupResult.service.updateRowDisplay('row-1', { title: 'Fresh' }),
+      ]);
+
+      expect(display()).toEqual(
+        expect.objectContaining({ size: 'small', title: 'Fresh', sort: null }),
+      );
+    });
+
+    it('says the row is gone when it was removed before the save', async () => {
+      const setupResult = setup();
+      setupResult.tx.$queryRaw.mockResolvedValue([]);
+
+      await expect(
+        setupResult.service.updateRowDisplay('row-1', { size: 'small' }),
+      ).rejects.toThrow('Home row not found.');
+      expect(setupResult.homeRail.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('sort', () => {
+    const stillWaiting = () =>
+      row({
+        key: HomeRailKey.STILL_WAITING,
+        kind: HomeRailKind.BUILTIN,
+        title: 'Still Waiting',
+      });
+
+    it('offers Still Waiting its own sorts, led by download status', async () => {
+      const { service, homeRail } = setup();
+      homeRail.findUnique.mockResolvedValue(stillWaiting());
+      homeRail.update.mockImplementation(
+        (args: { data: Record<string, unknown> }) =>
+          Promise.resolve({ ...stillWaiting(), ...args.data }),
+      );
+
+      const saved = await service.updateRowDisplay('row-1', { sort: 'ADDED' });
+
+      expect(saved.defaultSort).toBe('OWN');
+      expect(saved.sortOptions.map((option) => option.value)).toEqual([
+        'OWN',
+        'ADDED',
+        'RELEASED_NEW',
+        'RELEASED_OLD',
+        'TITLE',
+      ]);
+      expect(saved.display.sort).toBe('ADDED');
+    });
+
+    it('lists Still Waiting newest requested first once Recently added is picked', async () => {
+      const { service, homeRail, acquisition } = setup();
+      homeRail.findUnique.mockResolvedValue(
+        row({
+          key: HomeRailKey.STILL_WAITING,
+          kind: HomeRailKind.BUILTIN,
+          display: { sort: 'ADDED' },
+        }),
+      );
+
+      await service.getRailContent('row-1');
+
+      expect(acquisition.getScenesFeed).toHaveBeenCalledWith(1, 16, 'ANY', {
+        sort: 'requested-desc',
+      });
+    });
+
+    it('keeps the row’s own order as no choice, and refuses a sort it can’t use', async () => {
+      const { service, homeRail } = setup();
+      homeRail.findUnique.mockResolvedValue(
+        row({
+          key: HomeRailKey.STILL_WAITING,
+          kind: HomeRailKind.BUILTIN,
+          display: { sort: 'TITLE' },
+        }),
+      );
+
+      await service.updateRowDisplay('row-1', { sort: 'OWN' });
+      expect(homeRail.update).toHaveBeenLastCalledWith({
+        where: { id: 'row-1' },
+        data: { display: expect.objectContaining({ sort: null }) },
+      });
+
+      await expect(
+        service.updateRowDisplay('row-1', { sort: 'TRENDING' }),
+      ).rejects.toThrow('This row can’t be sorted that way.');
+    });
+
+    it('sorts a library row by release date when that is picked', async () => {
+      const { service, homeRail, library } = setup();
+      homeRail.findUnique.mockResolvedValue(
+        row({
+          key: HomeRailKey.RECENTLY_ADDED_LIBRARY,
+          kind: HomeRailKind.BUILTIN,
+          display: { sort: 'RELEASED_NEW' },
+        }),
+      );
+
+      await service.getRailContent('row-1');
+
+      expect(library.getScenesPreview.mock.calls[0].slice(0, 3)).toEqual([
+        16,
+        'RELEASE_DATE',
+        'DESC',
+      ]);
+    });
+
+    it('puts a picked row’s scenes in the chosen order, keeping the same scenes', async () => {
+      const { service, homeRail, stash } = setup();
+      homeRail.findUnique.mockResolvedValue(
+        row({
+          key: HomeRailKey.TOP_RATED,
+          kind: HomeRailKind.BUILTIN,
+          display: { sort: 'TITLE' },
+        }),
+      );
+      stash.getLocalScenesMatching.mockResolvedValue([
+        { id: '1', title: 'zebra', imageUrl: null, studioId: null },
+        { id: '2', title: 'Apple', imageUrl: null, studioId: null },
+      ]);
+
+      const content = await service.getRailContent('row-1');
+
+      expect(content.items.map((item) => item.title)).toEqual([
+        'Apple',
+        'zebra',
+      ]);
+    });
+
+    it('lets a row of your own’s saved filters set its order again', async () => {
+      const { service, homeRail } = setup();
+      homeRail.findUnique.mockResolvedValue(
+        row({ display: { sort: 'TITLE', size: 'large' } }),
+      );
+
+      await service.updateRail('row-1', {
+        title: 'My Row',
+        subtitle: null,
+        enabled: true,
+        source: 'STASH',
+        config: { sort: 'UPDATED_AT', direction: 'DESC', limit: 16 },
+      } as never);
+
+      expect(homeRail.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            display: expect.objectContaining({ sort: null, size: 'large' }),
+          }),
+        }),
+      );
+    });
+
+    it('keeps a catalog row saved as least trending first as its own order', () => {
+      const own = rowSortChoices({
+        key: null,
+        source: 'STASHDB',
+        config: { sort: 'TRENDING', direction: 'ASC' },
+      });
+      expect(own.defaultSort).toBe('OWN');
+      expect(own.options[0]).toEqual({
+        value: 'OWN',
+        label: 'The row’s own order',
+      });
+      expect(
+        rowSortChoices({
+          key: null,
+          source: 'STASHDB',
+          config: { sort: 'TRENDING', direction: 'DESC' },
+        }).defaultSort,
+      ).toBe('TRENDING');
+    });
   });
 });
