@@ -189,9 +189,13 @@ export abstract class IndexingSync extends IndexingCore {
         batch.map(async (stashId) => {
           try {
             const lookup = (id: string) =>
-              this.stashAdapter.findScenesByStashId(id, config, {
-                providerKey: activeCatalogProviderKey,
-              });
+              this.stashAdapter.findScenesByStashId(
+                id,
+                config,
+                { providerKey: activeCatalogProviderKey },
+                // An empty reply says nothing about whether Stash has it.
+                { requireSceneList: true },
+              );
             let matches = await lookup(stashId);
             // Stash has it under the scene this one is the same as.
             for (const alias of aliases.get(stashId) ?? []) {

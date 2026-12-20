@@ -2050,6 +2050,7 @@ describe('IndexingService', () => {
       {
         providerKey: 'STASHDB',
       },
+      { requireSceneList: true },
     );
     expect(getQueueSnapshotMock).not.toHaveBeenCalled();
     expect(getMovieSnapshotMock).not.toHaveBeenCalled();

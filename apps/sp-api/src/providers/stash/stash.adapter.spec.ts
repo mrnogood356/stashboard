@@ -315,6 +315,41 @@ describe('StashAdapter', () => {
     ).resolves.toEqual([]);
   });
 
+  it('treats a reply with no scene list as an error only when asked to', async () => {
+    // An empty body (a 204, say) carries no answer about the scene.
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve(null),
+    } as Response);
+    const config = { baseUrl: 'http://stash.local' };
+
+    await expect(
+      adapter.findScenesByStashId('stash-1', config, undefined, {
+        requireSceneList: true,
+      }),
+    ).rejects.toThrow('no scene list');
+    await expect(
+      adapter.findScenesByStashId('stash-1', config),
+    ).resolves.toEqual([]);
+  });
+
+  it('accepts an empty scene list when one is required', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: () =>
+        Promise.resolve({ data: { findScenes: { count: 0, scenes: [] } } }),
+    } as Response);
+
+    await expect(
+      adapter.findScenesByStashId(
+        'stash-1',
+        { baseUrl: 'http://stash.local' },
+        undefined,
+        { requireSceneList: true },
+      ),
+    ).resolves.toEqual([]);
+  });
+
   it('ORs the criteria for scene copies and skips scenes without a file', async () => {
     fetchMock.mockResolvedValue({
       ok: true,
