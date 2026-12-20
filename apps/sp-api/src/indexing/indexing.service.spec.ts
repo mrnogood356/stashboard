@@ -1297,6 +1297,115 @@ describe('IndexingService', () => {
       expect(await requestIds(prisma)).toEqual(['scene-old']);
     });
 
+    it('keeps the request when Whisparr lists a scene it is the same as through another', async () => {
+      const { prisma } = createPrismaMock({
+        sceneIndexRows: [requested('scene-b')],
+        requestRows: [requestRow('scene-b')],
+        // scene-a and scene-b are both the same as scene-c.
+        aliases: [
+          { stashId: 'scene-b', aliasOf: 'scene-c' },
+          { stashId: 'scene-a', aliasOf: 'scene-c' },
+        ],
+      });
+      getMovieSnapshotMock.mockResolvedValue([
+        { movieId: 5, stashId: 'scene-a', hasFile: false },
+      ]);
+
+      await run(prisma);
+
+      expect(await requestIds(prisma)).toEqual(['scene-b']);
+    });
+
+    it('clears a scene shown as requested with no request behind it', async () => {
+      // Left by a write that failed after its request was deleted.
+      const { prisma, sceneIndexStore } = createPrismaMock({
+        sceneIndexRows: [requested('scene-left')],
+        requestRows: [],
+      });
+      getMovieSnapshotMock.mockResolvedValue([
+        { movieId: 5, stashId: 'other', hasFile: false },
+      ]);
+
+      await run(prisma);
+
+      expect(sceneIndexStore.get('scene-left')).toEqual(
+        expect.objectContaining({
+          requestStatus: null,
+          computedLifecycle: 'NOT_REQUESTED',
+        }),
+      );
+    });
+
+    it('keeps a request made again while its old one is being dropped', async () => {
+      const savedRequests = [requestRow('scene-1')];
+      const { prisma, sceneIndexStore } = createPrismaMock({
+        sceneIndexRows: [requested('scene-1', { whisparrMovieId: 99 })],
+        requestRows: savedRequests,
+      });
+      getMovieSnapshotMock.mockResolvedValue([
+        { movieId: 5, stashId: 'other', hasFile: false },
+      ]);
+      const service = new IndexingService(
+        prisma,
+        integrationsService,
+        catalogProviderService,
+        whisparrAdapter,
+        stashAdapter,
+        stashdbAdapter,
+        syncStateService,
+      );
+      // Right after the old request is deleted, the scene is requested again:
+      // its request is saved just after the check reads the requests, and its
+      // index write follows.
+      const request = prisma.request as unknown as {
+        findMany: jest.Mock;
+        deleteMany: jest.Mock;
+      };
+      const findMany = request.findMany.getMockImplementation()!;
+      const deleteMany = request.deleteMany.getMockImplementation()!;
+      let deleted = false;
+      const pending: { reRequest?: Promise<void> } = {};
+      request.deleteMany.mockImplementation(async (args) => {
+        deleted = true;
+        return deleteMany(args);
+      });
+      request.findMany.mockImplementation(async (args) => {
+        const rows = await findMany(args);
+        if (deleted && !pending.reRequest) {
+          const updatedAt = new Date(Date.now() + 1_000);
+          savedRequests.push({
+            stashId: 'scene-1',
+            status: RequestStatus.REQUESTED,
+            updatedAt,
+          });
+          pending.reRequest = service.seedRequestedScene({
+            stashId: 'scene-1',
+            requestStatus: RequestStatus.REQUESTED,
+            requestUpdatedAt: updatedAt,
+            title: null,
+            description: null,
+            imageUrl: null,
+            studioId: null,
+            studioName: null,
+            studioImageUrl: null,
+            releaseDate: null,
+            duration: null,
+          });
+        }
+        return rows;
+      });
+
+      await service.syncWhisparrMovies('test');
+      await pending.reRequest;
+
+      expect(sceneIndexStore.get('scene-1')).toEqual(
+        expect.objectContaining({
+          requestStatus: RequestStatus.REQUESTED,
+          computedLifecycle: 'REQUESTED',
+        }),
+      );
+    });
+
     it('keeps the request and the new link when Whisparr added it again', async () => {
       const { prisma, sceneIndexStore } = createPrismaMock({
         sceneIndexRows: [requested('scene-1', { whisparrMovieId: 99 })],
