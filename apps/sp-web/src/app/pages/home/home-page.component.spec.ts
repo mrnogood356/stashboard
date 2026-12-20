@@ -2,7 +2,7 @@ import { HideOwnedService } from '../../core/preferences/hide-owned.service';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { NEVER, Observable, Subject, of } from 'rxjs';
+import { NEVER, Observable, Subject, of, throwError } from 'rxjs';
 import { AuthStateStore } from '../../core/api/auth-state.store';
 import { DiscoverService } from '../../core/api/discover.service';
 import { DownloadHandoffApiService } from '../../core/api/download-handoff.service';
@@ -443,6 +443,24 @@ describe('HomePageComponent', () => {
     const text = railSectionByTitle(fixture, 'Library Rail').textContent ?? '';
     expect(text).toContain('Oldest First');
     expect(text).not.toContain('Title First');
+  });
+
+  it('shows the row’s error, not its old order, when a new sort fails to load', async () => {
+    const { fixture, homeService } = await renderPage();
+    const page = fixture.componentInstance as unknown as {
+      railConfigs: () => HomeRailConfig[];
+      onRowChanged(row: HomeRailConfig): void;
+    };
+    expect(railSectionByTitle(fixture, 'Library Rail').textContent).toContain('Library Scene');
+    homeService.getRailItems.mockReturnValueOnce(throwError(() => new Error('down')));
+    const row = page.railConfigs().find((rail) => rail.id === 'rail-stash')!;
+
+    page.onRowChanged({ ...row, display: { ...DEFAULT_HOME_ROW_DISPLAY, sort: 'TITLE' } });
+    fixture.detectChanges();
+
+    const text = railSectionByTitle(fixture, 'Library Rail').textContent ?? '';
+    expect(text).not.toContain('Library Scene');
+    expect(text).toContain('Unable to load library rail right now.');
   });
 
   it('renders Home rails through the shared scene card and preserves request routing', async () => {

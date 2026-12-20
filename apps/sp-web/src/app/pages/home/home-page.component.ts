@@ -738,10 +738,19 @@ export class HomePageComponent implements OnInit, OnDestroy {
     const before = this.railConfigs().find((r) => r.id === row.id);
     this.railConfigs.update((rows) => rows.map((r) => (r.id === row.id ? row : r)));
     writeUserCache(this.cacheUser(), HOME_CACHE_RAILS_KEY, this.railConfigs());
-    if (
-      before &&
-      (rowLimit(before) !== rowLimit(row) || chosenRowSort(before) !== chosenRowSort(row))
-    ) {
+    if (!before) {
+      return;
+    }
+    if (chosenRowSort(before) !== chosenRowSort(row)) {
+      // The old scenes are in the old order: drop them, so the row waits for
+      // the new order and a failed load shows its error instead of them.
+      this.railItemsById.update((current) => {
+        const next = { ...current };
+        delete next[row.id];
+        return next;
+      });
+    }
+    if (rowLimit(before) !== rowLimit(row) || chosenRowSort(before) !== chosenRowSort(row)) {
       this.loadSingleRailSafe(row).subscribe((result) => this.applyRailResult(result));
     }
   }

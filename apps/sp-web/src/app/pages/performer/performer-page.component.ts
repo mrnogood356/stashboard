@@ -839,8 +839,11 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
               ),
             );
           },
-          // The chip keeps the id; the filter works either way.
-          error: () => undefined,
+          // The chip keeps the id; the filter works either way. Picking the
+          // studio again asks again.
+          error: () => {
+            this.studioNamesAsked.delete(studio.id);
+          },
         }),
       );
     }

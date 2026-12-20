@@ -578,4 +578,34 @@ describe('PerformerPageComponent', () => {
     expect(chip()).toContain('Old Studio');
     expect(discoverService.getStudioDetails).toHaveBeenCalledTimes(1);
   });
+
+  it('asks for a studio name again when the first lookup failed', async () => {
+    let calls = 0;
+    const { fixture, discoverService, queryParamMap$ } = await renderPage(
+      buildScene(),
+      buildPerformer(),
+      undefined,
+      undefined,
+      {
+        query: { studios: 'studio-old' },
+        studioDetails: (id) =>
+          ++calls === 1
+            ? throwError(() => new Error('busy'))
+            : of({ id, name: 'Old Studio' } as StudioDetails),
+      },
+    );
+    const chip = () =>
+      (fixture.nativeElement as HTMLElement).querySelector('[data-testid="performer-studio"]')
+        ?.textContent ?? '';
+    fixture.detectChanges();
+    expect(chip()).toContain('studio-old');
+
+    queryParamMap$.next(convertToParamMap({}));
+    fixture.detectChanges();
+    queryParamMap$.next(convertToParamMap({ studios: 'studio-old' }));
+    fixture.detectChanges();
+
+    expect(discoverService.getStudioDetails).toHaveBeenCalledTimes(2);
+    expect(chip()).toContain('Old Studio');
+  });
 });
