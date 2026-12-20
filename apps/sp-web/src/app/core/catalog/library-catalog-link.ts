@@ -189,10 +189,11 @@ export function lastCollectionView(): CollectionView {
 }
 
 export function rememberCollectionView(view: CollectionView): void {
-  pickedThisVisit = view;
   try {
     localStorage.setItem(VIEW_KEY, view);
+    pickedThisVisit = null;
   } catch {
     // Private browsing: it lasts for this visit only.
+    pickedThisVisit = view;
   }
 }

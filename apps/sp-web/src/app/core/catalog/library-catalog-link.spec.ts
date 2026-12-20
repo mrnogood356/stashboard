@@ -116,6 +116,16 @@ describe('collection view', () => {
     }
   });
 
+  it('goes by what storage holds once storage keeps the pick again', () => {
+    rememberCollectionView('catalog');
+    localStorage.setItem('stashboard.collectionView', 'library');
+    try {
+      expect(lastCollectionView()).toBe('library');
+    } finally {
+      localStorage.removeItem('stashboard.collectionView');
+    }
+  });
+
   it('remembers the side picked last, the catalog until one is picked', () => {
     localStorage.removeItem('stashboard.collectionView');
     expect(lastCollectionView()).toBe('catalog');
