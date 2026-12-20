@@ -1293,7 +1293,7 @@ describe('IndexingService', () => {
       let ownedChecks = 0;
       sceneIndex.findMany.mockImplementation(
         async (args: { where?: { stashAvailable?: boolean } }) => {
-          if (args?.where?.stashAvailable === true && ++ownedChecks === 2) {
+          if (args?.where?.stashAvailable === true && ++ownedChecks === 3) {
             sceneIndexStore.set('scene-1', {
               ...sceneIndexStore.get('scene-1')!,
               stashAvailable: true,
