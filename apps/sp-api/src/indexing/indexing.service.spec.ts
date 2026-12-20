@@ -1276,6 +1276,39 @@ describe('IndexingService', () => {
       expect(await requestIds(prisma)).toEqual(['scene-1']);
     });
 
+    it('keeps the request when a library sync finds the scene in Stash just after the lookup', async () => {
+      const { prisma, sceneIndexStore } = createPrismaMock({
+        sceneIndexRows: [requested('scene-1', { whisparrMovieId: 99 })],
+        requestRows: [requestRow('scene-1')],
+      });
+      getMovieSnapshotMock.mockResolvedValue([
+        { movieId: 5, stashId: 'other', hasFile: false },
+      ]);
+      // Stash says it hasn't the scene, then a library sync finds it there
+      // before the request is dropped.
+      const sceneIndex = prisma.sceneIndex as unknown as {
+        findMany: jest.Mock;
+      };
+      const findMany = sceneIndex.findMany.getMockImplementation()!;
+      let ownedChecks = 0;
+      sceneIndex.findMany.mockImplementation(
+        async (args: { where?: { stashAvailable?: boolean } }) => {
+          if (args?.where?.stashAvailable === true && ++ownedChecks === 2) {
+            sceneIndexStore.set('scene-1', {
+              ...sceneIndexStore.get('scene-1')!,
+              stashAvailable: true,
+            });
+          }
+          return findMany(args);
+        },
+      );
+
+      await run(prisma);
+
+      expect(findScenesByStashIdMock).toHaveBeenCalled();
+      expect(await requestIds(prisma)).toEqual(['scene-1']);
+    });
+
     it('keeps a request made after the check read Whisparr', async () => {
       const { prisma } = createPrismaMock({
         sceneIndexRows: [requested('scene-new', { whisparrMovieId: 99 })],

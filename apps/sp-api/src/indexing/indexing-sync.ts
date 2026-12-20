@@ -452,6 +452,14 @@ export abstract class IndexingSync extends IndexingCore {
     // cleared too, so one left over by a failed write is put right next time.
     return this.withSceneIndexWriteBarrier(async () => {
       if (dropIds.length > 0) {
+        // A library sync may have found one in Stash since it was asked;
+        // its write waits for this barrier, so what's read here is current.
+        const nowInStash = await inStash(groupIds(dropIds));
+        dropIds = dropIds.filter(
+          (stashId) => !groupOf(stashId).some((id) => nowInStash.has(id)),
+        );
+      }
+      if (dropIds.length > 0) {
         await this.prisma.request.deleteMany({
           where: {
             stashId: { in: dropIds },
