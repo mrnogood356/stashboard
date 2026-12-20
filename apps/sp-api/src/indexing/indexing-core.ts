@@ -63,43 +63,54 @@ export abstract class IndexingCore {
     patches: SceneIndexPatch[],
     queueItemsByStashId?: Map<string, ResolverQueueItem[]>,
   ): Promise<void> {
-    await this.withSceneIndexWriteBarrier(async () => {
-      const mergedPatches = this.mergePatchesByStashId(patches).sort(
-        (left, right) => left.stashId.localeCompare(right.stashId),
-      );
-      if (mergedPatches.length === 0) {
-        return;
-      }
+    await this.withSceneIndexWriteBarrier(() =>
+      this.applySceneIndexPatchesHoldingBarrier(patches, queueItemsByStashId),
+    );
+  }
 
-      await this.ensureSceneIndexSummary();
+  /**
+   * The write itself, for a caller that already holds the write barrier
+   * (it isn't reentrant, so taking it again here would wait forever).
+   */
+  protected async applySceneIndexPatchesHoldingBarrier(
+    patches: SceneIndexPatch[],
+    queueItemsByStashId?: Map<string, ResolverQueueItem[]>,
+  ): Promise<void> {
+    const mergedPatches = this.mergePatchesByStashId(patches).sort(
+      (left, right) => left.stashId.localeCompare(right.stashId),
+    );
+    if (mergedPatches.length === 0) {
+      return;
+    }
 
-      const existingRows = await this.prisma.sceneIndex.findMany({
-        where: {
-          stashId: {
-            in: mergedPatches.map((patch) => patch.stashId),
-          },
+    await this.ensureSceneIndexSummary();
+
+    const existingRows = await this.prisma.sceneIndex.findMany({
+      where: {
+        stashId: {
+          in: mergedPatches.map((patch) => patch.stashId),
         },
-      });
-      const existingByStashId = new Map(
-        existingRows.map((row) => [row.stashId, row]),
-      );
-
-      for (
-        let i = 0;
-        i < mergedPatches.length;
-        i += INDEXING_LIMITS.APPLY_PATCH_CHUNK_SIZE
-      ) {
-        const chunk = mergedPatches.slice(
-          i,
-          i + INDEXING_LIMITS.APPLY_PATCH_CHUNK_SIZE,
-        );
-        await this.executePatchChunk(
-          chunk,
-          existingByStashId,
-          queueItemsByStashId,
-        );
-      }
+      },
     });
+    const existingByStashId = new Map(
+      existingRows.map((row) => [row.stashId, row]),
+    );
+
+    for (
+      let i = 0;
+      i < mergedPatches.length;
+      i += INDEXING_LIMITS.APPLY_PATCH_CHUNK_SIZE
+    ) {
+      const chunk = mergedPatches.slice(
+        i,
+        i + INDEXING_LIMITS.APPLY_PATCH_CHUNK_SIZE,
+      );
+      await this.executePatchChunk(
+        chunk,
+        existingByStashId,
+        queueItemsByStashId,
+      );
+    }
   }
 
   protected async executePatchChunk(

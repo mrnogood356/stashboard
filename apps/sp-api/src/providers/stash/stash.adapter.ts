@@ -113,10 +113,16 @@ export class StashAdapter extends StashLibraryToolsApi {
     await this.executeQuery(config, query, undefined, trackRuntimeHealth);
   }
 
+  /**
+   * With `requireSceneList`, a reply that has no scene list (an empty body,
+   * say) is an error rather than "no scenes", for a caller that acts on Stash
+   * not having the scene.
+   */
   async findScenesByStashId(
     stashId: string,
     config: StashAdapterBaseConfig,
     overlays?: StashSceneMatchOverlayConfig,
+    options: { requireSceneList?: boolean } = {},
   ): Promise<StashSceneMatch[]> {
     const normalizedStashId = stashId.trim();
     if (!normalizedStashId) {
@@ -146,7 +152,11 @@ export class StashAdapter extends StashLibraryToolsApi {
       sceneFilter: this.buildSceneMatchFilter(normalizedStashId, overlays),
     });
 
-    const scenes = payload.data?.findScenes?.scenes ?? [];
+    const sceneList = payload.data?.findScenes?.scenes;
+    if (options.requireSceneList && !Array.isArray(sceneList)) {
+      throw new Error("Stash's answer to FindScenes had no scene list.");
+    }
+    const scenes = sceneList ?? [];
 
     return scenes
       .map((scene) =>

@@ -119,10 +119,24 @@ export abstract class IndexingSync extends IndexingCore {
     };
   }
 
+  /**
+   * `answers`, when given, gets what Stash said for each scene it answered
+   * for in this refresh (true: Stash has it). One it couldn't is left out.
+   */
   protected async refreshStashAvailabilityForStashIds(
     stashIds: string[],
     reason: string,
+    options: {
+      /** Filled with each scene Stash answered for, and whether it has it. */
+      answers?: Map<string, boolean>;
+      /**
+       * Don't let a "not in Stash" answer replace a "yes" saved since the
+       * lookup (by a library sync, say): the newer answer wins.
+       */
+      keepNewerAvailable?: boolean;
+    } = {},
   ): Promise<SyncRunSummary> {
+    const { answers, keepNewerAvailable = false } = options;
     const [config, activeCatalogProviderKey] = await Promise.all([
       this.getStashConfig(),
       this.getActiveCatalogProviderKey(),
@@ -143,7 +157,7 @@ export abstract class IndexingSync extends IndexingCore {
     }
 
     const now = new Date();
-    const patches: SceneIndexPatch[] = [];
+    let patches: SceneIndexPatch[] = [];
     // A pair is one scene whichever way it was stored, as in the full sync;
     // a scene's own link comes first when it has both.
     const aliasRows = await this.prisma.sceneStashAlias.findMany({
@@ -184,9 +198,13 @@ export abstract class IndexingSync extends IndexingCore {
         batch.map(async (stashId) => {
           try {
             const lookup = (id: string) =>
-              this.stashAdapter.findScenesByStashId(id, config, {
-                providerKey: activeCatalogProviderKey,
-              });
+              this.stashAdapter.findScenesByStashId(
+                id,
+                config,
+                { providerKey: activeCatalogProviderKey },
+                // An empty reply says nothing about whether Stash has it.
+                { requireSceneList: true },
+              );
             let matches = await lookup(stashId);
             // Stash has it under the scene this one is the same as.
             for (const alias of aliases.get(stashId) ?? []) {
@@ -215,6 +233,7 @@ export abstract class IndexingSync extends IndexingCore {
           continue;
         }
 
+        answers?.set(result.stashId, result.stashAvailable);
         patches.push({
           stashId: result.stashId,
           stashAvailable: result.stashAvailable,
@@ -224,7 +243,35 @@ export abstract class IndexingSync extends IndexingCore {
       }
     }
 
-    await this.applySceneIndexPatches(patches);
+    if (keepNewerAvailable) {
+      await this.withSceneIndexWriteBarrier(async () => {
+        const nowAvailable = new Set(
+          (
+            await this.prisma.sceneIndex.findMany({
+              where: {
+                stashId: {
+                  in: patches
+                    .filter((patch) => patch.stashAvailable === false)
+                    .map((patch) => patch.stashId),
+                },
+                stashAvailable: true,
+              },
+              select: { stashId: true },
+            })
+          ).map((row) => row.stashId),
+        );
+        for (const stashId of nowAvailable) {
+          answers?.delete(stashId);
+        }
+        patches = patches.filter(
+          (patch) =>
+            patch.stashAvailable !== false || !nowAvailable.has(patch.stashId),
+        );
+        await this.applySceneIndexPatchesHoldingBarrier(patches);
+      });
+    } else {
+      await this.applySceneIndexPatches(patches);
+    }
     this.logger.debug(
       `Targeted Stash refresh completed: ${this.safeJson({
         reason,
@@ -273,7 +320,6 @@ export abstract class IndexingSync extends IndexingCore {
         stashId: true,
         whisparrMovieId: true,
         whisparrHasFile: true,
-        stashAvailable: true,
       },
     });
     const linkedByStashId = new Map(
@@ -316,35 +362,21 @@ export abstract class IndexingSync extends IndexingCore {
     }
 
     const snapshotStashIds = new Set(movies.map((movie) => movie.stashId));
-    const staleRows = linkedRows.filter(
-      (row) =>
-        !snapshotStashIds.has(row.stashId) &&
-        (row.whisparrMovieId === null ||
-          !snapshotMovieIds.has(row.whisparrMovieId)),
-    );
-    // A scene deleted in Whisparr that Stash doesn't have was given up on, so
-    // its request goes too; otherwise it stays on the Queue as requested with
-    // nothing left to remove. An empty Whisparr list is more likely a fault
-    // than every scene deleted, so requests are kept then.
-    const dropRequestIds = new Set(
+    // An empty Whisparr list is more likely a fault than every scene deleted,
+    // so nothing is unlinked or dropped until Whisparr lists scenes again.
+    const staleRows =
       movies.length > 0
-        ? staleRows
-            .filter((row) => row.stashAvailable !== true)
-            .map((row) => row.stashId)
-        : [],
-    );
-    if (dropRequestIds.size > 0) {
-      await this.prisma.request.deleteMany({
-        where: { stashId: { in: [...dropRequestIds] } },
-      });
-    }
+        ? linkedRows.filter(
+            (row) =>
+              !snapshotStashIds.has(row.stashId) &&
+              (row.whisparrMovieId === null ||
+                !snapshotMovieIds.has(row.whisparrMovieId)),
+          )
+        : [];
 
     for (const row of staleRows) {
       patches.push({
         stashId: row.stashId,
-        ...(dropRequestIds.has(row.stashId)
-          ? { requestStatus: null, requestUpdatedAt: null }
-          : {}),
         whisparrMovieId: null,
         whisparrHasFile: null,
         whisparrQueuePosition: null,
@@ -357,12 +389,16 @@ export abstract class IndexingSync extends IndexingCore {
     }
 
     await this.applySceneIndexPatches(patches);
+    const droppedRequests =
+      movies.length > 0
+        ? await this.dropRequestsGoneFromWhisparr(snapshotStashIds, now)
+        : 0;
     this.logger.debug(
       `Whisparr movie sync completed: ${this.safeJson({
         reason,
         movies: movies.length,
         staleRows: staleRows.length,
-        droppedRequests: dropRequestIds.size,
+        droppedRequests,
       })}`,
     );
 
@@ -376,6 +412,187 @@ export abstract class IndexingSync extends IndexingCore {
         patchCount: patches.length,
       },
     };
+  }
+
+  /**
+   * A request is saved only once Whisparr has the scene, so one that Whisparr
+   * no longer lists was deleted there. Unless Stash has the scene, its request
+   * goes, or it stays on the Queue as requested with nothing left to remove.
+   * Requests saved after this check began are left for the next one, since
+   * Whisparr's list was read before them.
+   */
+  private async dropRequestsGoneFromWhisparr(
+    whisparrStashIds: Set<string>,
+    checkStartedAt: Date,
+  ): Promise<number> {
+    const requests = await this.prisma.request.findMany({
+      where: { updatedAt: { lt: checkStartedAt } },
+      select: { stashId: true },
+    });
+    let candidates = requests
+      .map((request) => request.stashId)
+      .filter((stashId) => !whisparrStashIds.has(stashId));
+    // Whisparr or Stash may have the scene under one it is the same as,
+    // directly or through another.
+    const sameScene = await this.sameSceneGroups(candidates);
+    if (!sameScene) {
+      this.logger.warn(
+        'Kept every request this time: a chain of scenes marked the same was too long to follow.',
+      );
+      candidates = [];
+    }
+    const groupOf = (stashId: string) => sameScene?.get(stashId) ?? [stashId];
+    candidates = candidates.filter(
+      (stashId) => !groupOf(stashId).some((id) => whisparrStashIds.has(id)),
+    );
+    // A scene the index already shows in Stash keeps its request, so owned
+    // scenes aren't looked up in Stash on every check.
+    const inStash = async (ids: string[]) =>
+      new Set(
+        (
+          await this.prisma.sceneIndex.findMany({
+            where: { stashId: { in: ids }, stashAvailable: true },
+            select: { stashId: true },
+          })
+        ).map((row) => row.stashId),
+      );
+    const groupIds = (ids: string[]) => [
+      ...new Set(ids.flatMap((stashId) => groupOf(stashId))),
+    ];
+    const ownedIds = await inStash(groupIds(candidates));
+    candidates = candidates.filter(
+      (stashId) => !groupOf(stashId).some((id) => ownedIds.has(id)),
+    );
+
+    let dropIds: string[] = [];
+    if (candidates.length > 0) {
+      // The index can be behind Stash (say, a scene that arrived while
+      // Stashboard was off), so ask Stash now; a scene it couldn't answer for
+      // is left for the next check.
+      const answers = new Map<string, boolean>();
+      await this.refreshStashAvailabilityForStashIds(
+        groupIds(candidates),
+        'whisparr-removed',
+        // A library sync that finds a scene meanwhile keeps its request.
+        { answers, keepNewerAvailable: true },
+      );
+      // Every scene in the group must be answered "not in Stash" by this
+      // lookup: one Stash couldn't answer for isn't known to be missing.
+      dropIds = candidates.filter((stashId) =>
+        groupOf(stashId).every((id) => answers.get(id) === false),
+      );
+    }
+
+    // The delete and the index clear happen in one hold of the index write
+    // barrier, so a scene requested again meanwhile keeps its new request:
+    // either its request is read below, or its index write waits for this.
+    // Any scene the index shows as requested with no request behind it is
+    // cleared too, so one left over by a failed write is put right next time.
+    return this.withSceneIndexWriteBarrier(async () => {
+      if (dropIds.length > 0) {
+        // A library sync may have found one in Stash since it was asked;
+        // its write waits for this barrier, so what's read here is current.
+        const nowInStash = await inStash(groupIds(dropIds));
+        dropIds = dropIds.filter(
+          (stashId) => !groupOf(stashId).some((id) => nowInStash.has(id)),
+        );
+      }
+      if (dropIds.length > 0) {
+        await this.prisma.request.deleteMany({
+          where: {
+            stashId: { in: dropIds },
+            updatedAt: { lt: checkStartedAt },
+          },
+        });
+      }
+      const [indexed, live] = await Promise.all([
+        this.prisma.sceneIndex.findMany({
+          where: { requestStatus: { not: null } },
+          select: { stashId: true },
+        }),
+        this.prisma.request.findMany({ select: { stashId: true } }),
+      ]);
+      const liveIds = new Set(live.map((request) => request.stashId));
+      const orphanIds = indexed
+        .map((row) => row.stashId)
+        .filter((stashId) => !liveIds.has(stashId));
+      const now = new Date();
+      await this.applySceneIndexPatchesHoldingBarrier(
+        orphanIds.map((stashId) => ({
+          stashId,
+          requestStatus: null,
+          requestUpdatedAt: null,
+          lastSyncedAt: now,
+        })),
+      );
+      if (orphanIds.length > 0) {
+        this.logger.log(
+          `Cleared ${orphanIds.length} request(s) for scenes deleted in Whisparr that Stash doesn't have.`,
+        );
+      }
+      return orphanIds.length;
+    });
+  }
+
+  /**
+   * Each scene with every scene it is the same as, following the links
+   * through others (A and B both the same as C are one scene).
+   */
+  private async sameSceneGroups(
+    stashIds: string[],
+  ): Promise<Map<string, string[]> | null> {
+    const parent = new Map<string, string>();
+    const find = (id: string): string => {
+      let root = id;
+      while (parent.has(root) && parent.get(root) !== root) {
+        root = parent.get(root)!;
+      }
+      parent.set(id, root);
+      return root;
+    };
+    const join = (left: string, right: string) => {
+      parent.set(find(left), find(right));
+    };
+
+    const seen = new Set(stashIds);
+    let frontier = [...seen];
+    // Follow the links until no new scene turns up. The step limit only
+    // guards against a runaway; if it's hit, the group isn't known in full.
+    let step = 0;
+    for (; step < 1_000 && frontier.length > 0; step += 1) {
+      const links = await this.prisma.sceneStashAlias.findMany({
+        where: {
+          OR: [{ stashId: { in: frontier } }, { aliasOf: { in: frontier } }],
+        },
+      });
+      const next: string[] = [];
+      for (const link of links) {
+        join(link.stashId, link.aliasOf);
+        for (const id of [link.stashId, link.aliasOf]) {
+          if (!seen.has(id)) {
+            seen.add(id);
+            next.push(id);
+          }
+        }
+      }
+      frontier = next;
+    }
+
+    if (frontier.length > 0) {
+      return null;
+    }
+
+    const members = new Map<string, string[]>();
+    for (const id of seen) {
+      const root = find(id);
+      members.set(root, [...(members.get(root) ?? []), id]);
+    }
+    return new Map(
+      stashIds.map((stashId) => [
+        stashId,
+        members.get(find(stashId)) ?? [stashId],
+      ]),
+    );
   }
 
   protected async performWhisparrQueueSync(
