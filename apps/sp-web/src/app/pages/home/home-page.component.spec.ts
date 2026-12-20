@@ -463,6 +463,26 @@ describe('HomePageComponent', () => {
     expect(text).toContain('Unable to load library rail right now.');
   });
 
+  it('does not bring back the old order on the next visit after a new sort fails', async () => {
+    const { fixture, homeService } = await renderPage({ username: 'admin' });
+    const page = fixture.componentInstance as unknown as {
+      railConfigs: () => HomeRailConfig[];
+      onRowChanged(row: HomeRailConfig): void;
+    };
+    expect(railSectionByTitle(fixture, 'Library Rail').textContent).toContain('Library Scene');
+    homeService.getRailItems.mockReturnValueOnce(throwError(() => new Error('down')));
+    const row = page.railConfigs().find((rail) => rail.id === 'rail-stash')!;
+    page.onRowChanged({ ...row, display: { ...DEFAULT_HOME_ROW_DISPLAY, sort: 'TITLE' } });
+    TestBed.resetTestingModule();
+
+    // Back to Home before the rows answer: only the saved copy is on screen.
+    const again = await renderPage({ username: 'admin', rails$: new Subject() });
+
+    expect(railSectionByTitle(again.fixture, 'Library Rail').textContent).not.toContain(
+      'Library Scene',
+    );
+  });
+
   it('renders Home rails through the shared scene card and preserves request routing', async () => {
     const { fixture } = await renderPage();
     const component = fixture.componentInstance as any;

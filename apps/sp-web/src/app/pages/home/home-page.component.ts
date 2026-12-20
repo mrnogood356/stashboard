@@ -68,7 +68,7 @@ import {
   wantedSortFor,
 } from '../../core/api/home-row-sort';
 import { AuthStateStore } from '../../core/api/auth-state.store';
-import { readUserCache, writeUserCache } from '../../core/cache/user-cache';
+import { readUserCache, removeUserCache, writeUserCache } from '../../core/cache/user-cache';
 import { RuntimeHealthService } from '../../core/api/runtime-health.service';
 import { SetupStatusStore } from '../../core/api/setup-status.store';
 import {
@@ -742,13 +742,15 @@ export class HomePageComponent implements OnInit, OnDestroy {
       return;
     }
     if (chosenRowSort(before) !== chosenRowSort(row)) {
-      // The old scenes are in the old order: drop them, so the row waits for
-      // the new order and a failed load shows its error instead of them.
+      // The old scenes are in the old order: drop them, here and in the saved
+      // copy, so the row waits for the new order and a failed load shows its
+      // error instead of them, now or on a later visit.
       this.railItemsById.update((current) => {
         const next = { ...current };
         delete next[row.id];
         return next;
       });
+      removeUserCache(this.cacheUser(), homeCacheItemsKey(row.id));
     }
     if (rowLimit(before) !== rowLimit(row) || chosenRowSort(before) !== chosenRowSort(row)) {
       this.loadSingleRailSafe(row).subscribe((result) => this.applyRailResult(result));
