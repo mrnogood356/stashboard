@@ -273,6 +273,7 @@ export abstract class IndexingSync extends IndexingCore {
         stashId: true,
         whisparrMovieId: true,
         whisparrHasFile: true,
+        stashAvailable: true,
       },
     });
     const linkedByStashId = new Map(
@@ -314,15 +315,36 @@ export abstract class IndexingSync extends IndexingCore {
       );
     }
 
+    const snapshotStashIds = new Set(movies.map((movie) => movie.stashId));
     const staleRows = linkedRows.filter(
       (row) =>
-        row.whisparrMovieId === null ||
-        !snapshotMovieIds.has(row.whisparrMovieId),
+        !snapshotStashIds.has(row.stashId) &&
+        (row.whisparrMovieId === null ||
+          !snapshotMovieIds.has(row.whisparrMovieId)),
     );
+    // A scene deleted in Whisparr that Stash doesn't have was given up on, so
+    // its request goes too; otherwise it stays on the Queue as requested with
+    // nothing left to remove. An empty Whisparr list is more likely a fault
+    // than every scene deleted, so requests are kept then.
+    const dropRequestIds = new Set(
+      movies.length > 0
+        ? staleRows
+            .filter((row) => row.stashAvailable !== true)
+            .map((row) => row.stashId)
+        : [],
+    );
+    if (dropRequestIds.size > 0) {
+      await this.prisma.request.deleteMany({
+        where: { stashId: { in: [...dropRequestIds] } },
+      });
+    }
 
     for (const row of staleRows) {
       patches.push({
         stashId: row.stashId,
+        ...(dropRequestIds.has(row.stashId)
+          ? { requestStatus: null, requestUpdatedAt: null }
+          : {}),
         whisparrMovieId: null,
         whisparrHasFile: null,
         whisparrQueuePosition: null,
@@ -340,6 +362,7 @@ export abstract class IndexingSync extends IndexingCore {
         reason,
         movies: movies.length,
         staleRows: staleRows.length,
+        droppedRequests: dropRequestIds.size,
       })}`,
     );
 
