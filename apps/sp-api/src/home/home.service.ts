@@ -345,6 +345,9 @@ const DEFAULT_HOME_RAILS: Array<{
   },
 ];
 
+/** How many times a row save is tried when another save keeps beating it. */
+const ROW_SAVE_ATTEMPTS = 3;
+
 @Injectable()
 export class HomeService {
   private readonly rowCache = new HomeRowCache();
@@ -441,20 +444,18 @@ export class HomeService {
       );
     }
 
-    const updated = await this.prisma.homeRail.update({
-      where: { id },
-      data: {
-        title: payload.title.trim(),
-        subtitle: this.normalizeSubtitle(payload.subtitle),
-        enabled: payload.enabled,
-        config: this.normalizeSceneRailConfig(
-          existingRail.source,
-          payload.config,
-        ) as unknown as Prisma.InputJsonValue,
-        // The order picked in the form wins over one picked in Customize.
-        display: { ...readRowDisplay(existingRail.display), sort: null },
-      },
-    });
+    const config = this.normalizeSceneRailConfig(
+      existingRail.source,
+      payload.config,
+    ) as unknown as Prisma.InputJsonValue;
+    const updated = await this.saveRow(existingRail, (rail) => ({
+      title: payload.title.trim(),
+      subtitle: this.normalizeSubtitle(payload.subtitle),
+      enabled: payload.enabled,
+      config,
+      // The order picked in the form wins over one picked in Customize.
+      display: { ...readRowDisplay(rail.display), sort: null },
+    }));
     this.logger.log(`Saved the Home rail “${updated.title}”.`);
 
     return this.toDto(updated);
@@ -478,32 +479,70 @@ export class HomeService {
     if (!rail) {
       throw new NotFoundException('Home row not found.');
     }
-    const current = readRowDisplay(rail.display);
-    const next: HomeRowDisplayDto = { ...current };
-    for (const field of Object.keys(DEFAULT_HOME_ROW_DISPLAY) as Array<
-      keyof HomeRowDisplayDto
-    >) {
-      if (change[field] !== undefined) {
-        (next as unknown as Record<string, unknown>)[field] = change[field];
+    const updated = await this.saveRow(rail, (latest) => {
+      const current = readRowDisplay(latest.display);
+      const next: HomeRowDisplayDto = { ...current };
+      for (const field of Object.keys(DEFAULT_HOME_ROW_DISPLAY) as Array<
+        keyof HomeRowDisplayDto
+      >) {
+        if (change[field] !== undefined) {
+          (next as unknown as Record<string, unknown>)[field] = change[field];
+        }
       }
-    }
-    // An empty name, or the row's own name, means "use the row's own name".
-    const title = next.title?.trim() ?? '';
-    next.title = title && title !== rail.title ? title : null;
-    if (change.sort !== undefined && change.sort !== null) {
-      const choices = rowSortChoices(this.toDto(rail));
-      if (!choices.options.some((option) => option.value === change.sort)) {
-        throw new BadRequestException('This row can’t be sorted that way.');
+      // An empty name, or the row's own name, means "use the row's own name".
+      const title = next.title?.trim() ?? '';
+      next.title = title && title !== latest.title ? title : null;
+      if (change.sort !== undefined && change.sort !== null) {
+        const choices = rowSortChoices(this.toDto(latest));
+        if (!choices.options.some((option) => option.value === change.sort)) {
+          throw new BadRequestException('This row can’t be sorted that way.');
+        }
+        // The row's own order is kept as "no choice", so it follows the row.
+        next.sort = change.sort === choices.defaultSort ? null : change.sort;
       }
-      // The row's own order is kept as "no choice", so it follows the row.
-      next.sort = change.sort === choices.defaultSort ? null : change.sort;
-    }
-    const updated = await this.prisma.homeRail.update({
-      where: { id },
-      data: { display: next as unknown as Prisma.InputJsonValue },
+      return { display: next as unknown as Prisma.InputJsonValue };
     });
     this.logger.log(`Changed how the Home row “${rail.title}” looks.`);
     return this.toDto(updated);
+  }
+
+  /**
+   * Saves a change built from the row as it's stored, but only if nobody
+   * saved the row in between. If someone did, it reads the row again and
+   * builds the change afresh, so two saves at once can't undo each other.
+   */
+  private async saveRow(
+    first: HomeRail,
+    build: (rail: HomeRail) => Prisma.HomeRailUpdateInput,
+  ): Promise<HomeRail> {
+    let rail = first;
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await this.prisma.homeRail.update({
+          where: { id: rail.id, updatedAt: rail.updatedAt },
+          data: build(rail),
+        });
+      } catch (error) {
+        const changedMeanwhile =
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2025';
+        if (!changedMeanwhile) {
+          throw error;
+        }
+        if (attempt >= ROW_SAVE_ATTEMPTS) {
+          throw new ConflictException(
+            'This row was changed somewhere else while saving. Try again.',
+          );
+        }
+        const latest = await this.prisma.homeRail.findUnique({
+          where: { id: rail.id },
+        });
+        if (!latest) {
+          throw new NotFoundException('Home row not found.');
+        }
+        rail = latest;
+      }
+    }
   }
 
   /** Every ready-made row, and whether it's on Home already. */

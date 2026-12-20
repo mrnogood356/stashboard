@@ -4,6 +4,7 @@ import {
   HomeRailKey,
   HomeRailKind,
   HomeRailSource,
+  Prisma,
 } from '@prisma/client';
 import type { AcquisitionService } from '../acquisition/acquisition.service';
 import type { HybridScenesService } from '../hybrid-scenes/hybrid-scenes.service';
@@ -150,7 +151,7 @@ describe('Home rows', () => {
     });
 
     expect(homeRail.update).toHaveBeenCalledWith({
-      where: { id: 'row-1' },
+      where: { id: 'row-1', updatedAt: now },
       data: {
         display: expect.objectContaining({
           size: 'large',
@@ -354,6 +355,73 @@ describe('Home rows', () => {
     );
   });
 
+  describe('two saves at once', () => {
+    const later = new Date(now.getTime() + 1000);
+    const savedMeanwhile = () =>
+      new Prisma.PrismaClientKnownRequestError('No record found.', {
+        code: 'P2025',
+        clientVersion: 'test',
+      });
+
+    it('keeps a look saved while the row form was saving', async () => {
+      const { service, homeRail } = setup();
+      // Customize saved a small size after the form read the row.
+      homeRail.update.mockRejectedValueOnce(savedMeanwhile());
+      homeRail.findUnique.mockResolvedValueOnce(
+        row({ display: { size: 'large' } }),
+      );
+      homeRail.findUnique.mockResolvedValueOnce(
+        row({ display: { size: 'small', sort: 'TITLE' }, updatedAt: later }),
+      );
+
+      await service.updateRail('row-1', {
+        title: 'My Row',
+        subtitle: null,
+        enabled: true,
+        source: 'STASH',
+        config: { sort: 'UPDATED_AT', direction: 'DESC', limit: 16 },
+      } as never);
+
+      expect(homeRail.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          where: { id: 'row-1', updatedAt: later },
+          data: expect.objectContaining({
+            display: expect.objectContaining({ size: 'small', sort: null }),
+          }),
+        }),
+      );
+    });
+
+    it('keeps a name saved while another look change was saving', async () => {
+      const { service, homeRail } = setup();
+      homeRail.findUnique.mockResolvedValueOnce(row());
+      homeRail.update.mockRejectedValueOnce(savedMeanwhile());
+      homeRail.findUnique.mockResolvedValueOnce(
+        row({ display: { title: 'Fresh' }, updatedAt: later }),
+      );
+
+      await service.updateRowDisplay('row-1', { size: 'small' });
+
+      expect(homeRail.update).toHaveBeenLastCalledWith({
+        where: { id: 'row-1', updatedAt: later },
+        data: {
+          display: expect.objectContaining({ size: 'small', title: 'Fresh' }),
+        },
+      });
+    });
+
+    it('gives up with a clear message when the row keeps changing', async () => {
+      const { service, homeRail } = setup();
+      homeRail.findUnique.mockResolvedValue(row());
+      homeRail.update.mockRejectedValue(savedMeanwhile());
+
+      await expect(
+        service.updateRowDisplay('row-1', { size: 'small' }),
+      ).rejects.toThrow('This row was changed somewhere else while saving.');
+      expect(homeRail.update).toHaveBeenCalledTimes(3);
+    });
+  });
+
   describe('sort', () => {
     const stillWaiting = () =>
       row({
@@ -412,7 +480,7 @@ describe('Home rows', () => {
 
       await service.updateRowDisplay('row-1', { sort: 'OWN' });
       expect(homeRail.update).toHaveBeenLastCalledWith({
-        where: { id: 'row-1' },
+        where: { id: 'row-1', updatedAt: now },
         data: { display: expect.objectContaining({ sort: null }) },
       });
 

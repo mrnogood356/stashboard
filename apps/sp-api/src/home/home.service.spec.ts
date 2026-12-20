@@ -533,7 +533,7 @@ describe('HomeService', () => {
     });
 
     expect(updateMock).toHaveBeenCalledWith({
-      where: { id: 'custom-1' },
+      where: { id: 'custom-1', updatedAt: now },
       data: expect.objectContaining({
         title: 'Fresh Picks',
         subtitle: 'Updated subtitle',
@@ -615,7 +615,7 @@ describe('HomeService', () => {
     });
 
     expect(updateMock).toHaveBeenCalledWith({
-      where: { id: 'custom-stash-1' },
+      where: { id: 'custom-stash-1', updatedAt: now },
       data: expect.objectContaining({
         title: 'Library A-Z',
         config: {
