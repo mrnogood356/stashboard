@@ -483,6 +483,30 @@ describe('HomePageComponent', () => {
     );
   });
 
+  it('stops waiting for a row reload when Home closes or a newer one starts', async () => {
+    const { fixture, homeService } = await renderPage();
+    const page = fixture.componentInstance as unknown as {
+      railConfigs: () => HomeRailConfig[];
+      onRowChanged(row: HomeRailConfig): void;
+    };
+    const first = new Subject<HomeRailContentResponse>();
+    const second = new Subject<HomeRailContentResponse>();
+    homeService.getRailItems.mockReturnValueOnce(first).mockReturnValueOnce(second);
+    const row = page.railConfigs().find((rail) => rail.id === 'rail-stash')!;
+
+    page.onRowChanged({ ...row, display: { ...DEFAULT_HOME_ROW_DISPLAY, sort: 'TITLE' } });
+    const titled = page.railConfigs().find((rail) => rail.id === 'rail-stash')!;
+    page.onRowChanged({
+      ...titled,
+      display: { ...DEFAULT_HOME_ROW_DISPLAY, sort: 'RELEASED_NEW' },
+    });
+    expect(first.observed).toBe(false);
+    expect(second.observed).toBe(true);
+
+    fixture.destroy();
+    expect(second.observed).toBe(false);
+  });
+
   it('renders Home rails through the shared scene card and preserves request routing', async () => {
     const { fixture } = await renderPage();
     const component = fixture.componentInstance as any;

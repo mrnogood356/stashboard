@@ -269,6 +269,8 @@ export class HomePageComponent implements OnInit, OnDestroy {
   private readonly hideOwned = inject(HideOwnedService);
   /** How many times each row has been asked for, so an older answer is dropped. */
   private readonly railLoads = new Map<string, number>();
+  /** One row's reload from the editor, cancelled by a newer one or by leaving Home. */
+  private readonly rowLoadSubscriptions = new Map<string, Subscription>();
   protected readonly railItemsById = signal<Record<string, HomeRailItem[]>>({});
   protected readonly railErrorsById = signal<Record<string, string>>({});
   protected readonly requestModalOpen = signal(false);
@@ -514,6 +516,10 @@ export class HomePageComponent implements OnInit, OnDestroy {
     this.tagSearchSubscription?.unsubscribe();
     this.studioSearchSubscription?.unsubscribe();
     this.railFormMutationSubscription?.unsubscribe();
+    for (const subscription of this.rowLoadSubscriptions.values()) {
+      subscription.unsubscribe();
+    }
+    this.rowLoadSubscriptions.clear();
   }
 
   protected loadHome(): void {
@@ -728,7 +734,7 @@ export class HomePageComponent implements OnInit, OnDestroy {
     const loaded = this.railItemsById();
     for (const row of sorted) {
       if (row.enabled && !(row.id in loaded) && !(row.id in this.railErrorsById())) {
-        this.loadSingleRailSafe(row).subscribe((result) => this.applyRailResult(result));
+        this.startRowLoad(row);
       }
     }
   }
@@ -753,7 +759,7 @@ export class HomePageComponent implements OnInit, OnDestroy {
       removeUserCache(this.cacheUser(), homeCacheItemsKey(row.id));
     }
     if (rowLimit(before) !== rowLimit(row) || chosenRowSort(before) !== chosenRowSort(row)) {
-      this.loadSingleRailSafe(row).subscribe((result) => this.applyRailResult(result));
+      this.startRowLoad(row);
     }
   }
 
@@ -1139,6 +1145,15 @@ export class HomePageComponent implements OnInit, OnDestroy {
           errorsById,
         } satisfies RailContentState;
       }),
+    );
+  }
+
+  /** Reloads one row for the editor, dropping any reload of it still on its way. */
+  private startRowLoad(row: HomeRailConfig): void {
+    this.rowLoadSubscriptions.get(row.id)?.unsubscribe();
+    this.rowLoadSubscriptions.set(
+      row.id,
+      this.loadSingleRailSafe(row).subscribe((result) => this.applyRailResult(result)),
     );
   }
 
