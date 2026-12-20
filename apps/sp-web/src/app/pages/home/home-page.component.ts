@@ -21,6 +21,7 @@ import { Router, RouterLink } from '@angular/router';
 import { MultiSelect } from 'primeng/multiselect';
 import { Select } from 'primeng/select';
 import {
+  EMPTY,
   Subject,
   Subscription,
   catchError,
@@ -271,6 +272,8 @@ export class HomePageComponent implements OnInit, OnDestroy {
   private readonly railLoads = new Map<string, number>();
   /** One row's reload from the editor, cancelled by a newer one or by leaving Home. */
   private readonly rowLoadSubscriptions = new Map<string, Subscription>();
+  /** Counts saves from the editor, so a row list asked for before one is dropped. */
+  private rowEdits = 0;
   protected readonly railItemsById = signal<Record<string, HomeRailItem[]>>({});
   protected readonly railErrorsById = signal<Record<string, string>>({});
   protected readonly requestModalOpen = signal(false);
@@ -533,11 +536,18 @@ export class HomePageComponent implements OnInit, OnDestroy {
     const showingCache = this.restoreFromCache();
     this.loading.set(!showingCache);
 
+    const editsBefore = this.rowEdits;
     this.loadSubscription = this.homeService
       .getRails()
       .pipe(
         map((rails) => this.sortRails(rails)),
         switchMap((rails) => {
+          if (this.rowEdits !== editsBefore) {
+            // A row was saved while this list was on its way, so it has the
+            // old settings: ask again rather than put them back.
+            queueMicrotask(() => this.loadHome());
+            return EMPTY;
+          }
           this.railConfigs.set(rails);
           writeUserCache(this.cacheUser(), HOME_CACHE_RAILS_KEY, rails);
           // Keep last visit's items until each rail's fresh ones arrive.
@@ -727,6 +737,7 @@ export class HomePageComponent implements OnInit, OnDestroy {
 
   /** The editor changed the rows' order, switches, or added or removed one. */
   protected onRowsChanged(rows: HomeRailConfig[]): void {
+    this.rowEdits++;
     const sorted = this.sortRails(rows);
     this.railConfigs.set(sorted);
     writeUserCache(this.cacheUser(), HOME_CACHE_RAILS_KEY, sorted);
@@ -741,6 +752,7 @@ export class HomePageComponent implements OnInit, OnDestroy {
 
   /** The editor changed how one row looks. */
   protected onRowChanged(row: HomeRailConfig): void {
+    this.rowEdits++;
     const before = this.railConfigs().find((r) => r.id === row.id);
     this.railConfigs.update((rows) => rows.map((r) => (r.id === row.id ? row : r)));
     writeUserCache(this.cacheUser(), HOME_CACHE_RAILS_KEY, this.railConfigs());

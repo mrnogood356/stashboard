@@ -507,6 +507,33 @@ describe('HomePageComponent', () => {
     expect(second.observed).toBe(false);
   });
 
+  it('does not let a row list asked for before a save put the old sort back', async () => {
+    await renderPage({ username: 'admin' });
+    TestBed.resetTestingModule();
+
+    // Back to Home: the last visit shows while the row list is on its way.
+    const pending = new Subject<HomeRailConfig[]>();
+    const { fixture, homeService } = await renderPage({ username: 'admin', rails$: pending });
+    const page = fixture.componentInstance as unknown as {
+      railConfigs: () => HomeRailConfig[];
+      onRowChanged(row: HomeRailConfig): void;
+    };
+    const row = page.railConfigs().find((rail) => rail.id === 'rail-stash')!;
+    const oldList = page.railConfigs();
+    const saved = { ...row, display: { ...DEFAULT_HOME_ROW_DISPLAY, sort: 'TITLE' as const } };
+    page.onRowChanged(saved);
+    homeService.getRails.mockReturnValue(
+      of(oldList.map((rail) => (rail.id === saved.id ? saved : rail))),
+    );
+
+    pending.next(oldList);
+    await Promise.resolve();
+
+    const shown = page.railConfigs().find((rail) => rail.id === 'rail-stash')!;
+    expect(shown.display?.sort).toBe('TITLE');
+    expect(homeService.getRails).toHaveBeenCalledTimes(2);
+  });
+
   it('renders Home rails through the shared scene card and preserves request routing', async () => {
     const { fixture } = await renderPage();
     const component = fixture.componentInstance as any;
