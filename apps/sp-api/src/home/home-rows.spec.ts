@@ -402,7 +402,11 @@ describe('Home rows', () => {
         { sql: string },
       ];
       expect(query.sql).toContain('FOR UPDATE');
-      expect(setupResult.tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      const locked = setupResult.tx.$queryRaw.mock.invocationCallOrder[0];
+      expect(locked).toBeLessThan(
+        setupResult.homeRail.findUnique.mock.invocationCallOrder[0],
+      );
+      expect(locked).toBeLessThan(
         setupResult.homeRail.update.mock.invocationCallOrder[0],
       );
     });

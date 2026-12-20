@@ -126,6 +126,29 @@ describe('collection view', () => {
     }
   });
 
+  it('falls back to this visit’s pick when storage can’t be read later', () => {
+    rememberCollectionView('library');
+    const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    try {
+      expect(lastCollectionView()).toBe('library');
+    } finally {
+      getItem.mockRestore();
+      rememberCollectionView('catalog');
+    }
+  });
+
+  it('ignores a saved pick once storage no longer holds it', () => {
+    rememberCollectionView('library');
+    localStorage.removeItem('stashboard.collectionView');
+    try {
+      expect(lastCollectionView()).toBe('catalog');
+    } finally {
+      rememberCollectionView('catalog');
+    }
+  });
+
   it('remembers the side picked last, the catalog until one is picked', () => {
     localStorage.removeItem('stashboard.collectionView');
     expect(lastCollectionView()).toBe('catalog');
