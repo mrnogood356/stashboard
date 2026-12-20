@@ -1309,6 +1309,32 @@ describe('IndexingService', () => {
       expect(await requestIds(prisma)).toEqual(['scene-1']);
     });
 
+    it("doesn't let the check's Stash answer undo a library sync's newer one", async () => {
+      const { prisma, sceneIndexStore } = createPrismaMock({
+        sceneIndexRows: [requested('scene-1', { whisparrMovieId: 99 })],
+        requestRows: [requestRow('scene-1')],
+      });
+      getMovieSnapshotMock.mockResolvedValue([
+        { movieId: 5, stashId: 'other', hasFile: false },
+      ]);
+      // Stash says it hasn't the scene, and a library sync then finds it there
+      // before the check saves that answer.
+      findScenesByStashIdMock.mockImplementation(async () => {
+        sceneIndexStore.set('scene-1', {
+          ...sceneIndexStore.get('scene-1')!,
+          stashAvailable: true,
+        });
+        return [];
+      });
+
+      await run(prisma);
+
+      expect(await requestIds(prisma)).toEqual(['scene-1']);
+      expect(sceneIndexStore.get('scene-1')).toEqual(
+        expect.objectContaining({ stashAvailable: true }),
+      );
+    });
+
     it('keeps a request made after the check read Whisparr', async () => {
       const { prisma } = createPrismaMock({
         sceneIndexRows: [requested('scene-new', { whisparrMovieId: 99 })],

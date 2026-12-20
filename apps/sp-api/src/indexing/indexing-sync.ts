@@ -126,8 +126,17 @@ export abstract class IndexingSync extends IndexingCore {
   protected async refreshStashAvailabilityForStashIds(
     stashIds: string[],
     reason: string,
-    answers?: Map<string, boolean>,
+    options: {
+      /** Filled with each scene Stash answered for, and whether it has it. */
+      answers?: Map<string, boolean>;
+      /**
+       * Don't let a "not in Stash" answer replace a "yes" saved since the
+       * lookup (by a library sync, say): the newer answer wins.
+       */
+      keepNewerAvailable?: boolean;
+    } = {},
   ): Promise<SyncRunSummary> {
+    const { answers, keepNewerAvailable = false } = options;
     const [config, activeCatalogProviderKey] = await Promise.all([
       this.getStashConfig(),
       this.getActiveCatalogProviderKey(),
@@ -148,7 +157,7 @@ export abstract class IndexingSync extends IndexingCore {
     }
 
     const now = new Date();
-    const patches: SceneIndexPatch[] = [];
+    let patches: SceneIndexPatch[] = [];
     // A pair is one scene whichever way it was stored, as in the full sync;
     // a scene's own link comes first when it has both.
     const aliasRows = await this.prisma.sceneStashAlias.findMany({
@@ -234,7 +243,35 @@ export abstract class IndexingSync extends IndexingCore {
       }
     }
 
-    await this.applySceneIndexPatches(patches);
+    if (keepNewerAvailable) {
+      await this.withSceneIndexWriteBarrier(async () => {
+        const nowAvailable = new Set(
+          (
+            await this.prisma.sceneIndex.findMany({
+              where: {
+                stashId: {
+                  in: patches
+                    .filter((patch) => patch.stashAvailable === false)
+                    .map((patch) => patch.stashId),
+                },
+                stashAvailable: true,
+              },
+              select: { stashId: true },
+            })
+          ).map((row) => row.stashId),
+        );
+        for (const stashId of nowAvailable) {
+          answers?.delete(stashId);
+        }
+        patches = patches.filter(
+          (patch) =>
+            patch.stashAvailable !== false || !nowAvailable.has(patch.stashId),
+        );
+        await this.applySceneIndexPatchesHoldingBarrier(patches);
+      });
+    } else {
+      await this.applySceneIndexPatches(patches);
+    }
     this.logger.debug(
       `Targeted Stash refresh completed: ${this.safeJson({
         reason,
@@ -436,7 +473,8 @@ export abstract class IndexingSync extends IndexingCore {
       await this.refreshStashAvailabilityForStashIds(
         groupIds(candidates),
         'whisparr-removed',
-        answers,
+        // A library sync that finds a scene meanwhile keeps its request.
+        { answers, keepNewerAvailable: true },
       );
       // Every scene in the group must be answered "not in Stash" by this
       // lookup: one Stash couldn't answer for isn't known to be missing.
