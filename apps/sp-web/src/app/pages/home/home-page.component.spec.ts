@@ -527,6 +527,10 @@ describe('HomePageComponent', () => {
     );
 
     pending.next(oldList);
+    // The old list must not be applied, even before the fresh one comes in.
+    expect(page.railConfigs().find((rail) => rail.id === 'rail-stash')!.display?.sort).toBe(
+      'TITLE',
+    );
     await Promise.resolve();
 
     const shown = page.railConfigs().find((rail) => rail.id === 'rail-stash')!;
