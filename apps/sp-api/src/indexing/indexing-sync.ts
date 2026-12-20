@@ -273,7 +273,6 @@ export abstract class IndexingSync extends IndexingCore {
         stashId: true,
         whisparrMovieId: true,
         whisparrHasFile: true,
-        stashAvailable: true,
       },
     });
     const linkedByStashId = new Map(
@@ -316,35 +315,21 @@ export abstract class IndexingSync extends IndexingCore {
     }
 
     const snapshotStashIds = new Set(movies.map((movie) => movie.stashId));
-    const staleRows = linkedRows.filter(
-      (row) =>
-        !snapshotStashIds.has(row.stashId) &&
-        (row.whisparrMovieId === null ||
-          !snapshotMovieIds.has(row.whisparrMovieId)),
-    );
-    // A scene deleted in Whisparr that Stash doesn't have was given up on, so
-    // its request goes too; otherwise it stays on the Queue as requested with
-    // nothing left to remove. An empty Whisparr list is more likely a fault
-    // than every scene deleted, so requests are kept then.
-    const dropRequestIds = new Set(
+    // An empty Whisparr list is more likely a fault than every scene deleted,
+    // so nothing is unlinked or dropped until Whisparr lists scenes again.
+    const staleRows =
       movies.length > 0
-        ? staleRows
-            .filter((row) => row.stashAvailable !== true)
-            .map((row) => row.stashId)
-        : [],
-    );
-    if (dropRequestIds.size > 0) {
-      await this.prisma.request.deleteMany({
-        where: { stashId: { in: [...dropRequestIds] } },
-      });
-    }
+        ? linkedRows.filter(
+            (row) =>
+              !snapshotStashIds.has(row.stashId) &&
+              (row.whisparrMovieId === null ||
+                !snapshotMovieIds.has(row.whisparrMovieId)),
+          )
+        : [];
 
     for (const row of staleRows) {
       patches.push({
         stashId: row.stashId,
-        ...(dropRequestIds.has(row.stashId)
-          ? { requestStatus: null, requestUpdatedAt: null }
-          : {}),
         whisparrMovieId: null,
         whisparrHasFile: null,
         whisparrQueuePosition: null,
@@ -357,12 +342,16 @@ export abstract class IndexingSync extends IndexingCore {
     }
 
     await this.applySceneIndexPatches(patches);
+    const droppedRequests =
+      movies.length > 0
+        ? await this.dropRequestsGoneFromWhisparr(snapshotStashIds, now)
+        : 0;
     this.logger.debug(
       `Whisparr movie sync completed: ${this.safeJson({
         reason,
         movies: movies.length,
         staleRows: staleRows.length,
-        droppedRequests: dropRequestIds.size,
+        droppedRequests,
       })}`,
     );
 
@@ -376,6 +365,104 @@ export abstract class IndexingSync extends IndexingCore {
         patchCount: patches.length,
       },
     };
+  }
+
+  /**
+   * A request is saved only once Whisparr has the scene, so one that Whisparr
+   * no longer lists was deleted there. Unless Stash has the scene, its request
+   * goes, or it stays on the Queue as requested with nothing left to remove.
+   * Requests saved after this check began are left for the next one, since
+   * Whisparr's list was read before them.
+   */
+  private async dropRequestsGoneFromWhisparr(
+    whisparrStashIds: Set<string>,
+    checkStartedAt: Date,
+  ): Promise<number> {
+    const requests = await this.prisma.request.findMany({
+      where: { updatedAt: { lt: checkStartedAt } },
+      select: { stashId: true },
+    });
+    let candidates = requests
+      .map((request) => request.stashId)
+      .filter((stashId) => !whisparrStashIds.has(stashId));
+    if (candidates.length === 0) {
+      return 0;
+    }
+    // Whisparr may list the scene under one it is the same as.
+    const aliases = await this.prisma.sceneStashAlias.findMany({
+      where: {
+        OR: [{ stashId: { in: candidates } }, { aliasOf: { in: candidates } }],
+      },
+    });
+    const listedUnderAlias = new Set<string>();
+    for (const alias of aliases) {
+      if (whisparrStashIds.has(alias.aliasOf)) {
+        listedUnderAlias.add(alias.stashId);
+      }
+      if (whisparrStashIds.has(alias.stashId)) {
+        listedUnderAlias.add(alias.aliasOf);
+      }
+    }
+    // A scene the index already shows in Stash keeps its request, so owned
+    // scenes aren't looked up in Stash on every check.
+    const owned = await this.prisma.sceneIndex.findMany({
+      where: { stashId: { in: candidates }, stashAvailable: true },
+      select: { stashId: true },
+    });
+    const ownedIds = new Set(owned.map((row) => row.stashId));
+    candidates = candidates.filter(
+      (stashId) => !listedUnderAlias.has(stashId) && !ownedIds.has(stashId),
+    );
+    if (candidates.length === 0) {
+      return 0;
+    }
+
+    // The index can be behind Stash (say, a scene that arrived while
+    // Stashboard was off), so ask Stash now; a scene it couldn't answer for
+    // is left for the next check.
+    const askedAt = new Date();
+    await this.refreshStashAvailabilityForStashIds(
+      candidates,
+      'whisparr-removed',
+    );
+    const confirmed = await this.prisma.sceneIndex.findMany({
+      where: {
+        stashId: { in: candidates },
+        stashAvailable: false,
+        stashLastSyncedAt: { gte: askedAt },
+      },
+      select: { stashId: true },
+    });
+    const dropIds = confirmed.map((row) => row.stashId);
+    if (dropIds.length === 0) {
+      return 0;
+    }
+
+    await this.prisma.request.deleteMany({
+      where: { stashId: { in: dropIds }, updatedAt: { lt: checkStartedAt } },
+    });
+    // One requested again meanwhile keeps its new request.
+    const kept = await this.prisma.request.findMany({
+      where: { stashId: { in: dropIds } },
+      select: { stashId: true },
+    });
+    const keptIds = new Set(kept.map((request) => request.stashId));
+    const dropped = dropIds.filter((stashId) => !keptIds.has(stashId));
+    const now = new Date();
+    await this.applySceneIndexPatches(
+      dropped.map((stashId) => ({
+        stashId,
+        requestStatus: null,
+        requestUpdatedAt: null,
+        lastSyncedAt: now,
+      })),
+    );
+    if (dropped.length > 0) {
+      this.logger.log(
+        `Dropped ${dropped.length} request(s) for scenes deleted in Whisparr that Stash doesn't have.`,
+      );
+    }
+    return dropped.length;
   }
 
   protected async performWhisparrQueueSync(
