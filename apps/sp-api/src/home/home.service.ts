@@ -345,9 +345,6 @@ const DEFAULT_HOME_RAILS: Array<{
   },
 ];
 
-/** How many times a row save is tried when another save keeps beating it. */
-const ROW_SAVE_ATTEMPTS = 3;
-
 @Injectable()
 export class HomeService {
   private readonly rowCache = new HomeRowCache();
@@ -448,7 +445,7 @@ export class HomeService {
       existingRail.source,
       payload.config,
     ) as unknown as Prisma.InputJsonValue;
-    const updated = await this.saveRow(existingRail, (rail) => ({
+    const updated = await this.saveRow(id, (rail) => ({
       title: payload.title.trim(),
       subtitle: this.normalizeSubtitle(payload.subtitle),
       enabled: payload.enabled,
@@ -475,11 +472,7 @@ export class HomeService {
     change: UpdateHomeRowDisplayDto,
   ): Promise<HomeRailDto> {
     await this.ensureUserFacingRailsReady();
-    const rail = await this.prisma.homeRail.findUnique({ where: { id } });
-    if (!rail) {
-      throw new NotFoundException('Home row not found.');
-    }
-    const updated = await this.saveRow(rail, (latest) => {
+    const updated = await this.saveRow(id, (latest) => {
       const current = readRowDisplay(latest.display);
       const next: HomeRowDisplayDto = { ...current };
       for (const field of Object.keys(DEFAULT_HOME_ROW_DISPLAY) as Array<
@@ -502,47 +495,33 @@ export class HomeService {
       }
       return { display: next as unknown as Prisma.InputJsonValue };
     });
-    this.logger.log(`Changed how the Home row “${rail.title}” looks.`);
+    this.logger.log(`Changed how the Home row “${updated.title}” looks.`);
     return this.toDto(updated);
   }
 
   /**
-   * Saves a change built from the row as it's stored, but only if nobody
-   * saved the row in between. If someone did, it reads the row again and
-   * builds the change afresh, so two saves at once can't undo each other.
+   * Saves a change built from the row as it's stored. The row is locked
+   * while it's read and written, so a second save of it waits for this one
+   * and then builds on what this one wrote: two saves at once can't undo
+   * each other.
    */
-  private async saveRow(
-    first: HomeRail,
+  private saveRow(
+    id: string,
     build: (rail: HomeRail) => Prisma.HomeRailUpdateInput,
   ): Promise<HomeRail> {
-    let rail = first;
-    for (let attempt = 1; ; attempt += 1) {
-      try {
-        return await this.prisma.homeRail.update({
-          where: { id: rail.id, updatedAt: rail.updatedAt },
-          data: build(rail),
-        });
-      } catch (error) {
-        const changedMeanwhile =
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2025';
-        if (!changedMeanwhile) {
-          throw error;
-        }
-        if (attempt >= ROW_SAVE_ATTEMPTS) {
-          throw new ConflictException(
-            'This row was changed somewhere else while saving. Try again.',
-          );
-        }
-        const latest = await this.prisma.homeRail.findUnique({
-          where: { id: rail.id },
-        });
-        if (!latest) {
-          throw new NotFoundException('Home row not found.');
-        }
-        rail = latest;
+    return this.prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<Array<{ id: string }>>(
+        Prisma.sql`SELECT "id" FROM "HomeRail" WHERE "id" = ${id} FOR UPDATE`,
+      );
+      const rail =
+        locked.length > 0
+          ? await tx.homeRail.findUnique({ where: { id } })
+          : null;
+      if (!rail) {
+        throw new NotFoundException('Home row not found.');
       }
-    }
+      return tx.homeRail.update({ where: { id }, data: build(rail) });
+    });
   }
 
   /** Every ready-made row, and whether it's on Home already. */

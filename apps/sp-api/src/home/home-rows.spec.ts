@@ -4,7 +4,6 @@ import {
   HomeRailKey,
   HomeRailKind,
   HomeRailSource,
-  Prisma,
 } from '@prisma/client';
 import type { AcquisitionService } from '../acquisition/acquisition.service';
 import type { HybridScenesService } from '../hybrid-scenes/hybrid-scenes.service';
@@ -76,7 +75,14 @@ function setup() {
         apiKey: 'k',
       }),
     },
-    $transaction: jest.fn((ops: Array<Promise<unknown>>) => Promise.all(ops)),
+    $transaction: jest.fn(
+      (ops: Array<Promise<unknown>> | ((tx: unknown) => unknown)): unknown =>
+        typeof ops === 'function' ? ops(tx) : Promise.all(ops),
+    ),
+  };
+  const tx = {
+    homeRail,
+    $queryRaw: jest.fn().mockResolvedValue([{ id: 'row-1' }]),
   };
   const stash = {
     getLocalScenesMatching: jest.fn().mockResolvedValue([]),
@@ -99,7 +105,7 @@ function setup() {
     undefined,
     scenes as unknown as ScenesService,
   );
-  return { service, homeRail, stash, scenes, library, acquisition };
+  return { service, prisma, tx, homeRail, stash, scenes, library, acquisition };
 }
 
 describe('Home rows', () => {
@@ -151,7 +157,7 @@ describe('Home rows', () => {
     });
 
     expect(homeRail.update).toHaveBeenCalledWith({
-      where: { id: 'row-1', updatedAt: now },
+      where: { id: 'row-1' },
       data: {
         display: expect.objectContaining({
           size: 'large',
@@ -356,69 +362,80 @@ describe('Home rows', () => {
   });
 
   describe('two saves at once', () => {
-    const later = new Date(now.getTime() + 1000);
-    const savedMeanwhile = () =>
-      new Prisma.PrismaClientKnownRequestError('No record found.', {
-        code: 'P2025',
-        clientVersion: 'test',
+    /** One stored row, and a lock that lets one transaction in at a time. */
+    function storedRow(setupResult: ReturnType<typeof setup>) {
+      const { prisma, tx, homeRail } = setupResult;
+      let stored = row({ display: { size: 'large' } });
+      homeRail.findUnique.mockImplementation(() => {
+        // Reads the row now but answers later, so overlapping saves really
+        // overlap: each sees the row as it was when it asked.
+        const seen = { ...stored };
+        return new Promise((resolve) => setTimeout(() => resolve(seen), 5));
       });
-
-    it('keeps a look saved while the row form was saving', async () => {
-      const { service, homeRail } = setup();
-      // Customize saved a small size after the form read the row.
-      homeRail.update.mockRejectedValueOnce(savedMeanwhile());
-      homeRail.findUnique.mockResolvedValueOnce(
-        row({ display: { size: 'large' } }),
-      );
-      homeRail.findUnique.mockResolvedValueOnce(
-        row({ display: { size: 'small', sort: 'TITLE' }, updatedAt: later }),
-      );
-
-      await service.updateRail('row-1', {
-        title: 'My Row',
-        subtitle: null,
-        enabled: true,
-        source: 'STASH',
-        config: { sort: 'UPDATED_AT', direction: 'DESC', limit: 16 },
-      } as never);
-
-      expect(homeRail.update).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          where: { id: 'row-1', updatedAt: later },
-          data: expect.objectContaining({
-            display: expect.objectContaining({ size: 'small', sort: null }),
-          }),
-        }),
-      );
-    });
-
-    it('keeps a name saved while another look change was saving', async () => {
-      const { service, homeRail } = setup();
-      homeRail.findUnique.mockResolvedValueOnce(row());
-      homeRail.update.mockRejectedValueOnce(savedMeanwhile());
-      homeRail.findUnique.mockResolvedValueOnce(
-        row({ display: { title: 'Fresh' }, updatedAt: later }),
-      );
-
-      await service.updateRowDisplay('row-1', { size: 'small' });
-
-      expect(homeRail.update).toHaveBeenLastCalledWith({
-        where: { id: 'row-1', updatedAt: later },
-        data: {
-          display: expect.objectContaining({ size: 'small', title: 'Fresh' }),
+      homeRail.update.mockImplementation(
+        (args: { data: Record<string, unknown> }) => {
+          stored = { ...stored, ...args.data };
+          return Promise.resolve({ ...stored });
         },
-      });
+      );
+      let queue: Promise<unknown> = Promise.resolve();
+      prisma.$transaction.mockImplementation(
+        (ops: Array<Promise<unknown>> | ((tx: unknown) => unknown)) => {
+          if (typeof ops !== 'function') {
+            return Promise.all(ops);
+          }
+          const run = queue.then(() => ops(tx));
+          queue = run.catch(() => undefined);
+          return run;
+        },
+      );
+      return () => readRowDisplay(stored.display);
+    }
+
+    it('locks the row before reading it, then saves inside that lock', async () => {
+      const setupResult = setup();
+      storedRow(setupResult);
+
+      await setupResult.service.updateRowDisplay('row-1', { size: 'small' });
+
+      const [query] = setupResult.tx.$queryRaw.mock.calls[0] as [
+        { sql: string },
+      ];
+      expect(query.sql).toContain('FOR UPDATE');
+      expect(setupResult.tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        setupResult.homeRail.update.mock.invocationCallOrder[0],
+      );
     });
 
-    it('gives up with a clear message when the row keeps changing', async () => {
-      const { service, homeRail } = setup();
-      homeRail.findUnique.mockResolvedValue(row());
-      homeRail.update.mockRejectedValue(savedMeanwhile());
+    it('keeps both a form save and a Customize save made at the same time', async () => {
+      const setupResult = setup();
+      const display = storedRow(setupResult);
+
+      await Promise.all([
+        setupResult.service.updateRail('row-1', {
+          title: 'My Row',
+          subtitle: null,
+          enabled: true,
+          source: 'STASH',
+          config: { sort: 'UPDATED_AT', direction: 'DESC', limit: 16 },
+        } as never),
+        setupResult.service.updateRowDisplay('row-1', { size: 'small' }),
+        setupResult.service.updateRowDisplay('row-1', { title: 'Fresh' }),
+      ]);
+
+      expect(display()).toEqual(
+        expect.objectContaining({ size: 'small', title: 'Fresh', sort: null }),
+      );
+    });
+
+    it('says the row is gone when it was removed before the save', async () => {
+      const setupResult = setup();
+      setupResult.tx.$queryRaw.mockResolvedValue([]);
 
       await expect(
-        service.updateRowDisplay('row-1', { size: 'small' }),
-      ).rejects.toThrow('This row was changed somewhere else while saving.');
-      expect(homeRail.update).toHaveBeenCalledTimes(3);
+        setupResult.service.updateRowDisplay('row-1', { size: 'small' }),
+      ).rejects.toThrow('Home row not found.');
+      expect(setupResult.homeRail.update).not.toHaveBeenCalled();
     });
   });
 
@@ -480,7 +497,7 @@ describe('Home rows', () => {
 
       await service.updateRowDisplay('row-1', { sort: 'OWN' });
       expect(homeRail.update).toHaveBeenLastCalledWith({
-        where: { id: 'row-1', updatedAt: now },
+        where: { id: 'row-1' },
         data: { display: expect.objectContaining({ sort: null }) },
       });
 

@@ -172,8 +172,14 @@ describe('HomeService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    transactionMock.mockImplementation((operations: Array<Promise<unknown>>) =>
-      Promise.all(operations),
+    transactionMock.mockImplementation(
+      (operations: Array<Promise<unknown>> | ((tx: unknown) => unknown)) =>
+        typeof operations === 'function'
+          ? operations({
+              ...prismaService,
+              $queryRaw: jest.fn().mockResolvedValue([{ id: 'locked' }]),
+            })
+          : Promise.all(operations),
     );
     updateManyMock.mockResolvedValue({ count: 0 });
     libraryGetScenesPreviewMock.mockResolvedValue([]);
@@ -533,7 +539,7 @@ describe('HomeService', () => {
     });
 
     expect(updateMock).toHaveBeenCalledWith({
-      where: { id: 'custom-1', updatedAt: now },
+      where: { id: 'custom-1' },
       data: expect.objectContaining({
         title: 'Fresh Picks',
         subtitle: 'Updated subtitle',
@@ -615,7 +621,7 @@ describe('HomeService', () => {
     });
 
     expect(updateMock).toHaveBeenCalledWith({
-      where: { id: 'custom-stash-1', updatedAt: now },
+      where: { id: 'custom-stash-1' },
       data: expect.objectContaining({
         title: 'Library A-Z',
         config: {
