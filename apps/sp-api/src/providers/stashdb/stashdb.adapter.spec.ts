@@ -596,6 +596,59 @@ describe('StashdbAdapter', () => {
       expect(sent()[1].query).toContain('searchScenes(');
     });
 
+    it('says the catalog failed when every other search failed, not that nothing matched', async () => {
+      fetchMock
+        .mockResolvedValueOnce(none())
+        .mockResolvedValueOnce(refused('not authorized'))
+        .mockResolvedValueOnce(refused('not authorized'));
+
+      await expect(adapter.getScenesBySort(config)).rejects.toThrow(
+        'not authorized',
+      );
+    });
+
+    it('takes the catalog search’s none over an earlier failure', async () => {
+      fetchMock
+        .mockResolvedValueOnce(none())
+        .mockResolvedValueOnce(refused('not authorized'))
+        .mockResolvedValueOnce(
+          answer({ searchScenes: { count: 0, scenes: [] } }),
+        );
+
+      await expect(adapter.getScenesBySort(config)).resolves.toMatchObject({
+        total: 0,
+        scenes: [],
+      });
+    });
+
+    it('keeps the catalog search’s total on a page past its last scene', async () => {
+      fetchMock
+        .mockResolvedValueOnce(none())
+        .mockResolvedValueOnce(none())
+        .mockResolvedValueOnce(
+          answer({ searchScenes: { count: 4, scenes: [] } }),
+        );
+
+      const result = await adapter.getScenesBySort({ ...config, page: 3 });
+
+      expect(result).toMatchObject({ total: 4, scenes: [] });
+    });
+
+    it('doesn’t use the catalog search with a release date: it can’t keep to it', async () => {
+      fetchMock.mockResolvedValueOnce(none()).mockResolvedValueOnce(none());
+
+      await adapter.getScenesBySort({
+        ...config,
+        releasedAfter: '2026-10-31',
+      });
+
+      expect(sent()).toHaveLength(2);
+      expect(sent()[1].query).toContain('code: { value: $code');
+      expect(sent()[1].variables).toMatchObject({
+        releasedAfter: '2026-10-31',
+      });
+    });
+
     it('leaves it at the title search when that found something', async () => {
       fetchMock.mockResolvedValueOnce(
         answer({

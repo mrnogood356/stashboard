@@ -11,13 +11,16 @@ import {
 import { NgTemplateOutlet } from '@angular/common';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
+  Observable,
   Subject,
   Subscription,
   catchError,
   debounceTime,
   distinctUntilChanged,
   forkJoin,
+  from,
   map,
+  merge,
   of,
   switchMap,
 } from 'rxjs';
@@ -134,6 +137,8 @@ export class SearchPageComponent implements OnInit, OnDestroy {
   private readonly local = inject(LocalLibraryService);
   private readonly browse = inject(CatalogBrowseService);
   private readonly queries = new Subject<string>();
+  /** Searches again now, on the catalog the URL names once this settles. */
+  private readonly reloads = new Subject<Promise<unknown>>();
   private subscription: Subscription | null = null;
   private showHiddenSubscription: Subscription | null = null;
 
@@ -288,24 +293,38 @@ export class SearchPageComponent implements OnInit, OnDestroy {
   });
 
   ngOnInit(): void {
-    this.subscription = this.queries
+    const typed = this.queries.pipe(
+      map((value) => value.trim()),
+      debounceTime(300),
+      distinctUntilChanged(),
+      map((value) => ({ value, ready: of(null) as Observable<unknown> })),
+    );
+    // Another catalog picked: the same words, asked there at once (any
+    // earlier search is dropped), once the URL names it.
+    const reloads = this.reloads.pipe(
+      map((ready) => ({ value: this.query().trim(), ready: from(ready) })),
+    );
+    this.subscription = merge(typed, reloads)
       .pipe(
-        map((value) => value.trim()),
-        debounceTime(300),
-        // The same words on another catalog are a new search.
-        map((value) => ({ value, provider: this.otherCatalog() })),
-        distinctUntilChanged((a, b) => a.value === b.value && a.provider === b.provider),
-        switchMap(({ value }) => {
+        map(({ value, ready }) => ({ value, ready, provider: this.otherCatalog() })),
+        switchMap(({ value, ready, provider }) => {
           if (value.length < MIN_QUERY) {
             this.searching.set(false);
-            return of({ value, results: EMPTY });
+            return of({ value, provider, results: EMPTY });
           }
           this.searching.set(true);
           // Carried with the answer: the words in the box may have moved on.
-          return this.runSearch(value).pipe(map((results) => ({ value, results })));
+          return ready.pipe(
+            switchMap(() => this.runSearch(value)),
+            map((results) => ({ value, provider, results })),
+          );
         }),
       )
-      .subscribe(({ value, results }) => {
+      .subscribe(({ value, provider, results }) => {
+        // An answer from the catalog left behind isn't this one's.
+        if (provider !== this.otherCatalog()) {
+          return;
+        }
         this.results.set(results);
         this.searching.set(false);
         this.answered = value;
@@ -360,11 +379,12 @@ export class SearchPageComponent implements OnInit, OnDestroy {
       return;
     }
     this.showHiddenSubscription?.unsubscribe();
+    const provider = this.otherCatalog();
     this.showHiddenSubscription = this.discover
       .searchScenes(value, 1, 12, showHidden)
       .pipe(catchError(() => of(null)))
       .subscribe((response) => {
-        if (this.query().trim() !== value) {
+        if (this.query().trim() !== value || this.otherCatalog() !== provider) {
           return;
         }
         if (!response) {
@@ -404,7 +424,10 @@ export class SearchPageComponent implements OnInit, OnDestroy {
     this.scope.set(scope);
     this.catalogKey.set(catalog);
     if (changed) {
-      // The other catalog's results aren't this one's: gone until it answers.
+      // The other catalog's results aren't this one's: gone until it
+      // answers, and not kept for coming back until then.
+      this.showHiddenSubscription?.unsubscribe();
+      this.answered = null;
       this.results.update((results) => ({
         ...EMPTY,
         library: results.library,
@@ -426,7 +449,7 @@ export class SearchPageComponent implements OnInit, OnDestroy {
       replaceUrl: true,
     });
     if (changed) {
-      void navigated.then(() => this.queries.next(this.query()));
+      this.reloads.next(navigated);
     } else {
       this.keepForBack();
     }

@@ -2,7 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DiscoverService } from '../../core/api/discover.service';
 import { LibraryService } from '../../core/api/library.service';
@@ -503,6 +503,46 @@ describe('SearchPageComponent', () => {
     expect(root.textContent).not.toContain('Pier Scene');
   });
 
+  /** The page with JAVStash ready next to StashDB, searched for `text`. */
+  async function searchWithCatalogs(text: string) {
+    await TestBed.configureTestingModule({
+      imports: [SearchPageComponent],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: DiscoverService, useValue: discover },
+        { provide: LibraryService, useValue: library },
+        { provide: LocalLibraryService, useValue: local },
+        {
+          provide: AppNotificationsService,
+          useValue: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
+        },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(SearchPageComponent);
+    fixture.detectChanges();
+    TestBed.inject(HttpTestingController)
+      .expectOne('/api/catalog/providers')
+      .flush({
+        instance: 'STASHDB',
+        available: [
+          { key: 'STASHDB', label: 'StashDB', browseOnly: false },
+          { key: 'JAVSTASH', label: 'JAVStash', browseOnly: true },
+        ],
+      });
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    const input = root.querySelector<HTMLInputElement>('input[type="search"]')!;
+    input.value = text;
+    input.dispatchEvent(new Event('input'));
+    await vi.advanceTimersByTimeAsync(350);
+    fixture.detectChanges();
+    const tab = (id: string) =>
+      root.querySelector<HTMLButtonElement>(`[data-testid="search-scope-${id}"]`)!;
+    return { fixture, root, tab };
+  }
+
   it('searches another catalog on its own tab, and its scenes open on it', async () => {
     vi.useFakeTimers();
     discover['searchScenes'].mockReturnValue(of({ items: [], total: 0, hidden: 0 }));
@@ -571,6 +611,93 @@ describe('SearchPageComponent', () => {
     expect(router.url).not.toContain('provider=');
     expect(TestBed.inject(CatalogBrowseService).providerForRequest()).toBeNull();
     expect(calls()).toBeGreaterThan(onJavstash);
+  });
+
+  it('comes back to the first catalog’s results when switched there and back quickly', async () => {
+    vi.useFakeTimers();
+    discover['searchScenes'].mockReturnValue(of({ items: [], total: 0, hidden: 0 }));
+    const { fixture, root, tab } = await searchWithCatalogs('ana');
+    expect(root.textContent).toContain('Ana Catalog');
+
+    tab('catalog-javstash').click();
+    tab('catalog').click();
+    await vi.advanceTimersByTimeAsync(350);
+    fixture.detectChanges();
+
+    expect(root.textContent).not.toContain('Searching…');
+    expect(root.textContent).toContain('Ana Catalog');
+    expect(root.textContent).toContain('On StashDB');
+  });
+
+  it('drops the first catalog’s late answer once another is picked', async () => {
+    vi.useFakeTimers();
+    discover['searchScenes'].mockReturnValue(of({ items: [], total: 0, hidden: 0 }));
+    const late = new Subject<unknown>();
+    const performers = discover['getPerformersFeed'];
+    const javstash = {
+      total: 1,
+      page: 1,
+      perPage: 12,
+      hasMore: false,
+      items: [{ ...performerOf('j1', 'Jav Person') }],
+    };
+    discover['getPerformersFeed'] = vi.fn().mockReturnValueOnce(late).mockReturnValue(of(javstash));
+    const { fixture, root, tab } = await searchWithCatalogs('ana');
+
+    tab('catalog-javstash').click();
+    late.next({
+      total: 1,
+      page: 1,
+      perPage: 12,
+      hasMore: false,
+      items: [performerOf('c1', 'Ana Catalog')],
+    });
+    late.complete();
+    fixture.detectChanges();
+    expect(root.textContent).not.toContain('Ana Catalog');
+
+    await vi.advanceTimersByTimeAsync(350);
+    fixture.detectChanges();
+    expect(root.textContent).toContain('Jav Person');
+    expect(root.textContent).not.toContain('Ana Catalog');
+    discover['getPerformersFeed'] = performers;
+  });
+
+  it('doesn’t keep an unanswered catalog’s empty page for coming back', async () => {
+    vi.useFakeTimers();
+    discover['searchScenes'].mockReturnValue(of({ items: [], total: 0, hidden: 0 }));
+    const { fixture, tab } = await searchWithCatalogs('anb');
+    const pending = new Subject<never>();
+    discover['getPerformersFeed'].mockReturnValue(pending);
+
+    tab('catalog-javstash').click();
+    // Pressed again before it answers, then left.
+    tab('catalog-javstash').click();
+    await vi.advanceTimersByTimeAsync(0);
+    const url = TestBed.inject(Router).url;
+    fixture.destroy();
+    TestBed.resetTestingModule();
+    discover['getPerformersFeed'].mockClear();
+
+    await TestBed.configureTestingModule({
+      imports: [SearchPageComponent],
+      providers: [
+        provideRouter([]),
+        { provide: DiscoverService, useValue: discover },
+        { provide: LibraryService, useValue: library },
+        { provide: LocalLibraryService, useValue: local },
+        {
+          provide: AppNotificationsService,
+          useValue: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
+        },
+      ],
+    }).compileComponents();
+    await TestBed.inject(Router).navigateByUrl(url);
+    const again = TestBed.createComponent(SearchPageComponent);
+    again.detectChanges();
+    await vi.advanceTimersByTimeAsync(350);
+    // Asked again, not shown as if JAVStash had answered.
+    expect(discover['getPerformersFeed']).toHaveBeenCalled();
   });
 
   it('says nothing is in your library and offers the catalog’s results', async () => {
@@ -651,3 +778,15 @@ describe('SearchPageComponent', () => {
     expect(root.textContent).toContain('pier');
   });
 });
+
+function performerOf(id: string, name: string) {
+  return {
+    id,
+    name,
+    gender: null,
+    sceneCount: 3,
+    isFavorite: false,
+    imageUrl: null,
+    cardImageUrl: null,
+  };
+}
