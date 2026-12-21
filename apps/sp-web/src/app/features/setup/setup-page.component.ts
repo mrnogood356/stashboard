@@ -31,6 +31,8 @@ import {
   createActionStateRecord,
   createEmptyIntegrationsRecord,
   createIntegrationForm,
+  defaultBaseUrl,
+  withCatalogKeyHelp,
   defaultEnabledValue,
   describeMutationError,
   formatOptionalDateTime,
@@ -71,6 +73,7 @@ export class SetupPageComponent implements OnInit {
     'STASHDB',
     'FANSDB',
     'JAVSTASH',
+    'THEPORNDB',
   ];
 
   protected readonly requiredServiceTypes: IntegrationType[] = ['STASH', 'WHISPARR'];
@@ -88,6 +91,7 @@ export class SetupPageComponent implements OnInit {
     STASHDB: createIntegrationForm(),
     FANSDB: createIntegrationForm(),
     JAVSTASH: createIntegrationForm(),
+    THEPORNDB: createIntegrationForm(),
   };
 
   protected readonly integrations = signal<Record<IntegrationType, IntegrationResponse | null>>(
@@ -189,7 +193,7 @@ export class SetupPageComponent implements OnInit {
     }
 
     if (!catalogProvider) {
-      return 'Start with the catalog: StashDB, FansDB or JAVStash.';
+      return 'Start with the catalog: StashDB, FansDB, JAVStash or ThePornDB.';
     }
 
     if (!this.catalogProviderReady()) {
@@ -211,6 +215,10 @@ export class SetupPageComponent implements OnInit {
   }
 
   protected catalogProviderHelp(type: IntegrationType): string | null {
+    return withCatalogKeyHelp(type, this.catalogProviderHelpText(type));
+  }
+
+  private catalogProviderHelpText(type: IntegrationType): string | null {
     if (!this.isCatalogProvider(type)) {
       return null;
     }
@@ -555,7 +563,7 @@ export class SetupPageComponent implements OnInit {
       const integration = byType[type];
       this.forms[type].setValue({
         name: integration?.name ?? '',
-        baseUrl: integration?.baseUrl ?? '',
+        baseUrl: defaultBaseUrl(type, integration),
         apiKey: '',
         clearApiKey: false,
         enabled: defaultEnabledValue(type, integration),
@@ -576,7 +584,7 @@ export class SetupPageComponent implements OnInit {
         state: 'NOT_SAVED',
         ready: false,
         summary:
-          'Choose StashDB, FansDB or JAVStash, then Save & Test the one you want to lock in.',
+          'Choose StashDB, FansDB, JAVStash or ThePornDB, then Save & Test the one you want to lock in.',
       };
     }
 

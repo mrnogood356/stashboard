@@ -216,7 +216,12 @@ describe('SetupPageComponent', () => {
       ],
     );
 
-    expect(component.visibleCatalogProviderTypes()).toEqual(['STASHDB', 'FANSDB', 'JAVSTASH']);
+    expect(component.visibleCatalogProviderTypes()).toEqual([
+      'STASHDB',
+      'FANSDB',
+      'JAVSTASH',
+      'THEPORNDB',
+    ]);
     expect(textContent(fixture.nativeElement.querySelector('.setup-overview'))).toContain(
       '0 of 3 required services ready',
     );
@@ -227,7 +232,7 @@ describe('SetupPageComponent', () => {
     const catalogChecklist = checklistItemByTitle(fixture, 'Catalog provider');
     expect(textContent(catalogChecklist)).toContain('Not saved');
     expect(textContent(catalogChecklist)).toContain(
-      'Choose StashDB, FansDB or JAVStash, then Save & Test the one you want to lock in.',
+      'Choose StashDB, FansDB, JAVStash or ThePornDB, then Save & Test the one you want to lock in.',
     );
 
     const stashCard = cardByTitle(fixture, 'Stash');

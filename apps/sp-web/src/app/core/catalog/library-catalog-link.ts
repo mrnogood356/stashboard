@@ -51,13 +51,14 @@ const LABELS: Record<CatalogProviderKey, string> = {
   STASHDB: 'StashDB',
   FANSDB: 'FansDB',
   JAVSTASH: 'JAVStash',
+  THEPORNDB: 'ThePornDB',
 };
 
 /**
  * Finds the catalog page of a library performer or studio: the first of its
  * links the catalog knows, ones Stashboard can browse tried first. When there
  * isn't one, says why: not linked, linked only to a catalog Stashboard can't
- * browse (like ThePornDB), linked to one that isn't set up, or that catalog
+ * browse, linked to one that isn't set up, or that catalog
  * didn't have them.
  */
 export function findCatalogPage(

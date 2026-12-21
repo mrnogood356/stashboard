@@ -1,5 +1,8 @@
 /** Every catalog Stashboard can use; any of them can be the main one. */
-export const CATALOG_PROVIDER_TYPES = ['STASHDB', 'FANSDB', 'JAVSTASH'] as const;
+export const CATALOG_PROVIDER_TYPES = ['STASHDB', 'FANSDB', 'JAVSTASH', 'THEPORNDB'] as const;
+
+/** ThePornDB's API: its only address, filled in for you. */
+export const THEPORNDB_API_URL = 'https://api.theporndb.net';
 export type CatalogProviderType = (typeof CATALOG_PROVIDER_TYPES)[number];
 export type IntegrationType = 'STASH' | 'WHISPARR' | 'PROWLARR' | 'SABNZBD' | CatalogProviderType;
 export type IntegrationStatus = 'NOT_CONFIGURED' | 'CONFIGURED' | 'ERROR';
@@ -18,6 +21,8 @@ export function integrationLabel(type: IntegrationType): string {
       return 'FansDB';
     case 'JAVSTASH':
       return 'JAVStash';
+    case 'THEPORNDB':
+      return 'ThePornDB';
     case 'STASHDB':
       return 'StashDB';
     case 'STASH':
