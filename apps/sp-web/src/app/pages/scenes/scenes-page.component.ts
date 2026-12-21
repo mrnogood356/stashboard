@@ -1398,14 +1398,42 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
       });
     }
 
+    const term = this.tagSearchTerm().trim().toLowerCase();
     for (const tag of searchResults) {
       merged.set(tag.id, {
-        label: tag.name,
+        label: ScenesPageComponent.tagLabel(tag, term),
         value: tag.id,
       });
     }
 
     this.tagSelectOptions.set([...merged.values()]);
+  }
+
+  /**
+   * A tag found by its alias shows that alias beside its name: JAVStash's
+   * Japanese "中出し" reads "中出し (Creampie)" when "creampie" was typed.
+   * The catalog's search is looser than a substring ("tits" finds
+   * "パイズリ" by "titfuck"), so with no alias holding the whole term, the
+   * one sharing the longest start with it explains the match instead.
+   */
+  private static tagLabel(tag: SceneTagOption, term: string): string {
+    if (!term || tag.name.toLowerCase().includes(term) || tag.aliases.length === 0) {
+      return tag.name;
+    }
+    const sharedStart = (alias: string): number => {
+      const lower = alias.toLowerCase();
+      let length = 0;
+      while (length < term.length && lower[length] === term[length]) {
+        length++;
+      }
+      return length;
+    };
+    const alias =
+      tag.aliases.find((candidate) => candidate.toLowerCase().includes(term)) ??
+      tag.aliases.reduce((best, candidate) =>
+        sharedStart(candidate) > sharedStart(best) ? candidate : best,
+      );
+    return `${tag.name} (${alias})`;
   }
 
   private rebuildStudioSelectOptions(options: PerformerStudioOption[]): void {
