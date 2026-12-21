@@ -778,6 +778,36 @@ describe('StashdbAdapter', () => {
       expect(runtimeHealthService.recordFailure).not.toHaveBeenCalled();
     });
 
+    it('still sees a refused search past a long error body', async () => {
+      fetchMock
+        .mockResolvedValueOnce(none())
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              extensions: { trace: 'x'.repeat(300) },
+              errors: [
+                {
+                  message: 'Cannot query field "searchScenes" on type "Query".',
+                },
+              ],
+            }),
+            { status: 422, headers: { 'content-type': 'application/json' } },
+          ),
+        )
+        .mockResolvedValueOnce(
+          answer({ searchScene: [{ id: 's9', title: 'Nine', images: [] }] }),
+        );
+
+      const result = await adapter.getScenesBySort({
+        ...config,
+        text: 'beach day',
+      });
+
+      expect(result.scenes.map((scene) => scene.id)).toEqual(['s9']);
+      expect(sent()[2].query).toContain('searchScene(term: $term');
+      expect(runtimeHealthService.recordFailure).not.toHaveBeenCalled();
+    });
+
     it('leaves it at the title search when that found something', async () => {
       fetchMock.mockResolvedValueOnce(
         answer({

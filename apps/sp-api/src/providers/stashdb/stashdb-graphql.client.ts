@@ -5,8 +5,8 @@ import { RuntimeHealthService } from '../../runtime-health/runtime-health.servic
 import { fetchWithTimeout } from '../fetch-with-timeout';
 import { pauseCatalog, withCatalogSlot } from './catalog-rate-limit';
 import {
-  describeErrorResponse,
   ProviderResponseError,
+  readErrorResponse,
   readJsonResponse,
 } from '../provider-response';
 import {
@@ -98,10 +98,19 @@ export function idsAsStrings<T>(value: T): T {
 }
 
 /**
+ * An HTTP refusal whose body says the query itself isn't supported, kept
+ * as such even when the shortened message no longer shows why.
+ */
+export class UnsupportedQueryError extends BadGatewayException {}
+
+/**
  * The catalog doesn't have that search or filter (an older stash-box):
  * GraphQL refused the query itself, so it's no answer, not a failure.
  */
 export function isUnsupportedQuery(error: unknown): boolean {
+  if (error instanceof UnsupportedQueryError) {
+    return true;
+  }
   const message =
     typeof error === 'string'
       ? error
@@ -462,19 +471,28 @@ export abstract class StashdbGraphqlClient {
     );
 
     if (!response.ok) {
-      const message = await describeErrorResponse(response, 'StashDB provider');
+      const { message, body } = await readErrorResponse(
+        response,
+        'StashDB provider',
+      );
+      // Judged on the whole body: the shortened message can cut off the
+      // part that says the query isn't supported.
+      const unsupported =
+        isUnsupportedQuery(body) || isUnsupportedQuery(message);
       this.logger.warn(
         `The catalog at ${hostOf(endpoint)} answered ${response.status} to ${operation}: ${message}`,
       );
       if (response.status === 429) {
         // Still too many: wait it out, without calling the catalog down.
         pauseCatalog(host, response.headers.get('retry-after'));
-      } else if (!isUnsupportedQuery(message)) {
+      } else if (!unsupported) {
         // A query an older catalog doesn't have, refused with an HTTP
         // error, isn't the catalog failing either.
         await this.noteFailure(trackRuntimeHealth, config, message);
       }
-      throw new BadGatewayException(message);
+      throw unsupported
+        ? new UnsupportedQueryError(message)
+        : new BadGatewayException(message);
     }
 
     try {
