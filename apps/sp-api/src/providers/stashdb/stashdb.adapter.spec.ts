@@ -1769,6 +1769,74 @@ describe('StashdbAdapter', () => {
     expect(requestBody.variables.name).toBe('nat');
   });
 
+  it('finds tags by an alias too, after the name matches', async () => {
+    const tag = (id: string, name: string, aliases: string[] = []) => ({
+      id,
+      name,
+      description: null,
+      aliases,
+    });
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: () =>
+        Promise.resolve({
+          data: {
+            queryTags: { tags: [tag('t1', 'Creampie Compilation')] },
+            searchTag: [
+              tag('t1', 'Creampie Compilation'),
+              tag('t2', '中出し', ['Creampie']),
+            ],
+          },
+        }),
+    });
+
+    const tags = await adapter.searchTags({
+      baseUrl: 'https://javstash.org/graphql',
+      query: 'creampie',
+    });
+
+    expect(tags.map((found) => found.name)).toEqual([
+      'Creampie Compilation',
+      '中出し',
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(body(0).query).toContain('searchTag(term: $name');
+  });
+
+  it('searches names alone on a catalog without searchTag', async () => {
+    fetchMock
+      .mockResolvedValueOnce({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            errors: [
+              { message: 'Cannot query field "searchTag" on type "Query".' },
+            ],
+          }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            data: {
+              queryTags: {
+                tags: [
+                  { id: 't1', name: 'Natural', description: null, aliases: [] },
+                ],
+              },
+            },
+          }),
+      });
+
+    const tags = await adapter.searchTags({
+      baseUrl: 'http://stashdb.local/graphql',
+      query: 'nat',
+    });
+
+    expect(tags.map((found) => found.name)).toEqual(['Natural']);
+    expect(body(1).query).not.toContain('searchTag');
+  });
+
   const body = (call: number) =>
     JSON.parse(
       (fetchMock.mock.calls[call] as [string, { body: string }])[1].body,

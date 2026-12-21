@@ -195,23 +195,53 @@ export class StashdbAdapter extends StashdbPeopleApi {
   async searchTags(
     config: StashdbTagSearchConfig,
   ): Promise<StashdbTagOption[]> {
-    const query = `
+    const tagFields = 'id name description aliases';
+    const byName = `queryTags(input: { direction: ASC, sort: NAME, name: $name }) { tags { ${tagFields} } }`;
+    // Names alone miss tags whose name is in another language: JAVStash's
+    // are Japanese, with the English word as an alias ("中出し", alias
+    // "Creampie"). searchTag looks at aliases too, so both go in the one
+    // request.
+    const withAliases = `
       query QueryTags($name: String!) {
-        queryTags(input: { direction: ASC, sort: NAME, name: $name }) {
-          tags {
-            id
-            name
-            description
-            aliases
-          }
-        }
+        ${byName}
+        searchTag(term: $name, limit: 25) { ${tagFields} }
       }
     `;
-
-    const payload = await this.executeQuery(config, query, {
-      name: config.query,
+    let payload;
+    try {
+      payload = await this.executeQuery(config, withAliases, {
+        name: config.query,
+      });
+    } catch (error) {
+      if (!isUnsupportedQuery(error)) {
+        throw error;
+      }
+      payload = await this.executeQuery(
+        config,
+        `query QueryTags($name: String!) { ${byName} }`,
+        { name: config.query },
+      );
+    }
+    // Name matches first, then the ones found only by an alias.
+    // Ids come as text or, from some servers, numbers.
+    const seen = new Set<string>();
+    const rawTags = [
+      ...(payload.data?.queryTags?.tags ?? []),
+      ...(Array.isArray(payload.data?.searchTag) ? payload.data.searchTag : []),
+    ].filter((tag) => {
+      const id =
+        typeof tag?.id === 'string' || typeof tag?.id === 'number'
+          ? String(tag.id)
+          : null;
+      if (id === null) {
+        return true;
+      }
+      if (seen.has(id)) {
+        return false;
+      }
+      seen.add(id);
+      return true;
     });
-    const rawTags = payload.data?.queryTags?.tags ?? [];
 
     return rawTags
       .map((tag): StashdbTagOption | null => {

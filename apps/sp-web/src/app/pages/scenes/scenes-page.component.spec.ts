@@ -221,6 +221,28 @@ describe('ScenesPageComponent', () => {
     return { fixture, discoverService, navigateSpy, runtimeHealthService, router };
   }
 
+  it('shows the alias a category was found by beside its name', async () => {
+    const { fixture, discoverService } = await renderPage();
+    discoverService.searchSceneTags.mockReturnValue(
+      of([
+        { id: 't1', name: 'Creampie Compilation', description: null, aliases: [] },
+        { id: 't2', name: '中出し', description: null, aliases: ['Nakadashi', 'Creampie'] },
+      ]),
+    );
+    const page = fixture.componentInstance as unknown as {
+      onTagFilterChanged(value: string): void;
+      categoryChoices(): Array<{ id: string; label: string }>;
+    };
+
+    page.onTagFilterChanged('creampie');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    expect(page.categoryChoices().map((choice) => choice.label)).toEqual([
+      'Creampie Compilation',
+      '中出し (Creampie)',
+    ]);
+  });
+
   it('initializes the canonical scenes discovery view with TRENDING sort', async () => {
     const { fixture, discoverService, navigateSpy, runtimeHealthService } = await renderPage();
     const resetButton = fixture.nativeElement.querySelector(
