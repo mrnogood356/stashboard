@@ -335,6 +335,8 @@ export const STASHDB_MATCH_SCENE_FIELDS = `
 `;
 
 export interface StashdbSceneDetails extends StashdbSceneMetadata {
+  /** The studio's own code for the scene, like "ABC-123" (most JAV has one). */
+  code?: string | null;
   images: StashdbSceneImage[];
   studioIsFavorite: boolean;
   tags: StashdbSceneTag[];
@@ -549,6 +551,7 @@ export interface StashdbGraphqlResponse {
     findScene?: {
       id?: unknown;
       title?: unknown;
+      code?: unknown;
       details?: unknown;
       date?: unknown;
       release_date?: unknown;

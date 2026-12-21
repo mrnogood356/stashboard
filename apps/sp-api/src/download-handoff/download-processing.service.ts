@@ -1,3 +1,4 @@
+import { isCatalogProviderIntegrationType } from '../providers/catalog/catalog-provider.util';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { DownloadDropIn, DownloadHandoff } from '@prisma/client';
 import { stat } from 'node:fs/promises';
@@ -489,7 +490,7 @@ export class DownloadProcessingService {
     if (this.catalog && this.stashdb) {
       try {
         const catalog = await this.catalog.getProvider(
-          provider === 'FANSDB' ? 'FANSDB' : 'STASHDB',
+          isCatalogProviderIntegrationType(provider) ? provider : 'STASHDB',
         );
         const details = await this.stashdb.getSceneById(id, {
           baseUrl: catalog.baseUrl,
@@ -534,7 +535,7 @@ export class DownloadProcessingService {
     let scene: HandoffSceneDto | null = null;
     try {
       const catalog = await this.catalog.getProvider(
-        provider === 'FANSDB' ? 'FANSDB' : 'STASHDB',
+        isCatalogProviderIntegrationType(provider) ? provider : 'STASHDB',
       );
       const details = await this.stashdb.getSceneById(id, {
         baseUrl: catalog.baseUrl,

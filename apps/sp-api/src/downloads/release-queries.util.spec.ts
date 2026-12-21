@@ -39,6 +39,28 @@ describe('buildReleaseQueries', () => {
     ).toEqual(['Studio One two three four five six']);
   });
 
+  it('searches by the scene code first, as JAV releases are named', () => {
+    expect(
+      buildReleaseQueries({
+        title: 'Beach Day',
+        studio: 'Sunny Studio',
+        releaseDate: '2024-03-15',
+        performers: [],
+        code: 'ABC-123',
+      }),
+    ).toEqual(['ABC-123', 'Sunny Studio 24.03.15', 'Sunny Studio Beach Day']);
+    // A bare number isn't searched for.
+    expect(
+      buildReleaseQueries({
+        title: 'Beach Day',
+        studio: null,
+        releaseDate: null,
+        performers: [],
+        code: '12345',
+      }),
+    ).toEqual(['Beach Day']);
+  });
+
   it('falls back to the title alone, or nothing', () => {
     expect(
       buildReleaseQueries({

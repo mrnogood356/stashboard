@@ -1,3 +1,4 @@
+import { integrationLabel, isCatalogProviderType } from '../../core/api/integrations.types';
 import { HistoryBackDirective } from '../../core/navigation/history-back.directive';
 import { PendingScenesComponent } from '../../shared/pending-scenes/pending-scenes.component';
 import { backLabelFor } from '../../core/navigation/back-label';
@@ -290,13 +291,9 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
   /** The catalog these scenes come from, like StashDB. */
   protected readonly catalogLabel = computed(() => {
     const provider = this.performer()?.provider ?? this.addressProvider()?.toUpperCase() ?? null;
-    if (provider === 'FANSDB') {
-      return 'FansDB';
-    }
-    if (provider === 'STASHDB') {
-      return 'StashDB';
-    }
-    return this.catalogBrowse.instanceLabel();
+    return isCatalogProviderType(provider)
+      ? integrationLabel(provider)
+      : this.catalogBrowse.instanceLabel();
   });
 
   protected readonly requestModalOpen = signal(false);

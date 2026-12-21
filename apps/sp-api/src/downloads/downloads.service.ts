@@ -386,6 +386,7 @@ export class DownloadsService {
       studio: value.studioName,
       releaseDate: value.releaseDate,
       performers: value.performers.map((performer) => performer.name),
+      code: value.code ?? null,
       source: getCatalogProviderLabel(used.integrationType),
       provider: used.providerKey,
     };

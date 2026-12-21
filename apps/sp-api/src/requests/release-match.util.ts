@@ -5,6 +5,8 @@ export interface ReleaseMatchScene {
   /** YYYY-MM-DD. */
   releaseDate: string | null;
   performers: string[];
+  /** The studio's code for the scene, like "ABC-123"; JAV releases go by it. */
+  code?: string | null;
 }
 
 /**
@@ -160,11 +162,25 @@ export function matchRelease(
       ),
     ),
   ];
-  if (!studio && !date && performers.length === 0 && titleWords.length === 0) {
+  const code = codeWords(scene.code);
+  if (
+    !studio &&
+    !date &&
+    performers.length === 0 &&
+    titleWords.length === 0 &&
+    !code
+  ) {
     return null;
   }
 
   const releaseWords = words(releaseTitle);
+  // The scene's own code ("ABC-123", "abc123") names it, whatever else the
+  // release is called: JAV releases are mostly just the code. Both sides are
+  // split where letters meet digits, so "SSIS123" and "SSIS-123" match, and
+  // "SSIS-1234", "XSSIS-123" and "SSIS-123A" don't.
+  if (code && hasCode(releaseWords, code)) {
+    return { strength: 'strong', matched: ['scene code'] };
+  }
   const releaseWordSet = new Set(releaseWords);
   const releaseText = ` ${releaseWords.join(' ')} `;
   const releaseCompact = releaseWords.join('');
@@ -266,6 +282,54 @@ function words(value: string): string[] {
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .filter(Boolean);
+}
+
+/**
+ * A scene code's words, when it can tell scenes apart: letters and digits
+ * both, like "ABC-123" → ["abc", "123"]. A bare number could be anything.
+ */
+export function codeWords(value: string | null | undefined): string[] | null {
+  const parts = codeParts(words(value ?? ''));
+  const joined = parts.join('');
+  return joined.length >= 4 && /[a-z]/.test(joined) && /\d/.test(joined)
+    ? parts
+    : null;
+}
+
+/**
+ * Whether the release names the code, starting and ending on its own words:
+ * "ssis123" and "ssis 123" do, "xssis 123" and "ssis 123a" don't.
+ */
+function hasCode(releaseWords: string[], code: string[]): boolean {
+  const parts: Array<{ part: string; starts: boolean; ends: boolean }> = [];
+  for (const word of releaseWords) {
+    const split = codeParts([word]);
+    split.forEach((part, index) =>
+      parts.push({
+        part,
+        starts: index === 0,
+        ends: index === split.length - 1,
+      }),
+    );
+  }
+  for (let start = 0; start + code.length <= parts.length; start += 1) {
+    const end = start + code.length - 1;
+    if (
+      parts[start].starts &&
+      parts[end].ends &&
+      code.every((part, offset) => parts[start + offset].part === part)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Words split where letters meet digits: "ssis123" → "ssis", "123". */
+function codeParts(parts: string[]): string[] {
+  return parts.flatMap((part) =>
+    part.split(/(?<=[a-z])(?=\d)|(?<=\d)(?=[a-z])/),
+  );
 }
 
 function compact(value: string): string {

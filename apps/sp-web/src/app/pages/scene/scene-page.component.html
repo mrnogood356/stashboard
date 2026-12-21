@@ -287,6 +287,18 @@
             <p class="hero-action-helper">Resolve or retry this download in Whisparr.</p>
           }
 
+          @if (showStashdbTwin(scene)) {
+            <p class="hero-action-helper stashdb-twin">
+              This scene is also on StashDB.
+              <a
+                [routerLink]="['/scene', scene.stashdbSceneId]"
+                [queryParams]="{ provider: 'STASHDB' }"
+                >Open it there</a
+              >
+              to add it to Wanted.
+            </p>
+          }
+
           @if (showProwlarrHint(scene)) {
             <p class="hero-action-helper prowlarr-hint">
               Whisparr can’t request this scene. Add Prowlarr in

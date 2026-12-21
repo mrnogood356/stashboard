@@ -2,6 +2,7 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable, map } from 'rxjs';
 import { LocalSceneDetails } from './playback.service';
+import { type CatalogProviderType } from './integrations.types';
 
 /** A scene from your Stash library, shaped for scene cards. */
 export interface LocalSceneCard {
@@ -98,10 +99,10 @@ export interface LocalPerformer {
 /** One of a library performer's or studio's catalog links. */
 export interface CatalogLink {
   id: string;
-  /** The catalog's name: StashDB, FansDB, ThePornDB, or its address. */
+  /** The catalog's name: StashDB, FansDB, JAVStash, ThePornDB, or its address. */
   source: string;
   /** The catalog Stashboard can browse it in, or null when it can't. */
-  provider: 'STASHDB' | 'FANSDB' | null;
+  provider: CatalogProviderType | null;
 }
 
 /** The library performer or studio linked to a catalog id. */

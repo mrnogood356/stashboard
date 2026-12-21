@@ -110,6 +110,7 @@ describe('SettingsIntegrationsPageComponent', () => {
       getIntegrations: vi.fn().mockReturnValue(of(integrations)),
       updateIntegration: vi.fn(),
       testIntegration: vi.fn(),
+      testIntegrationFromStash: vi.fn(),
       resetIntegration: vi.fn(),
       resetAllIntegrations: vi.fn(),
     };
@@ -286,6 +287,7 @@ describe('SettingsIntegrationsPageComponent', () => {
       'WHISPARR',
       'STASHDB',
       'FANSDB',
+      'JAVSTASH',
       'PROWLARR',
       'SABNZBD',
     ]);
@@ -397,6 +399,7 @@ describe('SettingsIntegrationsPageComponent', () => {
       'WHISPARR',
       'FANSDB',
       'STASHDB',
+      'JAVSTASH',
       'PROWLARR',
       'SABNZBD',
     ]);
@@ -1085,5 +1088,58 @@ describe('SettingsIntegrationsPageComponent', () => {
     expect(textContent(panel)).toContain('Optional service');
     expect(panel?.querySelector('app-finished-downloads')).not.toBeNull();
     expect(textContent(panel)).toContain('Save & Test SABnzbd above first.');
+  });
+
+  it("sets up JAVStash with Stash's address and key", async () => {
+    const { fixture, component, integrationsService, notifications } = await renderPage(
+      buildSettingsIntegrations(),
+      buildSettingsSetupStatus(),
+    );
+    integrationsService.testIntegrationFromStash.mockReturnValue(
+      of({ type: 'JAVSTASH', status: 'CONFIGURED' }),
+    );
+
+    expect(component.serviceTabs()).toContain('JAVSTASH');
+    component.openType.set('JAVSTASH');
+    fixture.detectChanges();
+    const button = [...fixture.nativeElement.querySelectorAll('.use-stash')].find((element) =>
+      (element as HTMLElement).textContent?.includes('Use Stash’s JAVStash'),
+    ) as HTMLButtonElement | undefined;
+    expect(button).toBeTruthy();
+    button!.click();
+
+    expect(integrationsService.testIntegrationFromStash).toHaveBeenCalledWith('JAVSTASH');
+    expect(notifications.success).toHaveBeenCalledWith('JAVStash is ready, with Stash’s settings.');
+  });
+
+  it("says Stash's settings were taken when only the page refresh fails afterwards", async () => {
+    const { component, integrationsService, setupService, notifications } = await renderPage(
+      buildSettingsIntegrations(),
+      buildSettingsSetupStatus(),
+    );
+    integrationsService.testIntegrationFromStash.mockReturnValue(
+      of({ type: 'JAVSTASH', status: 'CONFIGURED' }),
+    );
+    setupService.getStatus.mockReturnValue(throwError(() => new Error('offline')));
+
+    component.useStashSettings('JAVSTASH');
+
+    expect(notifications.error).not.toHaveBeenCalled();
+    expect(notifications.success).toHaveBeenCalledWith(
+      'JAVStash is ready, with Stash’s settings. Reload the page to see them.',
+    );
+  });
+
+  it("doesn't offer Stash's settings before Stash is set up", async () => {
+    const { component } = await renderPage(
+      [
+        buildIntegration({ type: 'STASH', status: 'NOT_CONFIGURED' }),
+        ...buildSettingsIntegrations().slice(1),
+      ],
+      buildSettingsSetupStatus(),
+    );
+
+    expect(component.canUseStashSettings('JAVSTASH')).toBe(false);
+    expect(component.canUseStashSettings('WHISPARR')).toBe(false);
   });
 });

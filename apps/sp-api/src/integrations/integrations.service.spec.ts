@@ -25,6 +25,7 @@ describe('IntegrationsService', () => {
   const transaction = jest.fn();
   const stashTestConnection = jest.fn();
   const stashProbeConnection = jest.fn();
+  const stashListStashBoxes = jest.fn();
   const stashdbTestConnection = jest.fn();
   const stashdbProbeConnection = jest.fn();
   const whisparrTestConnection = jest.fn();
@@ -52,6 +53,7 @@ describe('IntegrationsService', () => {
   const stashAdapter = {
     testConnection: stashTestConnection,
     probeConnection: stashProbeConnection,
+    listStashBoxes: stashListStashBoxes,
   } as unknown as StashAdapter;
 
   const stashdbAdapter = {
@@ -215,7 +217,9 @@ describe('IntegrationsService', () => {
 
     expect(updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { type: { in: [IntegrationType.STASHDB] } },
+        where: {
+          type: { in: [IntegrationType.STASHDB, IntegrationType.JAVSTASH] },
+        },
       }),
     );
     expect(upsert).toHaveBeenCalledWith(
@@ -576,6 +580,75 @@ describe('IntegrationsService', () => {
     expect(args.update.status).toBe(IntegrationStatus.CONFIGURED);
     expect(args.update).not.toHaveProperty('config');
   });
+  it("leaves the main catalog's health alone when testing a catalog you only browse", async () => {
+    findMany.mockResolvedValue([
+      {
+        type: IntegrationType.STASHDB,
+        enabled: true,
+        status: IntegrationStatus.CONFIGURED,
+        baseUrl: 'http://stashdb.local/graphql',
+        config: buildCatalogProviderSelectionConfig(),
+      },
+    ]);
+    findUnique.mockResolvedValue({
+      type: IntegrationType.JAVSTASH,
+      enabled: true,
+      baseUrl: 'http://javstash.old/graphql',
+      apiKey: 'old',
+    });
+    stashdbTestConnection.mockResolvedValueOnce(undefined);
+    upsert.mockResolvedValue({
+      type: IntegrationType.JAVSTASH,
+      status: IntegrationStatus.CONFIGURED,
+    });
+
+    await service.testIntegration(IntegrationType.JAVSTASH, {
+      baseUrl: 'http://javstash.local/graphql',
+      apiKey: 'jav',
+    });
+    expect(recordManualRecovery).not.toHaveBeenCalled();
+
+    stashdbTestConnection.mockRejectedValueOnce(new Error('bad key'));
+    await service.testIntegration(IntegrationType.JAVSTASH, {
+      baseUrl: 'http://javstash.new/graphql',
+      apiKey: 'other',
+    });
+    expect(clearRuntimeHealth).not.toHaveBeenCalled();
+  });
+
+  it("leaves the main catalog's health alone when saving or resetting a catalog you only browse", async () => {
+    findMany.mockResolvedValue([
+      {
+        type: IntegrationType.STASHDB,
+        enabled: true,
+        status: IntegrationStatus.CONFIGURED,
+        baseUrl: 'http://stashdb.local/graphql',
+        config: buildCatalogProviderSelectionConfig(),
+      },
+    ]);
+    findUnique.mockResolvedValue({
+      type: IntegrationType.JAVSTASH,
+      enabled: true,
+      status: IntegrationStatus.CONFIGURED,
+      baseUrl: 'http://javstash.old/graphql',
+      apiKey: 'old',
+    });
+    upsert.mockResolvedValue({
+      type: IntegrationType.JAVSTASH,
+      enabled: true,
+      status: IntegrationStatus.NOT_CONFIGURED,
+    });
+
+    await service.upsert(IntegrationType.JAVSTASH, {
+      enabled: true,
+      baseUrl: 'http://javstash.new/graphql',
+      apiKey: 'new',
+    });
+    await service.reset(IntegrationType.JAVSTASH);
+
+    expect(clearRuntimeHealth).not.toHaveBeenCalled();
+  });
+
   it('stores error metadata when integration test fails', async () => {
     findUnique.mockResolvedValue({
       type: IntegrationType.WHISPARR,
@@ -867,5 +940,90 @@ describe('IntegrationsService', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  describe('taking a catalog from Stash', () => {
+    const stashRow = {
+      type: IntegrationType.STASH,
+      baseUrl: 'http://stash:9999',
+      apiKey: 'stash-key',
+    };
+    let testIntegration: jest.SpyInstance;
+
+    beforeEach(() => {
+      testIntegration = jest
+        .spyOn(service, 'testIntegration')
+        .mockResolvedValue({ type: IntegrationType.JAVSTASH } as never);
+    });
+
+    it("saves and tests JAVStash with Stash's address and key", async () => {
+      findUnique.mockResolvedValue(stashRow);
+      stashListStashBoxes.mockResolvedValue([
+        {
+          name: 'StashDB',
+          endpoint: 'https://stashdb.org/graphql',
+          apiKey: 'stashdb-key',
+        },
+        {
+          name: 'JAVStash',
+          endpoint: 'https://javstash.org/graphql',
+          apiKey: 'jav-key',
+        },
+      ]);
+
+      await service.testCatalogFromStash(IntegrationType.JAVSTASH);
+
+      expect(stashListStashBoxes).toHaveBeenCalledWith({
+        baseUrl: 'http://stash:9999',
+        apiKey: 'stash-key',
+      });
+      expect(testIntegration).toHaveBeenCalledWith(IntegrationType.JAVSTASH, {
+        baseUrl: 'https://javstash.org/graphql',
+        apiKey: 'jav-key',
+      });
+    });
+
+    it("says so when Stash doesn't have that catalog", async () => {
+      findUnique.mockResolvedValue(stashRow);
+      stashListStashBoxes.mockResolvedValue([
+        {
+          name: 'StashDB',
+          endpoint: 'https://stashdb.org/graphql',
+          apiKey: 'stashdb-key',
+        },
+      ]);
+
+      await expect(
+        service.testCatalogFromStash(IntegrationType.JAVSTASH),
+      ).rejects.toThrow('Stash doesn’t have JAVStash set up.');
+      expect(testIntegration).not.toHaveBeenCalled();
+    });
+
+    it("says so when Stash's entry has no key", async () => {
+      findUnique.mockResolvedValue(stashRow);
+      stashListStashBoxes.mockResolvedValue([
+        {
+          name: 'JAVStash',
+          endpoint: 'https://javstash.org/graphql',
+          apiKey: null,
+        },
+      ]);
+
+      await expect(
+        service.testCatalogFromStash(IntegrationType.JAVSTASH),
+      ).rejects.toThrow('has no API key');
+      expect(testIntegration).not.toHaveBeenCalled();
+    });
+
+    it('needs Stash set up first, and only takes catalogs', async () => {
+      findUnique.mockResolvedValue(null);
+      await expect(
+        service.testCatalogFromStash(IntegrationType.JAVSTASH),
+      ).rejects.toThrow('Set up Stash first');
+      await expect(
+        service.testCatalogFromStash(IntegrationType.WHISPARR),
+      ).rejects.toThrow('Only a catalog');
+      expect(stashListStashBoxes).not.toHaveBeenCalled();
+    });
   });
 });

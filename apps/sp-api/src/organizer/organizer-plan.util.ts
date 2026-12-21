@@ -494,6 +494,7 @@ export function labelFor(url: string): string {
   const host = hostOf(url) ?? url;
   if (host.includes('stashdb')) return 'StashDB';
   if (host.includes('fansdb')) return 'FansDB';
+  if (host.includes('javstash')) return 'JAVStash';
   if (host.includes('theporndb')) return 'ThePornDB';
   if (host.includes('pmvstash')) return 'PMV Stash';
   return host;

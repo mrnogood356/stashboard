@@ -7,6 +7,10 @@ import {
 } from '@prisma/client';
 import { statfs } from 'node:fs/promises';
 import { runtimeHealthServiceForIntegration } from '../integrations/integration-runtime-health.util';
+import {
+  instanceCatalogProviderTypeFromIntegrations,
+  isCatalogProviderIntegrationType,
+} from '../providers/catalog/catalog-provider.util';
 import { recentLogs, RecentLogs } from '../logging/recent-logs';
 import { canSee } from '../organizer/folder-cleanup.util';
 import { PrismaService } from '../prisma/prisma.service';
@@ -34,6 +38,7 @@ const LABELS: Record<IntegrationType, string> = {
   STASH: 'Stash',
   STASHDB: 'StashDB',
   FANSDB: 'FansDB',
+  JAVSTASH: 'JAVStash',
   WHISPARR: 'Whisparr',
   PROWLARR: 'Prowlarr',
   SABNZBD: 'SABnzbd',
@@ -42,6 +47,7 @@ const ORDER: IntegrationType[] = [
   'STASH',
   'STASHDB',
   'FANSDB',
+  'JAVSTASH',
   'WHISPARR',
   'PROWLARR',
   'SABNZBD',
@@ -88,13 +94,19 @@ export class AboutService {
   }
 
   async health(): Promise<HealthResponse> {
-    const configured = await this.configured();
+    const all = await this.prisma.integrationConfig
+      .findMany()
+      .catch(() => [] as IntegrationConfig[]);
+    const configured = this.configured(all);
+    // Picked from every saved catalog, so a main catalog that is being set up
+    // again doesn't hand its place to one you only browse.
+    const mainCatalog = instanceCatalogProviderTypeFromIntegrations(all);
     const stashConfig = configured.find((config) => config.type === 'STASH');
 
     const [database, integrations, disks, jobs, transcoding] =
       await Promise.all([
         this.database(),
-        this.integrations(configured),
+        this.integrations(configured, mainCatalog),
         this.disks(stashConfig ? connection(stashConfig) : null),
         this.jobs(),
         this.transcoding(stashConfig ? connection(stashConfig) : null),
@@ -110,10 +122,7 @@ export class AboutService {
   }
 
   /** The integrations that are set up and on, in the page's order. */
-  private async configured(): Promise<IntegrationConfig[]> {
-    const configs = await this.prisma.integrationConfig
-      .findMany()
-      .catch(() => [] as IntegrationConfig[]);
+  private configured(configs: IntegrationConfig[]): IntegrationConfig[] {
     return ORDER.map((type) =>
       configs.find((config) => config.type === type),
     ).filter(
@@ -151,7 +160,11 @@ export class AboutService {
         };
       }
     };
-    const configured = await this.configured();
+    const configured = this.configured(
+      await this.prisma.integrationConfig
+        .findMany()
+        .catch(() => [] as IntegrationConfig[]),
+    );
     return Promise.all([
       timed('DATABASE', () => this.prisma.$queryRaw`SELECT 1`),
       ...configured.map((config) =>
@@ -186,18 +199,22 @@ export class AboutService {
 
   private async integrations(
     configs: IntegrationConfig[],
+    mainCatalog: IntegrationType | null,
   ): Promise<IntegrationHealth[]> {
     const runtime = await this.runtimeHealth
       .getSummary()
       .then((summary) => summary.services)
       .catch(() => null);
+    // Catalogs share one runtime record, the main catalog's: a catalog you
+    // only browse next to it doesn't get its errors.
+    const runtimeFor = (type: IntegrationType) =>
+      isCatalogProviderIntegrationType(type) && type !== mainCatalog
+        ? null
+        : runtimeSummaryFor(type, runtime);
     return Promise.all(
       configs.map(async (config) => {
         const now = new Date().toISOString();
-        const recorded = lastRecordedError(
-          config,
-          runtimeSummaryFor(config.type, runtime),
-        );
+        const recorded = lastRecordedError(config, runtimeFor(config.type));
         try {
           await withTimeout(this.probe(config.type, connection(config)));
           return {
@@ -215,7 +232,7 @@ export class AboutService {
             reachable: false,
             error: messageOf(error),
             errorAt: now,
-            lastOkAt: lastOk(config, runtimeSummaryFor(config.type, runtime)),
+            lastOkAt: lastOk(config, runtimeFor(config.type)),
           };
         }
       }),
@@ -229,6 +246,7 @@ export class AboutService {
         return this.stash.testConnection(config);
       case 'STASHDB':
       case 'FANSDB':
+      case 'JAVSTASH':
         return this.stashdb.testConnection(config);
       case 'WHISPARR':
         return this.whisparr.testConnection(config);

@@ -47,7 +47,11 @@ export type CatalogDetailsLoader = (
   provider: CatalogProviderKey | null,
 ) => Observable<{ provider?: CatalogProviderKey | null }>;
 
-const LABELS: Record<CatalogProviderKey, string> = { STASHDB: 'StashDB', FANSDB: 'FansDB' };
+const LABELS: Record<CatalogProviderKey, string> = {
+  STASHDB: 'StashDB',
+  FANSDB: 'FansDB',
+  JAVSTASH: 'JAVStash',
+};
 
 /**
  * Finds the catalog page of a library performer or studio: the first of its

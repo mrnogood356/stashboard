@@ -1,17 +1,23 @@
-export type CatalogProviderType = 'STASHDB' | 'FANSDB';
+/** Every catalog Stashboard can use; any of them can be the main one. */
+export const CATALOG_PROVIDER_TYPES = ['STASHDB', 'FANSDB', 'JAVSTASH'] as const;
+export type CatalogProviderType = (typeof CATALOG_PROVIDER_TYPES)[number];
 export type IntegrationType = 'STASH' | 'WHISPARR' | 'PROWLARR' | 'SABNZBD' | CatalogProviderType;
 export type IntegrationStatus = 'NOT_CONFIGURED' | 'CONFIGURED' | 'ERROR';
 export type IntegrationTestStatus = 'CONFIGURED' | 'ERROR';
 export type ReadinessState = 'NOT_SAVED' | 'SAVED' | 'TEST_FAILED' | 'READY';
 
-export function isCatalogProviderType(type: IntegrationType): type is CatalogProviderType {
-  return type === 'STASHDB' || type === 'FANSDB';
+export function isCatalogProviderType(
+  type: string | null | undefined,
+): type is CatalogProviderType {
+  return (CATALOG_PROVIDER_TYPES as readonly string[]).includes(type ?? '');
 }
 
 export function integrationLabel(type: IntegrationType): string {
   switch (type) {
     case 'FANSDB':
       return 'FansDB';
+    case 'JAVSTASH':
+      return 'JAVStash';
     case 'STASHDB':
       return 'StashDB';
     case 'STASH':

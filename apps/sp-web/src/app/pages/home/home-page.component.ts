@@ -1,3 +1,4 @@
+import { isCatalogProviderType } from '../../core/api/integrations.types';
 import { HideOwnedService, isOwned } from '../../core/preferences/hide-owned.service';
 import { ImageObscurationToggleComponent } from '../../shared/image-obscuration-toggle/image-obscuration-toggle.component';
 import { Observable } from 'rxjs';
@@ -1128,7 +1129,7 @@ export class HomePageComponent implements OnInit, OnDestroy {
   }
 
   protected isInternalSceneRoute(item: HomeRailItem): boolean {
-    return item.source === 'STASHDB' || item.source === 'FANSDB';
+    return isCatalogProviderType(item.source);
   }
 
   private loadRailContent(rails: HomeRailConfig[]) {

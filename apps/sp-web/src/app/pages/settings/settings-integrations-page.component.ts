@@ -18,6 +18,7 @@ import {
   integrationLabel,
   integrationReadinessState,
   isCatalogProviderType,
+  CATALOG_PROVIDER_TYPES,
 } from '../../core/api/integrations.types';
 import { RuntimeHealthService } from '../../core/api/runtime-health.service';
 import { SetupService } from '../../core/api/setup.service';
@@ -92,6 +93,7 @@ export class SettingsIntegrationsPageComponent implements OnInit {
     'WHISPARR',
     'STASHDB',
     'FANSDB',
+    'JAVSTASH',
     'PROWLARR',
     'SABNZBD',
   ];
@@ -101,9 +103,9 @@ export class SettingsIntegrationsPageComponent implements OnInit {
     if (!catalogProvider) {
       return ['STASH', 'WHISPARR', 'PROWLARR', 'SABNZBD'];
     }
-    // Once a provider is chosen, the other one can be added for browsing only.
-    const browseProvider: IntegrationType = catalogProvider === 'STASHDB' ? 'FANSDB' : 'STASHDB';
-    return ['STASH', 'WHISPARR', catalogProvider, browseProvider, 'PROWLARR', 'SABNZBD'];
+    // Once a provider is chosen, the others can be added for browsing next to it.
+    const browseProviders = CATALOG_PROVIDER_TYPES.filter((type) => type !== catalogProvider);
+    return ['STASH', 'WHISPARR', catalogProvider, ...browseProviders, 'PROWLARR', 'SABNZBD'];
   });
   protected readonly serviceTabs = this.serviceTypes;
 
@@ -132,6 +134,7 @@ export class SettingsIntegrationsPageComponent implements OnInit {
     SABNZBD: createIntegrationForm(),
     STASHDB: createIntegrationForm(),
     FANSDB: createIntegrationForm(),
+    JAVSTASH: createIntegrationForm(),
   };
 
   protected readonly integrations = signal<Record<IntegrationType, IntegrationResponse | null>>(
@@ -306,12 +309,16 @@ export class SettingsIntegrationsPageComponent implements OnInit {
     }
 
     if (this.isOptionalService(type)) {
-      return 'Optional. With Prowlarr, scenes Whisparr can’t request (FansDB scenes, for one) get a Find downloads button that searches your Prowlarr indexers and sends the release you pick to Prowlarr’s download client. Use the address you open Prowlarr at (like http://192.168.1.10:9696) and the API key from its Settings → General.';
+      return 'Optional. With Prowlarr, scenes Whisparr can’t request (FansDB and JAVStash scenes, for one) get a Find downloads button that searches your Prowlarr indexers and sends the release you pick to Prowlarr’s download client. Use the address you open Prowlarr at (like http://192.168.1.10:9696) and the API key from its Settings → General.';
     }
 
     const catalogProvider = this.catalogProvider();
     if (this.isBrowseProvider(type) && catalogProvider) {
-      return `Optional. Add ${this.labelFor(type)} to browse it next to ${this.labelFor(catalogProvider)} on the Scenes, Performers and Studios pages. Wanted scenes keep using ${this.labelFor(catalogProvider)}, and ${this.labelFor(type)} scenes show library status but can't be added to Wanted.`;
+      return `Optional. Add ${this.labelFor(type)} to browse it next to ${this.labelFor(catalogProvider)} on the Scenes, Performers and Studios pages. Wanted scenes keep using ${this.labelFor(catalogProvider)}, and ${this.labelFor(type)} scenes show library status${
+        catalogProvider !== 'STASHDB'
+          ? " but can't be added to Wanted."
+          : ". Their pages link to the same scene on StashDB, when it's there, to add it to Wanted."
+      }`;
     }
 
     if (!this.isCatalogProvider(type) || catalogProvider !== type) {
@@ -515,7 +522,7 @@ export class SettingsIntegrationsPageComponent implements OnInit {
         ? 'Reset Catalog Setup?'
         : `Reset ${this.labelFor(type)} Integration?`,
       message: isCatalogProvider
-        ? `Resetting ${this.labelFor(type)} clears this instance's catalog provider choice. Return to setup to choose StashDB or FansDB again.`
+        ? `Resetting ${this.labelFor(type)} clears this instance's catalog provider choice. Return to setup to choose StashDB, FansDB or JAVStash again.`
         : 'Reset this integration and clear saved configuration?',
       icon: 'pi pi-exclamation-triangle',
       rejectLabel: 'Cancel',
@@ -666,6 +673,75 @@ export class SettingsIntegrationsPageComponent implements OnInit {
             success: null,
             error: message,
           });
+        },
+      });
+  }
+
+  /** Stash is set up, so a catalog can take its address and key from Stash. */
+  protected canUseStashSettings(type: IntegrationType): boolean {
+    return this.isCatalogProvider(type) && this.integrations().STASH?.status === 'CONFIGURED';
+  }
+
+  /** Saves and tests a catalog with the address and API key Stash already has for it. */
+  protected useStashSettings(type: IntegrationType): void {
+    if (this.pageMutationRunning()) {
+      return;
+    }
+
+    patchActionState(this.saveAndTestState, type, { running: true, success: null, error: null });
+    patchActionState(this.saveState, type, { success: null, error: null });
+    patchActionState(this.resetState, type, { success: null, error: null });
+
+    // Set once Stash's settings are saved and tested: a failure after that is
+    // about refreshing the page, not taking them from Stash.
+    let testedReady: boolean | null = null;
+    const report = (ready: boolean, reload: boolean) => {
+      const label = this.labelFor(type);
+      const message =
+        (ready
+          ? `${label} is ready, with Stash’s settings.`
+          : `Saved Stash’s ${label} settings, but the test failed.`) +
+        (reload ? ' Reload the page to see them.' : '');
+      if (ready) {
+        this.notifications.success(message);
+      } else {
+        this.notifications.error(message);
+      }
+      patchActionState(this.saveAndTestState, type, {
+        success: ready ? message : null,
+        error: ready ? null : message,
+      });
+    };
+
+    this.integrationsService
+      .testIntegrationFromStash(type)
+      .pipe(
+        tap((integration) => (testedReady = integration.status === 'CONFIGURED')),
+        switchMap((integration) =>
+          this.refreshSettingsState().pipe(map((snapshot) => ({ integration, ...snapshot }))),
+        ),
+        finalize(() => {
+          patchActionState(this.saveAndTestState, type, { running: false });
+        }),
+      )
+      .subscribe({
+        next: ({ integration, setupStatus, integrations }) => {
+          this.syncSettingsState(setupStatus, integrations);
+          this.runtimeHealthService.requestRefresh();
+          report(integration.status === 'CONFIGURED', false);
+        },
+        error: (error: unknown) => {
+          if (testedReady !== null) {
+            this.runtimeHealthService.requestRefresh();
+            report(testedReady, true);
+            return;
+          }
+          const message = describeMutationError(
+            error,
+            `Couldn’t take ${this.labelFor(type)} from Stash.`,
+          );
+          this.notifications.error(message);
+          patchActionState(this.saveAndTestState, type, { success: null, error: message });
         },
       });
   }
@@ -912,7 +988,7 @@ export class SettingsIntegrationsPageComponent implements OnInit {
         state: 'NOT_SAVED',
         ready: false,
         summary:
-          'No catalog provider is locked right now. Return to setup to choose StashDB or FansDB.',
+          'No catalog provider is locked right now. Return to setup to choose StashDB, FansDB or JAVStash.',
       };
     }
 

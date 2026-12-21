@@ -98,7 +98,21 @@
           (primaryAction)="saveAndTestIntegration(type)"
           (secondaryAction)="saveIntegration(type)"
         >
-          @if (type === 'WHISPARR') {
+          @if (canUseStashSettings(type)) {
+            <div panel-footer class="from-stash">
+              <p>Already set up in Stash? Use the address and API key Stash has for it.</p>
+              <button
+                pButton
+                type="button"
+                class="use-stash"
+                [disabled]="pageMutationRunning()"
+                (click)="useStashSettings(type)"
+              >
+                <i class="pi pi-download" aria-hidden="true"></i>
+                Use Stash’s {{ labelFor(type) }}
+              </button>
+            </div>
+          } @else if (type === 'WHISPARR') {
             <section
               panel-footer
               class="mapping-section"

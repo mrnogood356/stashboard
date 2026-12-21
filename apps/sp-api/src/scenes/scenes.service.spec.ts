@@ -1129,6 +1129,169 @@ describe('ScenesService', () => {
     });
   });
 
+  describe('the same scene on StashDB', () => {
+    const javstash = {
+      integrationType: 'JAVSTASH',
+      providerKey: 'JAVSTASH',
+      label: 'JAVStash',
+      baseUrl: 'https://javstash.org',
+      apiKey: 'jav-key',
+    };
+    const stashdb = {
+      integrationType: 'STASHDB',
+      providerKey: 'STASHDB',
+      label: 'StashDB',
+      baseUrl: 'https://stashdb.org',
+      apiKey: 'stashdb-key',
+    };
+    const twinId = '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b';
+
+    beforeEach(() => {
+      catalogProviderService.getConfiguredCatalogProvider = jest
+        .fn()
+        .mockResolvedValue(javstash);
+      catalogProviderService.getInstanceCatalogProvider = jest
+        .fn()
+        .mockResolvedValue(stashdb);
+      (
+        stashdbAdapter as unknown as { getSceneFingerprints: unknown }
+      ).getSceneFingerprints = jest.fn().mockResolvedValue({
+        id: 'stashdb-scene-1',
+        title: 'Scene',
+        studioName: null,
+        date: null,
+        duration: 300,
+        fingerprints: [
+          { hash: 'abc', algorithm: 'PHASH', submissions: 3 },
+          { hash: 'def', algorithm: 'OSHASH', submissions: 1 },
+        ],
+      });
+      (
+        stashdbAdapter as unknown as { findScenesByFingerprints: unknown }
+      ).findScenesByFingerprints = jest
+        .fn()
+        .mockResolvedValue([[{ id: twinId, duration: 301 }]]);
+    });
+
+    it('finds it by the scene fingerprints', async () => {
+      await expect(
+        service.getSceneById('stashdb-scene-1'),
+      ).resolves.toMatchObject({ source: 'JAVSTASH', stashdbSceneId: twinId });
+      expect(stashdbAdapter.getSceneFingerprints).toHaveBeenCalledWith(
+        'stashdb-scene-1',
+        { baseUrl: javstash.baseUrl, apiKey: javstash.apiKey },
+      );
+      expect(stashdbAdapter.findScenesByFingerprints).toHaveBeenCalledWith(
+        { baseUrl: stashdb.baseUrl, apiKey: stashdb.apiKey },
+        [
+          [
+            { hash: 'abc', algorithm: 'PHASH' },
+            { hash: 'def', algorithm: 'OSHASH' },
+          ],
+        ],
+        false,
+      );
+    });
+
+    it('remembers the answer', async () => {
+      await service.getSceneById('stashdb-scene-1');
+      await service.getSceneById('stashdb-scene-1');
+      expect(stashdbAdapter.getSceneFingerprints).toHaveBeenCalledTimes(1);
+    });
+
+    it('uses a StashDB link on the scene without looking up fingerprints', async () => {
+      stashdbAdapter.getSceneById = jest.fn().mockResolvedValue({
+        ...sceneDetails,
+        sourceUrls: [
+          { url: `https://stashdb.org/scenes/${twinId}`, type: null },
+        ],
+      });
+      await expect(
+        service.getSceneById('stashdb-scene-1'),
+      ).resolves.toMatchObject({ stashdbSceneId: twinId });
+      expect(stashdbAdapter.getSceneFingerprints).not.toHaveBeenCalled();
+    });
+
+    it('has none when StashDB is not the main catalog', async () => {
+      catalogProviderService.getInstanceCatalogProvider = jest
+        .fn()
+        .mockResolvedValue(javstash);
+      await expect(
+        service.getSceneById('stashdb-scene-1'),
+      ).resolves.toMatchObject({ stashdbSceneId: null });
+      expect(stashdbAdapter.findScenesByFingerprints).not.toHaveBeenCalled();
+    });
+
+    it('has no link from the scene when StashDB is not the main catalog', async () => {
+      catalogProviderService.getInstanceCatalogProvider = jest
+        .fn()
+        .mockResolvedValue(javstash);
+      stashdbAdapter.getSceneById = jest.fn().mockResolvedValue({
+        ...sceneDetails,
+        sourceUrls: [
+          { url: `https://stashdb.org/scenes/${twinId}`, type: null },
+        ],
+      });
+      await expect(
+        service.getSceneById('stashdb-scene-1'),
+      ).resolves.toMatchObject({ stashdbSceneId: null });
+    });
+
+    it('checks the main catalog again before a remembered answer', async () => {
+      await expect(
+        service.getSceneById('stashdb-scene-1'),
+      ).resolves.toMatchObject({ stashdbSceneId: twinId });
+      catalogProviderService.getInstanceCatalogProvider = jest
+        .fn()
+        .mockRejectedValueOnce(new Error('settings unavailable'))
+        .mockResolvedValueOnce(javstash)
+        .mockResolvedValue(stashdb);
+      await expect(
+        service.getSceneById('stashdb-scene-1'),
+      ).resolves.toMatchObject({ stashdbSceneId: null });
+      await expect(
+        service.getSceneById('stashdb-scene-1'),
+      ).resolves.toMatchObject({ stashdbSceneId: null });
+      await expect(
+        service.getSceneById('stashdb-scene-1'),
+      ).resolves.toMatchObject({ stashdbSceneId: twinId });
+    });
+
+    it('looks again once the main catalog can be read', async () => {
+      catalogProviderService.getInstanceCatalogProvider = jest
+        .fn()
+        .mockRejectedValueOnce(new Error('settings unavailable'))
+        .mockResolvedValue(stashdb);
+      await expect(
+        service.getSceneById('stashdb-scene-1'),
+      ).resolves.toMatchObject({ stashdbSceneId: null });
+      await expect(
+        service.getSceneById('stashdb-scene-1'),
+      ).resolves.toMatchObject({ stashdbSceneId: twinId });
+    });
+
+    it('still shows the scene when the lookup fails, and tries again later', async () => {
+      (
+        stashdbAdapter as unknown as { findScenesByFingerprints: jest.Mock }
+      ).findScenesByFingerprints.mockRejectedValueOnce(new Error('down'));
+      await expect(
+        service.getSceneById('stashdb-scene-1'),
+      ).resolves.toMatchObject({ stashdbSceneId: null });
+      await expect(
+        service.getSceneById('stashdb-scene-1'),
+      ).resolves.toMatchObject({ stashdbSceneId: twinId });
+    });
+
+    it('is not looked up for StashDB scenes', async () => {
+      catalogProviderService.getConfiguredCatalogProvider = jest
+        .fn()
+        .mockResolvedValue(stashdb);
+      const result = await service.getSceneById('stashdb-scene-1');
+      expect(result).not.toHaveProperty('stashdbSceneId');
+      expect(stashdbAdapter.getSceneFingerprints).not.toHaveBeenCalled();
+    });
+  });
+
   it('favorites studio by id', async () => {
     await expect(service.favoriteStudio('studio-1', true)).resolves.toEqual({
       favorited: true,

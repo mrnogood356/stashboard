@@ -3,7 +3,13 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 import { NavigationEnd, NavigationStart, Router } from '@angular/router';
 import { Observable, catchError, filter, of, shareReplay, tap } from 'rxjs';
 
-export type CatalogProviderKey = 'STASHDB' | 'FANSDB';
+import {
+  integrationLabel,
+  isCatalogProviderType,
+  type CatalogProviderType,
+} from '../api/integrations.types';
+
+export type CatalogProviderKey = CatalogProviderType;
 
 export interface CatalogBrowseProviders {
   instance: CatalogProviderKey | null;
@@ -11,7 +17,7 @@ export interface CatalogBrowseProviders {
 }
 
 const STORAGE_KEY = 'stashboard.browseProvider';
-/** Pages that follow the StashDB/FansDB switch. */
+/** Pages that follow the catalog switch (StashDB, FansDB, JAVStash). */
 const LIST_ROUTE = /^\/(scenes|performers|studios)(\/|$)/;
 /** Pages that inherit the provider of the page they were opened from. */
 const DETAIL_ROUTE = /^\/(scene|performer|studio)\//;
@@ -39,7 +45,7 @@ export class CatalogBrowseService {
   readonly instanceLabel = computed(() => {
     const providers = this.providers();
     const instance = providers?.available.find((option) => option.key === providers.instance);
-    return instance?.label ?? (providers?.instance === 'FANSDB' ? 'FansDB' : 'StashDB');
+    return instance?.label ?? integrationLabel(providers?.instance ?? 'STASHDB');
   });
 
   /** The provider browse pages should use right now. */
@@ -96,7 +102,7 @@ export class CatalogBrowseService {
   ): CatalogProviderKey | null {
     const [path, query = ''] = url.split('?', 2);
     const explicit = new URLSearchParams(query).get('provider')?.toUpperCase();
-    if (explicit === 'STASHDB' || explicit === 'FANSDB') {
+    if (isCatalogProviderType(explicit)) {
       return explicit;
     }
     if (LIST_ROUTE.test(path)) {
@@ -153,7 +159,7 @@ export class CatalogBrowseService {
 function readStored(): CatalogProviderKey | null {
   try {
     const value = localStorage.getItem(STORAGE_KEY);
-    return value === 'STASHDB' || value === 'FANSDB' ? value : null;
+    return isCatalogProviderType(value) ? value : null;
   } catch {
     return null;
   }

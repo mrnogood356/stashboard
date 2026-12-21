@@ -694,6 +694,7 @@ export class StashdbAdapter extends StashdbPeopleApi {
         findScene(id: $id) {
           id
           title
+          code
           details
           date
           release_date
@@ -862,6 +863,7 @@ export class StashdbAdapter extends StashdbPeopleApi {
 
     return {
       ...metadata,
+      code: this.normalizeOptionalString(scene.code),
       images,
       studioIsFavorite: scene.studio?.is_favorite === true,
       tags,

@@ -32,6 +32,11 @@ export class IntegrationsService {
     return this.http.post<IntegrationTestResponse>(`/api/integrations/${type}/test`, payload);
   }
 
+  /** Save & Test a catalog with the address and API key Stash already has for it. */
+  testIntegrationFromStash(type: IntegrationType): Observable<IntegrationTestResponse> {
+    return this.http.post<IntegrationTestResponse>(`/api/integrations/${type}/from-stash`, {});
+  }
+
   resetIntegration(type: IntegrationType): Observable<IntegrationResponse> {
     return this.http.delete<IntegrationResponse>(`/api/integrations/${type}`);
   }
