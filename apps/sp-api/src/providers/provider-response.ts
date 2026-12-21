@@ -56,16 +56,28 @@ export async function describeErrorResponse(
   response: Response,
   provider: string,
 ): Promise<string> {
+  return (await readErrorResponse(response, provider)).message;
+}
+
+/**
+ * The short message, plus the whole body for callers that need to look
+ * past the part the message keeps.
+ */
+export async function readErrorResponse(
+  response: Response,
+  provider: string,
+): Promise<{ message: string; body: string }> {
   let body = '';
   try {
-    body =
-      typeof response.text === 'function'
-        ? summarizeErrorBody(await response.text())
-        : '';
+    body = typeof response.text === 'function' ? await response.text() : '';
   } catch {
     // The status alone still says what went wrong.
   }
-  return `${provider} returned ${response.status}${body ? `: ${body}` : ''}`;
+  const summary = summarizeErrorBody(body);
+  return {
+    message: `${provider} returned ${response.status}${summary ? `: ${summary}` : ''}`,
+    body,
+  };
 }
 
 /** HTML tags dropped, whitespace collapsed, and cut to a sentence's length. */

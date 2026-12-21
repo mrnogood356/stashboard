@@ -1,11 +1,14 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DiscoverService } from '../../core/api/discover.service';
 import { LibraryService } from '../../core/api/library.service';
 import { LocalLibraryService } from '../../core/api/local-library.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
+import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
 import { HideOwnedService } from '../../core/preferences/hide-owned.service';
 import { SearchPageComponent } from './search-page.component';
 
@@ -490,7 +493,7 @@ describe('SearchPageComponent', () => {
     expect(root.querySelector('[data-testid="search-catalog-failed"]')).toBeNull();
     expect(navigate).toHaveBeenLastCalledWith(
       [],
-      expect.objectContaining({ queryParams: { in: 'library' } }),
+      expect.objectContaining({ queryParams: { in: 'library', provider: null } }),
     );
 
     (root.querySelector('[data-testid="search-scope-catalog"]') as HTMLButtonElement).click();
@@ -498,6 +501,287 @@ describe('SearchPageComponent', () => {
     expect(root.textContent).toContain('Ana Catalog');
     expect(root.textContent).not.toContain('Ana Rivers');
     expect(root.textContent).not.toContain('Pier Scene');
+  });
+
+  /** The page with JAVStash ready next to StashDB, searched for `text`. */
+  async function searchWithCatalogs(text: string) {
+    await TestBed.configureTestingModule({
+      imports: [SearchPageComponent],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: DiscoverService, useValue: discover },
+        { provide: LibraryService, useValue: library },
+        { provide: LocalLibraryService, useValue: local },
+        {
+          provide: AppNotificationsService,
+          useValue: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
+        },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(SearchPageComponent);
+    fixture.detectChanges();
+    TestBed.inject(HttpTestingController)
+      .expectOne('/api/catalog/providers')
+      .flush({
+        instance: 'STASHDB',
+        available: [
+          { key: 'STASHDB', label: 'StashDB', browseOnly: false },
+          { key: 'JAVSTASH', label: 'JAVStash', browseOnly: true },
+        ],
+      });
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    const input = root.querySelector<HTMLInputElement>('input[type="search"]')!;
+    input.value = text;
+    input.dispatchEvent(new Event('input'));
+    await vi.advanceTimersByTimeAsync(350);
+    fixture.detectChanges();
+    const tab = (id: string) =>
+      root.querySelector<HTMLButtonElement>(`[data-testid="search-scope-${id}"]`)!;
+    return { fixture, root, tab };
+  }
+
+  it('searches another catalog on its own tab, and its scenes open on it', async () => {
+    vi.useFakeTimers();
+    discover['searchScenes'].mockReturnValue(
+      of({
+        items: [{ ...catalogScene('j1'), studioId: 'st1', studio: 'Studio One' }],
+        total: 1,
+        hidden: 0,
+      }),
+    );
+    await TestBed.configureTestingModule({
+      imports: [SearchPageComponent],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: DiscoverService, useValue: discover },
+        { provide: LibraryService, useValue: library },
+        { provide: LocalLibraryService, useValue: local },
+        {
+          provide: AppNotificationsService,
+          useValue: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
+        },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(SearchPageComponent);
+    fixture.detectChanges();
+    TestBed.inject(HttpTestingController)
+      .expectOne('/api/catalog/providers')
+      .flush({
+        instance: 'STASHDB',
+        available: [
+          { key: 'STASHDB', label: 'StashDB', browseOnly: false },
+          { key: 'JAVSTASH', label: 'JAVStash', browseOnly: true },
+        ],
+      });
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    const input = root.querySelector<HTMLInputElement>('input[type="search"]')!;
+    input.value = 'dbif';
+    input.dispatchEvent(new Event('input'));
+    await vi.advanceTimersByTimeAsync(350);
+    fixture.detectChanges();
+    const calls = () => discover['searchScenes'].mock.calls.length;
+    const before = calls();
+    expect(before).toBeGreaterThan(0);
+
+    const tab = root.querySelector<HTMLButtonElement>(
+      '[data-testid="search-scope-catalog-javstash"]',
+    );
+    expect(tab?.textContent).toContain('JAVStash');
+    tab!.click();
+    await vi.advanceTimersByTimeAsync(350);
+    fixture.detectChanges();
+
+    const router = TestBed.inject(Router);
+    expect(router.url).toContain('provider=JAVSTASH');
+    expect(router.url).toContain('in=catalog');
+    // Its searches go to JAVStash, and so do the scenes opened from them.
+    expect(TestBed.inject(CatalogBrowseService).providerForRequest()).toBe('JAVSTASH');
+    expect(calls()).toBeGreaterThan(before);
+    const onJavstash = calls();
+    expect(tab!.getAttribute('aria-pressed')).toBe('true');
+    expect(
+      root.querySelector('[data-testid="search-scope-catalog"]')?.getAttribute('aria-pressed'),
+    ).toBe('false');
+    expect(root.textContent).toContain('On JAVStash');
+    expect(root.textContent).not.toContain('On StashDB');
+    // A JAVStash result opens on JAVStash, a new tab included.
+    expect(root.querySelector('a.person[href*="/performer/c1"]')?.getAttribute('href')).toContain(
+      'provider=JAVSTASH',
+    );
+    expect(root.querySelector('a[href*="/scene/j1"]')?.getAttribute('href')).toContain(
+      'provider=JAVSTASH',
+    );
+    expect(root.querySelector('a[href*="/studio/st1"]')?.getAttribute('href')).toContain(
+      'provider=JAVSTASH',
+    );
+
+    (root.querySelector('[data-testid="search-scope-all"]') as HTMLButtonElement).click();
+    await vi.advanceTimersByTimeAsync(350);
+    fixture.detectChanges();
+    expect(router.url).not.toContain('provider=');
+    expect(TestBed.inject(CatalogBrowseService).providerForRequest()).toBeNull();
+    fixture.detectChanges();
+    expect(
+      root.querySelector('a.person[href*="/performer/c1"]')?.getAttribute('href'),
+    ).not.toContain('provider=');
+    expect(root.querySelector('a[href*="/scene/j1"]')?.getAttribute('href')).not.toContain(
+      'provider=',
+    );
+    // Your library's scenes open in your library, never on a catalog.
+    const libraryLinks = [...root.querySelectorAll('a[href*="/library"]')];
+    expect(libraryLinks.length).toBeGreaterThan(0);
+    expect(libraryLinks.map((link) => link.getAttribute('href')).join(' ')).not.toContain(
+      'provider=',
+    );
+    expect(calls()).toBeGreaterThan(onJavstash);
+  });
+
+  it('comes back to the first catalog’s results when switched there and back quickly', async () => {
+    vi.useFakeTimers();
+    discover['searchScenes'].mockReturnValue(of({ items: [], total: 0, hidden: 0 }));
+    const { fixture, root, tab } = await searchWithCatalogs('ana');
+    expect(root.textContent).toContain('Ana Catalog');
+
+    tab('catalog-javstash').click();
+    tab('catalog').click();
+    await vi.advanceTimersByTimeAsync(350);
+    fixture.detectChanges();
+
+    expect(root.textContent).not.toContain('Searching…');
+    expect(root.textContent).toContain('Ana Catalog');
+    expect(root.textContent).toContain('On StashDB');
+  });
+
+  it('drops the first catalog’s late answer once another is picked', async () => {
+    vi.useFakeTimers();
+    discover['searchScenes'].mockReturnValue(of({ items: [], total: 0, hidden: 0 }));
+    const late = new Subject<unknown>();
+    const performers = discover['getPerformersFeed'];
+    const javstash = {
+      total: 1,
+      page: 1,
+      perPage: 12,
+      hasMore: false,
+      items: [{ ...performerOf('j1', 'Jav Person') }],
+    };
+    discover['getPerformersFeed'] = vi.fn().mockReturnValueOnce(late).mockReturnValue(of(javstash));
+    const { fixture, root, tab } = await searchWithCatalogs('ana');
+
+    tab('catalog-javstash').click();
+    late.next({
+      total: 1,
+      page: 1,
+      perPage: 12,
+      hasMore: false,
+      items: [performerOf('c1', 'Ana Catalog')],
+    });
+    late.complete();
+    fixture.detectChanges();
+    expect(root.textContent).not.toContain('Ana Catalog');
+
+    await vi.advanceTimersByTimeAsync(350);
+    fixture.detectChanges();
+    expect(root.textContent).toContain('Jav Person');
+    expect(root.textContent).not.toContain('Ana Catalog');
+    discover['getPerformersFeed'] = performers;
+  });
+
+  it('doesn’t keep an unanswered catalog’s empty page for coming back', async () => {
+    vi.useFakeTimers();
+    discover['searchScenes'].mockReturnValue(of({ items: [], total: 0, hidden: 0 }));
+    const { fixture, tab } = await searchWithCatalogs('anb');
+    const pending = new Subject<never>();
+    discover['getPerformersFeed'].mockReturnValue(pending);
+
+    tab('catalog-javstash').click();
+    // Pressed again before it answers, then left.
+    tab('catalog-javstash').click();
+    await vi.advanceTimersByTimeAsync(0);
+    const url = TestBed.inject(Router).url;
+    fixture.destroy();
+    TestBed.resetTestingModule();
+    discover['getPerformersFeed'].mockClear();
+
+    await TestBed.configureTestingModule({
+      imports: [SearchPageComponent],
+      providers: [
+        provideRouter([]),
+        { provide: DiscoverService, useValue: discover },
+        { provide: LibraryService, useValue: library },
+        { provide: LocalLibraryService, useValue: local },
+        {
+          provide: AppNotificationsService,
+          useValue: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
+        },
+      ],
+    }).compileComponents();
+    await TestBed.inject(Router).navigateByUrl(url);
+    const again = TestBed.createComponent(SearchPageComponent);
+    again.detectChanges();
+    await vi.advanceTimersByTimeAsync(350);
+    // Asked again, not shown as if JAVStash had answered.
+    expect(discover['getPerformersFeed']).toHaveBeenCalled();
+  });
+
+  it('keeps an answer for the catalog the link names when the catalog list loads meanwhile', async () => {
+    vi.useFakeTimers();
+    discover['searchScenes'].mockReturnValue(of({ items: [], total: 0, hidden: 0 }));
+    const late = new Subject<unknown>();
+    const performers = discover['getPerformersFeed'];
+    discover['getPerformersFeed'] = vi
+      .fn()
+      .mockReturnValueOnce(late)
+      .mockReturnValue(of({ total: 0, page: 1, perPage: 12, hasMore: false, items: [] }));
+    await TestBed.configureTestingModule({
+      imports: [SearchPageComponent],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: DiscoverService, useValue: discover },
+        { provide: LibraryService, useValue: library },
+        { provide: LocalLibraryService, useValue: local },
+        {
+          provide: AppNotificationsService,
+          useValue: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
+        },
+      ],
+    }).compileComponents();
+    await TestBed.inject(Router).navigateByUrl('/?q=zqx&in=catalog&provider=STASHDB');
+    const fixture = TestBed.createComponent(SearchPageComponent);
+    fixture.detectChanges();
+    await vi.advanceTimersByTimeAsync(350);
+
+    // StashDB turns out to be the instance's catalog while it's asked.
+    TestBed.inject(HttpTestingController)
+      .expectOne('/api/catalog/providers')
+      .flush({
+        instance: 'STASHDB',
+        available: [
+          { key: 'STASHDB', label: 'StashDB', browseOnly: false },
+          { key: 'JAVSTASH', label: 'JAVStash', browseOnly: true },
+        ],
+      });
+    late.next({
+      total: 1,
+      page: 1,
+      perPage: 12,
+      hasMore: false,
+      items: [performerOf('z1', 'Zqx One')],
+    });
+    late.complete();
+    fixture.detectChanges();
+
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.textContent).not.toContain('Searching…');
+    expect(root.textContent).toContain('Zqx One');
+    discover['getPerformersFeed'] = performers;
   });
 
   it('says nothing is in your library and offers the catalog’s results', async () => {
@@ -578,3 +862,15 @@ describe('SearchPageComponent', () => {
     expect(root.textContent).toContain('pier');
   });
 });
+
+function performerOf(id: string, name: string) {
+  return {
+    id,
+    name,
+    gender: null,
+    sceneCount: 3,
+    isFavorite: false,
+    imageUrl: null,
+    cardImageUrl: null,
+  };
+}

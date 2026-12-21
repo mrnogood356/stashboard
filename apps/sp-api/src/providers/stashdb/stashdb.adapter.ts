@@ -33,8 +33,19 @@ import {
   type StashdbTrendingScenesResult,
 } from './stashdb.types';
 import { StashdbPeopleApi } from './stashdb-people.api';
-import { estimatedTotal, isServerSideError } from './stashdb-graphql.client';
+import {
+  HealthNotes,
+  estimatedTotal,
+  isServerSideError,
+  isUnsupportedQuery,
+} from './stashdb-graphql.client';
 export * from './stashdb.types';
+
+/** A scene list a catalog search answered with. */
+interface SceneFeedAnswer {
+  rawScenes: unknown[];
+  count: unknown;
+}
 
 @Injectable()
 export class StashdbAdapter extends StashdbPeopleApi {
@@ -637,6 +648,8 @@ export class StashdbAdapter extends StashdbPeopleApi {
       rawScenes = payload.data?.queryScenes?.scenes ?? [];
       count = payload.data?.queryScenes?.count;
     } else {
+      let failure: Error | null = null;
+      rawScenes = [];
       try {
         const payload = await this.executeCountedSearch(
           config,
@@ -646,26 +659,77 @@ export class StashdbAdapter extends StashdbPeopleApi {
         rawScenes = payload.data?.queryScenes?.scenes ?? [];
         count = payload.data?.queryScenes?.count;
       } catch (error) {
-        // The catalog's text search failing on its side even without the
-        // count: its other search, by relevance, one page only. It can't
-        // filter, so not while studios, tags or favorites narrow the list.
-        const filtered = Boolean(
-          favorites || tagFilter || studioIds.length > 0,
-        );
-        if (!isServerSideError(error) || config.page > 1 || filtered) {
+        // The catalog's text search failing on its side: its other searches
+        // below may still find it.
+        if (!isServerSideError(error)) {
           throw error;
         }
-        const payload = await this.executeQuery(
-          config,
-          `query SearchScenes($term: String!, $limit: Int) {
-            searchScene(term: $term, limit: $limit) { ${sceneFields} }
-          }`,
-          { term: text, limit: config.perPage },
+        failure = error as Error;
+      }
+      // Nothing by title: newer stash-box servers search only titles that
+      // way, so a scene code ("DBIF-001") finds nothing. Ask by code, then
+      // with the catalog's own search (title, code, performers, studio).
+      const nothing = () =>
+        rawScenes.length === 0 &&
+        (count === 0 || typeof count !== 'number' || config.page === 1);
+      // A search the server doesn't have is no answer; one that failed is
+      // said, unless a later one answers.
+      const attempt = async (
+        search: () => Promise<SceneFeedAnswer | null>,
+      ): Promise<SceneFeedAnswer | null> => {
+        try {
+          return await search();
+        } catch (error) {
+          failure ??= error as Error;
+          return null;
+        }
+      };
+      // Their outcome is said once they're done: a failure a later search
+      // recovers from doesn't count against the catalog.
+      const health = new HealthNotes();
+      // The code search's total on a page past its last scene: kept unless
+      // the catalog's own search answers instead.
+      let codeTotal: number | null = null;
+      if (nothing()) {
+        const byCode = await attempt(() =>
+          this.findSceneFeedByCode(config, query, variables, text, health),
         );
-        const found = (payload.data as { searchScene?: unknown } | undefined)
-          ?.searchScene;
-        rawScenes = Array.isArray(found) ? found : [];
-        count = rawScenes.length;
+        if (byCode && byCode.rawScenes.length > 0) {
+          ({ rawScenes, count } = byCode);
+        } else if (typeof byCode?.count === 'number' && byCode.count > 0) {
+          codeTotal = byCode.count;
+          // It answered: the title search's failure is behind it.
+          failure = null;
+        }
+      }
+      // That search can't filter: not while studios, tags, favorites or a
+      // release date narrow the list.
+      const filtered = Boolean(
+        favorites || tagFilter || studioIds.length > 0 || releasedAfter,
+      );
+      if (nothing() && !filtered) {
+        const bySearch = await attempt(() =>
+          this.searchSceneFeed(config, text, sceneFields, health),
+        );
+        if (bySearch) {
+          // It searches codes too: its answer, even none, is the answer.
+          failure = null;
+          health.failure = null;
+          codeTotal = null;
+          ({ rawScenes, count } = bySearch);
+        }
+      }
+      if (codeTotal !== null && rawScenes.length === 0) {
+        count = codeTotal;
+      }
+      if (failure && rawScenes.length === 0) {
+        if (health.failure) {
+          await this.reportRuntimeFailure(config, health.failure);
+        }
+        throw failure;
+      }
+      if (health.answered) {
+        await this.reportRuntimeSuccess(config);
       }
     }
     const scenes = this.normalizeSceneFeedItems(
@@ -683,6 +747,101 @@ export class StashdbAdapter extends StashdbPeopleApi {
         : estimatedTotal(config.page, config.perPage, rawScenes.length);
 
     return { total, scenes };
+  }
+
+  /**
+   * The same scene list, by scene code instead of text: one word only
+   * ("DBIF-001", "DBIF"). Servers before stash-box 0.10 have no code
+   * filter and refuse it; that's no answer, not the catalog being down.
+   */
+  private async findSceneFeedByCode(
+    config: StashdbAdapterBaseConfig,
+    query: string,
+    variables: Record<string, unknown>,
+    text: string,
+    health: HealthNotes,
+  ): Promise<SceneFeedAnswer | null> {
+    if (/\s/.test(text) || text.length > 64) {
+      return null;
+    }
+    const byCode = query
+      .replace(', $text: String', ', $code: String!')
+      .replace(', text: $text', ', code: { value: $code, modifier: INCLUDES }');
+    const rest: Record<string, unknown> = { ...variables, code: text };
+    delete rest.text;
+    try {
+      const payload = await this.executeQuery(config, byCode, rest, health);
+      return {
+        rawScenes: payload.data?.queryScenes?.scenes ?? [],
+        count: payload.data?.queryScenes?.count,
+      };
+    } catch (error) {
+      if (isUnsupportedQuery(error)) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The catalog's own scene search: titles, codes, performers and studios,
+   * by relevance. searchScenes pages and counts (stash-box 0.8 on); older
+   * servers have only searchScene, one page with no count.
+   */
+  private async searchSceneFeed(
+    config: StashdbAdapterSceneFeedConfig | StashdbAdapterTrendingConfig,
+    text: string,
+    sceneFields: string,
+    health: HealthNotes,
+  ): Promise<SceneFeedAnswer | null> {
+    try {
+      const payload = await this.executeQuery(
+        config,
+        `query SearchSceneFeed($term: String!, $page: Int!, $perPage: Int!) {
+          searchScenes(term: $term, page: $page, per_page: $perPage) {
+            count
+            scenes { ${sceneFields} }
+          }
+        }`,
+        { term: text, page: config.page, perPage: config.perPage },
+        health,
+      );
+      const found = (
+        payload.data as
+          { searchScenes?: { count?: unknown; scenes?: unknown } } | undefined
+      )?.searchScenes;
+      return {
+        rawScenes: Array.isArray(found?.scenes) ? found.scenes : [],
+        count: found?.count,
+      };
+    } catch (error) {
+      // No searchScenes on this server: its older search, first page only.
+      if (!isUnsupportedQuery(error)) {
+        throw error;
+      }
+    }
+    if (config.page > 1) {
+      return null;
+    }
+    try {
+      const payload = await this.executeQuery(
+        config,
+        `query SearchScenes($term: String!, $limit: Int) {
+          searchScene(term: $term, limit: $limit) { ${sceneFields} }
+        }`,
+        { term: text, limit: config.perPage },
+        health,
+      );
+      const found = (payload.data as { searchScene?: unknown } | undefined)
+        ?.searchScene;
+      const rawScenes = Array.isArray(found) ? found : [];
+      return { rawScenes, count: rawScenes.length };
+    } catch (error) {
+      if (isUnsupportedQuery(error)) {
+        return null;
+      }
+      throw error;
+    }
   }
 
   async getSceneById(
