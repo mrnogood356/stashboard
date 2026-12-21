@@ -23,20 +23,13 @@
       }
     </form>
     <nav class="scope" aria-label="Search in" data-testid="search-scope">
-      @for (
-        option of [
-          { id: 'all', label: 'Everywhere' },
-          { id: 'library', label: 'My library' },
-          { id: 'catalog', label: catalogName() },
-        ];
-        track option.id
-      ) {
+      @for (option of scopeOptions(); track option.id) {
         <button
           type="button"
-          [class.on]="scope() === option.id"
-          [attr.aria-pressed]="scope() === option.id"
+          [class.on]="scopeOn(option)"
+          [attr.aria-pressed]="scopeOn(option)"
           [attr.data-testid]="'search-scope-' + option.id"
-          (click)="setScope($any(option.id))"
+          (click)="setScope(option.scope, option.provider)"
         >
           {{ option.label }}
         </button>

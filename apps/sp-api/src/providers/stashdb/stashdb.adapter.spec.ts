@@ -419,6 +419,34 @@ describe('StashdbAdapter', () => {
         .mockResolvedValueOnce(broken())
         .mockResolvedValueOnce(broken())
         .mockResolvedValueOnce(
+          answer({
+            searchScenes: {
+              count: 40,
+              scenes: [{ id: 's9', title: 'Nine', images: [] }],
+            },
+          }),
+        );
+
+      const result = await adapter.getScenesBySort(config);
+
+      expect(result).toMatchObject({ total: 40 });
+      expect(result.scenes.map((scene) => scene.id)).toEqual(['s9']);
+      expect(sentQueries()[2]).toContain('searchScenes(term: $term');
+    });
+
+    it('uses the older search on servers without the newer one', async () => {
+      fetchMock
+        .mockResolvedValueOnce(broken())
+        .mockResolvedValueOnce(broken())
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              errors: [{ message: 'Cannot query field "searchScenes"' }],
+            }),
+            { headers: { 'content-type': 'application/json' } },
+          ),
+        )
+        .mockResolvedValueOnce(
           answer({ searchScene: [{ id: 's9', title: 'Nine', images: [] }] }),
         );
 
@@ -426,7 +454,9 @@ describe('StashdbAdapter', () => {
 
       expect(result).toMatchObject({ total: 1 });
       expect(result.scenes.map((scene) => scene.id)).toEqual(['s9']);
-      expect(sentQueries()[2]).toContain('searchScene(term: $term');
+      expect(sentQueries()[3]).toContain('searchScene(term: $term');
+      // A missing search isn't the catalog being down.
+      expect(runtimeHealthService.recordFailure).not.toHaveBeenCalled();
     });
 
     it('doesn’t fall back while studios narrow the list: that search can’t filter', async () => {
@@ -460,6 +490,126 @@ describe('StashdbAdapter', () => {
       expect(result.performers.map((performer) => performer.id)).toEqual([
         'p1',
       ]);
+    });
+  });
+
+  describe('when nothing has that title', () => {
+    const answer = (data: unknown) =>
+      new Response(JSON.stringify({ data }), {
+        headers: { 'content-type': 'application/json' },
+      });
+    const refused = (message: string) =>
+      new Response(JSON.stringify({ errors: [{ message }] }), {
+        headers: { 'content-type': 'application/json' },
+      });
+    const sent = () =>
+      fetchMock.mock.calls.map(
+        ([, init]) =>
+          JSON.parse(String((init as RequestInit).body)) as {
+            query: string;
+            variables: Record<string, unknown>;
+          },
+      );
+    const config = {
+      baseUrl: 'https://javstash.org',
+      page: 1,
+      perPage: 2,
+      sort: 'TRENDING' as const,
+      text: 'DBIF-001',
+    };
+    const none = () => answer({ queryScenes: { count: 0, scenes: [] } });
+
+    beforeEach(() => {
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    });
+
+    it('finds a scene code by code, keeping the sort and the count', async () => {
+      fetchMock.mockResolvedValueOnce(none()).mockResolvedValueOnce(
+        answer({
+          queryScenes: {
+            count: 5,
+            scenes: [{ id: 'j1', title: 'One', images: [] }],
+          },
+        }),
+      );
+
+      const result = await adapter.getScenesBySort({
+        ...config,
+        studioIds: ['studio-1'],
+      });
+
+      expect(result).toMatchObject({ total: 5 });
+      expect(result.scenes.map((scene) => scene.id)).toEqual(['j1']);
+      const byCode = sent()[1];
+      expect(byCode.query).toContain(
+        'code: { value: $code, modifier: INCLUDES }',
+      );
+      expect(byCode.query).toContain('sort: TRENDING');
+      expect(byCode.query).toContain('studios: { value: $studioIds');
+      expect(byCode.query).not.toContain('$text');
+      expect(byCode.variables).toMatchObject({
+        code: 'DBIF-001',
+        studioIds: ['studio-1'],
+      });
+      expect(byCode.variables).not.toHaveProperty('text');
+    });
+
+    it('then asks the catalog’s own search, a page at a time', async () => {
+      fetchMock
+        .mockResolvedValueOnce(none())
+        .mockResolvedValueOnce(refused('Unknown field "code"'))
+        .mockResolvedValueOnce(
+          answer({
+            searchScenes: {
+              count: 12,
+              scenes: [{ id: 'j3', title: 'Three', images: [] }],
+            },
+          }),
+        );
+
+      const result = await adapter.getScenesBySort({ ...config, page: 2 });
+
+      expect(result).toMatchObject({ total: 12 });
+      expect(result.scenes.map((scene) => scene.id)).toEqual(['j3']);
+      expect(sent()[2].variables).toEqual({
+        term: 'DBIF-001',
+        page: 2,
+        perPage: 2,
+      });
+      expect(runtimeHealthService.recordFailure).not.toHaveBeenCalled();
+    });
+
+    it('doesn’t ask by code for more than one word', async () => {
+      fetchMock
+        .mockResolvedValueOnce(none())
+        .mockResolvedValueOnce(
+          answer({ searchScenes: { count: 0, scenes: [] } }),
+        );
+
+      const result = await adapter.getScenesBySort({
+        ...config,
+        text: 'beach day',
+      });
+
+      expect(result).toMatchObject({ total: 0, scenes: [] });
+      expect(sent()).toHaveLength(2);
+      expect(sent()[1].query).toContain('searchScenes(');
+    });
+
+    it('leaves it at the title search when that found something', async () => {
+      fetchMock.mockResolvedValueOnce(
+        answer({
+          queryScenes: {
+            count: 1,
+            scenes: [{ id: 't1', title: 'Title', images: [] }],
+          },
+        }),
+      );
+
+      const result = await adapter.getScenesBySort(config);
+
+      expect(result.scenes.map((scene) => scene.id)).toEqual(['t1']);
+      expect(sent()).toHaveLength(1);
     });
   });
 

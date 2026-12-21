@@ -38,7 +38,11 @@ import { HiddenCountComponent } from '../../shared/hidden-count/hidden-count.com
 import { SceneRequestModalComponent } from '../../shared/scene-request-modal/scene-request-modal.component';
 import { OverflowXDirective } from '../../shared/overflow-x/overflow-x.directive';
 import { SectionBackComponent } from '../../shared/section-back/section-back.component';
-import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
+import {
+  CatalogBrowseService,
+  CatalogProviderKey,
+} from '../../core/catalog/catalog-browse.service';
+import { integrationLabel, isCatalogProviderType } from '../../core/api/integrations.types';
 import {
   PersonResult,
   addFound,
@@ -101,6 +105,8 @@ let lastSearch: {
   results: SearchResults;
   filter: SearchFilter;
   scope: SearchScope;
+  /** The other catalog searched, when not the instance's. */
+  provider: CatalogProviderKey | null;
   showHidden: boolean;
 } | null = null;
 
@@ -148,8 +154,45 @@ export class SearchPageComponent implements OnInit, OnDestroy {
   protected readonly scope = signal<SearchScope>('all');
   protected readonly showsLibrary = computed(() => this.scope() !== 'catalog');
   protected readonly showsCatalog = computed(() => this.scope() !== 'library');
+  /**
+   * The other catalog to search (JAVStash next to StashDB), from the URL's
+   * `provider`; null is the instance's. Only with the catalog scope.
+   */
+  private readonly catalogKey = signal<CatalogProviderKey | null>(null);
+  private readonly otherCatalog = computed(() => {
+    const key = this.catalogKey();
+    return key && key !== this.browse.instanceKey() ? key : null;
+  });
   /** What the catalog is called here: the one searches go to. */
-  protected readonly catalogName = this.browse.instanceLabel;
+  protected readonly catalogName = computed(() => {
+    const key = this.otherCatalog();
+    if (!key) {
+      return this.browse.instanceLabel();
+    }
+    return (
+      this.browse.options().find((option) => option.key === key)?.label ?? integrationLabel(key)
+    );
+  });
+  /** Where to look: everywhere, your library, and each catalog on its own. */
+  protected readonly scopeOptions = computed(() => [
+    { id: 'all', label: 'Everywhere', scope: 'all' as const, provider: null },
+    { id: 'library', label: 'My library', scope: 'library' as const, provider: null },
+    {
+      id: 'catalog',
+      label: this.browse.instanceLabel(),
+      scope: 'catalog' as const,
+      provider: null,
+    },
+    ...this.browse
+      .options()
+      .filter((option) => option.key !== this.browse.instanceKey())
+      .map((option) => ({
+        id: `catalog-${option.key.toLowerCase()}`,
+        label: option.label,
+        scope: 'catalog' as const,
+        provider: option.key as CatalogProviderKey | null,
+      })),
+  ]);
   /** Your library's performers and studios, each opening its library page. */
   protected readonly libraryPerformers = computed(() =>
     libraryPeople(this.results().local.performers, 'performer', this.query()),
@@ -206,7 +249,9 @@ export class SearchPageComponent implements OnInit, OnDestroy {
    * The catalog search used (the instance's): pinned on its "See all", so
    * those pages don't open the other one you last browsed.
    */
-  private readonly catalogProvider = computed(() => this.browse.instanceKey());
+  private readonly catalogProvider = computed(
+    () => this.otherCatalog() ?? this.browse.instanceKey(),
+  );
   protected readonly catalogParams = computed(() => ({
     q: this.query().trim(),
     showHidden: this.showHidden() ? '1' : null,
@@ -247,8 +292,10 @@ export class SearchPageComponent implements OnInit, OnDestroy {
       .pipe(
         map((value) => value.trim()),
         debounceTime(300),
-        distinctUntilChanged(),
-        switchMap((value) => {
+        // The same words on another catalog are a new search.
+        map((value) => ({ value, provider: this.otherCatalog() })),
+        distinctUntilChanged((a, b) => a.value === b.value && a.provider === b.provider),
+        switchMap(({ value }) => {
           if (value.length < MIN_QUERY) {
             this.searching.set(false);
             return of({ value, results: EMPTY });
@@ -272,11 +319,13 @@ export class SearchPageComponent implements OnInit, OnDestroy {
 
     this.browse.ensureLoaded();
     this.scope.set(scopeOf(this.route.snapshot.queryParamMap.get('in')));
+    const asked = this.route.snapshot.queryParamMap.get('provider')?.toUpperCase();
+    this.catalogKey.set(this.scope() === 'catalog' && isCatalogProviderType(asked) ? asked : null);
     const initial = this.route.snapshot.queryParamMap.get('q') ?? '';
     if (initial) {
       // Back from a result: the same results, at once, so Back can put you
       // where you were. Searching again would empty the page first.
-      if (lastSearch?.query === initial.trim()) {
+      if (lastSearch?.query === initial.trim() && lastSearch.provider === this.catalogKey()) {
         this.query.set(initial);
         this.answered = lastSearch.query;
         this.results.set(lastSearch.results);
@@ -345,20 +394,47 @@ export class SearchPageComponent implements OnInit, OnDestroy {
     });
   }
 
-  /** Looks everywhere, only in your library, or only on the catalog; kept in the URL. */
-  protected setScope(scope: SearchScope): void {
+  /**
+   * Looks everywhere, only in your library, or only on one catalog; kept in
+   * the URL. Another catalog than the instance's is searched afresh.
+   */
+  protected setScope(scope: SearchScope, provider: CatalogProviderKey | null = null): void {
+    const catalog = scope === 'catalog' ? provider : null;
+    const changed = catalog !== this.otherCatalog();
     this.scope.set(scope);
+    this.catalogKey.set(catalog);
+    if (changed) {
+      // The other catalog's results aren't this one's: gone until it answers.
+      this.results.update((results) => ({
+        ...EMPTY,
+        library: results.library,
+        libraryTotal: results.libraryTotal,
+        local: results.local,
+      }));
+      this.searching.set(this.searched());
+    }
     const selected = this.filter();
-    if (selected !== 'all' && this.counts()[selected] === 0) {
+    if (!changed && selected !== 'all' && this.counts()[selected] === 0) {
       this.filter.set('all');
     }
-    void this.router.navigate([], {
+    // The URL names the catalog, so its searches go there (see
+    // CatalogBrowseService): searched again once it does.
+    const navigated = this.router.navigate([], {
       relativeTo: this.route,
-      queryParams: { in: scope === 'all' ? null : scope },
+      queryParams: { in: scope === 'all' ? null : scope, provider: catalog },
       queryParamsHandling: 'merge',
       replaceUrl: true,
     });
-    this.keepForBack();
+    if (changed) {
+      void navigated.then(() => this.queries.next(this.query()));
+    } else {
+      this.keepForBack();
+    }
+  }
+
+  /** The scope button shown pressed: the scope, and which catalog. */
+  protected scopeOn(option: { scope: SearchScope; provider: CatalogProviderKey | null }): boolean {
+    return this.scope() === option.scope && this.otherCatalog() === option.provider;
   }
 
   protected clear(): void {
@@ -534,6 +610,7 @@ export class SearchPageComponent implements OnInit, OnDestroy {
           results,
           filter: this.filter(),
           scope: this.scope(),
+          provider: this.catalogKey(),
           showHidden: this.showHidden(),
         };
   }

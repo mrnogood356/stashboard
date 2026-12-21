@@ -637,6 +637,8 @@ export class StashdbAdapter extends StashdbPeopleApi {
       rawScenes = payload.data?.queryScenes?.scenes ?? [];
       count = payload.data?.queryScenes?.count;
     } else {
+      let failure: Error | null = null;
+      rawScenes = [];
       try {
         const payload = await this.executeCountedSearch(
           config,
@@ -646,26 +648,41 @@ export class StashdbAdapter extends StashdbPeopleApi {
         rawScenes = payload.data?.queryScenes?.scenes ?? [];
         count = payload.data?.queryScenes?.count;
       } catch (error) {
-        // The catalog's text search failing on its side even without the
-        // count: its other search, by relevance, one page only. It can't
-        // filter, so not while studios, tags or favorites narrow the list.
-        const filtered = Boolean(
-          favorites || tagFilter || studioIds.length > 0,
-        );
-        if (!isServerSideError(error) || config.page > 1 || filtered) {
+        // The catalog's text search failing on its side: its other searches
+        // below may still find it.
+        if (!isServerSideError(error)) {
           throw error;
         }
-        const payload = await this.executeQuery(
+        failure = error as Error;
+      }
+      // Nothing by title: newer stash-box servers search only titles that
+      // way, so a scene code ("DBIF-001") finds nothing. Ask by code, then
+      // with the catalog's own search (title, code, performers, studio).
+      const nothing = () =>
+        rawScenes.length === 0 &&
+        (count === 0 || typeof count !== 'number' || config.page === 1);
+      if (nothing()) {
+        const byCode = await this.findSceneFeedByCode(
           config,
-          `query SearchScenes($term: String!, $limit: Int) {
-            searchScene(term: $term, limit: $limit) { ${sceneFields} }
-          }`,
-          { term: text, limit: config.perPage },
+          query,
+          variables,
+          text,
         );
-        const found = (payload.data as { searchScene?: unknown } | undefined)
-          ?.searchScene;
-        rawScenes = Array.isArray(found) ? found : [];
-        count = rawScenes.length;
+        if (byCode) {
+          ({ rawScenes, count } = byCode);
+        }
+      }
+      const filtered = Boolean(favorites || tagFilter || studioIds.length > 0);
+      // That search can't filter: not while studios, tags or favorites
+      // narrow the list.
+      if (nothing() && !filtered) {
+        const bySearch = await this.searchSceneFeed(config, text, sceneFields);
+        if (bySearch) {
+          ({ rawScenes, count } = bySearch);
+        }
+      }
+      if (failure && rawScenes.length === 0) {
+        throw failure;
       }
     }
     const scenes = this.normalizeSceneFeedItems(
@@ -683,6 +700,90 @@ export class StashdbAdapter extends StashdbPeopleApi {
         : estimatedTotal(config.page, config.perPage, rawScenes.length);
 
     return { total, scenes };
+  }
+
+  /**
+   * The same scene list, by scene code instead of text: one word only
+   * ("DBIF-001", "DBIF"). Servers before stash-box 0.10 have no code
+   * filter and refuse it; that's no answer, not the catalog being down.
+   */
+  private async findSceneFeedByCode(
+    config: StashdbAdapterBaseConfig,
+    query: string,
+    variables: Record<string, unknown>,
+    text: string,
+  ): Promise<{ rawScenes: unknown[]; count: unknown } | null> {
+    if (/\s/.test(text) || text.length > 64) {
+      return null;
+    }
+    const byCode = query
+      .replace(', $text: String', ', $code: String!')
+      .replace(', text: $text', ', code: { value: $code, modifier: INCLUDES }');
+    const rest: Record<string, unknown> = { ...variables, code: text };
+    delete rest.text;
+    try {
+      const payload = await this.executeQuery(config, byCode, rest, false);
+      const rawScenes = payload.data?.queryScenes?.scenes ?? [];
+      return rawScenes.length > 0
+        ? { rawScenes, count: payload.data?.queryScenes?.count }
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * The catalog's own scene search: titles, codes, performers and studios,
+   * by relevance. searchScenes pages and counts (stash-box 0.8 on); older
+   * servers have only searchScene, one page with no count.
+   */
+  private async searchSceneFeed(
+    config: StashdbAdapterSceneFeedConfig | StashdbAdapterTrendingConfig,
+    text: string,
+    sceneFields: string,
+  ): Promise<{ rawScenes: unknown[]; count: unknown } | null> {
+    try {
+      const payload = await this.executeQuery(
+        config,
+        `query SearchSceneFeed($term: String!, $page: Int!, $perPage: Int!) {
+          searchScenes(term: $term, page: $page, per_page: $perPage) {
+            count
+            scenes { ${sceneFields} }
+          }
+        }`,
+        { term: text, page: config.page, perPage: config.perPage },
+        false,
+      );
+      const found = (
+        payload.data as
+          { searchScenes?: { count?: unknown; scenes?: unknown } } | undefined
+      )?.searchScenes;
+      const rawScenes = Array.isArray(found?.scenes) ? found.scenes : [];
+      return rawScenes.length > 0 ? { rawScenes, count: found?.count } : null;
+    } catch {
+      // No searchScenes on this server: its older search, first page only.
+    }
+    if (config.page > 1) {
+      return null;
+    }
+    try {
+      const payload = await this.executeQuery(
+        config,
+        `query SearchScenes($term: String!, $limit: Int) {
+          searchScene(term: $term, limit: $limit) { ${sceneFields} }
+        }`,
+        { term: text, limit: config.perPage },
+        false,
+      );
+      const found = (payload.data as { searchScene?: unknown } | undefined)
+        ?.searchScene;
+      const rawScenes = Array.isArray(found) ? found : [];
+      return rawScenes.length > 0
+        ? { rawScenes, count: rawScenes.length }
+        : null;
+    } catch {
+      return null;
+    }
   }
 
   async getSceneById(

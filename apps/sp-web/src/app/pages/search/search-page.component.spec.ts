@@ -1,3 +1,5 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { of, throwError } from 'rxjs';
@@ -6,6 +8,7 @@ import { DiscoverService } from '../../core/api/discover.service';
 import { LibraryService } from '../../core/api/library.service';
 import { LocalLibraryService } from '../../core/api/local-library.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
+import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
 import { HideOwnedService } from '../../core/preferences/hide-owned.service';
 import { SearchPageComponent } from './search-page.component';
 
@@ -490,7 +493,7 @@ describe('SearchPageComponent', () => {
     expect(root.querySelector('[data-testid="search-catalog-failed"]')).toBeNull();
     expect(navigate).toHaveBeenLastCalledWith(
       [],
-      expect.objectContaining({ queryParams: { in: 'library' } }),
+      expect.objectContaining({ queryParams: { in: 'library', provider: null } }),
     );
 
     (root.querySelector('[data-testid="search-scope-catalog"]') as HTMLButtonElement).click();
@@ -498,6 +501,76 @@ describe('SearchPageComponent', () => {
     expect(root.textContent).toContain('Ana Catalog');
     expect(root.textContent).not.toContain('Ana Rivers');
     expect(root.textContent).not.toContain('Pier Scene');
+  });
+
+  it('searches another catalog on its own tab, and its scenes open on it', async () => {
+    vi.useFakeTimers();
+    discover['searchScenes'].mockReturnValue(of({ items: [], total: 0, hidden: 0 }));
+    await TestBed.configureTestingModule({
+      imports: [SearchPageComponent],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: DiscoverService, useValue: discover },
+        { provide: LibraryService, useValue: library },
+        { provide: LocalLibraryService, useValue: local },
+        {
+          provide: AppNotificationsService,
+          useValue: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
+        },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(SearchPageComponent);
+    fixture.detectChanges();
+    TestBed.inject(HttpTestingController)
+      .expectOne('/api/catalog/providers')
+      .flush({
+        instance: 'STASHDB',
+        available: [
+          { key: 'STASHDB', label: 'StashDB', browseOnly: false },
+          { key: 'JAVSTASH', label: 'JAVStash', browseOnly: true },
+        ],
+      });
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    const input = root.querySelector<HTMLInputElement>('input[type="search"]')!;
+    input.value = 'dbif';
+    input.dispatchEvent(new Event('input'));
+    await vi.advanceTimersByTimeAsync(350);
+    fixture.detectChanges();
+    const calls = () => discover['searchScenes'].mock.calls.length;
+    const before = calls();
+    expect(before).toBeGreaterThan(0);
+
+    const tab = root.querySelector<HTMLButtonElement>(
+      '[data-testid="search-scope-catalog-javstash"]',
+    );
+    expect(tab?.textContent).toContain('JAVStash');
+    tab!.click();
+    await vi.advanceTimersByTimeAsync(350);
+    fixture.detectChanges();
+
+    const router = TestBed.inject(Router);
+    expect(router.url).toContain('provider=JAVSTASH');
+    expect(router.url).toContain('in=catalog');
+    // Its searches go to JAVStash, and so do the scenes opened from them.
+    expect(TestBed.inject(CatalogBrowseService).providerForRequest()).toBe('JAVSTASH');
+    expect(calls()).toBeGreaterThan(before);
+    const onJavstash = calls();
+    expect(tab!.getAttribute('aria-pressed')).toBe('true');
+    expect(
+      root.querySelector('[data-testid="search-scope-catalog"]')?.getAttribute('aria-pressed'),
+    ).toBe('false');
+    expect(root.textContent).toContain('On JAVStash');
+    expect(root.textContent).not.toContain('On StashDB');
+
+    (root.querySelector('[data-testid="search-scope-all"]') as HTMLButtonElement).click();
+    await vi.advanceTimersByTimeAsync(350);
+    fixture.detectChanges();
+    expect(router.url).not.toContain('provider=');
+    expect(TestBed.inject(CatalogBrowseService).providerForRequest()).toBeNull();
+    expect(calls()).toBeGreaterThan(onJavstash);
   });
 
   it('says nothing is in your library and offers the catalog’s results', async () => {
