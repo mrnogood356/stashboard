@@ -33,26 +33,18 @@ import {
   type StashdbTrendingScenesResult,
 } from './stashdb.types';
 import { StashdbPeopleApi } from './stashdb-people.api';
-import { estimatedTotal, isServerSideError } from './stashdb-graphql.client';
+import {
+  HealthNotes,
+  estimatedTotal,
+  isServerSideError,
+  isUnsupportedQuery,
+} from './stashdb-graphql.client';
 export * from './stashdb.types';
 
 /** A scene list a catalog search answered with. */
 interface SceneFeedAnswer {
   rawScenes: unknown[];
   count: unknown;
-}
-
-/**
- * The catalog doesn't have that search or filter (an older stash-box):
- * GraphQL refused the query itself, so it's no answer, not a failure.
- */
-export function isUnsupportedQuery(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    /Cannot query field|is not defined by type|Unknown (argument|field|type)/i.test(
-      error.message,
-    )
-  );
 }
 
 @Injectable()
@@ -692,12 +684,20 @@ export class StashdbAdapter extends StashdbPeopleApi {
           return null;
         }
       };
+      // Their outcome is said once they're done: a failure a later search
+      // recovers from doesn't count against the catalog.
+      const health = new HealthNotes();
+      // The code search's total on a page past its last scene: kept unless
+      // the catalog's own search answers instead.
+      let codeTotal: number | null = null;
       if (nothing()) {
         const byCode = await attempt(() =>
-          this.findSceneFeedByCode(config, query, variables, text),
+          this.findSceneFeedByCode(config, query, variables, text, health),
         );
         if (byCode && byCode.rawScenes.length > 0) {
           ({ rawScenes, count } = byCode);
+        } else if (typeof byCode?.count === 'number' && byCode.count > 0) {
+          codeTotal = byCode.count;
         }
       }
       // That search can't filter: not while studios, tags, favorites or a
@@ -707,21 +707,27 @@ export class StashdbAdapter extends StashdbPeopleApi {
       );
       if (nothing() && !filtered) {
         const bySearch = await attempt(() =>
-          this.searchSceneFeed(config, text, sceneFields),
+          this.searchSceneFeed(config, text, sceneFields, health),
         );
         if (bySearch) {
           // It searches codes too: its answer, even none, is the answer.
           failure = null;
-          if (
-            bySearch.rawScenes.length > 0 ||
-            (typeof bySearch.count === 'number' && bySearch.count > 0)
-          ) {
-            ({ rawScenes, count } = bySearch);
-          }
+          health.failure = null;
+          codeTotal = null;
+          ({ rawScenes, count } = bySearch);
         }
       }
+      if (codeTotal !== null && rawScenes.length === 0) {
+        count = codeTotal;
+      }
       if (failure && rawScenes.length === 0) {
+        if (health.failure) {
+          await this.reportRuntimeFailure(config, health.failure);
+        }
         throw failure;
+      }
+      if (health.answered) {
+        await this.reportRuntimeSuccess(config);
       }
     }
     const scenes = this.normalizeSceneFeedItems(
@@ -751,6 +757,7 @@ export class StashdbAdapter extends StashdbPeopleApi {
     query: string,
     variables: Record<string, unknown>,
     text: string,
+    health: HealthNotes,
   ): Promise<SceneFeedAnswer | null> {
     if (/\s/.test(text) || text.length > 64) {
       return null;
@@ -761,7 +768,7 @@ export class StashdbAdapter extends StashdbPeopleApi {
     const rest: Record<string, unknown> = { ...variables, code: text };
     delete rest.text;
     try {
-      const payload = await this.executeQuery(config, byCode, rest, false);
+      const payload = await this.executeQuery(config, byCode, rest, health);
       return {
         rawScenes: payload.data?.queryScenes?.scenes ?? [],
         count: payload.data?.queryScenes?.count,
@@ -783,6 +790,7 @@ export class StashdbAdapter extends StashdbPeopleApi {
     config: StashdbAdapterSceneFeedConfig | StashdbAdapterTrendingConfig,
     text: string,
     sceneFields: string,
+    health: HealthNotes,
   ): Promise<SceneFeedAnswer | null> {
     try {
       const payload = await this.executeQuery(
@@ -794,7 +802,7 @@ export class StashdbAdapter extends StashdbPeopleApi {
           }
         }`,
         { term: text, page: config.page, perPage: config.perPage },
-        false,
+        health,
       );
       const found = (
         payload.data as
@@ -820,7 +828,7 @@ export class StashdbAdapter extends StashdbPeopleApi {
           searchScene(term: $term, limit: $limit) { ${sceneFields} }
         }`,
         { term: text, limit: config.perPage },
-        false,
+        health,
       );
       const found = (payload.data as { searchScene?: unknown } | undefined)
         ?.searchScene;

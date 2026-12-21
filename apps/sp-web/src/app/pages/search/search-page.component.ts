@@ -306,7 +306,9 @@ export class SearchPageComponent implements OnInit, OnDestroy {
     );
     this.subscription = merge(typed, reloads)
       .pipe(
-        map(({ value, ready }) => ({ value, ready, provider: this.otherCatalog() })),
+        // The catalog asked for, as picked: it doesn't change when the list of
+        // catalogs loads, as which one is the instance's may.
+        map(({ value, ready }) => ({ value, ready, provider: this.catalogKey() })),
         switchMap(({ value, ready, provider }) => {
           if (value.length < MIN_QUERY) {
             this.searching.set(false);
@@ -322,7 +324,7 @@ export class SearchPageComponent implements OnInit, OnDestroy {
       )
       .subscribe(({ value, provider, results }) => {
         // An answer from the catalog left behind isn't this one's.
-        if (provider !== this.otherCatalog()) {
+        if (provider !== this.catalogKey()) {
           return;
         }
         this.results.set(results);
@@ -379,12 +381,12 @@ export class SearchPageComponent implements OnInit, OnDestroy {
       return;
     }
     this.showHiddenSubscription?.unsubscribe();
-    const provider = this.otherCatalog();
+    const provider = this.catalogKey();
     this.showHiddenSubscription = this.discover
       .searchScenes(value, 1, 12, showHidden)
       .pipe(catchError(() => of(null)))
       .subscribe((response) => {
-        if (this.query().trim() !== value || this.otherCatalog() !== provider) {
+        if (this.query().trim() !== value || this.catalogKey() !== provider) {
           return;
         }
         if (!response) {
@@ -420,7 +422,7 @@ export class SearchPageComponent implements OnInit, OnDestroy {
    */
   protected setScope(scope: SearchScope, provider: CatalogProviderKey | null = null): void {
     const catalog = scope === 'catalog' ? provider : null;
-    const changed = catalog !== this.otherCatalog();
+    const changed = catalog !== this.catalogKey();
     this.scope.set(scope);
     this.catalogKey.set(catalog);
     if (changed) {

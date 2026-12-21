@@ -700,6 +700,61 @@ describe('SearchPageComponent', () => {
     expect(discover['getPerformersFeed']).toHaveBeenCalled();
   });
 
+  it('keeps an answer for the catalog the link names when the catalog list loads meanwhile', async () => {
+    vi.useFakeTimers();
+    discover['searchScenes'].mockReturnValue(of({ items: [], total: 0, hidden: 0 }));
+    const late = new Subject<unknown>();
+    const performers = discover['getPerformersFeed'];
+    discover['getPerformersFeed'] = vi
+      .fn()
+      .mockReturnValueOnce(late)
+      .mockReturnValue(of({ total: 0, page: 1, perPage: 12, hasMore: false, items: [] }));
+    await TestBed.configureTestingModule({
+      imports: [SearchPageComponent],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: DiscoverService, useValue: discover },
+        { provide: LibraryService, useValue: library },
+        { provide: LocalLibraryService, useValue: local },
+        {
+          provide: AppNotificationsService,
+          useValue: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
+        },
+      ],
+    }).compileComponents();
+    await TestBed.inject(Router).navigateByUrl('/?q=zqx&in=catalog&provider=STASHDB');
+    const fixture = TestBed.createComponent(SearchPageComponent);
+    fixture.detectChanges();
+    await vi.advanceTimersByTimeAsync(350);
+
+    // StashDB turns out to be the instance's catalog while it's asked.
+    TestBed.inject(HttpTestingController)
+      .expectOne('/api/catalog/providers')
+      .flush({
+        instance: 'STASHDB',
+        available: [
+          { key: 'STASHDB', label: 'StashDB', browseOnly: false },
+          { key: 'JAVSTASH', label: 'JAVStash', browseOnly: true },
+        ],
+      });
+    late.next({
+      total: 1,
+      page: 1,
+      perPage: 12,
+      hasMore: false,
+      items: [performerOf('z1', 'Zqx One')],
+    });
+    late.complete();
+    fixture.detectChanges();
+
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.textContent).not.toContain('Searching…');
+    expect(root.textContent).toContain('Zqx One');
+    discover['getPerformersFeed'] = performers;
+  });
+
   it('says nothing is in your library and offers the catalog’s results', async () => {
     library['getScenesFeed'] = vi
       .fn()

@@ -97,6 +97,36 @@ export function idsAsStrings<T>(value: T): T {
   return value;
 }
 
+/**
+ * The catalog doesn't have that search or filter (an older stash-box):
+ * GraphQL refused the query itself, so it's no answer, not a failure.
+ */
+export function isUnsupportedQuery(error: unknown): boolean {
+  const message =
+    typeof error === 'string'
+      ? error
+      : error instanceof Error
+        ? error.message
+        : '';
+  return /Cannot query field|is not defined by type|Unknown (argument|field|type)/i.test(
+    message,
+  );
+}
+
+/**
+ * What a query's outcome says about the catalog's health, noted instead of
+ * said, for a caller that says it once its searches are done.
+ */
+export class HealthNotes {
+  /** A live answer came back. */
+  answered = false;
+  /** The last failure that counts against the catalog. */
+  failure: unknown = null;
+}
+
+/** Whether a query's outcome counts toward the catalog's health. */
+export type HealthTracking = boolean | HealthNotes;
+
 /** True when the catalog answered, but its own database failed the query. */
 export function isServerSideError(error: unknown): boolean {
   return error instanceof Error && SERVER_SIDE_ERROR.test(error.message);
@@ -147,7 +177,7 @@ export abstract class StashdbGraphqlClient {
     config: StashdbAdapterBaseConfig,
     query: string,
     variables?: Record<string, unknown>,
-    trackRuntimeHealth = true,
+    trackRuntimeHealth: HealthTracking = true,
   ): Promise<StashdbGraphqlResponse> {
     const payload = await this.executeQueryRaw(
       config,
@@ -169,14 +199,15 @@ export abstract class StashdbGraphqlClient {
       );
       // A database error on the catalog's side ("SQLSTATE …") came back from
       // a server that's up: that query failed, the catalog didn't.
-      if (trackRuntimeHealth && !SERVER_SIDE_ERROR.test(message)) {
-        await this.reportRuntimeFailure(config, message);
+      // Nor is a query an older catalog doesn't have.
+      if (!SERVER_SIDE_ERROR.test(message) && !isUnsupportedQuery(message)) {
+        await this.noteFailure(trackRuntimeHealth, config, message);
       }
       throw new BadGatewayException(message);
     }
 
-    if (trackRuntimeHealth && !this.fromKept.has(payload)) {
-      await this.reportRuntimeSuccess(config);
+    if (!this.fromKept.has(payload)) {
+      await this.noteSuccess(trackRuntimeHealth, config);
     }
 
     return payload;
@@ -238,7 +269,7 @@ export abstract class StashdbGraphqlClient {
     config: StashdbAdapterBaseConfig,
     query: string,
     variables?: Record<string, unknown>,
-    trackRuntimeHealth = true,
+    trackRuntimeHealth: HealthTracking = true,
   ): Promise<StashdbGraphqlResponse> {
     const endpoint = this.resolveGraphqlEndpoint(config.baseUrl);
     // A change (a favorite) makes this catalog's kept answers out of date,
@@ -323,7 +354,7 @@ export abstract class StashdbGraphqlClient {
     config: StashdbAdapterBaseConfig,
     query: string,
     variables: Record<string, unknown> | undefined,
-    trackRuntimeHealth: boolean,
+    trackRuntimeHealth: HealthTracking,
   ): Promise<StashdbGraphqlResponse> {
     const host = hostOf(this.resolveGraphqlEndpoint(config.baseUrl));
     const known = () => this.stringArguments.get(host) ?? new Set<string>();
@@ -365,7 +396,7 @@ export abstract class StashdbGraphqlClient {
     config: StashdbAdapterBaseConfig,
     query: string,
     variables?: Record<string, unknown>,
-    trackRuntimeHealth = true,
+    trackRuntimeHealth: HealthTracking = true,
   ): Promise<StashdbGraphqlResponse> {
     const endpoint = this.resolveGraphqlEndpoint(config.baseUrl);
     const headers: Record<string, string> = {
@@ -419,9 +450,7 @@ export abstract class StashdbGraphqlClient {
         endpoint,
         `Couldn't reach the catalog at ${hostOf(endpoint)} (${operation}): ${this.errorMessage(error)}`,
       );
-      if (trackRuntimeHealth) {
-        await this.reportRuntimeFailure(config, message);
-      }
+      await this.noteFailure(trackRuntimeHealth, config, message);
       throw new BadGatewayException(message);
     }
 
@@ -440,8 +469,8 @@ export abstract class StashdbGraphqlClient {
       if (response.status === 429) {
         // Still too many: wait it out, without calling the catalog down.
         pauseCatalog(host, response.headers.get('retry-after'));
-      } else if (trackRuntimeHealth) {
-        await this.reportRuntimeFailure(config, message);
+      } else {
+        await this.noteFailure(trackRuntimeHealth, config, message);
       }
       throw new BadGatewayException(message);
     }
@@ -460,10 +489,33 @@ export abstract class StashdbGraphqlClient {
       this.logger.warn(
         `The catalog's answer to ${operation} couldn't be read: ${error.message}`,
       );
-      if (trackRuntimeHealth) {
-        await this.reportRuntimeFailure(config, error.message);
-      }
+      await this.noteFailure(trackRuntimeHealth, config, error.message);
       throw new BadGatewayException(error.message);
+    }
+  }
+
+  /** Says the catalog answered, or notes it for the caller to say. */
+  private async noteSuccess(
+    track: HealthTracking,
+    config: StashdbAdapterBaseConfig,
+  ): Promise<void> {
+    if (track instanceof HealthNotes) {
+      track.answered = true;
+    } else if (track) {
+      await this.reportRuntimeSuccess(config);
+    }
+  }
+
+  /** Says the catalog failed, or notes it for the caller to say. */
+  private async noteFailure(
+    track: HealthTracking,
+    config: StashdbAdapterBaseConfig,
+    error: unknown,
+  ): Promise<void> {
+    if (track instanceof HealthNotes) {
+      track.failure = error;
+    } else if (track) {
+      await this.reportRuntimeFailure(config, error);
     }
   }
 
