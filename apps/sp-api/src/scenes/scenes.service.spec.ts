@@ -1222,6 +1222,54 @@ describe('ScenesService', () => {
       expect(stashdbAdapter.findScenesByFingerprints).not.toHaveBeenCalled();
     });
 
+    it('has no link from the scene when StashDB is not the main catalog', async () => {
+      catalogProviderService.getInstanceCatalogProvider = jest
+        .fn()
+        .mockResolvedValue(javstash);
+      stashdbAdapter.getSceneById = jest.fn().mockResolvedValue({
+        ...sceneDetails,
+        sourceUrls: [
+          { url: `https://stashdb.org/scenes/${twinId}`, type: null },
+        ],
+      });
+      await expect(
+        service.getSceneById('stashdb-scene-1'),
+      ).resolves.toMatchObject({ stashdbSceneId: null });
+    });
+
+    it('checks the main catalog again before a remembered answer', async () => {
+      await expect(
+        service.getSceneById('stashdb-scene-1'),
+      ).resolves.toMatchObject({ stashdbSceneId: twinId });
+      catalogProviderService.getInstanceCatalogProvider = jest
+        .fn()
+        .mockRejectedValueOnce(new Error('settings unavailable'))
+        .mockResolvedValueOnce(javstash)
+        .mockResolvedValue(stashdb);
+      await expect(
+        service.getSceneById('stashdb-scene-1'),
+      ).resolves.toMatchObject({ stashdbSceneId: null });
+      await expect(
+        service.getSceneById('stashdb-scene-1'),
+      ).resolves.toMatchObject({ stashdbSceneId: null });
+      await expect(
+        service.getSceneById('stashdb-scene-1'),
+      ).resolves.toMatchObject({ stashdbSceneId: twinId });
+    });
+
+    it('looks again once the main catalog can be read', async () => {
+      catalogProviderService.getInstanceCatalogProvider = jest
+        .fn()
+        .mockRejectedValueOnce(new Error('settings unavailable'))
+        .mockResolvedValue(stashdb);
+      await expect(
+        service.getSceneById('stashdb-scene-1'),
+      ).resolves.toMatchObject({ stashdbSceneId: null });
+      await expect(
+        service.getSceneById('stashdb-scene-1'),
+      ).resolves.toMatchObject({ stashdbSceneId: twinId });
+    });
+
     it('still shows the scene when the lookup fails, and tries again later', async () => {
       (
         stashdbAdapter as unknown as { findScenesByFingerprints: jest.Mock }

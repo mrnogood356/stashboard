@@ -692,9 +692,31 @@ export class SettingsIntegrationsPageComponent implements OnInit {
     patchActionState(this.saveState, type, { success: null, error: null });
     patchActionState(this.resetState, type, { success: null, error: null });
 
+    // Set once Stash's settings are saved and tested: a failure after that is
+    // about refreshing the page, not taking them from Stash.
+    let testedReady: boolean | null = null;
+    const report = (ready: boolean, reload: boolean) => {
+      const label = this.labelFor(type);
+      const message =
+        (ready
+          ? `${label} is ready, with Stash’s settings.`
+          : `Saved Stash’s ${label} settings, but the test failed.`) +
+        (reload ? ' Reload the page to see them.' : '');
+      if (ready) {
+        this.notifications.success(message);
+      } else {
+        this.notifications.error(message);
+      }
+      patchActionState(this.saveAndTestState, type, {
+        success: ready ? message : null,
+        error: ready ? null : message,
+      });
+    };
+
     this.integrationsService
       .testIntegrationFromStash(type)
       .pipe(
+        tap((integration) => (testedReady = integration.status === 'CONFIGURED')),
         switchMap((integration) =>
           this.refreshSettingsState().pipe(map((snapshot) => ({ integration, ...snapshot }))),
         ),
@@ -706,21 +728,14 @@ export class SettingsIntegrationsPageComponent implements OnInit {
         next: ({ integration, setupStatus, integrations }) => {
           this.syncSettingsState(setupStatus, integrations);
           this.runtimeHealthService.requestRefresh();
-          const ready = integration.status === 'CONFIGURED';
-          const message = ready
-            ? `${this.labelFor(type)} is ready, with Stash’s settings.`
-            : `Saved Stash’s ${this.labelFor(type)} settings, but the test failed.`;
-          if (ready) {
-            this.notifications.success(message);
-          } else {
-            this.notifications.error(message);
-          }
-          patchActionState(this.saveAndTestState, type, {
-            success: ready ? message : null,
-            error: ready ? null : message,
-          });
+          report(integration.status === 'CONFIGURED', false);
         },
         error: (error: unknown) => {
+          if (testedReady !== null) {
+            this.runtimeHealthService.requestRefresh();
+            report(testedReady, true);
+            return;
+          }
           const message = describeMutationError(
             error,
             `Couldn’t take ${this.labelFor(type)} from Stash.`,

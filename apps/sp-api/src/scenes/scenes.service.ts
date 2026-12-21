@@ -529,7 +529,7 @@ export class ScenesService {
    * Null when StashDB isn't the main catalog, nothing matches, or the match
    * isn't sure.
    */
-  private resolveStashdbTwin(
+  private async resolveStashdbTwin(
     scene: {
       id: string;
       duration: number | null;
@@ -538,11 +538,23 @@ export class ScenesService {
     catalogProvider: ConfiguredCatalogProvider,
   ): Promise<string | null> {
     if (catalogProvider.providerKey === 'STASHDB') {
-      return Promise.resolve(null);
+      return null;
+    }
+    // Only StashDB as the main catalog can add scenes to Wanted. Checked on
+    // every visit, before the link or the remembered answer, so changing
+    // the main catalog takes effect at once.
+    let stashdb: ConfiguredCatalogProvider;
+    try {
+      stashdb = await this.catalogProviderService.getInstanceCatalogProvider();
+    } catch {
+      return null;
+    }
+    if (stashdb.providerKey !== 'STASHDB') {
+      return null;
     }
     const linked = stashdbSceneIdFromUrls(scene.sourceUrls);
     if (linked) {
-      return Promise.resolve(linked);
+      return linked;
     }
 
     const now = Date.now();
@@ -557,7 +569,7 @@ export class ScenesService {
       return cached.value.then((found) => found ?? null);
     }
 
-    const value = this.findStashdbTwin(scene, catalogProvider);
+    const value = this.findStashdbTwin(scene, catalogProvider, stashdb);
     this.stashdbTwins.set(key, {
       expiresAt: now + ScenesService.STASHDB_TWIN_TTL_MS,
       value,
@@ -582,17 +594,8 @@ export class ScenesService {
   private async findStashdbTwin(
     scene: { id: string; duration: number | null },
     catalogProvider: ConfiguredCatalogProvider,
+    stashdb: ConfiguredCatalogProvider,
   ): Promise<string | null | undefined> {
-    let stashdb: ConfiguredCatalogProvider;
-    try {
-      stashdb = await this.catalogProviderService.getInstanceCatalogProvider();
-    } catch {
-      return null;
-    }
-    // Only StashDB as the main catalog can add scenes to Wanted.
-    if (stashdb.providerKey !== 'STASHDB') {
-      return null;
-    }
     try {
       const prints = await this.stashdbAdapter.getSceneFingerprints(scene.id, {
         baseUrl: catalogProvider.baseUrl,

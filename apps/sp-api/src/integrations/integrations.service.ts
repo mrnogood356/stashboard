@@ -256,7 +256,12 @@ export class IntegrationsService {
       existing,
       persistedValues,
     );
-    const runtimeService = runtimeHealthServiceForIntegration(type);
+    // Catalogs share one runtime health record, the main catalog's: testing
+    // a catalog you only browse next to it says nothing about the main one.
+    const runtimeService =
+      !isCatalogProvider || claimsInstance
+        ? runtimeHealthServiceForIntegration(type)
+        : null;
     this.logger.debug(`Testing the connection to ${integrationLabel(type)}.`);
 
     try {

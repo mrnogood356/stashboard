@@ -30,6 +30,22 @@ describe('stashdbSceneIdFromUrls', () => {
     ).toBe(ID);
   });
 
+  it('takes no side when the links point to two StashDB scenes', () => {
+    const other = '1f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b';
+    expect(
+      stashdbSceneIdFromUrls([
+        { url: `https://stashdb.org/scenes/${ID}` },
+        { url: `https://stashdb.org/scenes/${other}` },
+      ]),
+    ).toBeNull();
+    expect(
+      stashdbSceneIdFromUrls([
+        { url: `https://stashdb.org/scenes/${ID}` },
+        { url: `https://www.stashdb.org/scenes/${ID.toUpperCase()}` },
+      ]),
+    ).toBe(ID);
+  });
+
   it('ignores links that are not StashDB scenes', () => {
     expect(
       stashdbSceneIdFromUrls([

@@ -32,6 +32,8 @@ function integration(
   };
 }
 
+import { buildCatalogProviderSelectionConfig } from '../providers/catalog/catalog-provider.util';
+
 describe('AboutService', () => {
   let prisma: {
     $queryRaw: jest.Mock;
@@ -149,6 +151,32 @@ describe('AboutService', () => {
     expect(prowlarr.testConnection).not.toHaveBeenCalled();
     expect(sabnzbd.testConnection).not.toHaveBeenCalled();
     expect(health.database).toEqual({ ok: true, error: null });
+  });
+
+  it("gives the main catalog's errors to it alone, not to a catalog browsed next to it", async () => {
+    prisma.integrationConfig.findMany.mockResolvedValue([
+      integration('STASHDB', {
+        config: buildCatalogProviderSelectionConfig(),
+      }),
+      integration('JAVSTASH'),
+    ]);
+    stashdb.testConnection.mockResolvedValue(undefined);
+    runtimeHealth.getSummary.mockResolvedValue({
+      services: {
+        catalog: {
+          lastHealthyAt: null,
+          lastFailureAt: '2026-10-20T10:00:00.000Z',
+          lastErrorMessage: 'StashDB timed out',
+        },
+      },
+    });
+
+    const health = await service.health();
+
+    expect(health.integrations).toEqual([
+      expect.objectContaining({ type: 'STASHDB', error: 'StashDB timed out' }),
+      expect.objectContaining({ type: 'JAVSTASH', error: null }),
+    ]);
   });
 
   it('says whether Stash transcodes with the GPU or the CPU, when it can tell', async () => {

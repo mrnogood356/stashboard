@@ -1112,6 +1112,24 @@ describe('SettingsIntegrationsPageComponent', () => {
     expect(notifications.success).toHaveBeenCalledWith('JAVStash is ready, with Stash’s settings.');
   });
 
+  it("says Stash's settings were taken when only the page refresh fails afterwards", async () => {
+    const { component, integrationsService, setupService, notifications } = await renderPage(
+      buildSettingsIntegrations(),
+      buildSettingsSetupStatus(),
+    );
+    integrationsService.testIntegrationFromStash.mockReturnValue(
+      of({ type: 'JAVSTASH', status: 'CONFIGURED' }),
+    );
+    setupService.getStatus.mockReturnValue(throwError(() => new Error('offline')));
+
+    component.useStashSettings('JAVSTASH');
+
+    expect(notifications.error).not.toHaveBeenCalled();
+    expect(notifications.success).toHaveBeenCalledWith(
+      'JAVStash is ready, with Stash’s settings. Reload the page to see them.',
+    );
+  });
+
   it("doesn't offer Stash's settings before Stash is set up", async () => {
     const { component } = await renderPage(
       [

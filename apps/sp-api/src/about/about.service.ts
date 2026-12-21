@@ -7,6 +7,10 @@ import {
 } from '@prisma/client';
 import { statfs } from 'node:fs/promises';
 import { runtimeHealthServiceForIntegration } from '../integrations/integration-runtime-health.util';
+import {
+  instanceCatalogProviderTypeFromIntegrations,
+  isCatalogProviderIntegrationType,
+} from '../providers/catalog/catalog-provider.util';
 import { recentLogs, RecentLogs } from '../logging/recent-logs';
 import { canSee } from '../organizer/folder-cleanup.util';
 import { PrismaService } from '../prisma/prisma.service';
@@ -193,13 +197,17 @@ export class AboutService {
       .getSummary()
       .then((summary) => summary.services)
       .catch(() => null);
+    // Catalogs share one runtime record, the main catalog's: a catalog you
+    // only browse next to it doesn't get its errors.
+    const mainCatalog = instanceCatalogProviderTypeFromIntegrations(configs);
+    const runtimeFor = (type: IntegrationType) =>
+      isCatalogProviderIntegrationType(type) && type !== mainCatalog
+        ? null
+        : runtimeSummaryFor(type, runtime);
     return Promise.all(
       configs.map(async (config) => {
         const now = new Date().toISOString();
-        const recorded = lastRecordedError(
-          config,
-          runtimeSummaryFor(config.type, runtime),
-        );
+        const recorded = lastRecordedError(config, runtimeFor(config.type));
         try {
           await withTimeout(this.probe(config.type, connection(config)));
           return {
@@ -217,7 +225,7 @@ export class AboutService {
             reachable: false,
             error: messageOf(error),
             errorAt: now,
-            lastOkAt: lastOk(config, runtimeSummaryFor(config.type, runtime)),
+            lastOkAt: lastOk(config, runtimeFor(config.type)),
           };
         }
       }),

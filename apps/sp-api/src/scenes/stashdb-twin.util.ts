@@ -6,17 +6,21 @@ export const STASHDB_TWIN_FINGERPRINTS = 10;
 const STASHDB_SCENE_URL =
   /^https?:\/\/(?:www\.)?stashdb\.org\/scenes\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?(?:[?#].*)?$/i;
 
-/** The StashDB scene id a catalog scene links to, if it links to one. */
+/**
+ * The StashDB scene id a catalog scene links to, if it links to one. Links
+ * to two different StashDB scenes say nothing for sure, so they count as none.
+ */
 export function stashdbSceneIdFromUrls(
   urls: ReadonlyArray<{ url: string }>,
 ): string | null {
+  const ids = new Set<string>();
   for (const entry of urls) {
     const match = STASHDB_SCENE_URL.exec(entry.url.trim());
     if (match) {
-      return match[1].toLowerCase();
+      ids.add(match[1].toLowerCase());
     }
   }
-  return null;
+  return ids.size === 1 ? [...ids][0] : null;
 }
 
 /**

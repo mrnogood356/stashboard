@@ -580,6 +580,42 @@ describe('IntegrationsService', () => {
     expect(args.update.status).toBe(IntegrationStatus.CONFIGURED);
     expect(args.update).not.toHaveProperty('config');
   });
+  it("leaves the main catalog's health alone when testing a catalog you only browse", async () => {
+    findMany.mockResolvedValue([
+      {
+        type: IntegrationType.STASHDB,
+        enabled: true,
+        status: IntegrationStatus.CONFIGURED,
+        baseUrl: 'http://stashdb.local/graphql',
+        config: buildCatalogProviderSelectionConfig(),
+      },
+    ]);
+    findUnique.mockResolvedValue({
+      type: IntegrationType.JAVSTASH,
+      enabled: true,
+      baseUrl: 'http://javstash.old/graphql',
+      apiKey: 'old',
+    });
+    stashdbTestConnection.mockResolvedValueOnce(undefined);
+    upsert.mockResolvedValue({
+      type: IntegrationType.JAVSTASH,
+      status: IntegrationStatus.CONFIGURED,
+    });
+
+    await service.testIntegration(IntegrationType.JAVSTASH, {
+      baseUrl: 'http://javstash.local/graphql',
+      apiKey: 'jav',
+    });
+    expect(recordManualRecovery).not.toHaveBeenCalled();
+
+    stashdbTestConnection.mockRejectedValueOnce(new Error('bad key'));
+    await service.testIntegration(IntegrationType.JAVSTASH, {
+      baseUrl: 'http://javstash.new/graphql',
+      apiKey: 'other',
+    });
+    expect(clearRuntimeHealth).not.toHaveBeenCalled();
+  });
+
   it('stores error metadata when integration test fails', async () => {
     findUnique.mockResolvedValue({
       type: IntegrationType.WHISPARR,
