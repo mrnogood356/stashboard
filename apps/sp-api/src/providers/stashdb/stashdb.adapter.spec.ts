@@ -735,6 +735,49 @@ describe('StashdbAdapter', () => {
       expect(runtimeHealthService.recordFailure).not.toHaveBeenCalled();
     });
 
+    it('takes a code total over the title search’s failure', async () => {
+      const broken = () => refused('window_agg placeholder (SQLSTATE XX000)');
+      fetchMock
+        .mockResolvedValueOnce(broken())
+        .mockResolvedValueOnce(broken())
+        .mockResolvedValueOnce(
+          answer({ queryScenes: { count: 4, scenes: [] } }),
+        );
+
+      const result = await adapter.getScenesBySort({
+        ...config,
+        page: 3,
+        studioIds: ['studio-1'],
+      });
+
+      expect(result).toMatchObject({ total: 4, scenes: [] });
+    });
+
+    it('doesn’t count a search an older catalog refuses with an HTTP error', async () => {
+      const broken = () => refused('window_agg placeholder (SQLSTATE XX000)');
+      fetchMock
+        .mockResolvedValueOnce(broken())
+        .mockResolvedValueOnce(broken())
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              errors: [
+                {
+                  message: 'Cannot query field "searchScenes" on type "Query".',
+                },
+              ],
+            }),
+            { status: 422, headers: { 'content-type': 'application/json' } },
+          ),
+        );
+
+      await expect(
+        adapter.getScenesBySort({ ...config, text: 'beach day', page: 2 }),
+      ).rejects.toThrow('SQLSTATE');
+
+      expect(runtimeHealthService.recordFailure).not.toHaveBeenCalled();
+    });
+
     it('leaves it at the title search when that found something', async () => {
       fetchMock.mockResolvedValueOnce(
         answer({

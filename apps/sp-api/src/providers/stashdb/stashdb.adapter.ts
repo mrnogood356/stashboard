@@ -698,6 +698,8 @@ export class StashdbAdapter extends StashdbPeopleApi {
           ({ rawScenes, count } = byCode);
         } else if (typeof byCode?.count === 'number' && byCode.count > 0) {
           codeTotal = byCode.count;
+          // It answered: the title search's failure is behind it.
+          failure = null;
         }
       }
       // That search can't filter: not while studios, tags, favorites or a

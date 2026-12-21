@@ -469,7 +469,9 @@ export abstract class StashdbGraphqlClient {
       if (response.status === 429) {
         // Still too many: wait it out, without calling the catalog down.
         pauseCatalog(host, response.headers.get('retry-after'));
-      } else {
+      } else if (!isUnsupportedQuery(message)) {
+        // A query an older catalog doesn't have, refused with an HTTP
+        // error, isn't the catalog failing either.
         await this.noteFailure(trackRuntimeHealth, config, message);
       }
       throw new BadGatewayException(message);

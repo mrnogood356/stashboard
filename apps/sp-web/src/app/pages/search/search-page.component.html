@@ -263,7 +263,7 @@
                       [variant]="filter() === 'all' ? 'rail' : 'default'"
                       primaryLinkMode="local"
                       studioBadgeRoute="library"
-                      [sceneQueryParams]="linkParams()"
+                      [sceneQueryParams]="{ returnTo: currentUrl() }"
                       [playSceneId]="scene.id"
                       [playQueryParams]="{ returnTo: currentUrl() }"
                       (click)="remember()"
@@ -312,7 +312,8 @@
                       studioBadgeRoute="studio"
                       [variant]="filter() === 'all' ? 'rail' : 'default'"
                       [requestable]="scene.requestable"
-                      [sceneQueryParams]="{ returnTo: currentUrl() }"
+                      [sceneQueryParams]="linkParams()"
+                      [studioQueryParams]="providerParams()"
                       (request)="openRequest($event)"
                       (click)="remember()"
                     />

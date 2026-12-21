@@ -545,7 +545,13 @@ describe('SearchPageComponent', () => {
 
   it('searches another catalog on its own tab, and its scenes open on it', async () => {
     vi.useFakeTimers();
-    discover['searchScenes'].mockReturnValue(of({ items: [], total: 0, hidden: 0 }));
+    discover['searchScenes'].mockReturnValue(
+      of({
+        items: [{ ...catalogScene('j1'), studioId: 'st1', studio: 'Studio One' }],
+        total: 1,
+        hidden: 0,
+      }),
+    );
     await TestBed.configureTestingModule({
       imports: [SearchPageComponent],
       providers: [
@@ -608,6 +614,12 @@ describe('SearchPageComponent', () => {
     expect(root.querySelector('a.person[href*="/performer/c1"]')?.getAttribute('href')).toContain(
       'provider=JAVSTASH',
     );
+    expect(root.querySelector('a[href*="/scene/j1"]')?.getAttribute('href')).toContain(
+      'provider=JAVSTASH',
+    );
+    expect(root.querySelector('a[href*="/studio/st1"]')?.getAttribute('href')).toContain(
+      'provider=JAVSTASH',
+    );
 
     (root.querySelector('[data-testid="search-scope-all"]') as HTMLButtonElement).click();
     await vi.advanceTimersByTimeAsync(350);
@@ -618,6 +630,15 @@ describe('SearchPageComponent', () => {
     expect(
       root.querySelector('a.person[href*="/performer/c1"]')?.getAttribute('href'),
     ).not.toContain('provider=');
+    expect(root.querySelector('a[href*="/scene/j1"]')?.getAttribute('href')).not.toContain(
+      'provider=',
+    );
+    // Your library's scenes open in your library, never on a catalog.
+    const libraryLinks = [...root.querySelectorAll('a[href*="/library"]')];
+    expect(libraryLinks.length).toBeGreaterThan(0);
+    expect(libraryLinks.map((link) => link.getAttribute('href')).join(' ')).not.toContain(
+      'provider=',
+    );
     expect(calls()).toBeGreaterThan(onJavstash);
   });
 

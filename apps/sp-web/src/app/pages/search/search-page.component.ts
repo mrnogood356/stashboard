@@ -467,6 +467,12 @@ export class SearchPageComponent implements OnInit, OnDestroy {
     return provider ? { returnTo: this.currentUrl(), provider } : { returnTo: this.currentUrl() };
   }
 
+  /** Just the other catalog, for a catalog studio's link; none for the instance's. */
+  protected providerParams(): Params | null {
+    const provider = this.otherCatalog();
+    return provider ? { provider } : null;
+  }
+
   /** The scope button shown pressed: the scope, and which catalog. */
   protected scopeOn(option: { scope: SearchScope; provider: CatalogProviderKey | null }): boolean {
     return this.scope() === option.scope && this.otherCatalog() === option.provider;
