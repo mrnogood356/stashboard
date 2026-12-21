@@ -42,6 +42,21 @@ describe('matchRelease', () => {
     expect(matchRelease('SSIS-1234.1080p.mp4', jav)?.strength).toBe('weak');
   });
 
+  it('matches a code written with or without its dash, either way round', () => {
+    const jav: ReleaseMatchScene = {
+      title: null,
+      studio: null,
+      releaseDate: null,
+      performers: [],
+      code: 'SSIS123',
+    };
+    expect(matchRelease('SSIS-123.1080p.mp4', jav)?.strength).toBe('strong');
+    expect(matchRelease('ssis123.mp4', jav)?.strength).toBe('strong');
+    expect(matchRelease('SSIS-1234.1080p.mp4', jav)?.strength).not.toBe(
+      'strong',
+    );
+  });
+
   it("doesn't count a bare number as a code", () => {
     expect(
       matchRelease('Release 12345 1080p', { ...scene, code: '12345' })?.matched,

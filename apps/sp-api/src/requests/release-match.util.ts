@@ -175,11 +175,12 @@ export function matchRelease(
 
   const releaseWords = words(releaseTitle);
   // The scene's own code ("ABC-123", "abc123") names it, whatever else the
-  // release is called: JAV releases are mostly just the code.
+  // release is called: JAV releases are mostly just the code. Both sides are
+  // split where letters meet digits, so "SSIS123" and "SSIS-123" match, and
+  // "SSIS-1234" doesn't.
   if (
     code &&
-    (` ${releaseWords.join(' ')} `.includes(` ${code.join(' ')} `) ||
-      releaseWords.includes(code.join('')))
+    ` ${codeParts(releaseWords).join(' ')} `.includes(` ${code.join(' ')} `)
   ) {
     return { strength: 'strong', matched: ['scene code'] };
   }
@@ -291,11 +292,18 @@ function words(value: string): string[] {
  * both, like "ABC-123" → ["abc", "123"]. A bare number could be anything.
  */
 export function codeWords(value: string | null | undefined): string[] | null {
-  const parts = words(value ?? '');
+  const parts = codeParts(words(value ?? ''));
   const joined = parts.join('');
   return joined.length >= 4 && /[a-z]/.test(joined) && /\d/.test(joined)
     ? parts
     : null;
+}
+
+/** Words split where letters meet digits: "ssis123" → "ssis", "123". */
+function codeParts(parts: string[]): string[] {
+  return parts.flatMap((part) =>
+    part.split(/(?<=[a-z])(?=\d)|(?<=\d)(?=[a-z])/),
+  );
 }
 
 function compact(value: string): string {
