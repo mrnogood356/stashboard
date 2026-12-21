@@ -179,6 +179,32 @@ describe('AboutService', () => {
     ]);
   });
 
+  it("doesn't give the main catalog's errors to another while the main one is set up again", async () => {
+    prisma.integrationConfig.findMany.mockResolvedValue([
+      integration('STASHDB', {
+        status: 'NOT_CONFIGURED',
+        config: buildCatalogProviderSelectionConfig(),
+      }),
+      integration('JAVSTASH'),
+    ]);
+    stashdb.testConnection.mockResolvedValue(undefined);
+    runtimeHealth.getSummary.mockResolvedValue({
+      services: {
+        catalog: {
+          lastHealthyAt: null,
+          lastFailureAt: '2026-10-20T10:00:00.000Z',
+          lastErrorMessage: 'StashDB timed out',
+        },
+      },
+    });
+
+    const health = await service.health();
+
+    expect(health.integrations).toEqual([
+      expect.objectContaining({ type: 'JAVSTASH', error: null }),
+    ]);
+  });
+
   it('says whether Stash transcodes with the GPU or the CPU, when it can tell', async () => {
     await expect(service.health()).resolves.toMatchObject({
       transcoding: 'cpu',

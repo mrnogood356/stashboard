@@ -94,13 +94,19 @@ export class AboutService {
   }
 
   async health(): Promise<HealthResponse> {
-    const configured = await this.configured();
+    const all = await this.prisma.integrationConfig
+      .findMany()
+      .catch(() => [] as IntegrationConfig[]);
+    const configured = this.configured(all);
+    // Picked from every saved catalog, so a main catalog that is being set up
+    // again doesn't hand its place to one you only browse.
+    const mainCatalog = instanceCatalogProviderTypeFromIntegrations(all);
     const stashConfig = configured.find((config) => config.type === 'STASH');
 
     const [database, integrations, disks, jobs, transcoding] =
       await Promise.all([
         this.database(),
-        this.integrations(configured),
+        this.integrations(configured, mainCatalog),
         this.disks(stashConfig ? connection(stashConfig) : null),
         this.jobs(),
         this.transcoding(stashConfig ? connection(stashConfig) : null),
@@ -116,10 +122,7 @@ export class AboutService {
   }
 
   /** The integrations that are set up and on, in the page's order. */
-  private async configured(): Promise<IntegrationConfig[]> {
-    const configs = await this.prisma.integrationConfig
-      .findMany()
-      .catch(() => [] as IntegrationConfig[]);
+  private configured(configs: IntegrationConfig[]): IntegrationConfig[] {
     return ORDER.map((type) =>
       configs.find((config) => config.type === type),
     ).filter(
@@ -157,7 +160,11 @@ export class AboutService {
         };
       }
     };
-    const configured = await this.configured();
+    const configured = this.configured(
+      await this.prisma.integrationConfig
+        .findMany()
+        .catch(() => [] as IntegrationConfig[]),
+    );
     return Promise.all([
       timed('DATABASE', () => this.prisma.$queryRaw`SELECT 1`),
       ...configured.map((config) =>
@@ -192,6 +199,7 @@ export class AboutService {
 
   private async integrations(
     configs: IntegrationConfig[],
+    mainCatalog: IntegrationType | null,
   ): Promise<IntegrationHealth[]> {
     const runtime = await this.runtimeHealth
       .getSummary()
@@ -199,7 +207,6 @@ export class AboutService {
       .catch(() => null);
     // Catalogs share one runtime record, the main catalog's: a catalog you
     // only browse next to it doesn't get its errors.
-    const mainCatalog = instanceCatalogProviderTypeFromIntegrations(configs);
     const runtimeFor = (type: IntegrationType) =>
       isCatalogProviderIntegrationType(type) && type !== mainCatalog
         ? null
