@@ -9,7 +9,7 @@ import {
   signal,
 } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
-import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Params, Router, RouterLink } from '@angular/router';
 import {
   Observable,
   Subject,
@@ -455,6 +455,16 @@ export class SearchPageComponent implements OnInit, OnDestroy {
     } else {
       this.keepForBack();
     }
+  }
+
+  /**
+   * Where a result opens: back here, and for a catalog result on another
+   * catalog than the instance's, that catalog, so it opens there in a new
+   * tab too. A library entry is your library's, whichever tab it's on.
+   */
+  protected linkParams(person?: PersonResult): Params {
+    const provider = person?.key.startsWith('library:') ? null : this.otherCatalog();
+    return provider ? { returnTo: this.currentUrl(), provider } : { returnTo: this.currentUrl() };
   }
 
   /** The scope button shown pressed: the scope, and which catalog. */

@@ -159,7 +159,7 @@
             class="top-result"
             data-testid="search-top-result"
             [routerLink]="top.link"
-            [queryParams]="{ returnTo: currentUrl() }"
+            [queryParams]="linkParams(top)"
             (click)="remember()"
           >
             <span class="top-art" [class.studio]="top.kind === 'studio'">
@@ -263,7 +263,7 @@
                       [variant]="filter() === 'all' ? 'rail' : 'default'"
                       primaryLinkMode="local"
                       studioBadgeRoute="library"
-                      [sceneQueryParams]="{ returnTo: currentUrl() }"
+                      [sceneQueryParams]="linkParams()"
                       [playSceneId]="scene.id"
                       [playQueryParams]="{ returnTo: currentUrl() }"
                       (click)="remember()"
@@ -343,7 +343,7 @@
           [class.studio]="person.kind === 'studio'"
           [attr.data-testid]="'search-' + person.kind"
           [routerLink]="person.link"
-          [queryParams]="{ returnTo: currentUrl() }"
+          [queryParams]="linkParams(person)"
           (click)="remember()"
         >
           <span class="avatar" [class.has-image]="person.kind === 'studio' && !!person.imageUrl">

@@ -604,12 +604,20 @@ describe('SearchPageComponent', () => {
     ).toBe('false');
     expect(root.textContent).toContain('On JAVStash');
     expect(root.textContent).not.toContain('On StashDB');
+    // A JAVStash result opens on JAVStash, a new tab included.
+    expect(root.querySelector('a.person[href*="/performer/c1"]')?.getAttribute('href')).toContain(
+      'provider=JAVSTASH',
+    );
 
     (root.querySelector('[data-testid="search-scope-all"]') as HTMLButtonElement).click();
     await vi.advanceTimersByTimeAsync(350);
     fixture.detectChanges();
     expect(router.url).not.toContain('provider=');
     expect(TestBed.inject(CatalogBrowseService).providerForRequest()).toBeNull();
+    fixture.detectChanges();
+    expect(
+      root.querySelector('a.person[href*="/performer/c1"]')?.getAttribute('href'),
+    ).not.toContain('provider=');
     expect(calls()).toBeGreaterThan(onJavstash);
   });
 
