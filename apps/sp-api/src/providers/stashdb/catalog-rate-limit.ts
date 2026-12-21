@@ -1,9 +1,46 @@
 /**
- * Follows each stash-box server's (StashDB, FansDB) own rules: neither
- * publishes a limit, and Stashboard's lookups are few and mostly one at a
- * time, so requests go straight through, except while a server has asked
- * to wait (HTTP 429, Retry-After).
+ * Follows each stash-box server's own rules. StashDB and FansDB publish no
+ * limit, so their requests go straight through; JAVStash allows 60 a
+ * minute, so its requests wait for room. Every server is left alone while
+ * it has asked to wait (HTTP 429, Retry-After).
  */
+
+/** Servers with a published limit: at most `max` requests per `windowMs`. */
+const LIMITS = new Map<string, { max: number; windowMs: number }>([
+  ['javstash.org', { max: 60, windowMs: 60_000 }],
+]);
+
+/** When each limited server's recent requests were sent. */
+const sentAt = new Map<string, number[]>();
+
+/** "JAVStash.org:443" and "www.javstash.org" are the same server. */
+function serverOf(host: string): string {
+  return host
+    .toLowerCase()
+    .replace(/:\d+$/, '')
+    .replace(/^www\./, '');
+}
+
+/** How long until the server's limit has room for one more request. */
+function waitForRoom(host: string, now: number): number {
+  const server = serverOf(host);
+  const limit = LIMITS.get(server);
+  if (!limit) {
+    return 0;
+  }
+  const recent = (sentAt.get(server) ?? []).filter(
+    (at) => now - at < limit.windowMs,
+  );
+  sentAt.set(server, recent);
+  return recent.length < limit.max ? 0 : recent[0] + limit.windowMs - now;
+}
+
+function noteSent(host: string, now: number): void {
+  const server = serverOf(host);
+  if (LIMITS.has(server)) {
+    sentAt.set(server, [...(sentAt.get(server) ?? []), now]);
+  }
+}
 
 /** How long to wait after a 429 that doesn't say. */
 const DEFAULT_BACKOFF_MS = 30_000;
@@ -19,15 +56,25 @@ const sleep = (ms: number) =>
     timer.unref?.();
   });
 
-/** Runs one request to the host, once any pause it asked for is over. */
+/**
+ * Runs one request to the host, once any pause it asked for is over and
+ * its limit, if it has one, has room.
+ */
 export async function withCatalogSlot<T>(
   host: string,
   request: () => Promise<T>,
 ): Promise<T> {
   // Re-read after each wait: another answer may have made the pause longer.
   for (;;) {
-    const wait = (pausedUntil.get(host) ?? 0) - Date.now();
+    const now = Date.now();
+    const wait = Math.max(
+      (pausedUntil.get(host) ?? 0) - now,
+      waitForRoom(host, now),
+    );
     if (wait <= 0) {
+      // Counted before the request starts, so requests made at the same
+      // moment can't all slip through.
+      noteSent(host, now);
       return request();
     }
     await sleep(wait);
@@ -62,4 +109,17 @@ export function pauseCatalog(
 /** For tests: forget every host's state. */
 export function resetCatalogRateLimit(): void {
   pausedUntil.clear();
+  sentAt.clear();
+}
+
+/** For tests: a server's limit, or none. */
+export function setCatalogLimitForTests(
+  server: string,
+  limit: { max: number; windowMs: number } | null,
+): void {
+  if (limit) {
+    LIMITS.set(server, limit);
+  } else {
+    LIMITS.delete(server);
+  }
 }

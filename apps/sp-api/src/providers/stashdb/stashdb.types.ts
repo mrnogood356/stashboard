@@ -413,6 +413,12 @@ export interface StashdbGraphqlResponse {
         aliases?: unknown;
       }>;
     };
+    searchTag?: Array<{
+      id?: unknown;
+      name?: unknown;
+      description?: unknown;
+      aliases?: unknown;
+    }>;
     queryPerformers?: {
       count?: unknown;
       performers?: Array<{
