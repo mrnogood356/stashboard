@@ -1,11 +1,60 @@
 import {
   pauseCatalog,
   resetCatalogRateLimit,
+  setCatalogLimitForTests,
   withCatalogSlot,
 } from './catalog-rate-limit';
 
 describe('catalog rate limit', () => {
   beforeEach(() => resetCatalogRateLimit());
+
+  describe('a server with a published limit', () => {
+    afterEach(() =>
+      setCatalogLimitForTests('javstash.org', {
+        max: 60,
+        windowMs: 60_000,
+      }),
+    );
+
+    it('holds JAVStash to 60 requests a minute', async () => {
+      const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+      try {
+        for (let i = 0; i < 60; i++) {
+          await withCatalogSlot('javstash.org', () => Promise.resolve());
+        }
+        let sent = false;
+        void withCatalogSlot('javstash.org', () => {
+          sent = true;
+          return Promise.resolve();
+        });
+        await Promise.resolve();
+        expect(sent).toBe(false);
+      } finally {
+        now.mockRestore();
+      }
+    });
+
+    it('sends the next one once the oldest is a window old', async () => {
+      setCatalogLimitForTests('javstash.org', { max: 2, windowMs: 300 });
+      const started = Date.now();
+      await Promise.all(
+        [1, 2, 3].map(() =>
+          withCatalogSlot('www.JAVStash.org', () => Promise.resolve()),
+        ),
+      );
+      expect(Date.now() - started).toBeGreaterThanOrEqual(280);
+    });
+
+    it('leaves servers without a limit alone', async () => {
+      const started = Date.now();
+      await Promise.all(
+        Array.from({ length: 100 }, () =>
+          withCatalogSlot('stashdb.org', () => Promise.resolve()),
+        ),
+      );
+      expect(Date.now() - started).toBeLessThan(150);
+    });
+  });
 
   it('keeps servers apart', async () => {
     const started = Date.now();
