@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   Logger,
@@ -32,6 +33,7 @@ import {
   getCatalogProviderLabel,
   instanceCatalogProviderTypeFromIntegrations,
   isCatalogProviderIntegrationType,
+  resolveCatalogProviderKey,
 } from '../providers/catalog/catalog-provider.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { RuntimeHealthService } from '../runtime-health/runtime-health.service';
@@ -186,6 +188,50 @@ export class IntegrationsService {
     return integration;
   }
 
+  /**
+   * Saves and tests a catalog with the address and API key Stash already has
+   * for it (Stash's Settings → Metadata Providers), so the key isn't entered
+   * twice. The key is read and saved here; it never goes to the browser.
+   */
+  async testCatalogFromStash(
+    type: IntegrationType,
+  ): Promise<TestedIntegrationConfig> {
+    if (!isCatalogProviderIntegrationType(type)) {
+      throw new BadRequestException('Only a catalog can be taken from Stash.');
+    }
+    const label = integrationLabel(type);
+    const stash = await this.prisma.integrationConfig.findUnique({
+      where: { type: IntegrationType.STASH },
+    });
+    const stashUrl = stash?.baseUrl?.trim();
+    if (!stash || !stashUrl) {
+      throw new BadRequestException(
+        `Set up Stash first, so ${label} can be taken from it.`,
+      );
+    }
+    const boxes = await this.stashAdapter.listStashBoxes({
+      baseUrl: stashUrl,
+      apiKey: stash.apiKey,
+    });
+    const box = boxes.find(
+      (entry) => resolveCatalogProviderKey(entry.endpoint) === type,
+    );
+    if (!box) {
+      throw new BadRequestException(
+        `Stash doesn’t have ${label} set up. Add it in Stash (Settings → Metadata Providers → Stash-box Endpoints), or fill in its address and API key here.`,
+      );
+    }
+    if (!box.apiKey) {
+      throw new BadRequestException(
+        `Stash’s ${box.name} has no API key. Add one in Stash, or fill it in here.`,
+      );
+    }
+    return this.testIntegration(type, {
+      baseUrl: box.endpoint,
+      apiKey: box.apiKey,
+    });
+  }
+
   async testIntegration(
     type: IntegrationType,
     dto: UpdateIntegrationDto,
@@ -222,6 +268,7 @@ export class IntegrationsService {
           break;
         case IntegrationType.STASHDB:
         case IntegrationType.FANSDB:
+        case IntegrationType.JAVSTASH:
           await this.stashdbAdapter.testConnection(config);
           break;
         case IntegrationType.WHISPARR:
@@ -613,6 +660,7 @@ export class IntegrationsService {
         return;
       case IntegrationType.STASHDB:
       case IntegrationType.FANSDB:
+      case IntegrationType.JAVSTASH:
         await this.stashdbAdapter.probeConnection(config);
         return;
       case IntegrationType.WHISPARR:
@@ -700,6 +748,7 @@ const INTEGRATION_LABELS: Record<IntegrationType, string> = {
   STASH: 'Stash',
   STASHDB: 'StashDB',
   FANSDB: 'FansDB',
+  JAVSTASH: 'JAVStash',
   WHISPARR: 'Whisparr',
   PROWLARR: 'Prowlarr',
   SABNZBD: 'SABnzbd',

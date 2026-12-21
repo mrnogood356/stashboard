@@ -172,6 +172,27 @@ describe('DownloadsService', () => {
     ]);
   });
 
+  it('searches a JAVStash scene by its code, and trusts releases named by it', async () => {
+    getSceneById.mockResolvedValueOnce({
+      id: 'scene-1',
+      title: 'A long translated title',
+      code: 'SSIS-123',
+      studioName: 'S1 NO.1 STYLE',
+      releaseDate: '2024-03-15',
+      performers: [{ name: 'Some Actress' }],
+    });
+    search.mockResolvedValue([release({ guid: 'j', title: 'SSIS-123.1080p' })]);
+
+    const result = await service.searchReleases('scene-1', 'JAVSTASH');
+
+    expect(search).toHaveBeenNthCalledWith(1, expect.anything(), 'SSIS-123');
+    expect(result.queries[0]).toBe('SSIS-123');
+    expect(result.releases[0]).toMatchObject({
+      guid: 'j',
+      match: { strength: 'strong', matched: ['scene code'] },
+    });
+  });
+
   it('searches your own words as typed, instead of the built queries', async () => {
     search.mockResolvedValue([
       release({ guid: 'c', title: 'OnlyFans.Jane.Doe.Beach.Day.1080p' }),

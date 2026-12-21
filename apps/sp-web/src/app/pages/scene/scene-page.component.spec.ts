@@ -357,6 +357,22 @@ describe('ScenePageComponent', () => {
     expect(root.textContent).toContain('Find downloads');
   });
 
+  it('links a JAVStash scene to the same scene on StashDB, to add it to Wanted', async () => {
+    const twin = '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b';
+    const scene = buildScene({ source: 'JAVSTASH', requestable: false, stashdbSceneId: twin });
+    const { fixture } = await renderScene(scene, true);
+    const link = (fixture.nativeElement as HTMLElement).querySelector('.stashdb-twin a');
+    expect(link?.getAttribute('href')).toBe(`/scene/${twin}?provider=STASHDB`);
+  });
+
+  it('has no StashDB link when the same scene isn’t known there', async () => {
+    const { fixture } = await renderScene(
+      buildScene({ source: 'JAVSTASH', requestable: false }),
+      true,
+    );
+    expect((fixture.nativeElement as HTMLElement).querySelector('.stashdb-twin')).toBeNull();
+  });
+
   it('points to Settings when Prowlarr isn’t set up', async () => {
     const scene = buildScene({ source: 'FANSDB', requestable: false });
     const { fixture } = await renderScene(scene, false);

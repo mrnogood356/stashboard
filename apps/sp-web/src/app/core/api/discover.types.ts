@@ -141,6 +141,8 @@ export interface SceneDetails {
   requestable?: boolean;
   /** Found in the other catalog than the page asked; the page notes which. */
   fromOtherCatalog?: boolean;
+  /** The same scene on StashDB, for a FansDB or JAVStash scene, when known for sure. */
+  stashdbSceneId?: string | null;
   stash: SceneStashAvailability | null;
   whisparr: SceneWhisparrAvailability | null;
 }

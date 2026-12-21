@@ -14,6 +14,7 @@ import {
   integrationReadinessState,
   isIntegrationReady,
   isCatalogProviderType,
+  CATALOG_PROVIDER_TYPES,
 } from '../../core/api/integrations.types';
 import { IntegrationsService } from '../../core/api/integrations.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
@@ -69,10 +70,11 @@ export class SetupPageComponent implements OnInit {
     'WHISPARR',
     'STASHDB',
     'FANSDB',
+    'JAVSTASH',
   ];
 
   protected readonly requiredServiceTypes: IntegrationType[] = ['STASH', 'WHISPARR'];
-  protected readonly catalogProviderTypes: CatalogProviderType[] = ['STASHDB', 'FANSDB'];
+  protected readonly catalogProviderTypes: CatalogProviderType[] = [...CATALOG_PROVIDER_TYPES];
   protected readonly visibleCatalogProviderTypes = computed<CatalogProviderType[]>(() => {
     const catalogProvider = this.catalogProvider();
     return catalogProvider ? [catalogProvider] : this.catalogProviderTypes;
@@ -85,6 +87,7 @@ export class SetupPageComponent implements OnInit {
     SABNZBD: createIntegrationForm(),
     STASHDB: createIntegrationForm(),
     FANSDB: createIntegrationForm(),
+    JAVSTASH: createIntegrationForm(),
   };
 
   protected readonly integrations = signal<Record<IntegrationType, IntegrationResponse | null>>(
@@ -186,7 +189,7 @@ export class SetupPageComponent implements OnInit {
     }
 
     if (!catalogProvider) {
-      return 'Start with the catalog: StashDB or FansDB.';
+      return 'Start with the catalog: StashDB, FansDB or JAVStash.';
     }
 
     if (!this.catalogProviderReady()) {
@@ -572,7 +575,8 @@ export class SetupPageComponent implements OnInit {
         title: 'Catalog provider',
         state: 'NOT_SAVED',
         ready: false,
-        summary: 'Choose StashDB or FansDB, then Save & Test the one you want to lock in.',
+        summary:
+          'Choose StashDB, FansDB or JAVStash, then Save & Test the one you want to lock in.',
       };
     }
 

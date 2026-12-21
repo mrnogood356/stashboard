@@ -5,6 +5,8 @@ export interface ReleaseMatchScene {
   /** YYYY-MM-DD. */
   releaseDate: string | null;
   performers: string[];
+  /** The studio's code for the scene, like "ABC-123"; JAV releases go by it. */
+  code?: string | null;
 }
 
 /**
@@ -160,11 +162,27 @@ export function matchRelease(
       ),
     ),
   ];
-  if (!studio && !date && performers.length === 0 && titleWords.length === 0) {
+  const code = codeWords(scene.code);
+  if (
+    !studio &&
+    !date &&
+    performers.length === 0 &&
+    titleWords.length === 0 &&
+    !code
+  ) {
     return null;
   }
 
   const releaseWords = words(releaseTitle);
+  // The scene's own code ("ABC-123", "abc123") names it, whatever else the
+  // release is called: JAV releases are mostly just the code.
+  if (
+    code &&
+    (` ${releaseWords.join(' ')} `.includes(` ${code.join(' ')} `) ||
+      releaseWords.includes(code.join('')))
+  ) {
+    return { strength: 'strong', matched: ['scene code'] };
+  }
   const releaseWordSet = new Set(releaseWords);
   const releaseText = ` ${releaseWords.join(' ')} `;
   const releaseCompact = releaseWords.join('');
@@ -266,6 +284,18 @@ function words(value: string): string[] {
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .filter(Boolean);
+}
+
+/**
+ * A scene code's words, when it can tell scenes apart: letters and digits
+ * both, like "ABC-123" → ["abc", "123"]. A bare number could be anything.
+ */
+export function codeWords(value: string | null | undefined): string[] | null {
+  const parts = words(value ?? '');
+  const joined = parts.join('');
+  return joined.length >= 4 && /[a-z]/.test(joined) && /\d/.test(joined)
+    ? parts
+    : null;
 }
 
 function compact(value: string): string {

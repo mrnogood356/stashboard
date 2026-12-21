@@ -58,7 +58,13 @@ export class ArtworkColorService {
   private async catalogHosts(): Promise<string[]> {
     const rows = await this.prisma.integrationConfig.findMany({
       where: {
-        type: { in: [IntegrationType.STASHDB, IntegrationType.FANSDB] },
+        type: {
+          in: [
+            IntegrationType.STASHDB,
+            IntegrationType.FANSDB,
+            IntegrationType.JAVSTASH,
+          ],
+        },
       },
       select: { baseUrl: true },
     });

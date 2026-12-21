@@ -345,7 +345,8 @@ a.studio-logo-overlay:focus-visible {
   max-width: 36rem;
 }
 
-.prowlarr-hint a {
+.prowlarr-hint a,
+.stashdb-twin a {
   color: inherit;
   font-weight: 650;
   text-decoration: underline;

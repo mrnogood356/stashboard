@@ -270,6 +270,7 @@ enum HomeRailContentType {
 enum IntegrationType {
   STASHDB
   FANSDB
+  JAVSTASH
   STASH
   WHISPARR
   PROWLARR

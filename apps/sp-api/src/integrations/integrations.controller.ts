@@ -52,6 +52,18 @@ export class IntegrationsController {
     return this.toTestResponseDto(integration);
   }
 
+  /** Save & Test a catalog with the address and key Stash already has for it. */
+  @Post(':type/from-stash')
+  async testFromStash(
+    @Param('type') type: string,
+  ): Promise<IntegrationTestResponseDto> {
+    const normalizedType = this.parseIntegrationType(type);
+    const integration =
+      await this.integrationsService.testCatalogFromStash(normalizedType);
+
+    return this.toTestResponseDto(integration);
+  }
+
   @Delete(':type')
   async reset(@Param('type') type: string): Promise<IntegrationResponseDto> {
     const normalizedType = this.parseIntegrationType(type);

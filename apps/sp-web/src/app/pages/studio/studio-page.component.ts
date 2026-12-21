@@ -1,3 +1,4 @@
+import { integrationLabel, isCatalogProviderType } from '../../core/api/integrations.types';
 import { HistoryBackDirective } from '../../core/navigation/history-back.directive';
 import { backLabelFor } from '../../core/navigation/back-label';
 import { GlassArtService } from '../../core/theme/glass-art.service';
@@ -242,13 +243,9 @@ export class StudioPageComponent implements OnInit, AfterViewInit, OnDestroy {
   /** The catalog these scenes come from, like StashDB. */
   protected readonly catalogLabel = computed(() => {
     const provider = this.studio()?.provider ?? this.addressProvider()?.toUpperCase() ?? null;
-    if (provider === 'FANSDB') {
-      return 'FansDB';
-    }
-    if (provider === 'STASHDB') {
-      return 'StashDB';
-    }
-    return this.catalogBrowse.instanceLabel();
+    return isCatalogProviderType(provider)
+      ? integrationLabel(provider)
+      : this.catalogBrowse.instanceLabel();
   });
 
   protected readonly requestModalOpen = signal(false);

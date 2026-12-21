@@ -69,6 +69,12 @@ export class SceneDetailsDto {
   requestable!: boolean;
   /** Found in the other catalog than the page asked; the page notes which. */
   fromOtherCatalog?: boolean;
+  /**
+   * The same scene on StashDB, for a scene from another catalog (found by a
+   * link or by file fingerprints). Whisparr only knows StashDB scenes, so
+   * it's the one to add to Wanted. Null when none is known for sure.
+   */
+  stashdbSceneId?: string | null;
   stash!: SceneStashAvailabilityDto | null;
   whisparr!: SceneWhisparrAvailabilityDto | null;
 }

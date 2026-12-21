@@ -1,3 +1,4 @@
+import { type CatalogProviderKey } from '../providers/catalog/catalog-provider.util';
 import type { MergeMatch } from './tag-cleanup.util';
 import type {
   StashBackgroundProblemKind,
@@ -84,10 +85,10 @@ export interface LocalPerformerDto {
 /** One of a library performer's or studio's catalog links. */
 export interface CatalogLinkDto {
   id: string;
-  /** The catalog's name: StashDB, FansDB, ThePornDB, or its address. */
+  /** The catalog's name: StashDB, FansDB, JAVStash, ThePornDB, or its address. */
   source: string;
   /** The catalog Stashboard can browse it in, or null when it can't. */
-  provider: 'STASHDB' | 'FANSDB' | null;
+  provider: CatalogProviderKey | null;
 }
 
 /** The library performer or studio linked to a catalog id. */

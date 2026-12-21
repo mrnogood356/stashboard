@@ -23,6 +23,31 @@ describe('matchRelease', () => {
     ).toBe('partial');
   });
 
+  it('is strong when the release has the scene code, as JAV releases do', () => {
+    const jav: ReleaseMatchScene = {
+      title: 'A long translated title',
+      studio: 'S1 NO.1 STYLE',
+      releaseDate: '2024-03-15',
+      performers: ['Some Actress'],
+      code: 'SSIS-123',
+    };
+    expect(matchRelease('SSIS-123.1080p.mp4', jav)).toEqual({
+      strength: 'strong',
+      matched: ['scene code'],
+    });
+    expect(matchRelease('[FHD] ssis123 uncensored', jav)?.strength).toBe(
+      'strong',
+    );
+    // Another number from the same label is another scene.
+    expect(matchRelease('SSIS-1234.1080p.mp4', jav)?.strength).toBe('weak');
+  });
+
+  it("doesn't count a bare number as a code", () => {
+    expect(
+      matchRelease('Release 12345 1080p', { ...scene, code: '12345' })?.matched,
+    ).not.toContain('scene code');
+  });
+
   it('is strong when the studio and date match and a performer is named', () => {
     expect(
       matchRelease('EvilAngel.25.03.19.Sabien.DeMonia.XXX.1080p.MP4-WRB', {

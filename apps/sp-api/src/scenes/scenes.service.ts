@@ -36,6 +36,11 @@ import {
 } from './scene-exclude-terms.util';
 import { SceneTagOptionDto } from './dto/scene-tag-option.dto';
 import {
+  STASHDB_TWIN_FINGERPRINTS,
+  pickStashdbTwin,
+  stashdbSceneIdFromUrls,
+} from './stashdb-twin.util';
+import {
   SceneDetailsDto,
   SceneStashAvailabilityDto,
   SceneWhisparrAvailabilityDto,
@@ -81,6 +86,14 @@ export class ScenesService {
     string,
     { expiresAt: number; id: string | null }
   >();
+
+  /** Catalog scene ("PROVIDER|id") to its StashDB twin, or null for none. */
+  private readonly stashdbTwins = new Map<
+    string,
+    { expiresAt: number; value: Promise<string | null | undefined> }
+  >();
+  private static readonly STASHDB_TWIN_TTL_MS = 30 * 60_000;
+  private static readonly STASHDB_TWIN_MAX_ENTRIES = 200;
 
   private readonly catalogCache = new Map<
     string,
@@ -396,7 +409,7 @@ export class ScenesService {
               date: scene.date,
               duration: null,
             },
-            provider === 'FANSDB' ? 'FANSDB' : 'STASHDB',
+            provider,
             statuses.get(scene.stashId) ?? { state: 'REQUESTED' },
             // Already in Whisparr, so there's nothing to request.
             false,
@@ -447,10 +460,11 @@ export class ScenesService {
       }),
     );
     // Three independent lookups (database, Stash, Whisparr): run them together.
-    const [status, stash, whisparr] = await Promise.all([
+    const [status, stash, whisparr, stashdbSceneId] = await Promise.all([
       this.sceneStatusService.resolveForScene(scene.id),
       this.resolveStashAvailability(scene.id, catalogProvider.providerKey),
       this.resolveWhisparrAvailability(scene.id),
+      this.resolveStashdbTwin(scene, catalogProvider),
     ]);
 
     return {
@@ -477,6 +491,7 @@ export class ScenesService {
       // Scenes from a browse-only provider can't be sent to Whisparr.
       requestable: !browseOnly && isSceneStatusRequestable(status),
       ...(fellBack === true ? { fromOtherCatalog: true } : {}),
+      ...(catalogProvider.providerKey !== 'STASHDB' ? { stashdbSceneId } : {}),
       stash,
       whisparr: browseOnly ? null : whisparr,
     };
@@ -504,6 +519,103 @@ export class ScenesService {
       // cache. Cleared afterwards (even on failure), so a feed read while the
       // change was in flight can't cache the old list.
       this.catalogCache.clear();
+    }
+  }
+
+  /**
+   * The StashDB scene that is the same as a scene from another catalog
+   * (FansDB, JAVStash), so it can still be added to Wanted. A StashDB link on
+   * the scene wins; otherwise its file fingerprints are looked up on StashDB.
+   * Null when StashDB isn't the main catalog, nothing matches, or the match
+   * isn't sure.
+   */
+  private resolveStashdbTwin(
+    scene: {
+      id: string;
+      duration: number | null;
+      sourceUrls: Array<{ url: string }>;
+    },
+    catalogProvider: ConfiguredCatalogProvider,
+  ): Promise<string | null> {
+    if (catalogProvider.providerKey === 'STASHDB') {
+      return Promise.resolve(null);
+    }
+    const linked = stashdbSceneIdFromUrls(scene.sourceUrls);
+    if (linked) {
+      return Promise.resolve(linked);
+    }
+
+    const now = Date.now();
+    for (const [key, entry] of this.stashdbTwins) {
+      if (entry.expiresAt <= now) {
+        this.stashdbTwins.delete(key);
+      }
+    }
+    const key = `${catalogProvider.providerKey}|${scene.id}`;
+    const cached = this.stashdbTwins.get(key);
+    if (cached) {
+      return cached.value.then((found) => found ?? null);
+    }
+
+    const value = this.findStashdbTwin(scene, catalogProvider);
+    this.stashdbTwins.set(key, {
+      expiresAt: now + ScenesService.STASHDB_TWIN_TTL_MS,
+      value,
+    });
+    // A failed lookup isn't kept: the next visit tries again.
+    void value.then((found) => {
+      if (found === undefined && this.stashdbTwins.get(key)?.value === value) {
+        this.stashdbTwins.delete(key);
+      }
+    });
+    while (this.stashdbTwins.size > ScenesService.STASHDB_TWIN_MAX_ENTRIES) {
+      const oldest = this.stashdbTwins.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      this.stashdbTwins.delete(oldest);
+    }
+    return value.then((found) => found ?? null);
+  }
+
+  /** Undefined when the lookup failed, so it isn't remembered. */
+  private async findStashdbTwin(
+    scene: { id: string; duration: number | null },
+    catalogProvider: ConfiguredCatalogProvider,
+  ): Promise<string | null | undefined> {
+    let stashdb: ConfiguredCatalogProvider;
+    try {
+      stashdb = await this.catalogProviderService.getInstanceCatalogProvider();
+    } catch {
+      return null;
+    }
+    // Only StashDB as the main catalog can add scenes to Wanted.
+    if (stashdb.providerKey !== 'STASHDB') {
+      return null;
+    }
+    try {
+      const prints = await this.stashdbAdapter.getSceneFingerprints(scene.id, {
+        baseUrl: catalogProvider.baseUrl,
+        apiKey: catalogProvider.apiKey,
+      });
+      const group = (prints?.fingerprints ?? [])
+        .slice(0, STASHDB_TWIN_FINGERPRINTS)
+        .map(({ hash, algorithm }) => ({ hash, algorithm }));
+      if (group.length === 0) {
+        return null;
+      }
+      const [candidates = []] =
+        await this.stashdbAdapter.findScenesByFingerprints(
+          { baseUrl: stashdb.baseUrl, apiKey: stashdb.apiKey },
+          [group],
+          false,
+        );
+      return (
+        pickStashdbTwin(candidates, scene.duration ?? prints?.duration)?.id ??
+        null
+      );
+    } catch {
+      return undefined;
     }
   }
 
@@ -568,7 +680,7 @@ export class ScenesService {
       date: string | null;
       duration: number | null;
     },
-    source: 'STASHDB' | 'FANSDB',
+    source: CatalogProviderKey,
     status: SceneStatusDto,
     requestable: boolean,
   ) {

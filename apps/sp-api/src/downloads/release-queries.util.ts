@@ -1,4 +1,7 @@
-import type { ReleaseMatchScene } from '../requests/release-match.util';
+import {
+  codeWords,
+  type ReleaseMatchScene,
+} from '../requests/release-match.util';
 
 /** Indexers search badly with long titles; the first few words do better. */
 const MAX_TITLE_WORDS = 6;
@@ -12,7 +15,9 @@ const MAX_QUERIES = 4;
  *   "Sunny Studio 24.03.15", "Sunny Studio Beach Day", "Jane Doe Beach Day",
  *   "Jane Doe 24.03.15"
  *
- * Duplicates are dropped. With too little to go on, the title alone is used.
+ * A scene with a code ("ABC-123", most JAV) is searched by it first, as
+ * release names use it. Duplicates are dropped. With too little to go on,
+ * the title alone is used.
  */
 export function buildReleaseQueries(scene: ReleaseMatchScene): string[] {
   const studio = cleanName(scene.studio);
@@ -20,7 +25,10 @@ export function buildReleaseQueries(scene: ReleaseMatchScene): string[] {
   const date = shortDate(scene.releaseDate);
   const performer = scene.performers.map(cleanName).find(Boolean) ?? '';
 
+  const code = codeWords(scene.code) ? (scene.code ?? '').trim() : '';
+
   const candidates = [
+    code,
     studio && date ? `${studio} ${date}` : '',
     studio && title ? `${studio} ${title}` : '',
     performer && title ? `${performer} ${title}` : '',
