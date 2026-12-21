@@ -3,6 +3,7 @@ import { BadGatewayException, Logger } from '@nestjs/common';
 import { RuntimeHealthServiceKey } from '@prisma/client';
 import { RuntimeHealthService } from '../../runtime-health/runtime-health.service';
 import { fetchWithTimeout } from '../fetch-with-timeout';
+import { ThePornDbApi } from '../theporndb/theporndb.api';
 import { pauseCatalog, withCatalogSlot } from './catalog-rate-limit';
 import {
   ProviderResponseError,
@@ -180,7 +181,15 @@ export abstract class StashdbGraphqlClient {
     return Date.now();
   }
 
-  constructor(protected readonly runtimeHealthService: RuntimeHealthService) {}
+  /**
+   * ThePornDB, which has no usable stash-box endpoint: its REST API answers
+   * for a catalog at its address (see isThePornDbRestAddress).
+   */
+  protected readonly tpdb: ThePornDbApi;
+
+  constructor(protected readonly runtimeHealthService: RuntimeHealthService) {
+    this.tpdb = new ThePornDbApi(runtimeHealthService);
+  }
 
   protected async executeQuery(
     config: StashdbAdapterBaseConfig,

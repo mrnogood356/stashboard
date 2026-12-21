@@ -50,3 +50,59 @@ export function pickStashdbTwin(
   );
   return close.length === 1 ? close[0] : null;
 }
+
+/**
+ * The one StashDB scene that lists the scene's studio page, or null when
+ * none or several do.
+ */
+export function pickStashdbTwinByUrl(
+  candidates: readonly StashdbMatchScene[],
+): StashdbMatchScene | null {
+  const unique = [
+    ...new Map(candidates.map((scene) => [scene.id, scene])).values(),
+  ];
+  return unique.length === 1 ? unique[0] : null;
+}
+
+/**
+ * The one StashDB scene from the same studio, on the same day, with the same
+ * title (ignoring case, spacing and punctuation), or null when there's none,
+ * more than one, or the scene lacks any of the three.
+ */
+export function pickStashdbTwinByStudioDateTitle(
+  candidates: readonly StashdbMatchScene[],
+  scene: {
+    studioName: string | null;
+    date: string | null;
+    title: string | null;
+  },
+): StashdbMatchScene | null {
+  const studio = comparable(scene.studioName);
+  const title = comparable(scene.title);
+  const date = scene.date?.slice(0, 10) ?? '';
+  if (!studio || !title || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    return null;
+  }
+  const fits = [
+    ...new Map(
+      candidates
+        .filter(
+          (candidate) =>
+            candidate.date?.slice(0, 10) === date &&
+            comparable(candidate.studio?.name) === studio &&
+            comparable(candidate.title) === title,
+        )
+        .map((candidate) => [candidate.id, candidate]),
+    ).values(),
+  ];
+  return fits.length === 1 ? fits[0] : null;
+}
+
+/** Lowercase letters and digits only: "Taboo Heat!" and "taboo-heat" match. */
+function comparable(value: string | null | undefined): string {
+  return (value ?? '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '');
+}

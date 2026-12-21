@@ -1,3 +1,4 @@
+import { isThePornDbRestAddress } from '../theporndb/theporndb-address';
 import { BadGatewayException, NotFoundException } from '@nestjs/common';
 import {
   type StashdbAdapterBaseConfig,
@@ -24,6 +25,9 @@ export abstract class StashdbPeopleApi extends StashdbGraphqlClient {
   async getPerformersFeed(
     config: StashdbPerformerFeedConfig,
   ): Promise<StashdbPerformersFeedResult> {
+    if (isThePornDbRestAddress(config.baseUrl)) {
+      return this.tpdb.getPerformersFeed(config);
+    }
     const normalizedName = config.name?.trim() ?? '';
     const sort = config.sort ?? 'NAME';
     const direction = config.direction ?? 'ASC';
@@ -131,6 +135,9 @@ export abstract class StashdbPeopleApi extends StashdbGraphqlClient {
   async getStudiosFeed(
     config: StashdbStudiosFeedConfig,
   ): Promise<StashdbStudiosFeedResult> {
+    if (isThePornDbRestAddress(config.baseUrl)) {
+      return this.tpdb.getStudiosFeed(config);
+    }
     const normalizedName = config.name?.trim() ?? '';
     const sort = config.sort ?? 'NAME';
     const direction = config.direction;
@@ -247,6 +254,9 @@ export abstract class StashdbPeopleApi extends StashdbGraphqlClient {
     performerId: string,
     config: StashdbAdapterBaseConfig,
   ): Promise<StashdbPerformerDetails> {
+    if (isThePornDbRestAddress(config.baseUrl)) {
+      return this.tpdb.getPerformerById(performerId, config);
+    }
     const query = `
       query FindPerformer($id: ID!) {
         findPerformer(id: $id) {
@@ -363,6 +373,9 @@ export abstract class StashdbPeopleApi extends StashdbGraphqlClient {
     studioId: string,
     config: StashdbAdapterBaseConfig,
   ): Promise<StashdbStudioDetails> {
+    if (isThePornDbRestAddress(config.baseUrl)) {
+      return this.tpdb.getStudioById(studioId, config);
+    }
     const query = `
       query FindStudio($id: ID!) {
         findStudio(id: $id) {
@@ -486,6 +499,9 @@ export abstract class StashdbPeopleApi extends StashdbGraphqlClient {
     queryText: string,
     config: StashdbAdapterBaseConfig,
   ): Promise<StashdbStudioOption[]> {
+    if (isThePornDbRestAddress(config.baseUrl)) {
+      return this.tpdb.searchStudios(queryText, config);
+    }
     const query = `
       query QueryStudios($name: String!) {
         queryStudios(input: { name: $name }) {
@@ -542,6 +558,9 @@ export abstract class StashdbPeopleApi extends StashdbGraphqlClient {
     favorite: boolean,
     config: StashdbAdapterBaseConfig,
   ): Promise<StashdbFavoriteResult> {
+    if (isThePornDbRestAddress(config.baseUrl)) {
+      return this.tpdb.favoritePerformer();
+    }
     const query = `
       mutation FavoritePerformer($id: ID!) {
         favoritePerformer(id: $id, favorite: ${favorite ? 'true' : 'false'})
@@ -571,6 +590,9 @@ export abstract class StashdbPeopleApi extends StashdbGraphqlClient {
     favorite: boolean,
     config: StashdbAdapterBaseConfig,
   ): Promise<StashdbFavoriteResult> {
+    if (isThePornDbRestAddress(config.baseUrl)) {
+      return this.tpdb.favoriteStudio();
+    }
     const query = `
       mutation FavoriteStudio($id: ID!) {
         favoriteStudio(id: $id, favorite: ${favorite ? 'true' : 'false'})

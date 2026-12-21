@@ -1,0 +1,595 @@
+import { BadRequestException, Logger, NotFoundException } from '@nestjs/common';
+import { RuntimeHealthService } from '../../runtime-health/runtime-health.service';
+import { resetCatalogRateLimit } from '../stashdb/catalog-rate-limit';
+import { StashdbAdapter } from '../stashdb/stashdb.adapter';
+import {
+  isThePornDbRestAddress,
+  normalizeThePornDbAddress,
+} from './theporndb-address';
+import { isSceneCode } from './theporndb.api';
+
+const SCENE_ID = '3a7562a0-5cf5-4b4a-a6d5-be35d3fd84b4';
+const SITE_ID = '31307411-6255-4a6e-b119-23f2261284bc';
+const PERFORMER_ID = 'b2208b9e-e4b1-47e7-ae9b-e45647ddc4fb';
+
+function sceneRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: SCENE_ID,
+    _id: 11789276,
+    title: 'The Perfect Christmas',
+    type: 'Scene',
+    description: 'A scene.',
+    date: '2026-12-20',
+    url: 'https://www.tabooheat.com/en/video/1',
+    image: 'https://images.example.com/1.jpg',
+    poster: 'https://thumb.theporndb.net/poster.jpg',
+    background: {
+      full: 'https://cdn.theporndb.net/bg-full.jpg',
+      large: 'https://cdn.theporndb.net/bg-large.jpg',
+    },
+    duration: 1426,
+    sku: null,
+    external_id: '286782',
+    site: {
+      uuid: SITE_ID,
+      id: 6046,
+      name: 'Taboo Heat',
+      logo: 'https://cdn.theporndb.net/logo.png',
+      parent: { uuid: 'parent-uuid', id: 6847, name: 'Cory Chase Network' },
+    },
+    performers: [
+      {
+        id: 'site-performer-uuid',
+        _id: 2371650,
+        name: 'Amiee C',
+        extra: { gender: 'Female' },
+        face: 'https://thumb.theporndb.net/site-face.jpg',
+        parent: {
+          id: PERFORMER_ID,
+          _id: 87133,
+          name: 'Amiee Cambridge',
+          disambiguation: null,
+          extras: { gender: 'Female' },
+          face: 'https://thumb.theporndb.net/face.jpg',
+        },
+      },
+    ],
+    tags: [
+      { id: 895, uuid: 'tag-uuid', name: 'All Sex' },
+      { id: 1139, uuid: 'tag-uuid-2', name: 'Pegging' },
+    ],
+    hashes: [
+      { hash: '841f20f7c0bd9aea', type: 'PHASH', submissions: 30 },
+      { hash: '0000000000000000', type: 'OSHASH', submissions: 1 },
+      { hash: '37d75ffe946b82ab', type: 'OSHASH', submissions: 9 },
+    ],
+    links: [],
+    ...overrides,
+  };
+}
+
+function page(
+  data: unknown[],
+  meta: Partial<{ total: number; last_page: number }> = {},
+) {
+  return { data, meta: { total: data.length, last_page: 1, ...meta } };
+}
+
+function json(
+  body: unknown,
+  status = 200,
+  headers: Record<string, string> = {},
+) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json', ...headers },
+  });
+}
+
+describe('ThePornDB catalog (REST)', () => {
+  const tpdb = { baseUrl: 'https://api.theporndb.net', apiKey: 'token' };
+  let adapter: StashdbAdapter;
+  let runtimeHealthService: {
+    recordSuccess: jest.Mock;
+    recordFailure: jest.Mock;
+    isMainCatalog: jest.Mock;
+  };
+  let originalFetch: typeof fetch;
+  const fetchMock = jest.fn();
+  /** Answers by path; unknown paths are 404s. */
+  let routes: Record<string, (url: URL) => Response>;
+
+  const asked = (): URL[] =>
+    fetchMock.mock.calls.map(([input]) => new URL(String(input)));
+
+  beforeAll(() => {
+    originalFetch = global.fetch;
+    Object.assign(global, { fetch: fetchMock });
+  });
+
+  afterAll(() => {
+    Object.assign(global, { fetch: originalFetch });
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    resetCatalogRateLimit();
+    routes = {};
+    fetchMock.mockImplementation((input: unknown) => {
+      const url = new URL(String(input));
+      const route = routes[url.pathname];
+      return Promise.resolve(
+        route ? route(url) : json({ message: 'not found' }, 404),
+      );
+    });
+    runtimeHealthService = {
+      recordSuccess: jest.fn().mockResolvedValue(undefined),
+      recordFailure: jest.fn().mockResolvedValue(undefined),
+      isMainCatalog: jest.fn().mockResolvedValue(true),
+    };
+    adapter = new StashdbAdapter(
+      runtimeHealthService as unknown as RuntimeHealthService,
+    );
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('asks the REST API with the token, never the GraphQL endpoint', async () => {
+    routes['/scenes'] = () => json(page([sceneRow()]));
+
+    await adapter.testConnection(tpdb);
+
+    const [input, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+    expect(String(input)).toBe('https://api.theporndb.net/scenes?per_page=1');
+    expect(init.method).toBe('GET');
+    expect((init.headers as Record<string, string>).Authorization).toBe(
+      'Bearer token',
+    );
+    expect(runtimeHealthService.recordSuccess).not.toHaveBeenCalled();
+  });
+
+  it('needs a token to test the connection', async () => {
+    await expect(
+      adapter.testConnection({ baseUrl: tpdb.baseUrl }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('lists the newest scenes up to today, in pages of 25 whatever was asked', async () => {
+    const rows = Array.from({ length: 25 }, (_, index) =>
+      sceneRow({
+        id: `00000000-0000-4000-8000-0000000000${String(index).padStart(2, '0')}`,
+      }),
+    );
+    routes['/scenes'] = () =>
+      json(page(rows, { total: 10000, last_page: 400 }));
+    const today = new Date().toISOString().slice(0, 10);
+
+    const result = await adapter.getScenesBySort({
+      ...tpdb,
+      page: 2,
+      perPage: 40,
+      sort: 'DATE',
+    });
+
+    // Items 40-79 are on ThePornDB's pages 2, 3 and 4.
+    expect(asked().map((url) => url.searchParams.get('page'))).toEqual([
+      '2',
+      '3',
+      '4',
+    ]);
+    const first = asked()[0];
+    expect(first.searchParams.get('per_page')).toBe('25');
+    expect(first.searchParams.get('orderBy')).toBe('recently_released');
+    expect(first.searchParams.get('date')).toBe(today);
+    expect(first.searchParams.get('date_operation')).toBe('<=');
+    expect(result.total).toBe(10000);
+    expect(result.scenes).toHaveLength(40);
+    expect(result.scenes[0]).toMatchObject({
+      title: 'The Perfect Christmas',
+      studioId: SITE_ID,
+      studioName: 'Taboo Heat',
+      imageUrl: 'https://cdn.theporndb.net/bg-large.jpg',
+      releaseDate: '2026-12-20',
+      duration: 1426,
+    });
+  });
+
+  it('leaves out a bogus duration', async () => {
+    routes['/scenes'] = () => json(page([sceneRow({ duration: 1 })]));
+
+    const result = await adapter.getScenesBySort({
+      ...tpdb,
+      page: 1,
+      perPage: 24,
+      sort: 'DATE',
+    });
+
+    expect(result.scenes[0].duration).toBeNull();
+  });
+
+  it('filters by studio, tags and text with ThePornDB’s numeric ids', async () => {
+    routes[`/sites/${SITE_ID}`] = () =>
+      json({ data: { uuid: SITE_ID, id: 6046, name: 'Taboo Heat' } });
+    routes['/scenes'] = () => json(page([sceneRow()]));
+
+    const result = await adapter.getScenesBySort({
+      ...tpdb,
+      page: 1,
+      perPage: 24,
+      sort: 'CREATED_AT',
+      studioIds: [SITE_ID],
+      tagFilter: { tagIds: ['1139', '895'], mode: 'AND' },
+      text: 'christmas',
+      includeTagNames: true,
+    });
+
+    const list = asked().find((url) => url.pathname === '/scenes')!;
+    expect(list.searchParams.get('site_id')).toBe('6046');
+    expect(list.searchParams.get('site_operation')).toBe('Site/Parent/Network');
+    expect(list.searchParams.get('tags[1139]')).toBe('1139');
+    expect(list.searchParams.get('tags[895]')).toBe('895');
+    expect(list.searchParams.get('tag_and')).toBe('1');
+    expect(list.searchParams.get('q')).toBe('christmas');
+    expect(list.searchParams.get('orderBy')).toBe('recently_created');
+    expect(list.searchParams.has('date')).toBe(false);
+    expect(result.scenes[0].tagIds).toEqual(['895', '1139']);
+    expect(result.scenes[0].performers).toEqual([
+      { id: PERFORMER_ID, name: 'Amiee Cambridge' },
+    ]);
+  });
+
+  it('finds JAV by its code when the scene search has none', async () => {
+    routes['/scenes'] = () => json(page([], { total: 0 }));
+    routes['/jav'] = () =>
+      json(
+        page([
+          sceneRow({
+            type: 'JAV',
+            title: 'DBIF-001 - Armored Angel',
+            external_id: 'dbif-001',
+          }),
+        ]),
+      );
+
+    const result = await adapter.getScenesBySort({
+      ...tpdb,
+      page: 1,
+      perPage: 24,
+      sort: 'DATE',
+      text: 'DBIF-001',
+    });
+    const found = await adapter.searchScenesByText(tpdb, 'DBIF-001');
+
+    expect(result.scenes.map((scene) => scene.title)).toEqual([
+      'DBIF-001 - Armored Angel',
+    ]);
+    expect(found[0].code).toBe('DBIF-001');
+  });
+
+  it('maps one scene to what the scene page and Find downloads use', async () => {
+    routes[`/scenes/${SCENE_ID}`] = () =>
+      json({
+        data: sceneRow({
+          links: [
+            'https://stashdb.org/scenes/fd89451a-5fb3-4bd6-ae38-ddfae319142b',
+          ],
+        }),
+      });
+
+    const scene = await adapter.getSceneById(SCENE_ID, tpdb);
+
+    expect(scene).toMatchObject({
+      id: SCENE_ID,
+      title: 'The Perfect Christmas',
+      studioName: 'Taboo Heat',
+      code: null,
+      performerNames: ['Amiee Cambridge', 'Amiee C'],
+      tags: [
+        { id: '895', name: 'All Sex', description: null },
+        { id: '1139', name: 'Pegging', description: null },
+      ],
+      performers: [
+        {
+          id: PERFORMER_ID,
+          name: 'Amiee Cambridge',
+          gender: 'FEMALE',
+          imageUrl: 'https://thumb.theporndb.net/face.jpg',
+        },
+      ],
+      sourceUrls: [
+        { url: 'https://www.tabooheat.com/en/video/1', type: 'STUDIO' },
+        {
+          url: 'https://stashdb.org/scenes/fd89451a-5fb3-4bd6-ae38-ddfae319142b',
+          type: null,
+        },
+      ],
+    });
+    expect(scene.images[0].url).toBe('https://cdn.theporndb.net/bg-full.jpg');
+  });
+
+  it('says not found for a scene ThePornDB doesn’t have, or an id of another catalog', async () => {
+    await expect(adapter.getSceneById(SCENE_ID, tpdb)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    await expect(
+      adapter.getSceneById('not-an-id', tpdb),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    // The second id isn't a ThePornDB id: nothing is asked for it.
+    expect(asked().map((url) => url.pathname)).toEqual([
+      `/scenes/${SCENE_ID}`,
+      `/jav/${SCENE_ID}`,
+    ]);
+  });
+
+  it('opens a scene by the number Stash’s ThePornDB links use', async () => {
+    routes['/scenes/11789276'] = () => json({ data: sceneRow() });
+
+    await expect(adapter.getSceneById('11789276', tpdb)).resolves.toMatchObject(
+      { id: SCENE_ID },
+    );
+  });
+
+  it('keeps only real fingerprints, most submitted first', async () => {
+    routes[`/scenes/${SCENE_ID}`] = () => json({ data: sceneRow() });
+
+    const prints = await adapter.getSceneFingerprints(SCENE_ID, tpdb);
+
+    expect(prints?.fingerprints).toEqual([
+      { hash: '841f20f7c0bd9aea', algorithm: 'PHASH', submissions: 30 },
+      { hash: '37d75ffe946b82ab', algorithm: 'OSHASH', submissions: 9 },
+    ]);
+  });
+
+  it('counts a fingerprint match only when the scene lists that hash', async () => {
+    routes['/scenes/hash/841f20f7c0bd9aea'] = () => json({ data: sceneRow() });
+    // ThePornDB answers an unknown hash with some other scene.
+    routes['/scenes/hash/1234567890abcdef'] = () => json({ data: sceneRow() });
+
+    const found = await adapter.findScenesByFingerprints(tpdb, [
+      [{ hash: '841F20F7C0BD9AEA', algorithm: 'PHASH' }],
+      [{ hash: '1234567890abcdef', algorithm: 'OSHASH' }],
+      [{ hash: 'abc', algorithm: 'MD5' }],
+    ]);
+
+    expect(found.map((group) => group.map((scene) => scene.id))).toEqual([
+      [SCENE_ID],
+      [],
+      [],
+    ]);
+    expect(asked()[0].searchParams.get('type')).toBe('PHASH');
+  });
+
+  it('lists a performer’s scenes by their numeric id', async () => {
+    routes[`/performers/${PERFORMER_ID}`] = () =>
+      json({
+        data: {
+          id: PERFORMER_ID,
+          _id: 87133,
+          name: 'Amiee Cambridge',
+          aliases: ['Goddess Amiee'],
+          extras: {
+            gender: 'Female',
+            birthday: '1988-10-06',
+            cupsize: '34C',
+            height: '175cm',
+            hips: '38',
+            fake_boobs: true,
+            career_start_year: 2011,
+            birthplace_code: 'US',
+          },
+          image: 'https://cdn.theporndb.net/performer.jpg',
+          posters: [],
+        },
+      });
+    routes['/scenes'] = () => json(page([sceneRow()], { total: 3473 }));
+
+    const performer = await adapter.getPerformerById(PERFORMER_ID, tpdb);
+    const scenes = await adapter.getScenesForPerformer({
+      ...tpdb,
+      performerId: PERFORMER_ID,
+      page: 1,
+      perPage: 24,
+      sort: 'DATE',
+    });
+
+    expect(performer).toMatchObject({
+      name: 'Amiee Cambridge',
+      aliases: ['Goddess Amiee'],
+      gender: 'FEMALE',
+      birthDate: '1988-10-06',
+      cupSize: 'C',
+      bandSize: 34,
+      height: '175',
+      hipSize: 38,
+      breastType: 'FAKE',
+      careerStartYear: 2011,
+      country: 'US',
+      imageUrl: 'https://cdn.theporndb.net/performer.jpg',
+    });
+    const list = asked().find((url) => url.pathname === '/scenes')!;
+    expect(list.searchParams.get('performer_id')).toBe('87133');
+    expect(scenes.total).toBe(3473);
+  });
+
+  it('searches performers and studios, with ThePornDB’s names for sorts and genders', async () => {
+    routes['/performers'] = () =>
+      json(
+        page([
+          {
+            id: PERFORMER_ID,
+            name: 'Amiee Cambridge',
+            extras: { gender: 'Transgender Female' },
+            face: 'https://thumb.theporndb.net/face.jpg',
+          },
+        ]),
+      );
+    routes['/sites'] = () =>
+      json(
+        page([
+          {
+            uuid: SITE_ID,
+            id: 6046,
+            name: 'Taboo Heat',
+            logo: 'https://cdn.theporndb.net/logo.png',
+            parent: { uuid: 'parent-uuid', name: 'Cory Chase Network' },
+          },
+        ]),
+      );
+
+    const performers = await adapter.getPerformersFeed({
+      ...tpdb,
+      page: 1,
+      perPage: 24,
+      name: 'amiee',
+      gender: 'TRANSGENDER_FEMALE',
+      sort: 'NAME',
+      direction: 'ASC',
+    });
+    const studios = await adapter.getStudiosFeed({
+      ...tpdb,
+      page: 1,
+      perPage: 24,
+      name: 'taboo',
+    });
+
+    const [people, sites] = asked();
+    expect(people.searchParams.get('gender')).toBe('Transgender Female');
+    expect(people.searchParams.get('orderBy')).toBe('asc_name');
+    expect(people.searchParams.get('q')).toBe('amiee');
+    expect(sites.searchParams.get('orderBy')).toBe('asc_name');
+    expect(performers.performers[0]).toEqual({
+      id: PERFORMER_ID,
+      name: 'Amiee Cambridge',
+      gender: 'TRANSGENDER_FEMALE',
+      sceneCount: 0,
+      isFavorite: false,
+      imageUrl: 'https://thumb.theporndb.net/face.jpg',
+    });
+    expect(studios.studios[0]).toMatchObject({
+      id: SITE_ID,
+      name: 'Taboo Heat',
+      parentStudio: { id: 'parent-uuid', name: 'Cory Chase Network' },
+    });
+  });
+
+  it('shows a studio with its sites', async () => {
+    routes[`/sites/${SITE_ID}`] = () =>
+      json({
+        data: {
+          uuid: SITE_ID,
+          id: 6847,
+          name: 'Cory Chase Network',
+          url: 'https://corychase.com',
+          logo: null,
+        },
+      });
+    routes['/sites'] = () =>
+      json(page([{ uuid: 'child-uuid', id: 6046, name: 'Taboo Heat' }]));
+
+    const studio = await adapter.getStudioById(SITE_ID, tpdb);
+
+    expect(asked()[1].searchParams.get('parent_id')).toBe('6847');
+    expect(studio).toMatchObject({
+      name: 'Cory Chase Network',
+      urls: [{ url: 'https://corychase.com', type: 'HOME' }],
+      childStudios: [{ id: 'child-uuid', name: 'Taboo Heat' }],
+    });
+  });
+
+  it('can’t change favorites', async () => {
+    await expect(
+      adapter.favoriteStudio(SITE_ID, true, tpdb),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('waits when asked to slow down, then asks once more', async () => {
+    let calls = 0;
+    routes['/tags'] = () => {
+      calls += 1;
+      return calls === 1
+        ? new Response('error code: 1015', {
+            status: 429,
+            headers: { 'retry-after': '0' },
+          })
+        : json(page([{ id: 1139, name: 'Pegging' }]));
+    };
+
+    const tags = await adapter.searchTags({ ...tpdb, query: 'pegging' });
+
+    expect(calls).toBe(2);
+    expect(tags).toEqual([
+      { id: '1139', name: 'Pegging', description: null, aliases: [] },
+    ]);
+    expect(runtimeHealthService.recordFailure).not.toHaveBeenCalled();
+  });
+
+  it('gives up at once when asked to wait long, without calling ThePornDB down', async () => {
+    routes['/tags'] = () =>
+      new Response('error code: 1015', {
+        status: 429,
+        headers: { 'retry-after': '120' },
+      });
+
+    await expect(
+      adapter.searchTags({ ...tpdb, query: 'pegging' }),
+    ).rejects.toThrow('try again in 120 seconds');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(runtimeHealthService.recordFailure).not.toHaveBeenCalled();
+  });
+
+  it('says a refused token plainly', async () => {
+    routes['/scenes'] = () => json({ message: 'Unauthenticated.' }, 401);
+
+    await expect(
+      adapter.getScenesBySort({ ...tpdb, page: 1, perPage: 24, sort: 'DATE' }),
+    ).rejects.toThrow('ThePornDB refused the API token (401)');
+    expect(runtimeHealthService.recordFailure).toHaveBeenCalled();
+  });
+
+  it('reuses a recent answer instead of asking again', async () => {
+    routes['/tags'] = () => json(page([{ id: 1139, name: 'Pegging' }]));
+
+    await adapter.searchTags({ ...tpdb, query: 'pegging' });
+    await adapter.searchTags({ ...tpdb, query: 'pegging' });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ThePornDB addresses', () => {
+  it('routes only the REST API to the REST adapter', () => {
+    expect(isThePornDbRestAddress('https://api.theporndb.net')).toBe(true);
+    expect(isThePornDbRestAddress('https://api.theporndb.net/')).toBe(true);
+    // Its stash-box endpoint stays a stash-box (the organizer uses it).
+    expect(isThePornDbRestAddress('https://theporndb.net/graphql')).toBe(false);
+    expect(isThePornDbRestAddress('https://stashdb.org/graphql')).toBe(false);
+    expect(isThePornDbRestAddress('https://evil-theporndb.net')).toBe(false);
+    expect(isThePornDbRestAddress('not a url')).toBe(false);
+  });
+
+  it('turns ThePornDB’s site and stash-box addresses into its API’s', () => {
+    expect(normalizeThePornDbAddress('')).toBe('https://api.theporndb.net');
+    expect(normalizeThePornDbAddress(null)).toBe('https://api.theporndb.net');
+    expect(normalizeThePornDbAddress('https://theporndb.net/graphql')).toBe(
+      'https://api.theporndb.net',
+    );
+    expect(normalizeThePornDbAddress('https://api.theporndb.net/graphql')).toBe(
+      'https://api.theporndb.net',
+    );
+    expect(normalizeThePornDbAddress('http://localhost:8080')).toBe(
+      'http://localhost:8080',
+    );
+  });
+
+  it('knows a scene code', () => {
+    expect(isSceneCode('DBIF-001')).toBe(true);
+    expect(isSceneCode('ssis123')).toBe(true);
+    expect(isSceneCode('perfect christmas')).toBe(false);
+    expect(isSceneCode('christmas')).toBe(false);
+  });
+});

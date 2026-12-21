@@ -63,6 +63,7 @@ export class ArtworkColorService {
             IntegrationType.STASHDB,
             IntegrationType.FANSDB,
             IntegrationType.JAVSTASH,
+            IntegrationType.THEPORNDB,
           ],
         },
       },
@@ -70,7 +71,13 @@ export class ArtworkColorService {
     });
     return rows.flatMap((row) => {
       try {
-        return row.baseUrl ? [new URL(row.baseUrl).host] : [];
+        if (!row.baseUrl) {
+          return [];
+        }
+        const host = new URL(row.baseUrl).host;
+        // An API on its own subdomain (api.theporndb.net) keeps its pictures
+        // on the site's (cdn.theporndb.net).
+        return host.startsWith('api.') ? [host, host.slice(4)] : [host];
       } catch {
         return [];
       }

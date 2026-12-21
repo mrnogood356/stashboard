@@ -271,6 +271,7 @@ enum IntegrationType {
   STASHDB
   FANSDB
   JAVSTASH
+  THEPORNDB
   STASH
   WHISPARR
   PROWLARR

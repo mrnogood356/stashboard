@@ -1,3 +1,4 @@
+import { isThePornDbRestAddress } from '../theporndb/theporndb-address';
 import { fingerprintKey } from '../stash/fingerprints.util';
 import {
   BadGatewayException,
@@ -64,6 +65,9 @@ export class StashdbAdapter extends StashdbPeopleApi {
     target: { kind: 'STUDIO' | 'PERFORMER'; id: string },
     perPage = 25,
   ): Promise<StashdbPendingScenesResult> {
+    if (isThePornDbRestAddress(config.baseUrl)) {
+      return this.tpdb.getPendingScenes();
+    }
     const query = `
       query PendingScenes($input: EditQueryInput!) {
         queryEdits(input: $input) {
@@ -171,6 +175,11 @@ export class StashdbAdapter extends StashdbPeopleApi {
     config: StashdbAdapterBaseConfig,
     trackRuntimeHealth: boolean,
   ): Promise<void> {
+    if (isThePornDbRestAddress(config.baseUrl)) {
+      return trackRuntimeHealth
+        ? this.tpdb.probeConnection(config)
+        : this.tpdb.testConnection(config);
+    }
     const query = `
       query ConnectivityCheck {
         __typename
@@ -183,18 +192,31 @@ export class StashdbAdapter extends StashdbPeopleApi {
   async getScenesSortedByDate(
     config: StashdbAdapterTrendingConfig,
   ): Promise<StashdbTrendingScenesResult> {
+    if (isThePornDbRestAddress(config.baseUrl)) {
+      return this.tpdb.getSceneFeed(config, 'DATE');
+    }
     return this.getSceneFeed(config, 'DATE');
   }
 
   async getScenesBySort(
     config: StashdbAdapterSceneFeedConfig,
   ): Promise<StashdbTrendingScenesResult> {
+    if (isThePornDbRestAddress(config.baseUrl)) {
+      return this.tpdb.getSceneFeed(
+        config,
+        config.sort,
+        config.direction ?? 'DESC',
+      );
+    }
     return this.getSceneFeed(config, config.sort, config.direction ?? 'DESC');
   }
 
   async searchTags(
     config: StashdbTagSearchConfig,
   ): Promise<StashdbTagOption[]> {
+    if (isThePornDbRestAddress(config.baseUrl)) {
+      return this.tpdb.searchTags(config);
+    }
     const query = `
       query QueryTags($name: String!) {
         queryTags(input: { direction: ASC, sort: NAME, name: $name }) {
@@ -249,6 +271,9 @@ export class StashdbAdapter extends StashdbPeopleApi {
     config: StashdbAdapterBaseConfig,
     names: readonly string[],
   ): Promise<Map<string, string | null>> {
+    if (isThePornDbRestAddress(config.baseUrl)) {
+      return this.tpdb.findTagIdsByNames(config, names);
+    }
     const wanted = [
       ...new Set(
         names.map((name) => name.trim()).filter((name) => name.length > 0),
@@ -278,6 +303,9 @@ export class StashdbAdapter extends StashdbPeopleApi {
     config: StashdbAdapterBaseConfig,
     ids: readonly string[],
   ): Promise<Set<string>> {
+    if (isThePornDbRestAddress(config.baseUrl)) {
+      return this.tpdb.existingTagIds(config, ids);
+    }
     const wanted = [
       ...new Set(ids.map((id) => id.trim()).filter((id) => id.length > 0)),
     ];
@@ -366,6 +394,9 @@ export class StashdbAdapter extends StashdbPeopleApi {
   async getScenesForPerformer(
     config: StashdbPerformerScenesConfig,
   ): Promise<StashdbTrendingScenesResult> {
+    if (isThePornDbRestAddress(config.baseUrl)) {
+      return this.tpdb.getScenesForPerformer(config);
+    }
     const normalizedStudioIds = (config.studioIds ?? [])
       .map((id) => id.trim())
       .filter((id) => id.length > 0);
@@ -473,6 +504,9 @@ export class StashdbAdapter extends StashdbPeopleApi {
   async getSceneFacets(
     config: StashdbSceneFacetsConfig,
   ): Promise<StashdbSceneFacets> {
+    if (isThePornDbRestAddress(config.baseUrl)) {
+      return this.tpdb.getSceneFacets(config);
+    }
     const perPage = 100;
     const filter = config.performerId
       ? 'performers: { value: $ids, modifier: INCLUDES }'
@@ -848,6 +882,9 @@ export class StashdbAdapter extends StashdbPeopleApi {
     sceneId: string,
     config: StashdbAdapterBaseConfig,
   ): Promise<StashdbSceneDetails> {
+    if (isThePornDbRestAddress(config.baseUrl)) {
+      return this.tpdb.getSceneById(sceneId, config);
+    }
     const query = `
       query FindScene($id: ID!) {
         findScene(id: $id) {
@@ -1035,6 +1072,9 @@ export class StashdbAdapter extends StashdbPeopleApi {
     sceneIds: string[],
     config: StashdbAdapterBaseConfig,
   ): Promise<StashdbSceneMetadata[]> {
+    if (isThePornDbRestAddress(config.baseUrl)) {
+      return this.tpdb.getSceneMetadataByIds(sceneIds, config);
+    }
     const normalizedIds = [
       ...new Set(sceneIds.map((sceneId) => sceneId.trim()).filter(Boolean)),
     ];
@@ -1135,6 +1175,13 @@ export class StashdbAdapter extends StashdbPeopleApi {
     >,
     trackRuntimeHealth = true,
   ): Promise<StashdbMatchScene[][]> {
+    if (isThePornDbRestAddress(config.baseUrl)) {
+      return this.tpdb.findScenesByFingerprints(
+        config,
+        groups,
+        trackRuntimeHealth,
+      );
+    }
     if (groups.length === 0) {
       return [];
     }
@@ -1168,6 +1215,9 @@ export class StashdbAdapter extends StashdbPeopleApi {
     sceneId: string,
     config: StashdbAdapterBaseConfig,
   ): Promise<StashdbSceneFingerprints | null> {
+    if (isThePornDbRestAddress(config.baseUrl)) {
+      return this.tpdb.getSceneFingerprints(sceneId, config);
+    }
     const payload = await this.executeQuery(
       config,
       `query SceneFingerprints($id: ID!) {
@@ -1232,6 +1282,9 @@ export class StashdbAdapter extends StashdbPeopleApi {
     config: StashdbAdapterBaseConfig,
     ids: string[],
   ): Promise<Map<string, string[]>> {
+    if (isThePornDbRestAddress(config.baseUrl)) {
+      return this.tpdb.getFingerprintKeysByIds(config, ids);
+    }
     const unique = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
     if (unique.length === 0) {
       return new Map();
@@ -1287,6 +1340,9 @@ export class StashdbAdapter extends StashdbPeopleApi {
     config: StashdbAdapterBaseConfig,
     ids: string[],
   ): Promise<Map<string, StashdbMatchScene>> {
+    if (isThePornDbRestAddress(config.baseUrl)) {
+      return this.tpdb.getMatchScenesById(config, ids);
+    }
     const unique = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
     if (unique.length === 0) {
       return new Map();
@@ -1310,6 +1366,65 @@ export class StashdbAdapter extends StashdbPeopleApi {
     );
   }
 
+  /**
+   * Scenes that list exactly this page (a studio's scene page) among their
+   * links. Not counted toward the catalog's health unless asked.
+   */
+  async findScenesByUrl(
+    config: StashdbAdapterBaseConfig,
+    url: string,
+    trackRuntimeHealth = false,
+  ): Promise<StashdbMatchScene[]> {
+    const value = url.trim();
+    if (!value) {
+      return [];
+    }
+    const payload = await this.executeQuery(
+      config,
+      `query MatchScenesByUrl($url: String!) {
+        queryScenes(input: { url: { value: $url, modifier: EQUALS }, page: 1, per_page: 5 }) {
+          scenes { ${STASHDB_MATCH_SCENE_FIELDS} }
+        }
+      }`,
+      { url: value },
+      trackRuntimeHealth,
+    );
+    return (payload.data?.queryScenes?.scenes ?? []).flatMap((scene) => {
+      const parsed = this.toMatchScene(scene);
+      return parsed ? [parsed] : [];
+    });
+  }
+
+  /**
+   * Scenes released on this day whose title or details have this text, for
+   * telling a scene from another catalog by studio, date and title.
+   */
+  async findScenesByDateAndTitle(
+    config: StashdbAdapterBaseConfig,
+    date: string,
+    title: string,
+    trackRuntimeHealth = false,
+  ): Promise<StashdbMatchScene[]> {
+    const text = title.trim().slice(0, 200);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !text) {
+      return [];
+    }
+    const payload = await this.executeQuery(
+      config,
+      `query MatchScenesByDateAndTitle($date: Date!, $text: String!) {
+        queryScenes(input: { date: { value: $date, modifier: EQUALS }, text: $text, page: 1, per_page: 25 }) {
+          scenes { ${STASHDB_MATCH_SCENE_FIELDS} }
+        }
+      }`,
+      { date, text },
+      trackRuntimeHealth,
+    );
+    return (payload.data?.queryScenes?.scenes ?? []).flatMap((scene) => {
+      const parsed = this.toMatchScene(scene);
+      return parsed ? [parsed] : [];
+    });
+  }
+
   /** StashDB's own text search: a title, studio and performer names work best. */
   async searchScenesByText(
     config: StashdbAdapterBaseConfig,
@@ -1317,6 +1432,14 @@ export class StashdbAdapter extends StashdbPeopleApi {
     limit = 8,
     trackRuntimeHealth = true,
   ): Promise<StashdbMatchScene[]> {
+    if (isThePornDbRestAddress(config.baseUrl)) {
+      return this.tpdb.searchScenesByText(
+        config,
+        term,
+        limit,
+        trackRuntimeHealth,
+      );
+    }
     const cleaned = term.trim();
     if (!cleaned) {
       return [];

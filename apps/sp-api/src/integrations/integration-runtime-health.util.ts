@@ -11,6 +11,7 @@ const INTEGRATION_RUNTIME_HEALTH_SERVICE_MAP: Record<
   [IntegrationType.STASHDB]: RuntimeHealthServiceKey.CATALOG,
   [IntegrationType.FANSDB]: RuntimeHealthServiceKey.CATALOG,
   [IntegrationType.JAVSTASH]: RuntimeHealthServiceKey.CATALOG,
+  [IntegrationType.THEPORNDB]: RuntimeHealthServiceKey.CATALOG,
   [IntegrationType.PROWLARR]: null,
   [IntegrationType.SABNZBD]: null,
 };

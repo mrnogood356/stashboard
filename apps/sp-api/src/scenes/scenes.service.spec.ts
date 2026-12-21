@@ -1282,6 +1282,147 @@ describe('ScenesService', () => {
       ).resolves.toMatchObject({ stashdbSceneId: twinId });
     });
 
+    describe('for a ThePornDB scene', () => {
+      const theporndb = {
+        integrationType: 'THEPORNDB',
+        providerKey: 'THEPORNDB',
+        label: 'ThePornDB',
+        baseUrl: 'https://api.theporndb.net',
+        apiKey: 'tpdb-token',
+      };
+      const studioPage = 'https://www.tabooheat.com/en/video/1';
+      const match = (overrides: Record<string, unknown> = {}) => ({
+        id: twinId,
+        title: 'The Perfect Christmas',
+        date: '2026-12-20',
+        studio: { id: 'studio-1', name: 'Taboo Heat' },
+        ...overrides,
+      });
+      let adapter: {
+        getSceneFingerprints: jest.Mock;
+        findScenesByFingerprints: jest.Mock;
+        findScenesByUrl: jest.Mock;
+        findScenesByDateAndTitle: jest.Mock;
+        getSceneById: jest.Mock;
+      };
+
+      beforeEach(() => {
+        catalogProviderService.getConfiguredCatalogProvider = jest
+          .fn()
+          .mockResolvedValue(theporndb);
+        adapter = stashdbAdapter as unknown as typeof adapter;
+        // ThePornDB scenes seldom have fingerprints.
+        adapter.getSceneFingerprints = jest.fn().mockResolvedValue({
+          id: 'stashdb-scene-1',
+          title: 'The Perfect Christmas',
+          studioName: 'Taboo Heat',
+          date: '2026-12-20',
+          duration: null,
+          fingerprints: [],
+        });
+        adapter.findScenesByUrl = jest.fn().mockResolvedValue([]);
+        adapter.findScenesByDateAndTitle = jest.fn().mockResolvedValue([]);
+        adapter.getSceneById = jest.fn().mockResolvedValue({
+          ...sceneDetails,
+          title: 'The Perfect Christmas',
+          studioName: 'Taboo Heat',
+          releaseDate: '2026-12-20',
+          duration: null,
+          sourceUrls: [{ url: studioPage, type: 'STUDIO' }],
+        });
+      });
+
+      it('finds it by the studio’s page for the scene', async () => {
+        adapter.findScenesByUrl.mockResolvedValue([match()]);
+
+        await expect(
+          service.getSceneById('stashdb-scene-1'),
+        ).resolves.toMatchObject({
+          source: 'THEPORNDB',
+          stashdbSceneId: twinId,
+        });
+        expect(adapter.findScenesByUrl).toHaveBeenCalledWith(
+          { baseUrl: stashdb.baseUrl, apiKey: stashdb.apiKey },
+          studioPage,
+        );
+        expect(adapter.findScenesByFingerprints).not.toHaveBeenCalled();
+        expect(adapter.findScenesByDateAndTitle).not.toHaveBeenCalled();
+      });
+
+      it('takes a fingerprint match first', async () => {
+        adapter.getSceneFingerprints.mockResolvedValue({
+          id: 'stashdb-scene-1',
+          title: null,
+          studioName: null,
+          date: null,
+          duration: 300,
+          fingerprints: [{ hash: 'abc', algorithm: 'PHASH', submissions: 3 }],
+        });
+
+        await expect(
+          service.getSceneById('stashdb-scene-1'),
+        ).resolves.toMatchObject({ stashdbSceneId: twinId });
+        expect(adapter.findScenesByUrl).not.toHaveBeenCalled();
+      });
+
+      it('has none when the page is on several StashDB scenes', async () => {
+        adapter.findScenesByUrl.mockResolvedValue([
+          match(),
+          match({ id: '11111111-2222-4333-8444-555555555555' }),
+        ]);
+
+        await expect(
+          service.getSceneById('stashdb-scene-1'),
+        ).resolves.toMatchObject({ stashdbSceneId: null });
+      });
+
+      it('then finds it by studio, date and title, when exactly one fits', async () => {
+        adapter.findScenesByDateAndTitle.mockResolvedValue([
+          match({ title: 'The perfect christmas!' }),
+          match({
+            id: '11111111-2222-4333-8444-555555555555',
+            title: 'The Perfect Christmas 2',
+          }),
+          match({
+            id: '22222222-2222-4333-8444-555555555555',
+            studio: { id: 'other', name: 'Other Studio' },
+          }),
+        ]);
+
+        await expect(
+          service.getSceneById('stashdb-scene-1'),
+        ).resolves.toMatchObject({ stashdbSceneId: twinId });
+        expect(adapter.findScenesByDateAndTitle).toHaveBeenCalledWith(
+          { baseUrl: stashdb.baseUrl, apiKey: stashdb.apiKey },
+          '2026-12-20',
+          'The Perfect Christmas',
+        );
+      });
+
+      it('has none when two scenes fit studio, date and title', async () => {
+        adapter.findScenesByDateAndTitle.mockResolvedValue([
+          match(),
+          match({ id: '11111111-2222-4333-8444-555555555555' }),
+        ]);
+
+        await expect(
+          service.getSceneById('stashdb-scene-1'),
+        ).resolves.toMatchObject({ stashdbSceneId: null });
+      });
+
+      it('is not looked up by page or title for other catalogs', async () => {
+        catalogProviderService.getConfiguredCatalogProvider = jest
+          .fn()
+          .mockResolvedValue(javstash);
+        adapter.findScenesByUrl.mockResolvedValue([match()]);
+
+        await expect(
+          service.getSceneById('stashdb-scene-1'),
+        ).resolves.toMatchObject({ stashdbSceneId: null });
+        expect(adapter.findScenesByUrl).not.toHaveBeenCalled();
+      });
+    });
+
     it('is not looked up for StashDB scenes', async () => {
       catalogProviderService.getConfiguredCatalogProvider = jest
         .fn()
