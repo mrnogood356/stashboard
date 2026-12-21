@@ -177,11 +177,8 @@ export function matchRelease(
   // The scene's own code ("ABC-123", "abc123") names it, whatever else the
   // release is called: JAV releases are mostly just the code. Both sides are
   // split where letters meet digits, so "SSIS123" and "SSIS-123" match, and
-  // "SSIS-1234" doesn't.
-  if (
-    code &&
-    ` ${codeParts(releaseWords).join(' ')} `.includes(` ${code.join(' ')} `)
-  ) {
+  // "SSIS-1234", "XSSIS-123" and "SSIS-123A" don't.
+  if (code && hasCode(releaseWords, code)) {
     return { strength: 'strong', matched: ['scene code'] };
   }
   const releaseWordSet = new Set(releaseWords);
@@ -297,6 +294,35 @@ export function codeWords(value: string | null | undefined): string[] | null {
   return joined.length >= 4 && /[a-z]/.test(joined) && /\d/.test(joined)
     ? parts
     : null;
+}
+
+/**
+ * Whether the release names the code, starting and ending on its own words:
+ * "ssis123" and "ssis 123" do, "xssis 123" and "ssis 123a" don't.
+ */
+function hasCode(releaseWords: string[], code: string[]): boolean {
+  const parts: Array<{ part: string; starts: boolean; ends: boolean }> = [];
+  for (const word of releaseWords) {
+    const split = codeParts([word]);
+    split.forEach((part, index) =>
+      parts.push({
+        part,
+        starts: index === 0,
+        ends: index === split.length - 1,
+      }),
+    );
+  }
+  for (let start = 0; start + code.length <= parts.length; start += 1) {
+    const end = start + code.length - 1;
+    if (
+      parts[start].starts &&
+      parts[end].ends &&
+      code.every((part, offset) => parts[start + offset].part === part)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Words split where letters meet digits: "ssis123" → "ssis", "123". */

@@ -55,6 +55,12 @@ describe('matchRelease', () => {
     expect(matchRelease('SSIS-1234.1080p.mp4', jav)?.strength).not.toBe(
       'strong',
     );
+    // Another label, or another release of the number, isn't this scene.
+    for (const other of ['XSSIS-123.mp4', 'SSIS-123A.mp4', 'ab1ssis123.mp4']) {
+      expect(matchRelease(other, jav)?.matched ?? []).not.toContain(
+        'scene code',
+      );
+    }
   });
 
   it("doesn't count a bare number as a code", () => {

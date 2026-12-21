@@ -166,7 +166,9 @@ export class IntegrationsService {
 
     const integration = await this.prisma.integrationConfig.upsert(upsertArgs);
 
-    if (runtimeHealthInvalidated) {
+    // Catalogs share the main catalog's runtime health: saving one you only
+    // browse leaves it alone.
+    if (runtimeHealthInvalidated && (!isCatalogProvider || claimsInstance)) {
       await this.clearRuntimeHealth(type);
     }
 
@@ -380,7 +382,11 @@ export class IntegrationsService {
       },
     });
 
-    await this.clearRuntimeHealth(type);
+    // A catalog reset here is one you only browse: the runtime health is the
+    // main catalog's, so it stays.
+    if (!isCatalogProviderIntegrationType(type)) {
+      await this.clearRuntimeHealth(type);
+    }
 
     this.logger.log(`Reset ${integrationLabel(type)}.`);
     return integration;

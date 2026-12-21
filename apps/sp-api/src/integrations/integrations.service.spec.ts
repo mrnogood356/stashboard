@@ -616,6 +616,39 @@ describe('IntegrationsService', () => {
     expect(clearRuntimeHealth).not.toHaveBeenCalled();
   });
 
+  it("leaves the main catalog's health alone when saving or resetting a catalog you only browse", async () => {
+    findMany.mockResolvedValue([
+      {
+        type: IntegrationType.STASHDB,
+        enabled: true,
+        status: IntegrationStatus.CONFIGURED,
+        baseUrl: 'http://stashdb.local/graphql',
+        config: buildCatalogProviderSelectionConfig(),
+      },
+    ]);
+    findUnique.mockResolvedValue({
+      type: IntegrationType.JAVSTASH,
+      enabled: true,
+      status: IntegrationStatus.CONFIGURED,
+      baseUrl: 'http://javstash.old/graphql',
+      apiKey: 'old',
+    });
+    upsert.mockResolvedValue({
+      type: IntegrationType.JAVSTASH,
+      enabled: true,
+      status: IntegrationStatus.NOT_CONFIGURED,
+    });
+
+    await service.upsert(IntegrationType.JAVSTASH, {
+      enabled: true,
+      baseUrl: 'http://javstash.new/graphql',
+      apiKey: 'new',
+    });
+    await service.reset(IntegrationType.JAVSTASH);
+
+    expect(clearRuntimeHealth).not.toHaveBeenCalled();
+  });
+
   it('stores error metadata when integration test fails', async () => {
     findUnique.mockResolvedValue({
       type: IntegrationType.WHISPARR,
