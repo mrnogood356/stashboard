@@ -290,6 +290,14 @@ describe('MoviesPageComponent', () => {
       answer.next([{ id: '1', name: 'Old match' }]);
 
       expect(component.categoryFound()).toEqual([]);
+
+      // Back to the first words before the pause: they're searched again.
+      component.onCategorySearched('old');
+      vi.advanceTimersByTime(300);
+      expect(searchSceneTags).toHaveBeenCalledTimes(2);
+      answer.next([{ id: '1', name: 'Old match' }]);
+      expect(component.categoryFound()).toEqual([{ id: '1', name: 'Old match' }]);
+      expect(component.categorySearching()).toBe(false);
     } finally {
       vi.useRealTimers();
     }

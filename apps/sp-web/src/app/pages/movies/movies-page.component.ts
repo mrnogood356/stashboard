@@ -1,15 +1,7 @@
 import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import {
-  Subject,
-  Subscription,
-  debounceTime,
-  distinctUntilChanged,
-  map,
-  of,
-  switchMap,
-} from 'rxjs';
+import { Subject, Subscription, debounceTime, map, of, switchMap } from 'rxjs';
 import { catchError } from 'rxjs/operators';
 import { DiscoverService } from '../../core/api/discover.service';
 import { MoviesService } from '../../core/api/movies.service';
@@ -140,8 +132,9 @@ export class MoviesPageComponent implements OnInit {
     // Categories are ThePornDB's, whatever catalog the rest of the app browses.
     this.categoryTerms
       .pipe(
+        // Every pause searches, the same words again included: an answer for
+        // words typed in between may have been dropped.
         debounceTime(250),
-        distinctUntilChanged(),
         switchMap((term) => {
           if (!term.trim()) {
             this.categorySearching.set(false);
