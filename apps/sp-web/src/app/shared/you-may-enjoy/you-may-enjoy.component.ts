@@ -32,7 +32,13 @@ import { SceneRequestModalComponent } from '../scene-request-modal/scene-request
 import { FilterChipComponent, FilterPanelDirective } from '../filter-bar/filter-chip.component';
 import { FilterOption, FilterOptionsComponent } from '../filter-bar/filter-options.component';
 import { pickedLabel } from '../filter-bar/filter-values';
-import { RecentPick, readRecentPicks, rememberRecentPicks } from '../filter-bar/recent-picks';
+import {
+  RecentPick,
+  catalogRecentKey,
+  readRecentPicks,
+  rememberRecentPicks,
+} from '../filter-bar/recent-picks';
+import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
 import { YouMayEnjoyState } from './you-may-enjoy.state';
 
 /** Shown at first; the rest behind "Show more". */
@@ -100,7 +106,15 @@ export class YouMayEnjoyComponent implements OnInit, OnDestroy {
   protected readonly tagSearchTerm = signal('');
   protected readonly tagSearchLoading = signal(false);
   private readonly tagResults = signal<SceneTagOption[]>([]);
-  private readonly recentTags = signal<RecentPick[]>(readRecentPicks('catalog-tags'));
+  private readonly catalogBrowse = inject(CatalogBrowseService);
+  /** Bumped when a pick is remembered, so the list below is read again. */
+  private readonly recentRevision = signal(0);
+  /** Categories picked lately in this catalog (each keeps its own). */
+  private readonly recentTags = computed<RecentPick[]>(() => {
+    this.recentRevision();
+    const key = catalogRecentKey('tags', this.catalogBrowse.currentCatalog());
+    return key ? readRecentPicks(key) : [];
+  });
   private readonly tagSearches = new Subject<string>();
   /** Typed: what the catalog found. Not yet: what's picked, then recent ones. */
   protected readonly tagChoices = computed<FilterOption[]>(() => {
@@ -127,6 +141,8 @@ export class YouMayEnjoyComponent implements OnInit, OnDestroy {
   }
 
   ngOnInit(): void {
+    // Which catalog this is (for its recent categories).
+    this.catalogBrowse.ensureLoaded();
     this.tagSearches
       .pipe(
         map((term) => term.trim()),
@@ -199,8 +215,10 @@ export class YouMayEnjoyComponent implements OnInit, OnDestroy {
       const tag = known.get(id);
       return tag ? [tag] : [];
     });
-    if (picked.length > 0) {
-      this.recentTags.set(rememberRecentPicks('catalog-tags', picked));
+    const recentKey = catalogRecentKey('tags', this.catalogBrowse.currentCatalog());
+    if (picked.length > 0 && recentKey) {
+      rememberRecentPicks(recentKey, picked);
+      this.recentRevision.update((revision) => revision + 1);
     }
     this.state.setTags(picked);
     this.expanded.set(false);

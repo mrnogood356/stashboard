@@ -19,6 +19,7 @@ import { SetupStatusResponse } from '../../core/api/setup.types';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import { ScenesPageComponent } from './scenes-page.component';
 import { ScenesSearchCacheService } from './scenes-search-cache.service';
+import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
 
 function buildScene(overrides: Partial<SceneExplorerItem> = {}): SceneExplorerItem {
   return {
@@ -220,6 +221,42 @@ describe('ScenesPageComponent', () => {
 
     return { fixture, discoverService, navigateSpy, runtimeHealthService, router };
   }
+
+  it('opens the category and studio lists on this catalog’s recent picks only', async () => {
+    localStorage.setItem(
+      'stashboard.recent.catalog-tags.STASHDB',
+      JSON.stringify([{ id: 'stashdb-tag', name: 'From StashDB' }]),
+    );
+    localStorage.setItem(
+      'stashboard.recent.catalog-tags.THEPORNDB',
+      JSON.stringify([{ id: '1139', name: 'From ThePornDB' }]),
+    );
+    localStorage.setItem(
+      'stashboard.recent.catalog-studios.STASHDB',
+      JSON.stringify([{ id: 'stashdb-studio', name: 'StashDB studio' }]),
+    );
+    TestBed.overrideProvider(CatalogBrowseService, {
+      useValue: {
+        ensureLoaded: () => undefined,
+        currentCatalog: signal('THEPORNDB'),
+        hasChoice: signal(false),
+        options: signal([]),
+        selected: signal('THEPORNDB'),
+      },
+    });
+    try {
+      const { fixture } = await renderPage();
+      const page = fixture.componentInstance as unknown as {
+        categoryChoices: () => Array<{ id: string }>;
+        studioChoices: () => Array<{ id: string }>;
+      };
+
+      expect(page.categoryChoices().map((choice) => choice.id)).toEqual(['1139']);
+      expect(page.studioChoices()).toEqual([]);
+    } finally {
+      localStorage.clear();
+    }
+  });
 
   it('shows the alias a category was found by beside its name', async () => {
     const { fixture, discoverService } = await renderPage();

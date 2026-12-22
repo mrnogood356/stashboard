@@ -22,6 +22,7 @@ import { RuntimeHealthResponse } from '../../core/api/runtime-health.types';
 import { SetupStatusStore } from '../../core/api/setup-status.store';
 import { SetupStatusResponse } from '../../core/api/setup.types';
 import { AcquisitionPageComponent } from './acquisition-page.component';
+import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
 
 function buildItem(overrides: Partial<AcquisitionSceneItem> = {}): AcquisitionSceneItem {
   return {
@@ -153,6 +154,12 @@ function buildWhisparrDegradedRuntimeHealth(): RuntimeHealthResponse {
     },
   });
 }
+
+/** Which catalog this is; these tests have no server to ask. */
+const catalogBrowseStub = {
+  ensureLoaded: () => undefined,
+  currentCatalog: signal<'STASHDB' | null>('STASHDB'),
+};
 
 describe('AcquisitionPageComponent', () => {
   beforeEach(() => {
@@ -340,6 +347,7 @@ describe('AcquisitionPageComponent', () => {
         },
         { provide: TimelineApiService, useValue: timelineApi },
         { provide: DownloadHandoffApiService, useValue: downloadsApi },
+        { provide: CatalogBrowseService, useValue: catalogBrowseStub },
         {
           provide: AcquisitionService,
           useValue: acquisitionService,

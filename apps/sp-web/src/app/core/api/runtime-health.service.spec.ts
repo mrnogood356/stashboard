@@ -1,3 +1,4 @@
+import { signal } from '@angular/core';
 import { SuggestionsApiService } from './suggestions.service';
 import { HttpClient } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
@@ -16,6 +17,7 @@ import { HiddenContentService } from './hidden-content.service';
 import { AppNotificationsService } from '../notifications/app-notifications.service';
 import { AppShellLayoutComponent } from '../../layouts/app-shell-layout/app-shell-layout.component';
 import { AcquisitionPageComponent } from '../../pages/acquisition/acquisition-page.component';
+import { CatalogBrowseService } from '../catalog/catalog-browse.service';
 
 function buildSetupStatus(overrides: Partial<SetupStatusResponse> = {}): SetupStatusResponse {
   const required = {
@@ -102,6 +104,12 @@ function buildWhisparrDegradedRuntimeHealth(): RuntimeHealthResponse {
     },
   });
 }
+
+/** Which catalog this is; these tests have no server to ask. */
+const catalogBrowseStub = {
+  ensureLoaded: () => undefined,
+  currentCatalog: signal<'STASHDB' | null>('STASHDB'),
+};
 
 describe('RuntimeHealthService', () => {
   beforeEach(() => {
@@ -242,6 +250,7 @@ describe('RuntimeHealthService', () => {
           provide: SetupService,
           useValue: setupService,
         },
+        { provide: CatalogBrowseService, useValue: catalogBrowseStub },
         {
           provide: AcquisitionService,
           useValue: acquisitionService,
