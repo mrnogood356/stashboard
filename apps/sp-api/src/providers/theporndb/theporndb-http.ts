@@ -11,10 +11,20 @@ import {
 import { pauseCatalog, withCatalogSlot } from '../stashdb/catalog-rate-limit';
 import { type StashdbAdapterBaseConfig } from '../stashdb/stashdb.types';
 
-/** How long an answer is reused, like the stash-box catalogs' (ANSWER_TTL_MS). */
+/**
+ * How long a list or search is reused, like the stash-box catalogs'
+ * (ANSWER_TTL_MS): short, so new scenes show up soon.
+ */
 const ANSWER_TTL_MS = 3 * 60_000;
+/**
+ * How long one scene, performer or studio is reused: their details barely
+ * change, and pages ask for the same ones again and again.
+ */
+const ITEM_TTL_MS = 30 * 60_000;
+/** One item by id: /scenes/{id}, /jav/{id}, /performers/{id}, /sites/{id}… */
+const ITEM_PATH = /^\/(scenes|jav|performers|performer-sites|sites)\/[^/]+$/;
 /** Answers kept at most; the oldest go first. */
-const MAX_ANSWERS = 200;
+const MAX_ANSWERS = 500;
 /** After a 429, one more try only when ThePornDB asks to wait this long or less. */
 const RETRY_AFTER_429_MAX_MS = 30_000;
 
@@ -26,12 +36,15 @@ export const NOT_FOUND = Symbol('not found');
 
 /**
  * Talks to ThePornDB's REST API: the token, readable errors, waiting when
- * asked to (429, Retry-After), a short answer cache, and the catalog's
- * runtime health.
+ * asked to (429, Retry-After), an answer cache (lists for minutes, single
+ * items for half an hour), and the catalog's runtime health.
  */
 export class ThePornDbHttp {
   private readonly logger = new Logger('ThePornDB');
-  private readonly answers = new Map<string, { at: number; body: unknown }>();
+  private readonly answers = new Map<
+    string,
+    { at: number; ttl: number; body: unknown }
+  >();
   private readonly asking = new Map<string, Promise<unknown>>();
 
   constructor(private readonly runtimeHealthService: RuntimeHealthService) {}
@@ -58,7 +71,7 @@ export class ThePornDbHttp {
     }
     const key = `${url}\u0000${config.apiKey?.trim() ?? ''}`;
     const kept = this.answers.get(key);
-    if (kept && this.now() - kept.at < ANSWER_TTL_MS) {
+    if (kept && this.now() - kept.at < kept.ttl) {
       return copyOf(kept.body);
     }
     let asked = this.asking.get(key);
@@ -73,7 +86,15 @@ export class ThePornDbHttp {
     }
     const body = await asked;
     this.answers.delete(key);
-    this.answers.set(key, { at: this.now(), body });
+    this.answers.set(key, {
+      at: this.now(),
+      // "Not there" is asked again soon: it may be added.
+      ttl:
+        body !== NOT_FOUND && ITEM_PATH.test(url.pathname)
+          ? ITEM_TTL_MS
+          : ANSWER_TTL_MS,
+      body,
+    });
     while (this.answers.size > MAX_ANSWERS) {
       this.answers.delete(this.answers.keys().next().value as string);
     }

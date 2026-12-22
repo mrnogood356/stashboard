@@ -868,6 +868,34 @@ describe('ThePornDB catalog (REST)', () => {
     expect(runtimeHealthService.recordFailure).toHaveBeenCalled();
   });
 
+  it('keeps a scene for half an hour, but a list only for minutes', async () => {
+    routes[`/scenes/${SCENE_ID}`] = () => json({ data: sceneRow() });
+    routes['/tags'] = () => json(page([{ id: 1139, name: 'Pegging' }]));
+    const start = Date.now();
+    const now = jest.spyOn(Date, 'now').mockReturnValue(start);
+    try {
+      await adapter.getSceneById(SCENE_ID, tpdb);
+      await adapter.searchTags({ ...tpdb, query: 'pegging' });
+      // Ten minutes on: the scene is reused, the list asked again.
+      now.mockReturnValue(start + 10 * 60_000);
+      await adapter.getSceneById(SCENE_ID, tpdb);
+      await adapter.searchTags({ ...tpdb, query: 'pegging' });
+      expect(asked().map((url) => url.pathname)).toEqual([
+        `/scenes/${SCENE_ID}`,
+        '/tags',
+        '/tags',
+      ]);
+      // Past half an hour, the scene is asked again too.
+      now.mockReturnValue(start + 31 * 60_000);
+      await adapter.getSceneById(SCENE_ID, tpdb);
+      expect(
+        asked().filter((url) => url.pathname.startsWith('/scenes/')),
+      ).toHaveLength(2);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('reuses a recent answer instead of asking again', async () => {
     routes['/tags'] = () => json(page([{ id: 1139, name: 'Pegging' }]));
 
