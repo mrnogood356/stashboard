@@ -765,6 +765,14 @@ export class ThePornDbApi {
     }
     const cursors: Cursor[] = [];
     let total = 0;
+    // A studio's list already has its sites' scenes (Site/Parent/Network):
+    // a selected site under another selected studio would count them twice.
+    const sites = await this.selectedSites(config, studios);
+    const selected = new Set(sites.map((site) => site.id));
+    const independent = sites.filter(
+      (site) =>
+        !site.above.some((above) => above !== site.id && selected.has(above)),
+    );
     const refill = async (cursor: Cursor): Promise<void> => {
       while (cursor.buffer.length === 0 && !cursor.done) {
         const answer = await this.page(
@@ -781,18 +789,19 @@ export class ThePornDbApi {
         cursor.next += 1;
       }
     };
-    for (const studioId of studios) {
-      const filtered = await siteParams(studioId);
-      if (filtered) {
-        const cursor: Cursor = {
-          params: filtered,
-          next: 1,
-          buffer: [],
-          done: false,
-        };
-        await refill(cursor);
-        cursors.push(cursor);
-      }
+    for (const site of independent) {
+      const cursor: Cursor = {
+        params: {
+          ...params,
+          site_id: site.id,
+          site_operation: 'Site/Parent/Network',
+        },
+        next: 1,
+        buffer: [],
+        done: false,
+      };
+      await refill(cursor);
+      cursors.push(cursor);
     }
 
     const order = rowOrder(String(params.orderBy ?? ''));
@@ -813,6 +822,8 @@ export class ThePornDbApi {
         }
       }
       if (!best) {
+        // Every list ran out: what was found is the whole of it.
+        total = position;
         break;
       }
       const row = best.buffer.shift() as Row;
@@ -830,6 +841,27 @@ export class ThePornDbApi {
       position += 1;
     }
     return { rows, total };
+  }
+
+  /** Each selected studio's site number, and the numbers of those above it. */
+  private async selectedSites(
+    config: StashdbAdapterBaseConfig,
+    studioIds: readonly string[],
+  ): Promise<Array<{ id: number; above: number[] }>> {
+    const sites: Array<{ id: number; above: number[] }> = [];
+    for (const studioId of studioIds) {
+      const row = await this.siteRow(config, studioId);
+      if (typeof row?.id !== 'number') {
+        continue;
+      }
+      const above = [row.parent_id, row.network_id].filter(
+        (value): value is number => typeof value === 'number',
+      );
+      if (!sites.some((site) => site.id === row.id)) {
+        sites.push({ id: row.id, above });
+      }
+    }
+    return sites;
   }
 
   /** One of ThePornDB's pages (at most 25), and whether it's the last. */

@@ -329,6 +329,80 @@ describe('ThePornDB catalog (REST)', () => {
     );
   });
 
+  it('counts a selected site under a selected studio once, past scene 100', async () => {
+    const PARENT = 'a0000000-0000-4000-8000-000000000000';
+    const CHILD = 'b0000000-0000-4000-8000-000000000000';
+    const OTHER = 'c0000000-0000-4000-8000-000000000000';
+    routes[`/sites/${PARENT}`] = () =>
+      json({ data: { uuid: PARENT, id: 100, parent_id: null, name: 'P' } });
+    routes[`/sites/${CHILD}`] = () =>
+      json({ data: { uuid: CHILD, id: 101, parent_id: 100, name: 'C' } });
+    routes[`/sites/${OTHER}`] = () =>
+      json({ data: { uuid: OTHER, id: 200, network_id: null, name: 'O' } });
+    // 70 scenes each: three of ThePornDB's pages. The parent's list already
+    // has the child site's scenes.
+    const dateOf = (site: number, n: number) =>
+      new Date(
+        Date.UTC(2026, 11, 1) - (n * 2 + (site === 200 ? 1 : 0)) * 86_400_000,
+      )
+        .toISOString()
+        .slice(0, 10);
+    routes['/scenes'] = (url) => {
+      const site = Number(url.searchParams.get('site_id'));
+      const pageNo = Number(url.searchParams.get('page'));
+      const rows = Array.from({ length: 70 }, (_, n) =>
+        sceneRow({
+          id: `${site}00000-0000-4000-8000-${String(n).padStart(12, '0')}`,
+          date: dateOf(site, n),
+        }),
+      ).slice((pageNo - 1) * 25, pageNo * 25);
+      return json({ data: rows, meta: { total: 70, last_page: 3 } });
+    };
+
+    const result = await adapter.getScenesBySort({
+      ...tpdb,
+      page: 6,
+      perPage: 20,
+      sort: 'DATE',
+      studioIds: [PARENT, CHILD, OTHER],
+    });
+
+    const lists = asked().filter((url) => url.pathname === '/scenes');
+    expect(lists.some((url) => url.searchParams.get('site_id') === '101')).toBe(
+      false,
+    );
+    expect(result.total).toBe(140);
+    const expected = [100, 200]
+      .flatMap((site) => Array.from({ length: 70 }, (_, n) => dateOf(site, n)))
+      .sort()
+      .reverse()
+      .slice(100, 120);
+    expect(result.scenes.map((scene) => scene.releaseDate)).toEqual(expected);
+  });
+
+  it('gives the true total once the merged lists run out', async () => {
+    const A = 'd0000000-0000-4000-8000-000000000000';
+    const B = 'e0000000-0000-4000-8000-000000000000';
+    routes[`/sites/${A}`] = () =>
+      json({ data: { uuid: A, id: 300, name: 'A' } });
+    routes[`/sites/${B}`] = () =>
+      json({ data: { uuid: B, id: 400, name: 'B' } });
+    // ThePornDB counts more than it lists here (a scene on both sites, say).
+    routes['/scenes'] = () =>
+      json({ data: [sceneRow()], meta: { total: 3, last_page: 1 } });
+
+    const result = await adapter.getScenesBySort({
+      ...tpdb,
+      page: 1,
+      perPage: 24,
+      sort: 'DATE',
+      studioIds: [A, B],
+    });
+
+    expect(result.scenes).toHaveLength(1);
+    expect(result.total).toBe(1);
+  });
+
   it('keeps future-dated scenes out of every newest-first list', async () => {
     const today = new Date().toISOString().slice(0, 10);
     routes[`/performers/${PERFORMER_ID}`] = () =>
