@@ -337,6 +337,11 @@ describe('HomePageComponent', () => {
       'AND',
       'ALL',
       ['studio-1'],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      null,
     );
 
     const discoveryLink = railSectionByTitle(fixture, 'Discovery Rail').querySelector(
@@ -413,6 +418,11 @@ describe('HomePageComponent', () => {
       'AND',
       'ALL',
       ['studio-1'],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      null,
     );
     const link = (title: string) =>
       railSectionByTitle(fixture, title).querySelector('.see-all-link')?.getAttribute('href') ?? '';
@@ -421,6 +431,61 @@ describe('HomePageComponent', () => {
     expect(link('Library Rail')).toContain('sort=TITLE');
     expect(link('Library Rail')).toContain('dir=ASC');
     expect(link('Still Waiting')).toContain('/acquisition?sort=requested-desc');
+  });
+
+  it('asks the catalog a row was made for and opens See all on that catalog', async () => {
+    const tpdbRow: HomeRailConfig = {
+      id: 'rail-tpdb',
+      key: null,
+      kind: 'CUSTOM',
+      source: 'STASHDB',
+      contentType: 'SCENES',
+      title: 'ThePornDB Rail',
+      subtitle: null,
+      enabled: true,
+      sortOrder: 2,
+      editable: true,
+      deletable: true,
+      config: {
+        catalog: 'THEPORNDB',
+        sort: 'DATE',
+        direction: 'DESC',
+        favorites: null,
+        tagIds: [],
+        tagNames: [],
+        tagMode: 'OR',
+        studioIds: [],
+        studioNames: [],
+        limit: 16,
+      },
+    };
+    const { fixture, discoverService } = await renderPage({ extraRails: [tpdbRow] });
+
+    expect(discoverService.getScenesFeed).toHaveBeenCalledWith(
+      1,
+      16,
+      'DATE',
+      'DESC',
+      [],
+      undefined,
+      undefined,
+      [],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      'THEPORNDB',
+    );
+    const href =
+      railSectionByTitle(fixture, 'ThePornDB Rail')
+        .querySelector('.see-all-link')
+        ?.getAttribute('href') ?? '';
+    expect(href).toContain('provider=THEPORNDB');
+    const mainHref =
+      railSectionByTitle(fixture, 'Discovery Rail')
+        .querySelector('.see-all-link')
+        ?.getAttribute('href') ?? '';
+    expect(mainHref).not.toContain('provider=');
   });
 
   it('shows the newest sort’s scenes when an older load of the row answers last', async () => {

@@ -26,8 +26,17 @@ import {
   type HomeRailStashdbSceneSort,
   type HomeRailTagMode,
 } from './home-rail.dto';
+import {
+  CATALOG_PROVIDER_KEYS,
+  type CatalogProviderKey,
+} from '../../providers/catalog/catalog-provider.util';
 
 class HomeRailSceneConfigInputDto {
+  /** Catalog rows only: which catalog; null or left out for the main one. */
+  @IsOptional()
+  @IsIn(CATALOG_PROVIDER_KEYS)
+  catalog?: CatalogProviderKey | null;
+
   @IsString()
   @IsNotEmpty()
   sort!: HomeRailStashdbSceneSort | HomeRailStashSceneSort;

@@ -210,6 +210,23 @@
                   />
                 </div>
 
+                @if (form.source === 'STASHDB' && catalogOptions().length > 1) {
+                  <div class="control-field app-control-field">
+                    <span id="home-rail-catalog-label" class="app-control-label">Catalog</span>
+                    <p-select
+                      inputId="home-rail-catalog"
+                      ariaLabelledBy="home-rail-catalog-label"
+                      [ngModel]="form.catalog ?? 'MAIN'"
+                      (ngModelChange)="updateRailCatalog($event)"
+                      [options]="catalogOptions()"
+                      optionLabel="label"
+                      optionValue="value"
+                      [appendTo]="'body'"
+                      panelStyleClass="app-overlay-panel"
+                    />
+                  </div>
+                }
+
                 @if (form.source === 'STASHDB') {
                   <div class="control-field app-control-field">
                     <span id="home-rail-favorites-label" class="app-control-label">Favorites</span>
@@ -610,9 +627,7 @@
                                   ? 'local'
                                   : 'external'
                           "
-                          [sceneQueryParams]="
-                            isInternalSceneRoute(item) ? { returnTo: currentRouteUrl() } : null
-                          "
+                          [sceneQueryParams]="sceneLinkParams(item)"
                           [externalHref]="isInternalSceneRoute(item) ? null : item.viewUrl"
                           [playSceneId]="
                             item.source === 'STASH' ? item.id : (item.localSceneId ?? null)

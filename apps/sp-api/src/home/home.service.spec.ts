@@ -334,6 +334,53 @@ describe('HomeService', () => {
     expect(upsertMock).toHaveBeenCalledTimes(8);
   });
 
+  it('keeps the catalog a catalog row was made for, and refuses one on a library row', async () => {
+    upsertMock.mockResolvedValue({});
+    findFirstMock.mockResolvedValue(
+      buildStashRail({ id: 'built-in-3', sortOrder: 2 }),
+    );
+    createMock.mockImplementation(
+      ({ data }: { data: Record<string, unknown> }) =>
+        Promise.resolve(buildRail({ id: 'custom-2', ...data })),
+    );
+    const config = {
+      sort: 'DATE' as const,
+      direction: 'DESC' as const,
+      tagIds: [],
+      tagNames: [],
+      studioIds: [],
+      studioNames: [],
+      limit: 12,
+    };
+
+    await service.createRail({
+      source: 'STASHDB',
+      title: 'New on ThePornDB',
+      enabled: true,
+      config: { ...config, catalog: 'theporndb' as never },
+    });
+    await service.createRail({
+      source: 'STASHDB',
+      title: 'Main catalog',
+      enabled: true,
+      config: { ...config, catalog: 'NOT_A_CATALOG' as never },
+    });
+
+    const saved = createMock.mock.calls.map(
+      ([arg]) =>
+        (arg as { data: { config: { catalog: unknown } } }).data.config.catalog,
+    );
+    expect(saved).toEqual(['THEPORNDB', null]);
+    await expect(
+      service.createRail({
+        source: 'STASH',
+        title: 'Library',
+        enabled: true,
+        config: { ...config, sort: 'CREATED_AT' as const, catalog: 'FANSDB' },
+      }),
+    ).rejects.toThrow('Field catalog is not supported for STASH Home rails.');
+  });
+
   it('creates a custom StashDB scenes rail', async () => {
     upsertMock.mockResolvedValue({});
     findFirstMock.mockResolvedValue(
@@ -387,6 +434,7 @@ describe('HomeService', () => {
         subtitle: null,
         sortOrder: 3,
         config: {
+          catalog: null,
           sort: 'TRENDING',
           direction: 'ASC',
           favorites: 'ALL',

@@ -1,3 +1,4 @@
+import { type CatalogProviderKey } from '../../providers/catalog/catalog-provider.util';
 import {
   SCENE_FAVORITES_FILTER_VALUES,
   SCENE_FEED_SORT_VALUES,
@@ -60,6 +61,11 @@ export type HomeRailFavorites = SceneFavoritesFilter;
 export type HomeRailTagMode = SceneTagMatchMode;
 
 export class HomeRailStashdbSceneConfigDto {
+  /**
+   * The catalog the row's scenes come from (FansDB next to StashDB, say);
+   * null for the main catalog.
+   */
+  catalog!: CatalogProviderKey | null;
   sort!: HomeRailStashdbSceneSort;
   direction!: HomeRailDirection;
   favorites!: HomeRailFavorites | null;
