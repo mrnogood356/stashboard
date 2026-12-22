@@ -5,6 +5,7 @@ import { IndexingService } from '../src/indexing/indexing.service';
 import { INDEXING_JOB_NAMES } from '../src/indexing/indexing.model';
 import { SyncStateService } from '../src/indexing/sync-state.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import { assertDisposableDatabase } from './disposable-database';
 
 /**
  * A full library sync deletes the scenes it didn't see in Stash, but only
@@ -13,6 +14,9 @@ import type { PrismaService } from '../src/prisma/prisma.service';
  * didn't write them. Run in a real Postgres, since the guarantee is a row
  * lock: a new sync can't claim the lease between the check and the delete.
  */
+// Before any hook: the suite deletes library rows and the library lease.
+assertDisposableDatabase(process.env.DATABASE_URL);
+
 describe('Library sync: deleting gone scenes under the lease (Postgres)', () => {
   const prisma = new PrismaClient({
     adapter: new PrismaPg(
@@ -78,7 +82,15 @@ describe('Library sync: deleting gone scenes under the lease (Postgres)', () => 
     new SyncStateService(gatedPrisma),
   );
   const leases = new SyncStateService(prisma as unknown as PrismaService);
-  const deleteGone = (
+  /** Every library row that isn't this suite's: never a candidate here. */
+  const othersSeen = async () =>
+    (
+      await prisma.librarySceneIndex.findMany({
+        where: { NOT: ours },
+        select: { stashSceneId: true },
+      })
+    ).map((row) => row.stashSceneId);
+  const deleteGone = async (
     seen: string[],
     syncStartedAt: Date,
     leaseStartedAt: Date | null,
@@ -91,7 +103,11 @@ describe('Library sync: deleting gone scenes under the lease (Postgres)', () => 
           leaseStartedAt: Date | null,
         ) => Promise<number>;
       }
-    ).deleteGoneLibraryScenes(new Set(seen), syncStartedAt, leaseStartedAt);
+    ).deleteGoneLibraryScenes(
+      new Set([...seen, ...(await othersSeen())]),
+      syncStartedAt,
+      leaseStartedAt,
+    );
 
   const scene = (id: string) => ({
     stashSceneId: `e2e-lease-${id}`,

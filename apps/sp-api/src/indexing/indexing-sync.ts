@@ -1312,6 +1312,11 @@ export abstract class IndexingSync extends IndexingCore {
       if (count === null) {
         break;
       }
+      if (count > 0) {
+        // Committed: Home's kept library rows go now, even if a later chunk
+        // fails before the sync's own bump.
+        libraryChanges.bump();
+      }
       deleted += count;
     }
     return deleted;

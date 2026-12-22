@@ -1,3 +1,4 @@
+import { libraryChanges } from '../library-changes/library-changes';
 import { NotificationsService } from '../notifications/notifications.service';
 import {
   IntegrationStatus,
@@ -872,6 +873,46 @@ describe('IndexingService', () => {
       'just-added',
       'kept',
     ]);
+  });
+
+  it('tells Home the library changed after each delete chunk, though a later one fails', async () => {
+    const longAgo = new Date('2026-01-01T00:00:00.000Z');
+    // More gone scenes than one delete chunk holds.
+    const { prisma } = createPrismaMock({
+      librarySceneIndexRows: Array.from({ length: 5001 }, (_, i) => ({
+        stashSceneId: `gone-${i}`,
+        lastSyncedAt: longAgo,
+      })),
+    });
+    const transaction = prisma.$transaction as unknown as jest.Mock;
+    const firstChunk = transaction.getMockImplementation()!;
+    transaction
+      .mockImplementationOnce(firstChunk)
+      .mockRejectedValueOnce(new Error('connection lost'));
+    const service = new IndexingService(
+      prisma,
+      integrationsService,
+      catalogProviderService,
+      whisparrAdapter,
+      stashAdapter,
+      stashdbAdapter,
+      syncStateService,
+    );
+    const before = libraryChanges.version;
+
+    await expect(
+      (
+        service as unknown as {
+          deleteGoneLibraryScenes: (
+            seen: Set<string>,
+            at: Date,
+          ) => Promise<number>;
+        }
+      ).deleteGoneLibraryScenes(new Set(), new Date()),
+    ).rejects.toThrow('connection lost');
+
+    // The first chunk's deletes were committed: Home must rebuild now.
+    expect(libraryChanges.version).toBeGreaterThan(before);
   });
 
   it('leaves the deleting to a newer library sync that took over the lease', async () => {

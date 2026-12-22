@@ -5,6 +5,7 @@ import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { assertDisposableDatabase } from './disposable-database';
 
 /**
  * Boots the real app against a real, migrated Postgres (DATABASE_URL) and
@@ -572,20 +573,6 @@ describe('Stashboard API (e2e)', () => {
     await request(server).post('/api/auth/login').send(admin).expect(401);
   });
 });
-
-/** The only database names these tests may erase. */
-const DISPOSABLE_DATABASES = ['sp_e2e', 'sp_test', 'stashboard_test'];
-
-function assertDisposableDatabase(databaseUrl: string | undefined): void {
-  const name = databaseUrl
-    ? decodeURIComponent(new URL(databaseUrl).pathname.slice(1))
-    : '';
-  if (!DISPOSABLE_DATABASES.includes(name)) {
-    throw new Error(
-      `Refusing to run end-to-end tests against database "${name}": they erase it. Point DATABASE_URL at a database named ${DISPOSABLE_DATABASES.join(', ')}.`,
-    );
-  }
-}
 
 async function resetDatabase(prisma: PrismaService): Promise<void> {
   const tables = await prisma.$queryRaw<Array<{ tablename: string }>>`
