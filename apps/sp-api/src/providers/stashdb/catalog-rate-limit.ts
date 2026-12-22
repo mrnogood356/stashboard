@@ -1,12 +1,10 @@
 /**
  * Follows each catalog server's own rules. StashDB and FansDB publish no
  * limit, so their requests go straight through; JAVStash allows 60 a
- * minute, so its requests wait for room. ThePornDB's API publishes no limit
- * either, but Cloudflare turns away more than about 20 requests in 10
- * seconds (429, "error 1015", no Retry-After, lifted within about 20
- * seconds), while 90 a minute spread out is fine. So it's kept to 15 in any
- * 10 seconds. Every server is left alone while it has asked to wait (HTTP
- * 429, Retry-After).
+ * minute and ThePornDB's API 15 in any 10 seconds, so their requests wait
+ * for room. (Past ThePornDB's limit, Cloudflare answers 429 "error 1015"
+ * with no Retry-After, for about 20 seconds.) Every server is left alone
+ * while it has asked to wait (HTTP 429, Retry-After).
  */
 
 /** Servers with a limit: at most `max` requests per `windowMs`. */
