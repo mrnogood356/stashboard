@@ -755,6 +755,8 @@ export abstract class IndexingSync extends IndexingCore {
 
   protected async performLibraryProjectionSync(
     reason: string,
+    /** This run's claim on the library lease (its startedAt), if known. */
+    leaseStartedAt: Date | null = null,
   ): Promise<SyncRunSummary> {
     const [config, activeCatalogProviderKey] = await Promise.all([
       this.getStashConfig(),
@@ -809,7 +811,7 @@ export abstract class IndexingSync extends IndexingCore {
     }
 
     const [deletedRows, availabilityWrites] = await Promise.all([
-      this.deleteGoneLibraryScenes(seenSceneIds, syncStartedAt),
+      this.deleteGoneLibraryScenes(seenSceneIds, syncStartedAt, leaseStartedAt),
       this.applyLibraryAvailabilitySnapshot(
         availableActiveCatalogSceneIds,
         syncStartedAt,
@@ -1268,6 +1270,12 @@ export abstract class IndexingSync extends IndexingCore {
   protected async deleteGoneLibraryScenes(
     seenSceneIds: Set<string>,
     syncStartedAt: Date,
+    /**
+     * This run's claim on the lease. The lease row must still carry it: a
+     * sync that took over (even before this one set syncStartedAt, while it
+     * read its settings) leaves a different one.
+     */
+    leaseStartedAt: Date | null = null,
   ): Promise<number> {
     const rows = await this.prisma.librarySceneIndex.findMany({
       where: { lastSyncedAt: { lt: syncStartedAt } },
@@ -1289,8 +1297,7 @@ export abstract class IndexingSync extends IndexingCore {
           Prisma.sql`SELECT "startedAt" FROM "SyncState" WHERE "jobName" = ${INDEXING_JOB_NAMES.LIBRARY_PROJECTION} FOR UPDATE`,
         );
         if (
-          lease?.startedAt &&
-          lease.startedAt.getTime() > syncStartedAt.getTime()
+          !this.stillHoldsLibraryLease(lease, syncStartedAt, leaseStartedAt)
         ) {
           return null;
         }
@@ -1308,6 +1315,20 @@ export abstract class IndexingSync extends IndexingCore {
       deleted += count;
     }
     return deleted;
+  }
+
+  private stillHoldsLibraryLease(
+    lease: { startedAt: Date | null } | undefined,
+    syncStartedAt: Date,
+    leaseStartedAt: Date | null,
+  ): boolean {
+    const current = lease?.startedAt?.getTime() ?? null;
+    if (leaseStartedAt) {
+      // The lease row names this run's claim, or another sync has it.
+      return current === leaseStartedAt.getTime();
+    }
+    // Claim unknown (called outside a lease): none newer than this run.
+    return current === null || current <= syncStartedAt.getTime();
   }
 
   protected async applyLibraryAvailabilitySnapshot(

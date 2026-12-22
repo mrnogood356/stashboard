@@ -261,7 +261,8 @@ export class IndexingService extends IndexingSync {
             runReason: reason,
           }),
         },
-        async () => this.performLibraryProjectionSync(reason),
+        async (lease) =>
+          this.performLibraryProjectionSync(reason, lease.startedAt),
       );
     } catch (error) {
       // A failed sync leaves the library stale: the next safety sync runs.

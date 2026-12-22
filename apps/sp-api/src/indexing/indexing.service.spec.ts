@@ -738,8 +738,12 @@ describe('IndexingService', () => {
     configuredStashIntegration.apiKey = 'stash-key';
     configuredStashdbIntegration.baseUrl = 'http://stashdb.local';
     configuredStashdbIntegration.apiKey = 'stashdb-key';
+    // Runs the job under a lease whose claim isn't known.
     runWithLeaseMock.mockImplementation(
-      async (_config: unknown, handler: () => Promise<unknown>) => handler(),
+      async (
+        _config: unknown,
+        handler: (lease: { startedAt: Date | null }) => Promise<unknown>,
+      ) => handler({ startedAt: null }),
     );
     findOneMock.mockImplementation((type: IntegrationType) => {
       if (type === IntegrationType.WHISPARR) {
@@ -906,6 +910,42 @@ describe('IndexingService', () => {
 
     expect(deleted).toBe(0);
     expect(librarySceneIndexStore.has('seen-by-newer')).toBe(true);
+  });
+
+  it('runs the library sync with the lease it claimed', async () => {
+    const { prisma } = createPrismaMock({});
+    const service = new IndexingService(
+      prisma,
+      integrationsService,
+      catalogProviderService,
+      whisparrAdapter,
+      stashAdapter,
+      stashdbAdapter,
+      syncStateService,
+    );
+    const claim = new Date('2026-12-22T12:00:00.000Z');
+    runWithLeaseMock.mockImplementationOnce(
+      async (
+        _config: unknown,
+        handler: (lease: { startedAt: Date | null }) => Promise<unknown>,
+      ) => handler({ startedAt: claim }),
+    );
+    const perform = jest
+      .spyOn(
+        service as unknown as {
+          performLibraryProjectionSync: (
+            reason: string,
+            leaseStartedAt: Date | null,
+          ) => Promise<unknown>;
+        },
+        'performLibraryProjectionSync',
+      )
+      .mockResolvedValue({ processedCount: 0, updatedCount: 0 });
+
+    await service.syncLibraryProjection('manual');
+
+    // Its deletes check the lease still carries this claim.
+    expect(perform).toHaveBeenCalledWith('manual', claim);
   });
 
   it('reads the sync times before the rows they vouch for', async () => {

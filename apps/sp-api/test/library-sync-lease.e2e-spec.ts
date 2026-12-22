@@ -78,15 +78,20 @@ describe('Library sync: deleting gone scenes under the lease (Postgres)', () => 
     new SyncStateService(gatedPrisma),
   );
   const leases = new SyncStateService(prisma as unknown as PrismaService);
-  const deleteGone = (seen: string[], syncStartedAt: Date) =>
+  const deleteGone = (
+    seen: string[],
+    syncStartedAt: Date,
+    leaseStartedAt: Date | null,
+  ) =>
     (
       oldSync as unknown as {
         deleteGoneLibraryScenes: (
           seen: Set<string>,
           syncStartedAt: Date,
+          leaseStartedAt: Date | null,
         ) => Promise<number>;
       }
-    ).deleteGoneLibraryScenes(new Set(seen), syncStartedAt);
+    ).deleteGoneLibraryScenes(new Set(seen), syncStartedAt, leaseStartedAt);
 
   const scene = (id: string) => ({
     stashSceneId: `e2e-lease-${id}`,
@@ -127,8 +132,11 @@ describe('Library sync: deleting gone scenes under the lease (Postgres)', () => 
     await prisma.$disconnect();
   });
 
-  /** The old sync began a minute ago, and its lease has since run out. */
-  const leaseRunOut = async (syncStartedAt: Date) => {
+  /**
+   * The old sync claimed the lease a minute ago, and it has since run out.
+   * Gives the old sync's claim.
+   */
+  const leaseRunOut = async (syncStartedAt: Date): Promise<Date> => {
     const lease = {
       status: 'RUNNING' as const,
       startedAt: new Date(syncStartedAt.getTime() - 1_000),
@@ -139,17 +147,18 @@ describe('Library sync: deleting gone scenes under the lease (Postgres)', () => 
       create: { jobName: job, ...lease },
       update: lease,
     });
+    return lease.startedAt;
   };
 
   it('makes a new sync wait to claim the lease until the old one has deleted', async () => {
     const syncStartedAt = new Date(Date.now() - 60_000);
-    await leaseRunOut(syncStartedAt);
+    const claim = await leaseRunOut(syncStartedAt);
     let open: () => void = () => undefined;
     gate = new Promise((resolve) => (open = resolve));
     const started = new Promise<void>((resolve) => (deleteStarted = resolve));
 
     // The old sync checks the lease, then pauses before its delete.
-    const deleting = deleteGone(['e2e-lease-kept'], syncStartedAt);
+    const deleting = deleteGone(['e2e-lease-kept'], syncStartedAt, claim);
     await started;
     // A new sync tries to take the lease over meanwhile.
     let claimed = false;
@@ -171,13 +180,27 @@ describe('Library sync: deleting gone scenes under the lease (Postgres)', () => 
 
   it('leaves the deleting to a newer sync that took the lease over first', async () => {
     const syncStartedAt = new Date(Date.now() - 60_000);
-    await leaseRunOut(syncStartedAt);
+    const claim = await leaseRunOut(syncStartedAt);
     // The new sync claims the lease before the old one gets to delete.
     await expect(leases.tryAcquireLease(job, 60_000)).resolves.not.toBeNull();
 
-    await expect(deleteGone(['e2e-lease-kept'], syncStartedAt)).resolves.toBe(
-      0,
-    );
+    await expect(
+      deleteGone(['e2e-lease-kept'], syncStartedAt, claim),
+    ).resolves.toBe(0);
+    expect(await remaining()).toEqual(['e2e-lease-gone', 'e2e-lease-kept']);
+  });
+
+  it('leaves the deleting to a sync that took over while the old one read its settings', async () => {
+    // The old sync claimed the lease long ago, then waited on its settings
+    // until the lease ran out; a new sync claimed it meanwhile.
+    const oldClaim = await leaseRunOut(new Date(Date.now() - 60_000));
+    await expect(leases.tryAcquireLease(job, 60_000)).resolves.not.toBeNull();
+    // Only now does the old sync note when it began: after the new claim.
+    const syncStartedAt = new Date(Date.now() + 1_000);
+
+    await expect(
+      deleteGone(['e2e-lease-kept'], syncStartedAt, oldClaim),
+    ).resolves.toBe(0);
     expect(await remaining()).toEqual(['e2e-lease-gone', 'e2e-lease-kept']);
   });
 });
