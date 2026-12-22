@@ -260,8 +260,12 @@ export class LibrarySceneQueryService {
       andClauses.push(resolutionWhere(filters.resolution));
     }
 
+    // startsWith is a LIKE pattern: the folder's own % _ and \ are matched
+    // as they are, not as wildcards ("movies_hd" isn't "moviesXhd").
     if (filters.insideFolder) {
-      andClauses.push({ filePath: { startsWith: filters.insideFolder } });
+      andClauses.push({
+        filePath: { startsWith: likeLiteral(filters.insideFolder) },
+      });
     }
 
     if (filters.outsideFolder) {
@@ -270,7 +274,11 @@ export class LibrarySceneQueryService {
       andClauses.push({
         OR: [
           { filePath: null },
-          { NOT: { filePath: { startsWith: filters.outsideFolder } } },
+          {
+            NOT: {
+              filePath: { startsWith: likeLiteral(filters.outsideFolder) },
+            },
+          },
         ],
       });
     }
@@ -372,11 +380,21 @@ export class LibrarySceneQueryService {
  * "/data/movies/x.mp4", not "/data/movies-old/x.mp4".
  */
 export function folderPrefix(folder: string | undefined): string | null {
-  const trimmed = folder?.trim().replace(/[\\/]+$/, '');
-  if (!trimmed) {
+  const raw = folder?.trim() ?? '';
+  if (!raw) {
     return null;
+  }
+  const trimmed = raw.replace(/[\\/]+$/, '');
+  if (!trimmed) {
+    // The root itself: every path is inside it.
+    return raw.startsWith('\\') ? '\\' : '/';
   }
   const separator =
     trimmed.includes('\\') && !trimmed.includes('/') ? '\\' : '/';
   return `${trimmed}${separator}`;
+}
+
+/** Text matched as it is in a LIKE pattern (Postgres' escape is \\). */
+function likeLiteral(text: string): string {
+  return text.replace(/[\\%_]/g, (character) => `\\${character}`);
 }
