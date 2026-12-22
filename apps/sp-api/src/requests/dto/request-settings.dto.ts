@@ -44,4 +44,6 @@ export interface RequestSettingsWithProfilesResponse extends RequestSettingsResp
   rootFolders: Array<{ path: string; accessible: boolean }>;
   /** Why Whisparr's profiles couldn't be listed, if they couldn't. */
   qualityProfilesError: string | null;
+  /** Why Whisparr's root folders couldn't be listed, if only they couldn't. */
+  rootFoldersError?: string | null;
 }

@@ -37,6 +37,7 @@ export class RequestDefaultsComponent implements OnInit, OnChanges {
   protected readonly loadError = signal(false);
   protected readonly saving = signal(false);
   protected readonly profilesError = signal<string | null>(null);
+  protected readonly foldersError = signal<string | null>(null);
   protected readonly options = signal<ProfileOption[]>([]);
   protected readonly selected = signal<number | null>(null);
   protected readonly folderOptions = signal<FolderOption[]>([]);
@@ -83,6 +84,7 @@ export class RequestDefaultsComponent implements OnInit, OnChanges {
             : null,
         );
         this.profilesError.set(settings.qualityProfilesError ?? null);
+        this.foldersError.set(settings.rootFoldersError ?? null);
         this.loaded.set(true);
       },
       error: () => this.loadError.set(true),

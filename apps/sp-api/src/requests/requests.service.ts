@@ -501,32 +501,46 @@ export class RequestsService {
    */
   async getRequestSettings(): Promise<RequestSettingsWithProfilesResponse> {
     const settings = await this.requestSettings.get();
+    const why = (error: unknown, fallback: string) =>
+      error instanceof Error ? error.message : fallback;
+    let whisparrConfig: { baseUrl: string; apiKey: string | null };
     try {
-      const whisparrConfig = await this.getWhisparrConfig();
-      const [qualityProfiles, rootFolders] = await Promise.all([
-        this.whisparrAdapter.getQualityProfiles(whisparrConfig),
-        this.whisparrAdapter.getRootFolders(whisparrConfig),
-      ]);
-      return {
-        ...settings,
-        qualityProfiles: qualityProfiles.map(({ id, name }) => ({ id, name })),
-        rootFolders: rootFolders.map(({ path, accessible }) => ({
-          path,
-          accessible,
-        })),
-        qualityProfilesError: null,
-      };
+      whisparrConfig = await this.getWhisparrConfig();
     } catch (error) {
       return {
         ...settings,
         qualityProfiles: [],
         rootFolders: [],
-        qualityProfilesError:
-          error instanceof Error
-            ? error.message
-            : 'Couldn’t read Whisparr’s quality profiles.',
+        qualityProfilesError: why(
+          error,
+          'Couldn’t read Whisparr’s quality profiles.',
+        ),
       };
     }
+    // Each list on its own: one Whisparr can't give leaves the other usable.
+    const [profiles, folders] = await Promise.allSettled([
+      this.whisparrAdapter.getQualityProfiles(whisparrConfig),
+      this.whisparrAdapter.getRootFolders(whisparrConfig),
+    ]);
+    return {
+      ...settings,
+      qualityProfiles:
+        profiles.status === 'fulfilled'
+          ? profiles.value.map(({ id, name }) => ({ id, name }))
+          : [],
+      rootFolders:
+        folders.status === 'fulfilled'
+          ? folders.value.map(({ path, accessible }) => ({ path, accessible }))
+          : [],
+      qualityProfilesError:
+        profiles.status === 'rejected'
+          ? why(profiles.reason, 'Couldn’t read Whisparr’s quality profiles.')
+          : null,
+      rootFoldersError:
+        folders.status === 'rejected'
+          ? why(folders.reason, 'Couldn’t read Whisparr’s root folders.')
+          : null,
+    };
   }
 
   async getWhisparrConfig(): Promise<{

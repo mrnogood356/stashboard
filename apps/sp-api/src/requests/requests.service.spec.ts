@@ -239,6 +239,18 @@ describe('RequestsService', () => {
     expect(off.qualityProfilesError).toContain('disabled');
   });
 
+  it('keeps Whisparr’s profiles for Settings when only its folders can’t be listed', async () => {
+    getQualityProfilesMock.mockResolvedValue([{ id: 4, name: 'HD-1080p' }]);
+    getRootFoldersMock.mockRejectedValue(new Error('rootfolder timed out'));
+
+    await expect(service.getRequestSettings()).resolves.toMatchObject({
+      qualityProfiles: [{ id: 4, name: 'HD-1080p' }],
+      qualityProfilesError: null,
+      rootFolders: [],
+      rootFoldersError: 'rootfolder timed out',
+    });
+  });
+
   it('starts a movie in the movie folder from Settings while Whisparr can reach it', async () => {
     getRootFoldersMock.mockResolvedValue([
       { id: 1, path: '/data/scenes', accessible: true },

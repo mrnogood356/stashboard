@@ -121,6 +121,7 @@ export class MoviesService {
         alreadyExists: true,
         movieId: movie.id,
         whisparrMovieId: existing.movieId,
+        whisparrState: existing.hasFile ? 'IN_LIBRARY' : 'WANTED',
       };
     }
 
@@ -157,6 +158,7 @@ export class MoviesService {
       alreadyExists: false,
       movieId: movie.id,
       whisparrMovieId: created.movieId ?? null,
+      whisparrState: 'WANTED',
     };
   }
 

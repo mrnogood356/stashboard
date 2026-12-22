@@ -218,6 +218,7 @@ export interface RequestSettings {
   /** Whisparr's root folders to choose from; empty when it can't be asked. */
   rootFolders?: Array<{ path: string; accessible: boolean }>;
   qualityProfilesError?: string | null;
+  rootFoldersError?: string | null;
 }
 
 export interface SubmitSceneRequestPayload {

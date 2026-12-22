@@ -3,7 +3,11 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { Subscription } from 'rxjs';
 import { MoviesService } from '../../core/api/movies.service';
-import { MovieDetails, movieStateLabel } from '../../core/api/movies.types';
+import {
+  MovieDetails,
+  SubmitMovieRequestResponse,
+  movieStateLabel,
+} from '../../core/api/movies.types';
 import { describeMutationError } from '../../shared/integration-repair/integration-repair.utils';
 import { SceneRequestModalComponent } from '../../shared/scene-request-modal/scene-request-modal.component';
 import { SkeletonComponent } from '../../shared/skeleton/skeleton.component';
@@ -31,10 +35,7 @@ export class MoviePageComponent implements OnInit {
   protected readonly stateLabel = computed(() =>
     movieStateLabel(this.movie()?.whisparrState ?? null),
   );
-  protected readonly canRequest = computed(() => {
-    const movie = this.movie();
-    return movie?.whisparr === 'OK' && movie.whisparrState === 'NONE';
-  });
+  protected readonly canRequest = computed(() => this.movie()?.whisparrState === 'NONE');
   protected readonly minutes = computed(() => {
     const seconds = this.movie()?.duration;
     return seconds ? Math.round(seconds / 60) : null;
@@ -51,9 +52,16 @@ export class MoviePageComponent implements OnInit {
     this.load(this.route.snapshot.paramMap.get('movieId') ?? '');
   }
 
-  protected onRequested(): void {
+  /** Where the movie is in Whisparr now: In library when it already had it. */
+  protected onRequested(result: SubmitMovieRequestResponse): void {
     this.movie.update((movie) =>
-      movie && movie.whisparrState === 'NONE' ? { ...movie, whisparrState: 'WANTED' } : movie,
+      movie && movie.id === result.movieId
+        ? {
+            ...movie,
+            whisparrState: result.whisparrState,
+            whisparrMovieId: result.whisparrMovieId,
+          }
+        : movie,
     );
   }
 

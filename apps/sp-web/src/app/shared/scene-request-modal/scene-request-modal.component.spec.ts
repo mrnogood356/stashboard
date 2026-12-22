@@ -40,6 +40,10 @@ describe('SceneRequestModalComponent', () => {
             submitSceneRequest,
           },
         },
+        {
+          provide: MoviesService,
+          useValue: { getRequestOptions: vi.fn(), submitRequest: vi.fn() },
+        },
         { provide: AppNotificationsService, useValue: notifications },
       ],
     }).compileComponents();
@@ -88,7 +92,15 @@ describe('SceneRequestModalComponent', () => {
           tags: [],
         }),
       ),
-      submitRequest: vi.fn().mockReturnValue(of({ accepted: true, alreadyExists: false })),
+      submitRequest: vi.fn().mockReturnValue(
+        of({
+          accepted: true,
+          alreadyExists: true,
+          movieId: 'movie-1',
+          whisparrMovieId: 5,
+          whisparrState: 'IN_LIBRARY',
+        }),
+      ),
     };
     await TestBed.configureTestingModule({
       imports: [SceneRequestModalComponent],
@@ -105,9 +117,12 @@ describe('SceneRequestModalComponent', () => {
     component.open = true;
     component.sceneId = 'movie-1';
     component.ngOnChanges();
+    const added = vi.fn();
+    component.movieAdded.subscribe(added);
     component.submitRequest();
 
     expect(movies.getRequestOptions).toHaveBeenCalledWith('movie-1');
+    expect(added).toHaveBeenCalledWith(expect.objectContaining({ whisparrState: 'IN_LIBRARY' }));
     expect(movies.submitRequest).toHaveBeenCalledWith('movie-1', {
       monitored: true,
       rootFolderPath: '/data/movies',
@@ -120,6 +135,14 @@ describe('SceneRequestModalComponent', () => {
     expect(notifications.success).toHaveBeenCalledWith(
       'Added to Whisparr',
       'Whisparr looks for the movie.',
+    );
+
+    // Without Search Immediately, it doesn't say Whisparr is looking.
+    component.requestForm.controls.searchForMovie.setValue(false);
+    component.submitRequest();
+    expect(notifications.success).toHaveBeenLastCalledWith(
+      'Added to Whisparr',
+      'Whisparr has the movie now.',
     );
   });
 

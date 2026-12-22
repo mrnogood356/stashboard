@@ -80,8 +80,9 @@ p {
 }
 
 .state-chip.is-owned {
-  background: var(--success-color, #2e7d32);
-  color: #fff;
+  // Dark text on the bright green: readable in both themes.
+  background: var(--success-color, #34c759);
+  color: #062b12;
 }
 
 .note {

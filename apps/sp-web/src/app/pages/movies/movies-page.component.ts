@@ -7,6 +7,7 @@ import {
   MovieItem,
   MovieSort,
   MovieWhisparrStatus,
+  SubmitMovieRequestResponse,
   movieStateLabel,
 } from '../../core/api/movies.types';
 import {
@@ -123,8 +124,13 @@ export class MoviesPageComponent implements OnInit {
     this.load(true);
   }
 
+  /**
+   * A movie Whisparr was asked about and doesn't have. One loaded while
+   * Whisparr wasn't answering has no state, so it can't be added from here;
+   * its own page asks again.
+   */
   protected canRequest(movie: MovieItem): boolean {
-    return this.whisparr() === 'OK' && movie.whisparrState === 'NONE';
+    return movie.whisparrState === 'NONE';
   }
 
   protected openRequest(movie: MovieItem): void {
@@ -135,12 +141,19 @@ export class MoviesPageComponent implements OnInit {
     this.requesting.set(null);
   }
 
-  /** Added: the card says so without loading the list again. */
-  protected onRequested(movieId: string): void {
+  /**
+   * Added: the card says where it is in Whisparr now, without loading the
+   * list again (In library when Whisparr already had it downloaded).
+   */
+  protected onRequested(result: SubmitMovieRequestResponse): void {
     this.items.update((items) =>
       items.map((item) =>
-        item.id === movieId && item.whisparrState === 'NONE'
-          ? { ...item, whisparrState: 'WANTED' }
+        item.id === result.movieId
+          ? {
+              ...item,
+              whisparrState: result.whisparrState,
+              whisparrMovieId: result.whisparrMovieId,
+            }
           : item,
       ),
     );

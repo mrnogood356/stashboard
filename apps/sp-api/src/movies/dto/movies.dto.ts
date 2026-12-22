@@ -74,4 +74,6 @@ export interface SubmitMovieRequestResponseDto {
   alreadyExists: boolean;
   movieId: string;
   whisparrMovieId: number | null;
+  /** Where the movie is in Whisparr now: one it already had may be downloaded. */
+  whisparrState: Exclude<MovieWhisparrState, 'NONE'>;
 }

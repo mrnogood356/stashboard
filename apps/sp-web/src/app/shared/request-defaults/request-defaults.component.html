@@ -45,5 +45,8 @@
     @if (profilesError(); as error) {
       <p class="hint">Whisparr’s profiles couldn’t be listed: {{ error }}</p>
     }
+    @if (foldersError(); as error) {
+      <p class="hint">Whisparr’s folders couldn’t be listed: {{ error }}</p>
+    }
   }
 </section>

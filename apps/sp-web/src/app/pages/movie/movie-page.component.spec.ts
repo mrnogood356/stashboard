@@ -70,6 +70,20 @@ describe('MoviePageComponent', () => {
       '/movies?studio=site-1&studioName=DBM%20Video',
     );
     expect(root.querySelector('[data-testid="movie-want"]')).toBeTruthy();
+    // Performers open from ThePornDB, even while the main catalog is down.
+    expect(root.querySelector('a.chip')?.getAttribute('href')).toBe(
+      '/performer/p1?provider=THEPORNDB',
+    );
+
+    // Added, but Whisparr already had it downloaded.
+    (fixture.componentInstance as any).onRequested({
+      movieId: 'movie-1',
+      whisparrState: 'IN_LIBRARY',
+      whisparrMovieId: 3,
+    });
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="movie-state"]')?.textContent).toContain('In library');
+    expect(root.querySelector('[data-testid="movie-want"]')).toBeNull();
 
     // A trailer that won't play is hidden, not left broken.
     root.querySelector('video')?.dispatchEvent(new Event('error'));

@@ -131,6 +131,6 @@
     [sceneTitle]="requesting()?.title ?? null"
     [sceneImageUrl]="requesting()?.imageUrl ?? null"
     (closed)="closeRequest()"
-    (submitted)="onRequested($event)"
+    (movieAdded)="onRequested($event)"
   />
 </main>

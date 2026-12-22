@@ -45,9 +45,15 @@ p {
   border-radius: 14px;
 }
 
+.movie-link {
+  // Above the cover, so tapping the cover opens the movie too.
+  z-index: 1;
+}
+
 .movie-link:focus-visible {
+  // Inside the card: it hides what spills over its rounded corners.
   outline: 2px solid var(--focus-ring);
-  outline-offset: 3px;
+  outline-offset: -3px;
 }
 
 .movie-cover {
@@ -79,8 +85,9 @@ p {
 }
 
 .movie-state.is-owned {
-  background: var(--success-color, #2e7d32);
-  color: #fff;
+  // Dark text on the bright green: readable in both themes.
+  background: var(--success-color, #34c759);
+  color: #062b12;
 }
 
 .movie-meta {
@@ -108,7 +115,7 @@ p {
 
 .movie-want {
   position: relative;
-  z-index: 1;
+  z-index: 2;
   justify-self: start;
   margin-top: 0.2rem;
 }

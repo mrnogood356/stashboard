@@ -21,6 +21,7 @@ import { Select } from 'primeng/select';
 import { ToggleSwitch } from 'primeng/toggleswitch';
 import { DiscoverService } from '../../core/api/discover.service';
 import { MoviesService } from '../../core/api/movies.service';
+import type { SubmitMovieRequestResponse } from '../../core/api/movies.types';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import {
   OwnedCopy,
@@ -80,6 +81,8 @@ export class SceneRequestModalComponent implements OnChanges, OnDestroy {
 
   @Output() closed = new EventEmitter<void>();
   @Output() submitted = new EventEmitter<string>();
+  /** A movie was added, with where it is in Whisparr now (it may have had it). */
+  @Output() movieAdded = new EventEmitter<SubmitMovieRequestResponse>();
 
   protected readonly requestOptionsLoading = signal(false);
   protected readonly requestOptionsError = signal<string | null>(null);
@@ -229,7 +232,7 @@ export class SceneRequestModalComponent implements OnChanges, OnDestroy {
       tags: this.requestForm.controls.tags.value,
     };
     const movie = this.kind === 'movie';
-    const submit$: Observable<unknown> = movie
+    const submit$: Observable<SubmitMovieRequestResponse | unknown> = movie
       ? this.moviesService.submitRequest(currentSceneId, payload)
       : this.discoverService.submitSceneRequest(currentSceneId, payload);
     submit$
@@ -239,9 +242,15 @@ export class SceneRequestModalComponent implements OnChanges, OnDestroy {
         }),
       )
       .subscribe({
-        next: () => {
+        next: (response) => {
           if (movie) {
-            this.notifications.success('Added to Whisparr', 'Whisparr looks for the movie.');
+            this.notifications.success(
+              'Added to Whisparr',
+              payload.searchForMovie
+                ? 'Whisparr looks for the movie.'
+                : 'Whisparr has the movie now.',
+            );
+            this.movieAdded.emit(response as SubmitMovieRequestResponse);
           } else {
             this.notifications.success('Added to Wanted', 'Track progress on Acquisition.');
           }

@@ -797,7 +797,11 @@ export class ThePornDbApi {
     if (text) {
       params.q = text;
     }
-    this.startToday(params);
+    // Some movies are dated years ahead (3024): whatever the order, only
+    // ones released by today are listed.
+    const today = this.today();
+    params.date = today;
+    params.date_operation = '<=';
     const listing = await this.sceneList(
       config,
       '/movies',
@@ -808,8 +812,8 @@ export class ThePornDbApi {
     );
     return {
       total: listing.total,
-      movies: this.withoutFuture(listing.rows, params).flatMap((row) => {
-        const movie = toMovie(row);
+      movies: listing.rows.flatMap((row) => {
+        const movie = isAfter(text_(row.date), today) ? null : toMovie(row);
         return movie ? [movie] : [];
       }),
     };

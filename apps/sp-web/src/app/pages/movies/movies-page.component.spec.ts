@@ -121,6 +121,24 @@ describe('MoviesPageComponent', () => {
     expect(cards[0].querySelector('a')?.getAttribute('href')).toBe('/movie/a');
   });
 
+  it('keeps adding the movies Whisparr answered for when it stops answering', async () => {
+    const getMovies = vi
+      .fn()
+      .mockReturnValueOnce(of(feed([movie('a')], { hasMore: true, whisparr: 'OK' })))
+      .mockReturnValueOnce(
+        of(feed([movie('b', { whisparrState: null })], { whisparr: 'UNAVAILABLE' })),
+      );
+    const { root, fixture } = await render(getMovies);
+    (root.querySelector('[data-testid="movies-more"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    const cards = Array.from(root.querySelectorAll('[data-testid="movie-card"]'));
+    expect(cards.map((card) => !!card.querySelector('[data-testid="movie-want"]'))).toEqual([
+      true,
+      false,
+    ]);
+  });
+
   it('shows more, and offers no adding while Whisparr isn’t answering', async () => {
     const getMovies = vi
       .fn()
@@ -142,12 +160,18 @@ describe('MoviesPageComponent', () => {
     expect(root.querySelector('[data-testid="movies-more"]')).toBeNull();
   });
 
-  it('marks a movie wanted once it was added, and says why a list didn’t load', async () => {
-    const getMovies = vi.fn().mockReturnValue(of(feed([movie('a')])));
+  it('shows where an added movie is in Whisparr, and says why a list didn’t load', async () => {
+    const getMovies = vi.fn().mockReturnValue(of(feed([movie('a'), movie('b')])));
     const { root, fixture } = await render(getMovies);
-    (fixture.componentInstance as any).onRequested('a');
+    const component = fixture.componentInstance as any;
+    component.onRequested({ movieId: 'a', whisparrState: 'WANTED', whisparrMovieId: 9 });
+    // Whisparr already had this one downloaded.
+    component.onRequested({ movieId: 'b', whisparrState: 'IN_LIBRARY', whisparrMovieId: 8 });
     fixture.detectChanges();
-    expect(root.querySelector('[data-testid="movie-state"]')?.textContent).toBe('Wanted');
+    expect(
+      Array.from(root.querySelectorAll('[data-testid="movie-state"]')).map((el) => el.textContent),
+    ).toEqual(['Wanted', 'In library']);
+    expect(root.querySelector('[data-testid="movie-want"]')).toBeNull();
 
     TestBed.resetTestingModule();
     const failing = vi.fn().mockReturnValue(

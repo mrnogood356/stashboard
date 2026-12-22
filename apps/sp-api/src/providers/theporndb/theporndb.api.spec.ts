@@ -639,6 +639,39 @@ describe('ThePornDB catalog (REST)', () => {
     ]);
   });
 
+  it('leaves out movies dated in the future whatever the order', async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    routes['/movies'] = () =>
+      json(
+        page([
+          sceneRow({ id: '11111111-1111-4111-8111-111111111111' }),
+          sceneRow({
+            id: '22222222-2222-4222-8222-222222222222',
+            date: '3024-01-03',
+          }),
+        ]),
+      );
+
+    for (const [sort, direction] of [
+      ['CREATED_AT', 'DESC'],
+      ['DATE', 'ASC'],
+    ] as const) {
+      const result = await adapter.getMovies(tpdb, {
+        page: 1,
+        perPage: 24,
+        sort,
+        direction,
+      });
+      expect(result.movies.map((movie) => movie.id)).toEqual([
+        '11111111-1111-4111-8111-111111111111',
+      ]);
+    }
+    for (const url of asked().filter((u) => u.pathname === '/movies')) {
+      expect(url.searchParams.get('date')).toBe(today);
+      expect(url.searchParams.get('date_operation')).toBe('<=');
+    }
+  });
+
   it('opens a movie with its description, back cover and trailer', async () => {
     const movieId = '3233969a-2ff0-42ae-9398-54dc699e4f2b';
     routes[`/movies/${movieId}`] = () =>

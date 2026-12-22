@@ -178,6 +178,7 @@ describe('MoviesService', () => {
       alreadyExists: false,
       movieId: MOVIE_ID.toUpperCase(),
       whisparrMovieId: 99,
+      whisparrState: 'WANTED',
     });
   });
 
@@ -185,7 +186,12 @@ describe('MoviesService', () => {
     const result = await service.submitRequest(MOVIE_ID, request);
 
     expect(whisparr.createMovie).not.toHaveBeenCalled();
-    expect(result).toMatchObject({ alreadyExists: true, whisparrMovieId: 41 });
+    // Whisparr already has it downloaded: it says so, not Wanted.
+    expect(result).toMatchObject({
+      alreadyExists: true,
+      whisparrMovieId: 41,
+      whisparrState: 'IN_LIBRARY',
+    });
   });
 
   it('gives the request sheet Whisparr’s choices for a movie', async () => {

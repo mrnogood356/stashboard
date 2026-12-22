@@ -98,7 +98,13 @@
             <h2>Performers</h2>
             <div class="chips">
               @for (performer of movie.performers; track performer.id) {
-                <a class="chip" [routerLink]="['/performer', performer.id]">{{ performer.name }}</a>
+                <!-- A ThePornDB performer: their page asks ThePornDB, whatever the catalog. -->
+                <a
+                  class="chip"
+                  [routerLink]="['/performer', performer.id]"
+                  [queryParams]="{ provider: 'THEPORNDB' }"
+                  >{{ performer.name }}</a
+                >
               }
             </div>
           </section>
@@ -124,7 +130,7 @@
       [sceneTitle]="movie.title"
       [sceneImageUrl]="movie.imageUrl"
       (closed)="requestOpen.set(false)"
-      (submitted)="onRequested()"
+      (movieAdded)="onRequested($event)"
     />
   }
 </main>
