@@ -75,6 +75,32 @@ describe('CatalogBrowseService', () => {
     }
   });
 
+  it('keeps Home on the main catalog even with a catalog in its address', async () => {
+    @Component({ template: '' })
+    class Blank {}
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([
+          { path: 'home', component: Blank },
+          { path: 'scene/:id', component: Blank },
+        ]),
+      ],
+    });
+    const browse = TestBed.inject(CatalogBrowseService);
+    browse.ensureLoaded();
+    TestBed.inject(HttpTestingController).expectOne('/api/catalog/providers').flush(withThePornDb);
+    const router = TestBed.inject(Router);
+
+    await router.navigateByUrl('/home?provider=THEPORNDB');
+    expect(browse.providerForRequest()).toBeNull();
+
+    // A scene opened with a catalog in its address still uses it.
+    await router.navigateByUrl('/scene/1?provider=THEPORNDB');
+    expect(browse.providerForRequest()).toBe('THEPORNDB');
+  });
+
   it('asks once while an answer is on its way, keeping what it knows', () => {
     const { browse, http } = setup();
 

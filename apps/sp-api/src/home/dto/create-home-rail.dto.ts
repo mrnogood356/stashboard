@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsArray,
   IsBoolean,
@@ -32,8 +32,14 @@ import {
 } from '../../providers/catalog/catalog-provider.util';
 
 class HomeRailSceneConfigInputDto {
-  /** Catalog rows only: which catalog; null or left out for the main one. */
+  /**
+   * Catalog rows only: which catalog; null or left out for the main one.
+   * Any letter case is taken; a name that isn't a catalog is refused.
+   */
   @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim().toUpperCase() : value,
+  )
   @IsIn(CATALOG_PROVIDER_KEYS)
   catalog?: CatalogProviderKey | null;
 

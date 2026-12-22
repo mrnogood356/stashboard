@@ -516,7 +516,9 @@
                       <a
                         class="featured-button"
                         [routerLink]="commands"
-                        [queryParams]="{ returnTo: currentRouteUrl() }"
+                        [queryParams]="
+                          sceneLinkParams(slide.item) ?? { returnTo: currentRouteUrl() }
+                        "
                         [attr.tabindex]="i === featuredIndex() ? null : -1"
                       >
                         <i class="pi pi-info-circle" aria-hidden="true"></i>
@@ -628,6 +630,7 @@
                                   : 'external'
                           "
                           [sceneQueryParams]="sceneLinkParams(item)"
+                          [studioQueryParams]="sceneLinkParams(item)"
                           [externalHref]="isInternalSceneRoute(item) ? null : item.viewUrl"
                           [playSceneId]="
                             item.source === 'STASH' ? item.id : (item.localSceneId ?? null)

@@ -29,6 +29,7 @@ import {
   catchError,
   debounceTime,
   distinctUntilChanged,
+  filter,
   finalize,
   forkJoin,
   map,
@@ -914,6 +915,9 @@ export class HomePageComponent implements OnInit, OnDestroy {
     this.studioOptions.set([]);
     this.rebuildRailFormTagSelectOptions([]);
     this.rebuildRailFormStudioSelectOptions([]);
+    // Search what was typed again, in the new catalog.
+    this.tagSearchTerms.next(this.tagSearchTerm());
+    this.studioSearchTerms.next(this.studioSearchTerm());
   }
 
   /** A row's scene links open the scene in the catalog it came from. */
@@ -1590,10 +1594,10 @@ export class HomePageComponent implements OnInit, OnDestroy {
   private setupTagSearch(): void {
     this.tagSearchSubscription = this.tagSearchTerms
       .pipe(
-        map((value) => value.trim()),
+        map((value) => ({ query: value.trim(), scope: this.railSearchScope() })),
         debounceTime(HomePageComponent.SEARCH_DEBOUNCE_MS),
-        distinctUntilChanged(),
-        switchMap((query) => {
+        distinctUntilChanged((a, b) => a.query === b.query && a.scope === b.scope),
+        switchMap(({ query, scope }) => {
           if (!query) {
             this.tagOptions.set([]);
             this.tagSearchError.set(null);
@@ -1605,6 +1609,8 @@ export class HomePageComponent implements OnInit, OnDestroy {
           this.tagSearchError.set(null);
 
           return this.searchRailTags(query).pipe(
+            // An answer for a catalog the row no longer uses must not fill the picker.
+            filter(() => this.railSearchScope() === scope),
             catchError(() => {
               this.tagSearchError.set('Failed to load tag options.');
               return of<SceneTagOption[]>([]);
@@ -1624,10 +1630,10 @@ export class HomePageComponent implements OnInit, OnDestroy {
   private setupStudioSearch(): void {
     this.studioSearchSubscription = this.studioSearchTerms
       .pipe(
-        map((value) => value.trim()),
+        map((value) => ({ query: value.trim(), scope: this.railSearchScope() })),
         debounceTime(HomePageComponent.SEARCH_DEBOUNCE_MS),
-        distinctUntilChanged(),
-        switchMap((query) => {
+        distinctUntilChanged((a, b) => a.query === b.query && a.scope === b.scope),
+        switchMap(({ query, scope }) => {
           if (!query) {
             this.studioOptions.set([]);
             this.studioSearchError.set(null);
@@ -1639,6 +1645,8 @@ export class HomePageComponent implements OnInit, OnDestroy {
           this.studioSearchError.set(null);
 
           return this.searchRailStudios(query).pipe(
+            // An answer for a catalog the row no longer uses must not fill the picker.
+            filter(() => this.railSearchScope() === scope),
             catchError(() => {
               this.studioSearchError.set('Failed to load studio options.');
               return of<PerformerStudioOption[]>([]);
@@ -1831,6 +1839,12 @@ export class HomePageComponent implements OnInit, OnDestroy {
     }
 
     return labels.length > 0 ? `Stash Local ${labels.join(' + ')}` : null;
+  }
+
+  /** Where the row editor's tag and studio searches look: the library or one catalog. */
+  private railSearchScope(): string {
+    const form = this.railForm();
+    return form?.source === 'STASH' ? 'STASH' : (form?.catalog ?? 'MAIN');
   }
 
   private searchRailTags(query: string) {

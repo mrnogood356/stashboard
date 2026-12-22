@@ -488,6 +488,47 @@ describe('HomePageComponent', () => {
     expect(mainHref).not.toContain('provider=');
   });
 
+  it('opens Details and the studio of a ThePornDB scene on ThePornDB', async () => {
+    const { fixture } = await renderPage({
+      discoverFeed: buildDiscoverFeed([buildDiscoveryItem({ id: 'tpdb-1', source: 'THEPORNDB' })]),
+    });
+    const section = railSectionByTitle(fixture, 'Discovery Rail');
+
+    const studioHref = section.querySelector('.studio-badge-link')?.getAttribute('href') ?? '';
+    expect(studioHref).toContain('/studio/studio-1');
+    expect(studioHref).toContain('provider=THEPORNDB');
+    const details = [...fixture.nativeElement.querySelectorAll('.featured-button')].find(
+      (link: HTMLElement) => link.textContent?.includes('Details'),
+    ) as HTMLElement | undefined;
+    expect(details?.getAttribute('href')).toContain('/scene/tpdb-1');
+    expect(details?.getAttribute('href')).toContain('provider=THEPORNDB');
+  });
+
+  it('keeps a tag search answer from the old catalog out of the picker', async () => {
+    const { fixture, discoverService } = await renderPage();
+    const component = fixture.componentInstance as any;
+    const mainAnswer = new Subject<{ id: string; name: string }[]>();
+    discoverService.searchSceneTags
+      .mockReturnValueOnce(mainAnswer)
+      .mockReturnValueOnce(of([{ id: 'tpdb-tag', name: 'Anal' }]));
+    const wait = () => new Promise((resolve) => setTimeout(resolve, 300));
+
+    component.openEditor();
+    component.openCreateRailForm();
+    component.onRailFormTagFilterChanged('anal');
+    await wait();
+    expect(discoverService.searchSceneTags).toHaveBeenCalledWith('anal', null);
+
+    component.updateRailCatalog('THEPORNDB');
+    mainAnswer.next([{ id: 'main-tag', name: 'Anal' }]);
+    expect(component.tagOptions()).toEqual([]);
+
+    // What was typed is searched again in the new catalog.
+    await wait();
+    expect(discoverService.searchSceneTags).toHaveBeenLastCalledWith('anal', 'THEPORNDB');
+    expect(component.tagOptions()).toEqual([{ id: 'tpdb-tag', name: 'Anal' }]);
+  });
+
   it('shows the newest sort’s scenes when an older load of the row answers last', async () => {
     const { fixture, homeService } = await renderPage();
     const page = fixture.componentInstance as unknown as {
