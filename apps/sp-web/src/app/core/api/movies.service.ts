@@ -31,6 +31,12 @@ export class MoviesService {
     if (query.direction) {
       params = params.set('direction', query.direction);
     }
+    if (query.tagIds?.length) {
+      params = params.set('tagIds', query.tagIds.join(','));
+      if (query.tagIds.length > 1 && query.tagMode) {
+        params = params.set('tagMode', query.tagMode);
+      }
+    }
     return this.http.get<MovieFeedResponse>('/api/movies', { params });
   }
 

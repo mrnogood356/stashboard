@@ -46,7 +46,11 @@ function feed(items: MovieItem[], overrides: Partial<MovieFeedResponse> = {}): M
 describe('MoviesPageComponent', () => {
   afterEach(() => TestBed.resetTestingModule());
 
-  async function render(getMovies: ReturnType<typeof vi.fn>, params: Record<string, string> = {}) {
+  async function render(
+    getMovies: ReturnType<typeof vi.fn>,
+    params: Record<string, string> = {},
+    searchSceneTags = vi.fn().mockReturnValue(of([])),
+  ) {
     const query = new BehaviorSubject(convertToParamMap(params));
     await TestBed.configureTestingModule({
       imports: [MoviesPageComponent],
@@ -60,7 +64,7 @@ describe('MoviesPageComponent', () => {
           },
         },
         { provide: MoviesService, useValue: { getMovies } },
-        { provide: DiscoverService, useValue: {} },
+        { provide: DiscoverService, useValue: { searchSceneTags } },
         {
           provide: CatalogBrowseService,
           useValue: {
@@ -105,6 +109,8 @@ describe('MoviesPageComponent', () => {
       studioId: 'site-1',
       sort: 'DATE',
       direction: 'ASC',
+      tagIds: [],
+      tagMode: 'OR',
     });
     expect(root.querySelector('[data-testid="movies-total"]')?.textContent).toContain('5,477');
     expect(root.querySelector('[data-testid="movies-studio"]')?.textContent).toContain('DBM Video');
@@ -189,6 +195,53 @@ describe('MoviesPageComponent', () => {
     expect(second.root.querySelector('[data-testid="movies-error"]')?.textContent).toContain(
       'set it up in Settings',
     );
+  });
+
+  it('filters by the categories in the address, all of them when asked', async () => {
+    const getMovies = vi.fn().mockReturnValue(of(feed([movie('a')])));
+    const { root } = await render(getMovies, {
+      tags: '895,1139',
+      tagNames: 'All%20Sex,Pegging%2C%20Strap',
+      all: '1',
+    });
+
+    expect(getMovies).toHaveBeenCalledWith(
+      expect.objectContaining({ tagIds: ['895', '1139'], tagMode: 'AND' }),
+    );
+    expect(root.querySelector('[data-testid="movies-category"]')?.textContent).toContain(
+      'All Sex +1',
+    );
+    expect(
+      root.querySelector('[data-testid="movies-match-all"]')?.getAttribute('aria-pressed'),
+    ).toBe('true');
+  });
+
+  it('finds categories on ThePornDB and puts the picked ones in the address', async () => {
+    vi.useFakeTimers();
+    try {
+      const searchSceneTags = vi
+        .fn()
+        .mockReturnValue(of([{ id: '895', name: 'All Sex', description: null, aliases: [] }]));
+      const getMovies = vi.fn().mockReturnValue(of(feed([movie('a')])));
+      const { fixture } = await render(getMovies, {}, searchSceneTags);
+      const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+      const component = fixture.componentInstance as any;
+
+      component.onCategorySearched('all s');
+      vi.advanceTimersByTime(300);
+      expect(searchSceneTags).toHaveBeenCalledWith('all s', 'THEPORNDB');
+      expect(component.categoryChoices()).toEqual([{ id: '895', label: 'All Sex' }]);
+
+      component.onCategoriesPicked(['895']);
+      expect(navigate).toHaveBeenLastCalledWith(
+        [],
+        expect.objectContaining({
+          queryParams: { tags: '895', tagNames: 'All%20Sex', all: null },
+        }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('clears the studio and changes the sort in the address', async () => {

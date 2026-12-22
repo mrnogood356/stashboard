@@ -60,6 +60,8 @@ export class MoviesService {
       perPage,
       text: query.query,
       studioIds: studioId ? [studioId] : [],
+      tagIds: query.tagIds ?? [],
+      tagMode: query.tagMode ?? 'OR',
       sort: query.sort ?? 'DATE',
       direction: query.direction ?? 'DESC',
     });

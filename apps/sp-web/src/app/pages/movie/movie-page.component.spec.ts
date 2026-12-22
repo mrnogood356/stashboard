@@ -29,6 +29,7 @@ const details: MovieDetails = {
   backCoverUrl: 'https://example.com/back.jpg',
   trailerUrl: 'https://cdn.example.com/trailer.mp4',
   tagNames: ['Amateur'],
+  tags: [{ id: '12', name: 'Amateur' }],
   whisparr: 'OK',
 };
 
@@ -70,6 +71,10 @@ describe('MoviePageComponent', () => {
       '/movies?studio=site-1&studioName=DBM%20Video',
     );
     expect(root.querySelector('[data-testid="movie-want"]')).toBeTruthy();
+    // A category opens the movies in it.
+    expect(root.querySelector('[data-testid="movie-category"]')?.getAttribute('href')).toBe(
+      '/movies?tags=12&tagNames=Amateur',
+    );
     // Performers open from ThePornDB, even while the main catalog is down.
     expect(root.querySelector('a.chip')?.getAttribute('href')).toBe(
       '/performer/p1?provider=THEPORNDB',

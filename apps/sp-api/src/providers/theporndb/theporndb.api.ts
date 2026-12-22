@@ -92,6 +92,8 @@ export interface ThePornDbMovieDetails extends ThePornDbMovie {
   /** A video file at the studio, when ThePornDB has one. */
   trailerUrl: string | null;
   tagNames: string[];
+  /** Its categories, with the ids the movie list filters by. */
+  tags: Array<{ id: string; name: string }>;
 }
 
 export interface ThePornDbMovieListOptions {
@@ -99,6 +101,10 @@ export interface ThePornDbMovieListOptions {
   perPage: number;
   text?: string | null;
   studioIds?: readonly string[];
+  /** ThePornDB category ids, which its filters take. */
+  tagIds?: readonly string[];
+  /** With several categories: any of them (OR) or all of them (AND). */
+  tagMode?: 'AND' | 'OR';
   sort: StashdbSceneFeedSort;
   direction?: StashdbSortDirection;
 }
@@ -797,6 +803,12 @@ export class ThePornDbApi {
     if (text) {
       params.q = text;
     }
+    // Movies have the same categories as scenes, with the same ids.
+    const tagIds = tagNumbers(options.tagIds ?? []);
+    if ((options.tagIds?.length ?? 0) > 0 && tagIds.length === 0) {
+      return { total: 0, movies: [] };
+    }
+    addTags(params, tagIds, options.tagMode === 'AND');
     // Some movies are dated years ahead (3024): whatever the order, only
     // ones released by today are listed.
     const today = this.today();
@@ -841,6 +853,11 @@ export class ThePornDbApi {
       tagNames: rows_(row.tags).flatMap((tag) => {
         const name = text_(tag.name);
         return name ? [name] : [];
+      }),
+      tags: rows_(row.tags).flatMap((tag) => {
+        const id = idText(tag.id);
+        const name = text_(tag.name);
+        return id && name ? [{ id, name }] : [];
       }),
     };
   }

@@ -24,6 +24,40 @@
         <i class="pi pi-times" aria-hidden="true"></i>
       </button>
     }
+    <app-filter-chip
+      label="Category"
+      [value]="categoryValue()"
+      testId="movies-category"
+      (opened)="onCategorySearched('')"
+    >
+      <ng-template appFilterPanel>
+        <app-filter-options
+          [options]="categoryChoices()"
+          [selected]="categoryPicked()"
+          multi
+          searchable
+          remote
+          [loading]="categorySearching()"
+          searchLabel="Find a category"
+          emptyText="Type a few letters to find a category."
+          noMatchText="ThePornDB has no category by that name."
+          testId="movies-category-option"
+          (searched)="onCategorySearched($event)"
+          (changed)="onCategoriesPicked($event)"
+        />
+      </ng-template>
+    </app-filter-chip>
+    @if (categories().length > 1) {
+      <button
+        type="button"
+        class="filter-toggle"
+        data-testid="movies-match-all"
+        [attr.aria-pressed]="matchAll()"
+        (click)="toggleMatchAll()"
+      >
+        Has them all
+      </button>
+    }
     <app-filter-chip label="Sort" [value]="sortValue()" neutral testId="movies-sort">
       <ng-template appFilterPanel>
         <app-filter-options

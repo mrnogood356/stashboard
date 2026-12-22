@@ -101,6 +101,8 @@ describe('MoviesService', () => {
       perPage: 24,
       query: 'geil',
       studioId: 'site-uuid',
+      tagIds: ['895'],
+      tagMode: 'AND',
     });
 
     expect(catalog.getProvider).toHaveBeenCalledWith('THEPORNDB');
@@ -111,6 +113,8 @@ describe('MoviesService', () => {
         perPage: 24,
         text: 'geil',
         studioIds: ['site-uuid'],
+        tagIds: ['895'],
+        tagMode: 'AND',
         sort: 'DATE',
         direction: 'DESC',
       },
