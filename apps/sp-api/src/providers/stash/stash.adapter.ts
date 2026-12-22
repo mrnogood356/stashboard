@@ -1557,7 +1557,13 @@ export class StashAdapter extends StashLibraryToolsApi {
       },
     });
 
-    const scenes = payload.data?.findScenes?.scenes ?? [];
+    // A reply with no scene list isn't an empty library: the full sync would
+    // take it as every scene gone and delete them all.
+    const sceneList = payload.data?.findScenes?.scenes;
+    if (!Array.isArray(sceneList)) {
+      throw new Error("Stash's answer to FindScenes had no scene list.");
+    }
+    const scenes = sceneList;
     const total =
       typeof payload.data?.findScenes?.count === 'number'
         ? payload.data.findScenes.count

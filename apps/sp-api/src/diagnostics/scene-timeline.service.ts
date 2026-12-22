@@ -10,6 +10,10 @@ import { ActivityService } from '../activity/activity.service';
 import { DownloadHandoffService } from '../download-handoff/download-handoff.service';
 import { OrganizerService } from '../organizer/organizer.service';
 import { messageOf } from '../organizer/organizer-plan.util';
+import {
+  readSyncConfirmationsForDisplay,
+  withConfirmedTimes,
+} from '../indexing/library-confirmed.util';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   SabnzbdAdapter,
@@ -47,14 +51,42 @@ export class SceneTimelineService {
   ) {}
 
   /** The whole story for one catalog scene, for its page. */
+  /**
+   * Index rows with their checked times counting the last full library and
+   * Whisparr syncs, which confirm scenes without writing them; none if the
+   * index can't be read.
+   */
+  private async indexRows(stashIds: string[]): Promise<SceneIndex[]> {
+    try {
+      // The sync times first, then the rows they vouch for.
+      const confirmations = await readSyncConfirmationsForDisplay(this.prisma);
+      const rows = await this.prisma.sceneIndex.findMany({
+        where: { stashId: { in: stashIds } },
+      });
+      return rows.map((row) => withConfirmedTimes(row, confirmations));
+    } catch {
+      return [];
+    }
+  }
+
+  private async indexRow(stashId: string): Promise<SceneIndex | null> {
+    try {
+      const confirmations = await readSyncConfirmationsForDisplay(this.prisma);
+      const row = await this.prisma.sceneIndex.findUnique({
+        where: { stashId },
+      });
+      return row ? withConfirmedTimes(row, confirmations) : null;
+    } catch {
+      return null;
+    }
+  }
+
   async forScene(stashId: string): Promise<SceneTimelineDto> {
     const id = stashId.trim();
     const ids = await sameSceneIds(this.prisma, id);
     const [row, request, handoffs, whisparrConfig, stashReady] =
       await Promise.all([
-        this.prisma.sceneIndex
-          .findUnique({ where: { stashId: id } })
-          .catch(() => null),
+        this.indexRow(id),
         this.prisma.request
           .findFirst({
             where: { stashId: { in: ids } },
@@ -137,9 +169,7 @@ export class SceneTimelineService {
       return [];
     }
     const [rows, requests, handoffs, whisparrConfig] = await Promise.all([
-      this.prisma.sceneIndex
-        .findMany({ where: { stashId: { in: ids } } })
-        .catch(() => [] as SceneIndex[]),
+      this.indexRows(ids),
       this.prisma.request
         .findMany({ where: { stashId: { in: ids } } })
         .catch(
