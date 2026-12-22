@@ -6,10 +6,9 @@ import {
 } from '../../core/catalog/catalog-browse.service';
 
 /**
- * Catalog switch (StashDB, FansDB, JAVStash) for browse pages. Only shows up when a second
- * provider is configured. Switching reloads the page, keeping tags (looked up
- * by name in the other catalog), sort and words; studios belong to one
- * catalog, so they're dropped.
+ * Catalog switch (StashDB, FansDB, JAVStash, ThePornDB) for browse pages. Only shows up when a second
+ * provider is configured. Switching reloads the page, keeping sort and words;
+ * categories and studios belong to one catalog, so they're dropped.
  */
 @Component({
   selector: 'app-catalog-provider-switch',
@@ -74,8 +73,11 @@ export class CatalogProviderSwitchComponent implements OnInit {
   }
 }
 
-/** Filters that mean the same in both catalogs. */
-const KEPT_PARAMS = ['tags', 'tagNames', 'mode', 'sort', 'dir', 'exclude', 'query', 'fav'];
+/**
+ * Filters that mean the same in every catalog. Categories and studios don't:
+ * each catalog has its own, so they stay behind.
+ */
+const KEPT_PARAMS = ['sort', 'dir', 'exclude', 'query', 'fav'];
 
 export function keptAcrossCatalogs(pathname: string, search: string): string {
   const current = new URLSearchParams(search);
@@ -85,11 +87,6 @@ export function keptAcrossCatalogs(pathname: string, search: string): string {
     if (value) {
       kept.set(name, value);
     }
-  }
-  // Tag ids only make sense with their names, which the other catalog looks up.
-  if (!kept.get('tagNames')) {
-    kept.delete('tags');
-    kept.delete('mode');
   }
   const query = kept.toString();
   return query ? `${pathname}?${query}` : pathname;

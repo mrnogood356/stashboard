@@ -45,6 +45,14 @@ export function rememberRecentPicks(key: string, picks: RecentPick[]): RecentPic
   return next;
 }
 
+/**
+ * The key for one catalog's recent categories or studios: ids belong to one
+ * catalog, so each keeps its own. Null while the catalog isn't known.
+ */
+export function catalogRecentKey(kind: 'tags' | 'studios', catalog: string | null): string | null {
+  return catalog ? `catalog-${kind}.${catalog}` : null;
+}
+
 function storageKey(key: string): string {
   return `stashboard.recent.${key}`;
 }

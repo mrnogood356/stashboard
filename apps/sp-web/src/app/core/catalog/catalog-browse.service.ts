@@ -17,7 +17,7 @@ export interface CatalogBrowseProviders {
 }
 
 const STORAGE_KEY = 'stashboard.browseProvider';
-/** Pages that follow the catalog switch (StashDB, FansDB, JAVStash). */
+/** Pages that follow the catalog switch (StashDB, FansDB, JAVStash, ThePornDB). */
 const LIST_ROUTE = /^\/(scenes|performers|studios)(\/|$)/;
 /** Pages that inherit the provider of the page they were opened from. */
 const DETAIL_ROUTE = /^\/(scene|performer|studio)\//;
@@ -34,7 +34,8 @@ export class CatalogBrowseService {
   private readonly pageProvider = signal<CatalogProviderKey | null>(null);
   private readonly providers = signal<CatalogBrowseProviders | null>(null);
   private readonly stored = signal<CatalogProviderKey | null>(readStored());
-  private loadStarted = false;
+  /** A request for the ready catalogs is on its way. */
+  private loading = false;
   private providersRequest: Observable<CatalogBrowseProviders | null> | null = null;
 
   readonly options = computed(() => this.providers()?.available ?? []);
@@ -47,6 +48,14 @@ export class CatalogBrowseService {
     const instance = providers?.available.find((option) => option.key === providers.instance);
     return instance?.label ?? integrationLabel(providers?.instance ?? 'STASHDB');
   });
+
+  /**
+   * The catalog the current page's lists come from: the one it browses, or
+   * the main one. Null until known.
+   */
+  readonly currentCatalog = computed<CatalogProviderKey | null>(
+    () => this.pageProvider() ?? this.providers()?.instance ?? null,
+  );
 
   /** The provider browse pages should use right now. */
   readonly selected = computed<CatalogProviderKey | null>(() => {
@@ -116,15 +125,23 @@ export class CatalogBrowseService {
     return null;
   }
 
+  /**
+   * Asks the server which catalogs are ready, each time a browse page opens:
+   * one set up in Settings meanwhile shows up without reloading the app.
+   * What's known is kept until the answer comes.
+   */
   ensureLoaded(): void {
-    if (this.loadStarted) {
+    if (this.loading) {
       return;
     }
-    this.loadStarted = true;
+    this.loading = true;
     this.http.get<CatalogBrowseProviders>('/api/catalog/providers').subscribe({
-      next: (providers) => this.providers.set(providers),
+      next: (providers) => {
+        this.loading = false;
+        this.useProviders(providers);
+      },
       error: () => {
-        this.loadStarted = false;
+        this.loading = false;
       },
     });
   }
@@ -136,7 +153,7 @@ export class CatalogBrowseService {
       return of(loaded);
     }
     this.providersRequest ??= this.http.get<CatalogBrowseProviders>('/api/catalog/providers').pipe(
-      tap((providers) => this.providers.set(providers)),
+      tap((providers) => this.useProviders(providers)),
       catchError(() => {
         this.providersRequest = null;
         return of(null);
@@ -144,6 +161,18 @@ export class CatalogBrowseService {
       shareReplay(1),
     );
     return this.providersRequest;
+  }
+
+  /**
+   * Takes the ready catalogs, and works out the current page's catalog
+   * again: one remembered from an earlier visit that's no longer ready
+   * gives way to the main one, for this page's requests and recent picks.
+   */
+  private useProviders(providers: CatalogBrowseProviders): void {
+    this.providers.set(providers);
+    if (!this.router.getCurrentNavigation()) {
+      this.pageProvider.set(this.providerForUrl(this.router.url, this.pageProvider()));
+    }
   }
 
   select(key: CatalogProviderKey): void {

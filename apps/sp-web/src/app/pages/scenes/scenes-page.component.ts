@@ -15,11 +15,7 @@ import {
   sortChoiceLabel,
   sortChoiceOptions,
 } from '../../shared/filter-bar/filter-values';
-import {
-  RecentPick,
-  readRecentPicks,
-  rememberRecentPicks,
-} from '../../shared/filter-bar/recent-picks';
+import { CatalogRecentPicksService } from '../../core/catalog/catalog-recent-picks.service';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
   AfterViewInit,
@@ -304,9 +300,13 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
       : [this.selectedFavorites()],
   );
 
-  /** Picked lately, in this browser: the lists open on them before anything is typed. */
-  private readonly recentTags = signal<RecentPick[]>(readRecentPicks('catalog-tags'));
-  private readonly recentStudios = signal<RecentPick[]>(readRecentPicks('catalog-studios'));
+  private readonly recentPicks = inject(CatalogRecentPicksService);
+  /**
+   * Picked lately in this catalog, in this browser: the lists open on them
+   * before anything is typed. Each catalog keeps its own.
+   */
+  private readonly recentTags = this.recentPicks.recent('tags');
+  private readonly recentStudios = this.recentPicks.recent('studios');
 
   protected readonly categoryValue = computed(() =>
     pickedLabel(this.selectedTags().map((tag) => tag.name)),
@@ -463,11 +463,9 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
     }
     this.tagOptions.set([...known.values()]);
     this.onTagSelectionChanged(ids);
-    this.recentTags.set(
-      rememberRecentPicks(
-        'catalog-tags',
-        this.selectedTags().map((tag) => ({ id: tag.id, name: tag.name })),
-      ),
+    this.recentPicks.remember(
+      'tags',
+      this.selectedTags().map((tag) => ({ id: tag.id, name: tag.name })),
     );
   }
 
@@ -480,11 +478,9 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
     }
     this.studioOptions.set([...known.values()]);
     this.onStudioSelectionChanged(ids);
-    this.recentStudios.set(
-      rememberRecentPicks(
-        'catalog-studios',
-        this.selectedStudios().map((studio) => ({ id: studio.id, name: studio.label })),
-      ),
+    this.recentPicks.remember(
+      'studios',
+      this.selectedStudios().map((studio) => ({ id: studio.id, name: studio.label })),
     );
   }
 

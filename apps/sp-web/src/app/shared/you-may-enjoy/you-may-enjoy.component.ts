@@ -32,7 +32,9 @@ import { SceneRequestModalComponent } from '../scene-request-modal/scene-request
 import { FilterChipComponent, FilterPanelDirective } from '../filter-bar/filter-chip.component';
 import { FilterOption, FilterOptionsComponent } from '../filter-bar/filter-options.component';
 import { pickedLabel } from '../filter-bar/filter-values';
-import { RecentPick, readRecentPicks, rememberRecentPicks } from '../filter-bar/recent-picks';
+import { RecentPick } from '../filter-bar/recent-picks';
+import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
+import { CatalogRecentPicksService } from '../../core/catalog/catalog-recent-picks.service';
 import { YouMayEnjoyState } from './you-may-enjoy.state';
 
 /** Shown at first; the rest behind "Show more". */
@@ -100,7 +102,10 @@ export class YouMayEnjoyComponent implements OnInit, OnDestroy {
   protected readonly tagSearchTerm = signal('');
   protected readonly tagSearchLoading = signal(false);
   private readonly tagResults = signal<SceneTagOption[]>([]);
-  private readonly recentTags = signal<RecentPick[]>(readRecentPicks('catalog-tags'));
+  private readonly catalogBrowse = inject(CatalogBrowseService);
+  private readonly recentPicks = inject(CatalogRecentPicksService);
+  /** Categories picked lately in this catalog (each keeps its own). */
+  private readonly recentTags = this.recentPicks.recent('tags');
   private readonly tagSearches = new Subject<string>();
   /** Typed: what the catalog found. Not yet: what's picked, then recent ones. */
   protected readonly tagChoices = computed<FilterOption[]>(() => {
@@ -127,6 +132,8 @@ export class YouMayEnjoyComponent implements OnInit, OnDestroy {
   }
 
   ngOnInit(): void {
+    // Which catalog this is (for its recent categories).
+    this.catalogBrowse.ensureLoaded();
     this.tagSearches
       .pipe(
         map((term) => term.trim()),
@@ -200,7 +207,7 @@ export class YouMayEnjoyComponent implements OnInit, OnDestroy {
       return tag ? [tag] : [];
     });
     if (picked.length > 0) {
-      this.recentTags.set(rememberRecentPicks('catalog-tags', picked));
+      this.recentPicks.remember('tags', picked);
     }
     this.state.setTags(picked);
     this.expanded.set(false);

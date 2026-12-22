@@ -34,10 +34,11 @@ describe('catalog rate limit', () => {
       }
     });
 
-    it('holds ThePornDB’s API to 50 requests a minute', async () => {
+    it('holds ThePornDB’s API to 15 requests in 10 seconds', async () => {
       const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
       try {
-        for (let i = 0; i < 50; i++) {
+        // Its limit is 15 in any 10 seconds: a 16th at once must wait.
+        for (let i = 0; i < 15; i++) {
           await withCatalogSlot('api.theporndb.net', () => Promise.resolve());
         }
         let sent = false;
