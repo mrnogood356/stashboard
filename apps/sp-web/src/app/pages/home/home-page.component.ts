@@ -1,4 +1,8 @@
-import { type CatalogProviderType, isCatalogProviderType } from '../../core/api/integrations.types';
+import {
+  type CatalogProviderType,
+  integrationLabel,
+  isCatalogProviderType,
+} from '../../core/api/integrations.types';
 import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
 import { HideOwnedService, isOwned } from '../../core/preferences/hide-owned.service';
 import { ImageObscurationToggleComponent } from '../../shared/image-obscuration-toggle/image-obscuration-toggle.component';
@@ -28,7 +32,6 @@ import {
   Subscription,
   catchError,
   debounceTime,
-  distinctUntilChanged,
   filter,
   finalize,
   forkJoin,
@@ -300,13 +303,20 @@ export class HomePageComponent implements OnInit, OnDestroy {
    */
   protected readonly catalogOptions = computed<Array<{ value: string; label: string }>>(() => {
     const instance = this.catalogBrowse.instanceKey();
-    return [
+    // A row saved on one catalog by name keeps it, even the main one's: that
+    // stays put if the main catalog changes, unlike "Main catalog".
+    const saved = this.railForm()?.catalog ?? null;
+    const options = [
       { value: 'MAIN', label: `Main catalog (${this.catalogBrowse.instanceLabel()})` },
       ...this.catalogBrowse
         .options()
-        .filter((option) => option.key !== instance)
+        .filter((option) => option.key !== instance || option.key === saved)
         .map((option) => ({ value: option.key, label: option.label })),
     ];
+    if (saved && !options.some((option) => option.value === saved)) {
+      options.push({ value: saved, label: integrationLabel(saved) });
+    }
+    return options;
   });
   protected readonly favoritesOptions = HomePageComponent.FAVORITES_OPTIONS;
   protected readonly tagMatchOptions = HomePageComponent.TAG_MATCH_OPTIONS;
@@ -1656,7 +1666,6 @@ export class HomePageComponent implements OnInit, OnDestroy {
       .pipe(
         map((value) => ({ query: value.trim(), scope: this.railSearchScope() })),
         debounceTime(HomePageComponent.SEARCH_DEBOUNCE_MS),
-        distinctUntilChanged((a, b) => a.query === b.query && a.scope === b.scope),
         switchMap(({ query, scope }) => {
           if (!query) {
             this.tagOptions.set([]);
@@ -1692,7 +1701,6 @@ export class HomePageComponent implements OnInit, OnDestroy {
       .pipe(
         map((value) => ({ query: value.trim(), scope: this.railSearchScope() })),
         debounceTime(HomePageComponent.SEARCH_DEBOUNCE_MS),
-        distinctUntilChanged((a, b) => a.query === b.query && a.scope === b.scope),
         switchMap(({ query, scope }) => {
           if (!query) {
             this.studioOptions.set([]);

@@ -660,6 +660,40 @@ describe('HomePageComponent', () => {
     expect(component.tagOptions()).toEqual([]);
   });
 
+  it('keeps an option for a row saved on the main catalog by name', async () => {
+    const { fixture } = await renderPage();
+    const component = fixture.componentInstance as any;
+    const row = (component.railConfigs() as HomeRailConfig[]).find(
+      (rail) => rail.id === 'rail-stashdb',
+    )!;
+
+    component.openEditRailForm({ ...row, config: { ...row.config, catalog: 'STASHDB' } });
+
+    const values = component.catalogOptions().map((option: { value: string }) => option.value);
+    expect(values).toEqual(['MAIN', 'STASHDB', 'THEPORNDB']);
+    expect(component.railForm().catalog).toBe('STASHDB');
+  });
+
+  it('searches again after switching catalog and straight back', async () => {
+    const { fixture, discoverService } = await renderPage();
+    const component = fixture.componentInstance as any;
+    discoverService.searchSceneTags.mockReturnValue(of([{ id: 'main-tag', name: 'Anal' }]));
+    const wait = () => new Promise((resolve) => setTimeout(resolve, 300));
+
+    component.openEditor();
+    component.openCreateRailForm();
+    component.onRailFormTagFilterChanged('anal');
+    await wait();
+    expect(component.tagOptions()).toEqual([{ id: 'main-tag', name: 'Anal' }]);
+
+    // To ThePornDB and back before the search's pause is over.
+    component.updateRailCatalog('THEPORNDB');
+    component.updateRailCatalog('MAIN');
+    await wait();
+
+    expect(component.tagOptions()).toEqual([{ id: 'main-tag', name: 'Anal' }]);
+  });
+
   it('waits to link a main row’s See all until the main catalog is known', async () => {
     const { fixture } = await renderPage({ mainCatalogUnknown: true });
     const link = () => railSectionByTitle(fixture, 'Discovery Rail').querySelector('.see-all-link');
