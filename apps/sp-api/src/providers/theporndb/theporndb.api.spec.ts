@@ -276,6 +276,59 @@ describe('ThePornDB catalog (REST)', () => {
     ]);
   });
 
+  it('pages deep into the merged scenes of many studios, leaving none out', async () => {
+    // Six studios, each with 30 scenes (two of ThePornDB's pages), dated so
+    // that their lists interleave.
+    const studios = Array.from(
+      { length: 6 },
+      (_, s) => `${s + 1}0000000-0000-4000-8000-000000000000`,
+    );
+    studios.forEach((uuid, s) => {
+      routes[`/sites/${uuid}`] = () =>
+        json({ data: { uuid, id: 100 + s, name: `Studio ${s}` } });
+    });
+    const dateOf = (s: number, n: number) => {
+      const day = new Date(Date.UTC(2026, 11, 1) - (n * 6 + s) * 86_400_000);
+      return day.toISOString().slice(0, 10);
+    };
+    routes['/scenes'] = (url) => {
+      const s = Number(url.searchParams.get('site_id')) - 100;
+      const pageNo = Number(url.searchParams.get('page'));
+      const rows = Array.from({ length: 30 }, (_, n) =>
+        sceneRow({
+          id: `${s}0000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
+          date: dateOf(s, n),
+        }),
+      ).slice((pageNo - 1) * 25, pageNo * 25);
+      return json({ data: rows, meta: { total: 30, last_page: 2 } });
+    };
+
+    const result = await adapter.getScenesBySort({
+      ...tpdb,
+      page: 3,
+      perPage: 20,
+      sort: 'DATE',
+      studioIds: studios,
+    });
+
+    const all = studios
+      .flatMap((_, s) => Array.from({ length: 30 }, (_, n) => dateOf(s, n)))
+      .sort()
+      .reverse();
+    expect(result.total).toBe(180);
+    expect(result.scenes.map((scene) => scene.releaseDate)).toEqual(
+      all.slice(40, 60),
+    );
+    const asked_ = asked().filter((url) => url.pathname === '/scenes');
+    expect(
+      new Set(asked_.map((url) => url.searchParams.get('site_id'))).size,
+    ).toBe(6);
+    // Only the first pages were needed for scenes 40-59.
+    expect(asked_.every((url) => url.searchParams.get('page') === '1')).toBe(
+      true,
+    );
+  });
+
   it('keeps future-dated scenes out of every newest-first list', async () => {
     const today = new Date().toISOString().slice(0, 10);
     routes[`/performers/${PERFORMER_ID}`] = () =>

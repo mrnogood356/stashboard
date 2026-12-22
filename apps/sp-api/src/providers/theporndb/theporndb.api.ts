@@ -45,10 +45,6 @@ import { NOT_FOUND, type QueryParams, ThePornDbHttp } from './theporndb-http';
 export const THEPORNDB_PAGE_SIZE = 25;
 /** A list asked for in bigger pages takes at most this many requests. */
 const MAX_REQUESTS_PER_LIST = 4;
-/** Studios one scene list can filter by: each costs its own requests. */
-const MAX_MERGED_STUDIOS = 5;
-/** How deep a list from several studios can be paged. */
-const MAX_MERGED_SCENES = 100;
 /** Scenes looked at for a performer's or studio's categories, at most. */
 const MAX_FACET_SCENES = 100;
 /** Fingerprints looked up per local file, at most (one request each). */
@@ -729,9 +725,10 @@ export class ThePornDbApi {
 
   /**
    * One page of scenes from these studios (each with its own sites), or from
-   * all. ThePornDB filters by one site at a time, so with several each
-   * one's first scenes are asked for, merged in the list's order and cut to
-   * the page; only the first MAX_MERGED_SCENES can be paged that way.
+   * all. ThePornDB filters by one site at a time, so with several, their
+   * lists are merged in the list's order: each studio's pages are read only
+   * as far as the merged page needs, about one request per 25 scenes
+   * shown, however many studios or how deep the page.
    */
   private async sceneList(
     config: StashdbAdapterBaseConfig,
@@ -741,7 +738,7 @@ export class ThePornDbApi {
     page: number,
     perPage: number,
   ): Promise<Listing> {
-    const studios = unique(studioIds).slice(0, MAX_MERGED_STUDIOS);
+    const studios = unique(studioIds);
     const siteParams = async (
       studioId: string,
     ): Promise<QueryParams | null> => {
@@ -759,27 +756,111 @@ export class ThePornDbApi {
         ? this.list(config, path, only, page, perPage)
         : { rows: [], total: 0 };
     }
-    const start = (Math.max(1, Math.floor(page)) - 1) * perPage;
-    const wanted = Math.min(start + perPage, MAX_MERGED_SCENES);
-    const merged = new Map<string, Row>();
+
+    interface Cursor {
+      params: QueryParams;
+      next: number;
+      buffer: Row[];
+      done: boolean;
+    }
+    const cursors: Cursor[] = [];
     let total = 0;
+    const refill = async (cursor: Cursor): Promise<void> => {
+      while (cursor.buffer.length === 0 && !cursor.done) {
+        const answer = await this.page(
+          config,
+          path,
+          cursor.params,
+          cursor.next,
+        );
+        if (cursor.next === 1) {
+          total += answer.total;
+        }
+        cursor.buffer = answer.rows;
+        cursor.done = answer.last;
+        cursor.next += 1;
+      }
+    };
     for (const studioId of studios) {
       const filtered = await siteParams(studioId);
-      if (!filtered) {
-        continue;
-      }
-      const listing = await this.list(config, path, filtered, 1, wanted);
-      total += listing.total;
-      for (const row of listing.rows) {
-        const id = text_(row.id);
-        if (id && !merged.has(id)) {
-          merged.set(id, row);
-        }
+      if (filtered) {
+        const cursor: Cursor = {
+          params: filtered,
+          next: 1,
+          buffer: [],
+          done: false,
+        };
+        await refill(cursor);
+        cursors.push(cursor);
       }
     }
+
     const order = rowOrder(String(params.orderBy ?? ''));
-    const rows = [...merged.values()].sort(order);
-    return { rows: rows.slice(start, start + perPage), total };
+    const size = Math.max(1, Math.floor(perPage));
+    const start = (Math.max(1, Math.floor(page)) - 1) * size;
+    const seen = new Set<string>();
+    const rows: Row[] = [];
+    let position = 0;
+    while (position < start + size) {
+      let best: Cursor | null = null;
+      for (const cursor of cursors) {
+        await refill(cursor);
+        if (
+          cursor.buffer.length > 0 &&
+          (!best || order(cursor.buffer[0], best.buffer[0]) < 0)
+        ) {
+          best = cursor;
+        }
+      }
+      if (!best) {
+        break;
+      }
+      const row = best.buffer.shift() as Row;
+      // A scene of a site two selected studios share counts once.
+      const id = text_(row.id);
+      if (id && seen.has(id)) {
+        continue;
+      }
+      if (id) {
+        seen.add(id);
+      }
+      if (position >= start) {
+        rows.push(row);
+      }
+      position += 1;
+    }
+    return { rows, total };
+  }
+
+  /** One of ThePornDB's pages (at most 25), and whether it's the last. */
+  private async page(
+    config: StashdbAdapterBaseConfig,
+    path: string,
+    params: QueryParams,
+    page: number,
+  ): Promise<{ rows: Row[]; total: number; last: boolean }> {
+    const body = await this.http.get(config, path, {
+      ...params,
+      page,
+      per_page: THEPORNDB_PAGE_SIZE,
+    });
+    if (body === NOT_FOUND) {
+      return { rows: [], total: 0, last: true };
+    }
+    const rows = dataRows(body);
+    const meta = row_((body as Row)?.meta);
+    const total =
+      typeof meta?.total === 'number'
+        ? meta.total
+        : (page - 1) * THEPORNDB_PAGE_SIZE +
+          rows.length +
+          (rows.length >= THEPORNDB_PAGE_SIZE ? 1 : 0);
+    const lastPage = typeof meta?.last_page === 'number' ? meta.last_page : 0;
+    return {
+      rows,
+      total,
+      last: rows.length < THEPORNDB_PAGE_SIZE || page >= lastPage,
+    };
   }
 
   /**
@@ -804,25 +885,10 @@ export class ThePornDbApi {
     const rows: Row[] = [];
     let total = 0;
     for (let current = first; current <= last; current += 1) {
-      const body = await this.http.get(config, path, {
-        ...params,
-        page: current,
-        per_page: THEPORNDB_PAGE_SIZE,
-      });
-      if (body === NOT_FOUND) {
-        break;
-      }
-      const onPage = dataRows(body);
-      const meta = row_((body as Row)?.meta);
-      total =
-        typeof meta?.total === 'number'
-          ? meta.total
-          : (current - 1) * THEPORNDB_PAGE_SIZE +
-            onPage.length +
-            (onPage.length >= THEPORNDB_PAGE_SIZE ? 1 : 0);
-      rows.push(...onPage);
-      const lastPage = typeof meta?.last_page === 'number' ? meta.last_page : 0;
-      if (onPage.length < THEPORNDB_PAGE_SIZE || current >= lastPage) {
+      const answer = await this.page(config, path, params, current);
+      total = answer.total;
+      rows.push(...answer.rows);
+      if (answer.last) {
         break;
       }
     }
