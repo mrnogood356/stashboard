@@ -2886,7 +2886,8 @@ describe('StashdbAdapter', () => {
       text: 'The Perfect Christmas',
     });
     expect(byUrl.map((scene) => scene.id)).toEqual(['stashdb-scene']);
-    expect(byTitle[0]).toMatchObject({
+    expect(byTitle.complete).toBe(true);
+    expect(byTitle.scenes[0]).toMatchObject({
       title: 'The Perfect Christmas',
       studio: { name: 'Taboo Heat' },
     });

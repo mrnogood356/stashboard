@@ -240,9 +240,15 @@ export abstract class StashdbGraphqlClient {
     config: StashdbAdapterBaseConfig,
     query: string,
     variables?: Record<string, unknown>,
+    trackRuntimeHealth: HealthTracking = true,
   ): Promise<StashdbGraphqlResponse> {
     try {
-      return await this.executeQuery(config, query, variables);
+      return await this.executeQuery(
+        config,
+        query,
+        variables,
+        trackRuntimeHealth,
+      );
     } catch (error) {
       const withoutCount = query.replace(/^\s*count\s*$/m, '');
       if (
@@ -252,7 +258,12 @@ export abstract class StashdbGraphqlClient {
       ) {
         throw error;
       }
-      return this.executeQuery(config, withoutCount, variables);
+      return this.executeQuery(
+        config,
+        withoutCount,
+        variables,
+        trackRuntimeHealth,
+      );
     }
   }
 

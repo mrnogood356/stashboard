@@ -1321,7 +1321,9 @@ describe('ScenesService', () => {
           fingerprints: [],
         });
         adapter.findScenesByUrl = jest.fn().mockResolvedValue([]);
-        adapter.findScenesByDateAndTitle = jest.fn().mockResolvedValue([]);
+        adapter.findScenesByDateAndTitle = jest
+          .fn()
+          .mockResolvedValue({ scenes: [], complete: true });
         adapter.getSceneById = jest.fn().mockResolvedValue({
           ...sceneDetails,
           title: 'The Perfect Christmas',
@@ -1377,17 +1379,20 @@ describe('ScenesService', () => {
       });
 
       it('then finds it by studio, date and title, when exactly one fits', async () => {
-        adapter.findScenesByDateAndTitle.mockResolvedValue([
-          match({ title: 'The perfect christmas!' }),
-          match({
-            id: '11111111-2222-4333-8444-555555555555',
-            title: 'The Perfect Christmas 2',
-          }),
-          match({
-            id: '22222222-2222-4333-8444-555555555555',
-            studio: { id: 'other', name: 'Other Studio' },
-          }),
-        ]);
+        adapter.findScenesByDateAndTitle.mockResolvedValue({
+          scenes: [
+            match({ title: 'The perfect christmas!' }),
+            match({
+              id: '11111111-2222-4333-8444-555555555555',
+              title: 'The Perfect Christmas 2',
+            }),
+            match({
+              id: '22222222-2222-4333-8444-555555555555',
+              studio: { id: 'other', name: 'Other Studio' },
+            }),
+          ],
+          complete: true,
+        });
 
         await expect(
           service.getSceneById('stashdb-scene-1'),
@@ -1400,10 +1405,26 @@ describe('ScenesService', () => {
       });
 
       it('has none when two scenes fit studio, date and title', async () => {
-        adapter.findScenesByDateAndTitle.mockResolvedValue([
-          match(),
-          match({ id: '11111111-2222-4333-8444-555555555555' }),
-        ]);
+        adapter.findScenesByDateAndTitle.mockResolvedValue({
+          scenes: [
+            match(),
+            match({ id: '11111111-2222-4333-8444-555555555555' }),
+          ],
+          complete: true,
+        });
+
+        await expect(
+          service.getSceneById('stashdb-scene-1'),
+        ).resolves.toMatchObject({ stashdbSceneId: null });
+      });
+
+      it('has none when StashDB had more scenes that day than it sent', async () => {
+        // The one that fits may not be the only one: others can be on the
+        // page StashDB didn't send.
+        adapter.findScenesByDateAndTitle.mockResolvedValue({
+          scenes: [match()],
+          complete: false,
+        });
 
         await expect(
           service.getSceneById('stashdb-scene-1'),

@@ -1428,31 +1428,43 @@ export class StashdbAdapter extends StashdbPeopleApi {
   /**
    * Scenes released on this day whose title or details have this text, for
    * telling a scene from another catalog by studio, date and title.
+   * `complete` is false when there were more than one page holds, so
+   * "only one fits" can't be told from them.
    */
   async findScenesByDateAndTitle(
     config: StashdbAdapterBaseConfig,
     date: string,
     title: string,
     trackRuntimeHealth = false,
-  ): Promise<StashdbMatchScene[]> {
+  ): Promise<{ scenes: StashdbMatchScene[]; complete: boolean }> {
     const text = title.trim().slice(0, 200);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !text) {
-      return [];
+      return { scenes: [], complete: true };
     }
-    const payload = await this.executeQuery(
+    // StashDB's count sometimes fails with a text search: asked again without
+    // it, a full page then counts as cut off.
+    const payload = await this.executeCountedSearch(
       config,
       `query MatchScenesByDateAndTitle($date: Date!, $text: String!) {
-        queryScenes(input: { date: { value: $date, modifier: EQUALS }, text: $text, page: 1, per_page: 25 }) {
+        queryScenes(input: { date: { value: $date, modifier: EQUALS }, text: $text, page: 1, per_page: ${DATE_TITLE_PAGE_SIZE} }) {
+          count
           scenes { ${STASHDB_MATCH_SCENE_FIELDS} }
         }
       }`,
       { date, text },
       trackRuntimeHealth,
     );
-    return (payload.data?.queryScenes?.scenes ?? []).flatMap((scene) => {
+    const found = payload.data?.queryScenes;
+    const raw = found?.scenes ?? [];
+    const scenes = raw.flatMap((scene) => {
       const parsed = this.toMatchScene(scene);
       return parsed ? [parsed] : [];
     });
+    const complete =
+      typeof found?.count === 'number'
+        ? found.count <= raw.length
+        : raw.length < DATE_TITLE_PAGE_SIZE;
+    return { scenes, complete };
   }
 
   /** StashDB's own text search: a title, studio and performer names work best. */
@@ -1765,6 +1777,9 @@ export function readPerformerNames(
 function sceneTitle(title: unknown): string {
   return typeof title === 'string' && title.trim() ? title : 'Untitled scene';
 }
+
+/** Scenes asked for by day and title: more than this, and none is picked. */
+const DATE_TITLE_PAGE_SIZE = 25;
 
 /** Names or ids per batched tag request; keeps each query a sane size. */
 const TAG_BATCH_SIZE = 25;

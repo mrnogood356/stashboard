@@ -242,6 +242,110 @@ describe('ThePornDB catalog (REST)', () => {
     ]);
   });
 
+  it('merges the scenes of every selected studio, newest first', async () => {
+    const OTHER_SITE = '41307411-6255-4a6e-b119-23f2261284bc';
+    routes[`/sites/${SITE_ID}`] = () =>
+      json({ data: { uuid: SITE_ID, id: 6046, name: 'Taboo Heat' } });
+    routes[`/sites/${OTHER_SITE}`] = () =>
+      json({ data: { uuid: OTHER_SITE, id: 7000, name: 'Other' } });
+    const scene = (n: number, date: string) =>
+      sceneRow({ id: `00000000-0000-4000-8000-00000000000${n}`, date });
+    routes['/scenes'] = (url) =>
+      url.searchParams.get('site_id') === '6046'
+        ? json(page([scene(1, '2026-12-20'), scene(2, '2026-12-01')]))
+        : json(page([scene(3, '2026-12-10'), scene(4, '2026-11-01')]));
+
+    const result = await adapter.getScenesBySort({
+      ...tpdb,
+      page: 1,
+      perPage: 3,
+      sort: 'DATE',
+      studioIds: [SITE_ID, OTHER_SITE],
+    });
+
+    const lists = asked().filter((url) => url.pathname === '/scenes');
+    expect(lists.map((url) => url.searchParams.get('site_id'))).toEqual([
+      '6046',
+      '7000',
+    ]);
+    expect(result.total).toBe(4);
+    expect(result.scenes.map((item) => item.releaseDate)).toEqual([
+      '2026-12-20',
+      '2026-12-10',
+      '2026-12-01',
+    ]);
+  });
+
+  it('keeps future-dated scenes out of every newest-first list', async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    routes[`/performers/${PERFORMER_ID}`] = () =>
+      json({ data: { id: PERFORMER_ID, _id: 87133, name: 'Amiee' } });
+    routes['/scenes'] = () =>
+      json(
+        page([
+          sceneRow({ date: '2099-01-01' }),
+          sceneRow({ id: '00000000-0000-4000-8000-000000000001' }),
+        ]),
+      );
+
+    const byTitle = await adapter.getScenesBySort({
+      ...tpdb,
+      page: 1,
+      perPage: 24,
+      sort: 'TITLE',
+    });
+    const performers = await adapter.getScenesForPerformer({
+      ...tpdb,
+      performerId: PERFORMER_ID,
+      page: 1,
+      perPage: 24,
+      sort: 'DATE',
+    });
+    const facets = await adapter.getSceneFacets({
+      ...tpdb,
+      performerId: PERFORMER_ID,
+      maxScenes: 50,
+    });
+
+    for (const url of asked().filter((item) => item.pathname === '/scenes')) {
+      expect(url.searchParams.get('date')).toBe(today);
+      expect(url.searchParams.get('date_operation')).toBe('<=');
+    }
+    expect(byTitle.scenes.map((item) => item.releaseDate)).toEqual([
+      '2026-12-20',
+    ]);
+    expect(performers.scenes).toHaveLength(1);
+    expect(facets.scanned).toBe(1);
+  });
+
+  it('lists no scenes for a performer known only on one site', async () => {
+    routes['/performer-sites/7bbcbb93-726d-43e7-a00b-e8097b2c8273'] = () =>
+      json({
+        data: {
+          id: '7bbcbb93-726d-43e7-a00b-e8097b2c8273',
+          _id: 2797188,
+          name: 'Candyxcolt',
+        },
+      });
+
+    const performer = await adapter.getPerformerById(
+      '7bbcbb93-726d-43e7-a00b-e8097b2c8273',
+      tpdb,
+    );
+    const scenes = await adapter.getScenesForPerformer({
+      ...tpdb,
+      performerId: '7bbcbb93-726d-43e7-a00b-e8097b2c8273',
+      page: 1,
+      perPage: 24,
+      sort: 'DATE',
+    });
+
+    expect(performer.name).toBe('Candyxcolt');
+    // Its number is a site performer's, which the scene filter doesn't take.
+    expect(scenes).toEqual({ total: 0, scenes: [] });
+    expect(asked().some((url) => url.pathname === '/scenes')).toBe(false);
+  });
+
   it('finds JAV by its code when the scene search has none', async () => {
     routes['/scenes'] = () => json(page([], { total: 0 }));
     routes['/jav'] = () =>

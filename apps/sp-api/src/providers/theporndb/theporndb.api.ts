@@ -45,6 +45,10 @@ import { NOT_FOUND, type QueryParams, ThePornDbHttp } from './theporndb-http';
 export const THEPORNDB_PAGE_SIZE = 25;
 /** A list asked for in bigger pages takes at most this many requests. */
 const MAX_REQUESTS_PER_LIST = 4;
+/** Studios one scene list can filter by: each costs its own requests. */
+const MAX_MERGED_STUDIOS = 5;
+/** How deep a list from several studios can be paged. */
+const MAX_MERGED_SCENES = 100;
 /** Scenes looked at for a performer's or studio's categories, at most. */
 const MAX_FACET_SCENES = 100;
 /** Fingerprints looked up per local file, at most (one request each). */
@@ -126,37 +130,23 @@ export class ThePornDbApi {
     if (text) {
       params.q = text;
     }
-    const studioId = feed.studioIds?.map((id) => id.trim()).find(Boolean);
-    if (studioId) {
-      const siteId = await this.siteNumericId(config, studioId);
-      if (siteId === null) {
-        return { total: 0, scenes: [] };
-      }
-      params.site_id = siteId;
-      // The studio's own scenes and those of its sites.
-      params.site_operation = 'Site/Parent/Network';
-    }
     const tagIds = tagNumbers(feed.tagFilter?.tagIds ?? []);
     if (feed.tagFilter && tagIds.length === 0) {
       return { total: 0, scenes: [] };
     }
     addTags(params, tagIds, feed.tagFilter?.mode === 'AND');
 
-    // Some scenes are dated years ahead: a newest-first list starts today.
-    const newestFirst =
-      (sort === 'DATE' || sort === 'TRENDING') && direction === 'DESC';
     if (feed.releasedAfter) {
       params.date = feed.releasedAfter;
       params.date_operation = '>';
-    } else if (newestFirst) {
-      params.date = this.today();
-      params.date_operation = '<=';
     }
+    this.startToday(params);
 
-    let listing = await this.list(
+    let listing = await this.sceneList(
       config,
       '/scenes',
       params,
+      feed.studioIds ?? [],
       config.page,
       config.perPage,
     );
@@ -168,21 +158,20 @@ export class ThePornDbApi {
       listing.rows.length === 0 &&
       listing.total === 0
     ) {
-      listing = await this.list(
+      listing = await this.sceneList(
         config,
         '/jav',
-        { ...params, date: undefined, date_operation: undefined },
+        params,
+        feed.studioIds ?? [],
         config.page,
         config.perPage,
       );
     }
-    const today = this.today();
-    const rows = feed.releasedAfter
-      ? listing.rows.filter((row) => !isAfter(text_(row.date), today))
-      : listing.rows;
     return {
       total: listing.total,
-      scenes: rows.map((row) => toFeedScene(row, true)),
+      scenes: this.withoutFuture(listing.rows, params).map((row) =>
+        toFeedScene(row, true),
+      ),
     };
   }
 
@@ -203,30 +192,25 @@ export class ThePornDbApi {
       performer_id: performerId,
       orderBy: sceneOrder(config.sort, config.direction ?? 'DESC'),
     };
-    const studioId = config.studioIds?.map((id) => id.trim()).find(Boolean);
-    if (studioId) {
-      const siteId = await this.siteNumericId(config, studioId);
-      if (siteId === null) {
-        return { total: 0, scenes: [] };
-      }
-      params.site_id = siteId;
-      params.site_operation = 'Site/Parent/Network';
-    }
     const tagIds = tagNumbers(config.tagIds ?? []);
     if ((config.tagIds ?? []).some((id) => id.trim()) && tagIds.length === 0) {
       return { total: 0, scenes: [] };
     }
     addTags(params, tagIds, false);
-    const listing = await this.list(
+    this.startToday(params);
+    const listing = await this.sceneList(
       config,
       '/scenes',
       params,
+      config.studioIds ?? [],
       config.page,
       config.perPage,
     );
     return {
       total: listing.total,
-      scenes: listing.rows.map((row) => toFeedScene(row, true)),
+      scenes: this.withoutFuture(listing.rows, params).map((row) =>
+        toFeedScene(row, true),
+      ),
     };
   }
 
@@ -248,8 +232,10 @@ export class ThePornDbApi {
       params.site_id = id;
       params.site_operation = 'Site/Parent/Network';
     }
+    this.startToday(params);
     const limit = Math.min(config.maxScenes, MAX_FACET_SCENES);
     const listing = await this.list(config, '/scenes', params, 1, limit);
+    const rows = this.withoutFuture(listing.rows, params);
     const tags = new Map<string, StashdbFacet>();
     const studios = new Map<string, StashdbFacet>();
     const add = (
@@ -264,7 +250,7 @@ export class ThePornDbApi {
       facet.count += 1;
       into.set(id, facet);
     };
-    for (const row of listing.rows) {
+    for (const row of rows) {
       for (const tag of rows_(row.tags)) {
         add(tags, idText(tag.id), text_(tag.name));
       }
@@ -277,7 +263,7 @@ export class ThePornDbApi {
       );
     return {
       total: listing.total,
-      scanned: listing.rows.length,
+      scanned: rows.length,
       tags: ranked(tags),
       studios: ranked(studios),
     };
@@ -587,19 +573,21 @@ export class ThePornDbApi {
     if (siteId === null) {
       return { total: 0, performers: [] };
     }
+    const params: QueryParams = {
+      site_id: siteId,
+      site_operation: 'Site/Parent/Network',
+      orderBy: 'recently_released',
+    };
+    this.startToday(params);
     const scenes = await this.list(
       config,
       '/scenes',
-      {
-        site_id: siteId,
-        site_operation: 'Site/Parent/Network',
-        orderBy: 'recently_released',
-      },
+      params,
       1,
       MAX_FACET_SCENES,
     );
     const seen = new Map<string, StashdbPerformerFeedItem>();
-    for (const scene of scenes.rows) {
+    for (const scene of this.withoutFuture(scenes.rows, params)) {
       for (const appearance of rows_(scene.performers)) {
         const performer = row_(appearance.parent) ?? appearance;
         const item = toPerformerFeedItem(performer);
@@ -720,6 +708,81 @@ export class ThePornDbApi {
   // ---------- requests ----------
 
   /**
+   * Some scenes are dated years ahead: a newest-first list starts today
+   * (unless the caller already set a date filter).
+   */
+  private startToday(params: QueryParams): void {
+    if (params.orderBy === 'recently_released' && params.date === undefined) {
+      params.date = this.today();
+      params.date_operation = '<=';
+    }
+  }
+
+  /** Also leaves out future-dated rows the date filter let through. */
+  private withoutFuture(rows: Row[], params: QueryParams): Row[] {
+    if (params.orderBy !== 'recently_released') {
+      return rows;
+    }
+    const today = this.today();
+    return rows.filter((row) => !isAfter(text_(row.date), today));
+  }
+
+  /**
+   * One page of scenes from these studios (each with its own sites), or from
+   * all. ThePornDB filters by one site at a time, so with several each
+   * one's first scenes are asked for, merged in the list's order and cut to
+   * the page; only the first MAX_MERGED_SCENES can be paged that way.
+   */
+  private async sceneList(
+    config: StashdbAdapterBaseConfig,
+    path: string,
+    params: QueryParams,
+    studioIds: readonly string[],
+    page: number,
+    perPage: number,
+  ): Promise<Listing> {
+    const studios = unique(studioIds).slice(0, MAX_MERGED_STUDIOS);
+    const siteParams = async (
+      studioId: string,
+    ): Promise<QueryParams | null> => {
+      const siteId = await this.siteNumericId(config, studioId);
+      return siteId === null
+        ? null
+        : { ...params, site_id: siteId, site_operation: 'Site/Parent/Network' };
+    };
+    if (studios.length === 0) {
+      return this.list(config, path, params, page, perPage);
+    }
+    if (studios.length === 1) {
+      const only = await siteParams(studios[0]);
+      return only
+        ? this.list(config, path, only, page, perPage)
+        : { rows: [], total: 0 };
+    }
+    const start = (Math.max(1, Math.floor(page)) - 1) * perPage;
+    const wanted = Math.min(start + perPage, MAX_MERGED_SCENES);
+    const merged = new Map<string, Row>();
+    let total = 0;
+    for (const studioId of studios) {
+      const filtered = await siteParams(studioId);
+      if (!filtered) {
+        continue;
+      }
+      const listing = await this.list(config, path, filtered, 1, wanted);
+      total += listing.total;
+      for (const row of listing.rows) {
+        const id = text_(row.id);
+        if (id && !merged.has(id)) {
+          merged.set(id, row);
+        }
+      }
+    }
+    const order = rowOrder(String(params.orderBy ?? ''));
+    const rows = [...merged.values()].sort(order);
+    return { rows: rows.slice(start, start + perPage), total };
+  }
+
+  /**
    * One page of `perPage` items, from ThePornDB's pages of at most 25: the
    * pages it covers are asked one after another, and cut to fit.
    */
@@ -818,11 +881,17 @@ export class ThePornDbApi {
     config: StashdbAdapterBaseConfig,
     performerId: string,
   ): Promise<number | null> {
-    return this.numericIdOf(performerId, () =>
-      this.performerRow(config, performerId).then((row) =>
-        typeof row?._id === 'number' ? row._id : null,
-      ),
-    );
+    // Only a main performer's number: a site performer's (from
+    // /performer-sites) is another kind of id the scene filter doesn't take.
+    return this.numericIdOf(performerId, async () => {
+      const id = performerId.trim();
+      if (!isThePornDbId(id)) {
+        return null;
+      }
+      const body = await this.http.get(config, `/performers/${id}`);
+      const row = body === NOT_FOUND ? null : row_((body as Row)?.data);
+      return typeof row?._id === 'number' ? row._id : null;
+    });
   }
 
   /** The number ThePornDB's scene filter takes for a site. */
@@ -1296,6 +1365,24 @@ function sceneOrder(
     default:
       return newest ? 'recently_released' : 'former_released';
   }
+}
+
+/** Sorts rows as ThePornDB's `orderBy` does, for merging lists. */
+function rowOrder(orderBy: string): (a: Row, b: Row) => number {
+  const field = orderBy.endsWith('_created')
+    ? 'created'
+    : orderBy.endsWith('_updated')
+      ? 'last_updated'
+      : 'date';
+  const ascending = orderBy.startsWith('former_');
+  return (a, b) => {
+    const left = text_(a[field]) ?? '';
+    const right = text_(b[field]) ?? '';
+    const byField = ascending
+      ? left.localeCompare(right)
+      : right.localeCompare(left);
+    return byField || (text_(a.id) ?? '').localeCompare(text_(b.id) ?? '');
+  };
 }
 
 function performerOrder(

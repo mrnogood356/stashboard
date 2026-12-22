@@ -655,8 +655,12 @@ export class ScenesService {
         scene.releaseDate,
         scene.title,
       );
+      // Only a full list can show that just one fits.
+      if (!sameDay.complete) {
+        return null;
+      }
       return (
-        pickStashdbTwinByStudioDateTitle(sameDay, {
+        pickStashdbTwinByStudioDateTitle(sameDay.scenes, {
           studioName: scene.studioName,
           date: scene.releaseDate,
           title: scene.title,

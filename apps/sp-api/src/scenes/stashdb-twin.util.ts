@@ -98,11 +98,15 @@ export function pickStashdbTwinByStudioDateTitle(
   return fits.length === 1 ? fits[0] : null;
 }
 
-/** Lowercase letters and digits only: "Taboo Heat!" and "taboo-heat" match. */
+/**
+ * Letters and digits only, in any script, lowercase and without accents:
+ * "Taboo Heat!" and "taboo-heat" match, and "東京 Studio" and "大阪 Studio"
+ * don't.
+ */
 function comparable(value: string | null | undefined): string {
   return (value ?? '')
     .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\p{M}+/gu, '')
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '');
+    .replace(/[^\p{L}\p{N}]+/gu, '');
 }
