@@ -20,8 +20,8 @@ import {
 } from './indexing.model';
 import { IndexingCore } from './indexing-core';
 
-/** Scenes marked as checked per statement, well under Postgres's parameter limit. */
-const UNCHANGED_TOUCH_CHUNK = 5000;
+/** Library scenes gone from Stash, deleted this many to a statement (well under Postgres's parameter limit). */
+const GONE_DELETE_CHUNK = 5000;
 
 /**
  * The sync jobs themselves: Whisparr's movies and queue, Stash availability,
@@ -326,9 +326,10 @@ export abstract class IndexingSync extends IndexingCore {
       linkedRows.map((row) => [row.stashId, row]),
     );
 
-    // Only scenes whose Whisparr link or file changed are rewritten; the rest
-    // just note they were checked, in a few statements, not 2,000 writes.
-    const unchanged: string[] = [];
+    // Only scenes whose Whisparr link or file changed are written. The rest
+    // aren't: the sync's own finish says they were checked (see
+    // library-confirmed.util). Writing their checked-at times rewrote every
+    // linked row on each sync (issue #190).
     for (const movie of movies) {
       snapshotMovieIds.add(movie.movieId);
       const known = linkedByStashId.get(movie.stashId);
@@ -337,7 +338,6 @@ export abstract class IndexingSync extends IndexingCore {
         known.whisparrMovieId === movie.movieId &&
         known.whisparrHasFile === movie.hasFile
       ) {
-        unchanged.push(movie.stashId);
         continue;
       }
       patches.push({
@@ -347,18 +347,6 @@ export abstract class IndexingSync extends IndexingCore {
         whisparrLastSyncedAt: now,
         lastSyncedAt: now,
       });
-    }
-    // In turn with other writes to the index, so one that read a row before
-    // this can't put back its older sync time.
-    for (let i = 0; i < unchanged.length; i += UNCHANGED_TOUCH_CHUNK) {
-      await this.withSceneIndexWriteBarrier(() =>
-        this.prisma.sceneIndex.updateMany({
-          where: {
-            stashId: { in: unchanged.slice(i, i + UNCHANGED_TOUCH_CHUNK) },
-          },
-          data: { whisparrLastSyncedAt: now, lastSyncedAt: now },
-        }),
-      );
     }
 
     const snapshotStashIds = new Set(movies.map((movie) => movie.stashId));
@@ -767,6 +755,8 @@ export abstract class IndexingSync extends IndexingCore {
 
   protected async performLibraryProjectionSync(
     reason: string,
+    /** This run's claim on the library lease (its startedAt), if known. */
+    leaseStartedAt: Date | null = null,
   ): Promise<SyncRunSummary> {
     const [config, activeCatalogProviderKey] = await Promise.all([
       this.getStashConfig(),
@@ -782,6 +772,8 @@ export abstract class IndexingSync extends IndexingCore {
 
     const syncStartedAt = new Date();
     const availableActiveCatalogSceneIds = new Set<string>();
+    // Every scene Stash still has: the rest are gone from the library.
+    const seenSceneIds = new Set<string>();
     let page = 1;
     let pages = 0;
     let localSceneCount = 0;
@@ -804,6 +796,7 @@ export abstract class IndexingSync extends IndexingCore {
       );
 
       for (const item of snapshotPage.items) {
+        seenSceneIds.add(item.id);
         // Only scenes with a file count as in the library.
         if (item.activeCatalogSceneId && item.hasFile) {
           availableActiveCatalogSceneIds.add(item.activeCatalogSceneId);
@@ -818,20 +811,14 @@ export abstract class IndexingSync extends IndexingCore {
     }
 
     const [deletedRows, availabilityWrites] = await Promise.all([
-      this.prisma.librarySceneIndex.deleteMany({
-        where: {
-          lastSyncedAt: {
-            lt: syncStartedAt,
-          },
-        },
-      }),
+      this.deleteGoneLibraryScenes(seenSceneIds, syncStartedAt, leaseStartedAt),
       this.applyLibraryAvailabilitySnapshot(
         availableActiveCatalogSceneIds,
         syncStartedAt,
       ),
     ]);
 
-    if (deletedRows.count > 0) {
+    if (deletedRows > 0) {
       libraryChanges.bump();
     }
     this.logger.debug(
@@ -841,20 +828,20 @@ export abstract class IndexingSync extends IndexingCore {
         localSceneCount,
         indexedAvailableIds: availableActiveCatalogSceneIds.size,
         projectionWrites,
-        deletedRows: deletedRows.count,
+        deletedRows,
         availabilityWrites,
       })}`,
     );
 
     return {
       processedCount: localSceneCount,
-      updatedCount: projectionWrites + deletedRows.count + availabilityWrites,
+      updatedCount: projectionWrites + deletedRows + availabilityWrites,
       diagnostics: {
         libraryPages: pages,
         localSceneCount,
         indexedAvailableIds: availableActiveCatalogSceneIds.size,
         projectionWrites,
-        deletedLibraryRows: deletedRows.count,
+        deletedLibraryRows: deletedRows,
         availabilityWrites,
       },
     };
@@ -1221,8 +1208,10 @@ export abstract class IndexingSync extends IndexingCore {
     type Fields = ReturnType<typeof fieldsOf>;
     const keys = Object.keys(fieldsOf(items[0])) as Array<keyof Fields>;
 
-    // Only scenes that changed are written; the rest are just marked as
-    // still there, in one statement, so a sync with nothing new costs little.
+    // Only scenes that changed are written. The rest are left alone: the
+    // sync deletes the scenes it didn't see by id, so they need no mark that
+    // they're still there. (Marking them rewrote every row, and all its
+    // indexes, on each sync: issue #190.)
     const existing = await this.prisma.librarySceneIndex.findMany({
       where: { stashSceneId: { in: items.map((item) => item.id) } },
       select: {
@@ -1236,24 +1225,12 @@ export abstract class IndexingSync extends IndexingCore {
         row as unknown as Partial<Fields>,
       ]),
     );
-    const changed: StashLocalLibrarySceneItem[] = [];
-    const unchanged: string[] = [];
-    for (const item of items) {
+    const changed = items.filter((item) => {
       const row = byId.get(item.id);
       const fields = fieldsOf(item);
-      if (row && keys.every((key) => sameValue(row[key], fields[key]))) {
-        unchanged.push(item.id);
-      } else {
-        changed.push(item);
-      }
-    }
+      return !(row && keys.every((key) => sameValue(row[key], fields[key])));
+    });
 
-    if (unchanged.length > 0) {
-      await this.prisma.librarySceneIndex.updateMany({
-        where: { stashSceneId: { in: unchanged } },
-        data: { lastSyncedAt: syncedAt },
-      });
-    }
     if (changed.length === 0) {
       return 0;
     }
@@ -1286,6 +1263,79 @@ export abstract class IndexingSync extends IndexingCore {
     return changed.length;
   }
 
+  /**
+   * Deletes the library scenes a full sync didn't see in Stash, by id. One
+   * written since the sync began (by a single-scene refresh, say) stays.
+   */
+  protected async deleteGoneLibraryScenes(
+    seenSceneIds: Set<string>,
+    syncStartedAt: Date,
+    /**
+     * This run's claim on the lease. The lease row must still carry it: a
+     * sync that took over (even before this one set syncStartedAt, while it
+     * read its settings) leaves a different one.
+     */
+    leaseStartedAt: Date | null = null,
+  ): Promise<number> {
+    const rows = await this.prisma.librarySceneIndex.findMany({
+      where: { lastSyncedAt: { lt: syncStartedAt } },
+      select: { stashSceneId: true },
+    });
+    const gone = rows
+      .map((row) => row.stashSceneId)
+      .filter((id) => !seenSceneIds.has(id));
+    let deleted = 0;
+    for (let i = 0; i < gone.length; i += GONE_DELETE_CHUNK) {
+      const chunk = gone.slice(i, i + GONE_DELETE_CHUNK);
+      const count = await this.prisma.$transaction(async (tx) => {
+        // A sync that outran its lease may have been overtaken by a newer
+        // one, which saw scenes this one didn't and, finding them unchanged,
+        // didn't write them. Only the sync holding the lease deletes. The
+        // job's row stays locked until the delete is done, so no sync can
+        // claim the lease between the check and the delete.
+        const [lease] = await tx.$queryRaw<Array<{ startedAt: Date | null }>>(
+          Prisma.sql`SELECT "startedAt" FROM "SyncState" WHERE "jobName" = ${INDEXING_JOB_NAMES.LIBRARY_PROJECTION} FOR UPDATE`,
+        );
+        if (
+          !this.stillHoldsLibraryLease(lease, syncStartedAt, leaseStartedAt)
+        ) {
+          return null;
+        }
+        const result = await tx.librarySceneIndex.deleteMany({
+          where: {
+            stashSceneId: { in: chunk },
+            lastSyncedAt: { lt: syncStartedAt },
+          },
+        });
+        return result.count;
+      }, this.indexWriteTransactionOptions());
+      if (count === null) {
+        break;
+      }
+      if (count > 0) {
+        // Committed: Home's kept library rows go now, even if a later chunk
+        // fails before the sync's own bump.
+        libraryChanges.bump();
+      }
+      deleted += count;
+    }
+    return deleted;
+  }
+
+  private stillHoldsLibraryLease(
+    lease: { startedAt: Date | null } | undefined,
+    syncStartedAt: Date,
+    leaseStartedAt: Date | null,
+  ): boolean {
+    const current = lease?.startedAt?.getTime() ?? null;
+    if (leaseStartedAt) {
+      // The lease row names this run's claim, or another sync has it.
+      return current === leaseStartedAt.getTime();
+    }
+    // Claim unknown (called outside a lease): none newer than this run.
+    return current === null || current <= syncStartedAt.getTime();
+  }
+
   protected async applyLibraryAvailabilitySnapshot(
     linkedStashIds: Set<string>,
     syncedAt: Date,
@@ -1306,11 +1356,8 @@ export abstract class IndexingSync extends IndexingCore {
     );
 
     // Only what changed gets a patch: newly in the library, or gone from it.
-    // The rest were just confirmed, so only their checked-at times move on.
-    const confirmed: string[] = [];
     for (const stashId of availableStashIds) {
       if (wasAvailable.has(stashId)) {
-        confirmed.push(stashId);
         continue;
       }
       patches.push({
@@ -1334,15 +1381,10 @@ export abstract class IndexingSync extends IndexingCore {
       });
     }
 
+    // Scenes still in the library aren't written: the sync's own finish
+    // says they were confirmed (see library-confirmed.util). Writing each
+    // one's checked-at times rewrote every such row on each sync (issue #190).
     await this.applySceneIndexPatches(patches);
-    for (let i = 0; i < confirmed.length; i += UNCHANGED_TOUCH_CHUNK) {
-      await this.prisma.sceneIndex.updateMany({
-        where: {
-          stashId: { in: confirmed.slice(i, i + UNCHANGED_TOUCH_CHUNK) },
-        },
-        data: { lastSyncedAt: syncedAt, stashLastSyncedAt: syncedAt },
-      });
-    }
     return this.mergePatchesByStashId(patches).length;
   }
 

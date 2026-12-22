@@ -79,6 +79,7 @@ describe('SceneEvidenceService', () => {
   beforeEach(() => {
     prisma = {
       sceneIndex: { findUnique: jest.fn().mockResolvedValue(indexRow()) },
+      syncState: { findMany: jest.fn().mockResolvedValue([]) },
       sceneStashAlias: { findMany: jest.fn().mockResolvedValue([]) },
       librarySceneIndex: { findUnique: jest.fn().mockResolvedValue(null) },
       downloadHandoff: { findMany: jest.fn().mockResolvedValue([]) },
@@ -294,6 +295,16 @@ describe('SceneEvidenceService', () => {
     expect(organizer.renamePlansFor).not.toHaveBeenCalled();
     expect(section(result, 'status')?.error).toBeNull();
     expect(section(result, 'activity')?.error).toBeNull();
+  });
+
+  it('still shows the index row when the sync times can’t be read', async () => {
+    prisma.syncState.findMany.mockRejectedValueOnce(new Error('database busy'));
+
+    const evidence = await service.forCatalogScene('scene-1');
+
+    const status = evidence.sections.find((section) => section.id === 'status');
+    expect(status?.error).toBeNull();
+    expect(status?.groups.length).toBeGreaterThan(0);
   });
 
   it('says plainly when nothing is known about a catalog scene', async () => {

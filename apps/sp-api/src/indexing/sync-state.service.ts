@@ -27,7 +27,8 @@ export class SyncStateService {
         },
       ) => SyncStateSuccessInput;
     },
-    handler: () => Promise<T>,
+    /** Given the lease it runs under: its `startedAt` names this run's claim. */
+    handler: (lease: SyncState) => Promise<T>,
   ): Promise<T | null> {
     const lease = await this.tryAcquireLease(config.jobName, config.leaseMs);
     if (!lease) {
@@ -41,7 +42,7 @@ export class SyncStateService {
     this.logger.debug(`Started ${label}.`);
 
     try {
-      const result = await handler();
+      const result = await handler(lease);
       const durationMs = Date.now() - startedAt;
       const success: SyncStateSuccessInput = {
         durationMs,
@@ -107,9 +108,13 @@ export class SyncStateService {
       return null;
     }
 
-    return this.prisma.syncState.findUnique({
+    const state = await this.prisma.syncState.findUnique({
       where: { jobName },
     });
+    // The claim is the time this call wrote, not whatever the row says by
+    // now: had this paused until the lease ran out, another run's claim
+    // could be there, and this run would take it for its own.
+    return state ? { ...state, startedAt: now } : null;
   }
 
   async markSuccess(

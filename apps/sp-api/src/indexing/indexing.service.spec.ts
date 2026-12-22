@@ -1,3 +1,4 @@
+import { libraryChanges } from '../library-changes/library-changes';
 import { NotificationsService } from '../notifications/notifications.service';
 import {
   IntegrationStatus,
@@ -44,7 +45,9 @@ type TransactionCallback = (tx: {
       create: LibrarySceneIndexRow;
       update: LibrarySceneIndexRow;
     }) => Promise<unknown>;
+    deleteMany: (args?: Record<string, unknown>) => Promise<{ count: number }>;
   };
+  $queryRaw: () => Promise<Array<{ startedAt: unknown }>>;
   sceneIndexSummary: {
     update: (args: {
       where: { key: string };
@@ -638,6 +641,14 @@ function createPrismaMock(config: {
               },
               librarySceneIndex: {
                 upsert: async (args) => librarySceneIndex.upsert(args)(),
+                deleteMany: async (args) => librarySceneIndex.deleteMany(args),
+              },
+              // The library job's lease row, locked: its startedAt.
+              $queryRaw: async () => {
+                const state = syncStateStore.get(
+                  'scene-index-library-projection',
+                );
+                return state ? [{ startedAt: state.startedAt ?? null }] : [];
               },
               sceneIndexSummary: {
                 update: async (args) => sceneIndexSummary.update(args)(),
@@ -728,8 +739,12 @@ describe('IndexingService', () => {
     configuredStashIntegration.apiKey = 'stash-key';
     configuredStashdbIntegration.baseUrl = 'http://stashdb.local';
     configuredStashdbIntegration.apiKey = 'stashdb-key';
+    // Runs the job under a lease whose claim isn't known.
     runWithLeaseMock.mockImplementation(
-      async (_config: unknown, handler: () => Promise<unknown>) => handler(),
+      async (
+        _config: unknown,
+        handler: (lease: { startedAt: Date | null }) => Promise<unknown>,
+      ) => handler({ startedAt: null }),
     );
     findOneMock.mockImplementation((type: IntegrationType) => {
       if (type === IntegrationType.WHISPARR) {
@@ -817,6 +832,262 @@ describe('IndexingService', () => {
     );
     await expect(withAliases(['scene-alias'])).resolves.toEqual(
       new Set(['scene-alias', 'scene-main']),
+    );
+  });
+
+  it('deletes library scenes gone from Stash by id, keeping one written since the sync began', async () => {
+    const longAgo = new Date('2026-01-01T00:00:00.000Z');
+    const { prisma, librarySceneIndexStore } = createPrismaMock({
+      librarySceneIndexRows: [
+        { stashSceneId: 'kept', lastSyncedAt: longAgo },
+        { stashSceneId: 'gone', lastSyncedAt: longAgo },
+        // Written by a single-scene refresh while the sync was reading Stash.
+        {
+          stashSceneId: 'just-added',
+          lastSyncedAt: new Date(Date.now() + 60_000),
+        },
+      ],
+    });
+    const service = new IndexingService(
+      prisma,
+      integrationsService,
+      catalogProviderService,
+      whisparrAdapter,
+      stashAdapter,
+      stashdbAdapter,
+      syncStateService,
+    );
+    const deleteGone = (seen: string[]) =>
+      (
+        service as unknown as {
+          deleteGoneLibraryScenes: (
+            seen: Set<string>,
+            at: Date,
+          ) => Promise<number>;
+        }
+      ).deleteGoneLibraryScenes(new Set(seen), new Date());
+
+    await expect(deleteGone(['kept'])).resolves.toBe(1);
+
+    expect([...librarySceneIndexStore.keys()].sort()).toEqual([
+      'just-added',
+      'kept',
+    ]);
+  });
+
+  it('tells Home the library changed after each delete chunk, though a later one fails', async () => {
+    const longAgo = new Date('2026-01-01T00:00:00.000Z');
+    // More gone scenes than one delete chunk holds.
+    const { prisma } = createPrismaMock({
+      librarySceneIndexRows: Array.from({ length: 5001 }, (_, i) => ({
+        stashSceneId: `gone-${i}`,
+        lastSyncedAt: longAgo,
+      })),
+    });
+    const transaction = prisma.$transaction as unknown as jest.Mock;
+    const firstChunk = transaction.getMockImplementation()!;
+    transaction
+      .mockImplementationOnce(firstChunk)
+      .mockRejectedValueOnce(new Error('connection lost'));
+    const service = new IndexingService(
+      prisma,
+      integrationsService,
+      catalogProviderService,
+      whisparrAdapter,
+      stashAdapter,
+      stashdbAdapter,
+      syncStateService,
+    );
+    const before = libraryChanges.version;
+
+    await expect(
+      (
+        service as unknown as {
+          deleteGoneLibraryScenes: (
+            seen: Set<string>,
+            at: Date,
+          ) => Promise<number>;
+        }
+      ).deleteGoneLibraryScenes(new Set(), new Date()),
+    ).rejects.toThrow('connection lost');
+
+    // The first chunk's deletes were committed: Home must rebuild now.
+    expect(libraryChanges.version).toBeGreaterThan(before);
+  });
+
+  it('leaves the deleting to a newer library sync that took over the lease', async () => {
+    const longAgo = new Date('2026-01-01T00:00:00.000Z');
+    const syncStartedAt = new Date();
+    const { prisma, librarySceneIndexStore } = createPrismaMock({
+      librarySceneIndexRows: [
+        { stashSceneId: 'seen-by-newer', lastSyncedAt: longAgo },
+      ],
+      syncStateRows: [
+        {
+          jobName: 'scene-index-library-projection',
+          // A newer sync claimed the lease after this one began.
+          startedAt: new Date(syncStartedAt.getTime() + 60_000),
+        },
+      ],
+    });
+    const service = new IndexingService(
+      prisma,
+      integrationsService,
+      catalogProviderService,
+      whisparrAdapter,
+      stashAdapter,
+      stashdbAdapter,
+      syncStateService,
+    );
+
+    const deleted = await (
+      service as unknown as {
+        deleteGoneLibraryScenes: (
+          seen: Set<string>,
+          at: Date,
+        ) => Promise<number>;
+      }
+    ).deleteGoneLibraryScenes(new Set(), syncStartedAt);
+
+    expect(deleted).toBe(0);
+    expect(librarySceneIndexStore.has('seen-by-newer')).toBe(true);
+  });
+
+  it('runs the library sync with the lease it claimed', async () => {
+    const { prisma } = createPrismaMock({});
+    const service = new IndexingService(
+      prisma,
+      integrationsService,
+      catalogProviderService,
+      whisparrAdapter,
+      stashAdapter,
+      stashdbAdapter,
+      syncStateService,
+    );
+    const claim = new Date('2026-12-22T12:00:00.000Z');
+    runWithLeaseMock.mockImplementationOnce(
+      async (
+        _config: unknown,
+        handler: (lease: { startedAt: Date | null }) => Promise<unknown>,
+      ) => handler({ startedAt: claim }),
+    );
+    const perform = jest
+      .spyOn(
+        service as unknown as {
+          performLibraryProjectionSync: (
+            reason: string,
+            leaseStartedAt: Date | null,
+          ) => Promise<unknown>;
+        },
+        'performLibraryProjectionSync',
+      )
+      .mockResolvedValue({ processedCount: 0, updatedCount: 0 });
+
+    await service.syncLibraryProjection('manual');
+
+    // Its deletes check the lease still carries this claim.
+    expect(perform).toHaveBeenCalledWith('manual', claim);
+  });
+
+  it('reads the sync times before the rows they vouch for', async () => {
+    const { prisma } = createPrismaMock({
+      sceneIndexRows: [buildSceneIndexRow({ stashId: 'scene-1' })],
+    });
+    const service = new IndexingService(
+      prisma,
+      integrationsService,
+      catalogProviderService,
+      whisparrAdapter,
+      stashAdapter,
+      stashdbAdapter,
+      syncStateService,
+    );
+    const syncStates = prisma.syncState.findMany as unknown as jest.Mock;
+    const rows = prisma.sceneIndex.findMany as unknown as jest.Mock;
+    syncStates.mockClear();
+    rows.mockClear();
+
+    await service.getFreshSceneIndexRows(['scene-1']);
+
+    // Read together, a sync that changed the row and finished in between
+    // would vouch for the row as it was before.
+    expect(syncStates.mock.invocationCallOrder[0]).toBeLessThan(
+      rows.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('counts a scene in the library as checked by the last full library sync, not by its row', async () => {
+    const hoursAgo = new Date(Date.now() - 3 * 60 * 60_000);
+    const { prisma } = createPrismaMock({
+      sceneIndexRows: [
+        buildSceneIndexRow({
+          stashId: 'have',
+          stashAvailable: true,
+          lastSyncedAt: hoursAgo,
+        }),
+        buildSceneIndexRow({
+          stashId: 'lack',
+          stashAvailable: false,
+          lastSyncedAt: hoursAgo,
+        }),
+      ],
+      syncStateRows: [
+        {
+          jobName: 'scene-index-library-projection',
+          lastSuccessAt: new Date(Date.now() - 60_000),
+          lastDurationMs: 5_000,
+          lastProcessedCount: 2,
+        },
+      ],
+    });
+    const service = new IndexingService(
+      prisma,
+      integrationsService,
+      catalogProviderService,
+      whisparrAdapter,
+      stashAdapter,
+      stashdbAdapter,
+      syncStateService,
+    );
+
+    const fresh = await service.getFreshSceneIndexRows(['have', 'lack']);
+
+    // The sync confirmed the scene you have without writing it; one you
+    // don't have was only checked when its row was written.
+    expect([...fresh.keys()]).toEqual(['have']);
+  });
+
+  it('does not count a library sync that skipped Stash as checking anything', async () => {
+    const hoursAgo = new Date(Date.now() - 3 * 60 * 60_000);
+    const { prisma } = createPrismaMock({
+      sceneIndexRows: [
+        buildSceneIndexRow({
+          stashId: 'have',
+          stashAvailable: true,
+          lastSyncedAt: hoursAgo,
+        }),
+      ],
+      syncStateRows: [
+        {
+          jobName: 'scene-index-library-projection',
+          lastSuccessAt: new Date(Date.now() - 60_000),
+          lastDurationMs: 5,
+          lastProcessedCount: 0,
+        },
+      ],
+    });
+    const service = new IndexingService(
+      prisma,
+      integrationsService,
+      catalogProviderService,
+      whisparrAdapter,
+      stashAdapter,
+      stashdbAdapter,
+      syncStateService,
+    );
+
+    await expect(service.getFreshSceneIndexRows(['have'])).resolves.toEqual(
+      new Map(),
     );
   });
 
@@ -972,6 +1243,82 @@ describe('IndexingService', () => {
       }),
     );
     expectInteractiveTransactionsToUseIndexWriteOptions(prisma);
+  });
+
+  it('does not rewrite scenes whose Whisparr movie and file are unchanged', async () => {
+    const longAgo = new Date('2026-01-01T00:00:00.000Z');
+    const { prisma, sceneIndexStore } = createPrismaMock({
+      sceneIndexRows: [
+        buildSceneIndexRow({
+          stashId: 'scene-1',
+          whisparrMovieId: 22,
+          whisparrHasFile: true,
+          whisparrLastSyncedAt: longAgo,
+          lastSyncedAt: longAgo,
+        }),
+      ],
+    });
+    getMovieSnapshotMock.mockResolvedValue([
+      { movieId: 22, stashId: 'scene-1', hasFile: true },
+    ]);
+    const service = new IndexingService(
+      prisma,
+      integrationsService,
+      catalogProviderService,
+      whisparrAdapter,
+      stashAdapter,
+      stashdbAdapter,
+      syncStateService,
+    );
+    const updateMany = prisma.sceneIndex.updateMany as unknown as jest.Mock;
+    updateMany.mockClear();
+
+    await service.syncWhisparrMovies('test', true);
+
+    // The sync's own finish says it was checked (issue #190).
+    expect(updateMany).not.toHaveBeenCalled();
+    expect(sceneIndexStore.get('scene-1')?.whisparrLastSyncedAt).toEqual(
+      longAgo,
+    );
+  });
+
+  it('counts a scene linked to a Whisparr movie as checked by the last Whisparr sync', async () => {
+    const hoursAgo = new Date(Date.now() - 3 * 60 * 60_000);
+    const { prisma } = createPrismaMock({
+      sceneIndexRows: [
+        buildSceneIndexRow({
+          stashId: 'linked',
+          whisparrMovieId: 22,
+          lastSyncedAt: hoursAgo,
+        }),
+        buildSceneIndexRow({
+          stashId: 'unlinked',
+          whisparrMovieId: null,
+          lastSyncedAt: hoursAgo,
+        }),
+      ],
+      syncStateRows: [
+        {
+          jobName: 'scene-index-whisparr-movies',
+          lastSuccessAt: new Date(Date.now() - 60_000),
+          lastDurationMs: 5_000,
+          lastProcessedCount: 1,
+        },
+      ],
+    });
+    const service = new IndexingService(
+      prisma,
+      integrationsService,
+      catalogProviderService,
+      whisparrAdapter,
+      stashAdapter,
+      stashdbAdapter,
+      syncStateService,
+    );
+
+    const fresh = await service.getFreshSceneIndexRows(['linked', 'unlinked']);
+
+    expect([...fresh.keys()]).toEqual(['linked']);
   });
 
   it('finds a scene Stash has under its partner, whichever way the pair was stored', async () => {
@@ -1750,22 +2097,21 @@ describe('IndexingService', () => {
     );
     const upsert = prisma.librarySceneIndex.upsert as unknown as jest.Mock;
     upsert.mockClear();
-    const before = sceneIndexStore.get('scene-1')?.lastSyncedAt as Date;
+    const sceneUpdateMany = prisma.sceneIndex
+      .updateMany as unknown as jest.Mock;
+    sceneUpdateMany.mockClear();
+    const libraryUpdateMany = (
+      prisma.librarySceneIndex as unknown as { updateMany?: jest.Mock }
+    ).updateMany;
+    libraryUpdateMany?.mockClear();
     const again = await service.syncStashAvailability('test');
     expect(upsert).not.toHaveBeenCalled();
     expect(again?.updatedCount ?? 0).toBe(0);
-    // Still in the library: only its checked-at time moves on.
-    const checked = sceneIndexStore.get('scene-1');
-    expect(checked?.stashAvailable).toBe(true);
-    expect((checked?.lastSyncedAt as Date).getTime()).toBeGreaterThanOrEqual(
-      before.getTime(),
-    );
-    expect(prisma.sceneIndex.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { stashId: { in: expect.arrayContaining(['scene-1']) } },
-        data: expect.objectContaining({ lastSyncedAt: expect.any(Date) }),
-      }),
-    );
+    // Still in the library, and not written at all: neither its library row
+    // nor its index row is marked as checked (issue #190).
+    expect(sceneIndexStore.get('scene-1')?.stashAvailable).toBe(true);
+    expect(sceneUpdateMany).not.toHaveBeenCalled();
+    expect(libraryUpdateMany ?? jest.fn()).not.toHaveBeenCalled();
     expect(librarySceneIndexStore.get('local-1')).toBeDefined();
     expectInteractiveTransactionsToUseIndexWriteOptions(prisma);
   });

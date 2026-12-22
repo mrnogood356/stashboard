@@ -26,6 +26,11 @@ import {
   type SyncRunSummary,
 } from './indexing.model';
 import { IndexingSync } from './indexing-sync';
+import {
+  lastSyncedAtOf,
+  readSyncConfirmations,
+  type SyncConfirmations,
+} from './library-confirmed.util';
 export * from './indexing.model';
 
 /** Library syncs set off by something happening, merged when close together. */
@@ -256,7 +261,8 @@ export class IndexingService extends IndexingSync {
             runReason: reason,
           }),
         },
-        async () => this.performLibraryProjectionSync(reason),
+        async (lease) =>
+          this.performLibraryProjectionSync(reason, lease.startedAt),
       );
     } catch (error) {
       // A failed sync leaves the library stale: the next safety sync runs.
@@ -721,14 +727,21 @@ export class IndexingService extends IndexingSync {
     return new Map(rows.map((row) => [row.stashId, row]));
   }
 
+  /**
+   * The rows whose status is recent enough to trust. The sync times are read
+   * before the rows, never alongside: a sync that changed a row and finished
+   * in between would otherwise vouch for the row as it was before.
+   */
   async getFreshSceneIndexRows(
     stashIds: string[],
+    confirmations?: SyncConfirmations,
   ): Promise<Map<string, SceneIndex>> {
+    const confirmedAt = confirmations ?? (await this.syncConfirmations());
     const rows = await this.getSceneIndexRows(stashIds);
     const usableRows = new Map<string, SceneIndex>();
 
     for (const [stashId, row] of rows.entries()) {
-      if (this.isIndexedStatusUsable(row)) {
+      if (this.isIndexedStatusUsable(row, confirmedAt)) {
         usableRows.set(stashId, row);
       }
     }
@@ -742,14 +755,25 @@ export class IndexingService extends IndexingSync {
     };
   }
 
-  isIndexedStatusUsable(row: SceneIndex): boolean {
-    if (!row.lastSyncedAt) {
+  /**
+   * When the last full library and Whisparr syncs began; the scenes they
+   * found count as checked then, though they weren't written.
+   */
+  syncConfirmations(): Promise<SyncConfirmations> {
+    return readSyncConfirmations(this.prisma);
+  }
+
+  isIndexedStatusUsable(
+    row: SceneIndex,
+    confirmations: SyncConfirmations = { library: null, whisparr: null },
+  ): boolean {
+    const syncedAt = lastSyncedAtOf(row, confirmations);
+    if (!syncedAt) {
       return false;
     }
 
     return (
-      Date.now() - row.lastSyncedAt.getTime() <=
-      INDEXING_LIMITS.INDEX_STATUS_MAX_AGE_MS
+      Date.now() - syncedAt.getTime() <= INDEXING_LIMITS.INDEX_STATUS_MAX_AGE_MS
     );
   }
 

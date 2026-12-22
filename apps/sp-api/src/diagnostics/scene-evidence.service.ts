@@ -6,6 +6,10 @@ import { OrganizerService } from '../organizer/organizer.service';
 import type { RenamePlanDto, RenameState } from '../organizer/organizer.model';
 import { labelFor, messageOf } from '../organizer/organizer-plan.util';
 import { splitPath } from '../organizer/rename.util';
+import {
+  readSyncConfirmationsForDisplay,
+  withConfirmedTimes,
+} from '../indexing/library-confirmed.util';
 import { PrismaService } from '../prisma/prisma.service';
 import type { StashOrganizerScene } from '../providers/stash/stash.adapter';
 import { sameSceneIds } from './same-scene.util';
@@ -54,13 +58,22 @@ export class SceneEvidenceService {
     private readonly activity: ActivityService,
   ) {}
 
+  /**
+   * A scene's index row, its checked times counting the last full library
+   * and Whisparr syncs: they confirm scenes without writing them.
+   */
+  private async indexRow(stashId: string): Promise<SceneIndex | null> {
+    // The sync times first, then the row they vouch for.
+    const confirmations = await readSyncConfirmationsForDisplay(this.prisma);
+    const row = await this.prisma.sceneIndex.findUnique({ where: { stashId } });
+    return row ? withConfirmedTimes(row, confirmations) : null;
+  }
+
   /** A StashDB/FansDB scene, by its catalog id. */
   async forCatalogScene(stashId: string): Promise<SceneEvidenceDto> {
     const id = stashId.trim();
     const [row, ids, catalog] = await Promise.all([
-      attempt(() =>
-        this.prisma.sceneIndex.findUnique({ where: { stashId: id } }),
-      ),
+      attempt(() => this.indexRow(id)),
       this.sameSceneIds(id),
       attempt(() => this.organizer.primaryCatalog()),
     ]);
@@ -142,11 +155,7 @@ export class SceneEvidenceService {
     const catalogId = linked ?? whisparr.value?.stashId ?? null;
     const [row, rename] = await Promise.all([
       catalogId
-        ? attempt(() =>
-            this.prisma.sceneIndex.findUnique({
-              where: { stashId: catalogId },
-            }),
-          )
+        ? attempt(() => this.indexRow(catalogId))
         : Promise.resolve({ value: null, error: null }),
       attempt(() => this.organizer.renamePlansFor([id])),
     ]);

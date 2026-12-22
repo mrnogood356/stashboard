@@ -1427,6 +1427,27 @@ describe('StashAdapter', () => {
     expect(query()).not.toContain('production_date');
   });
 
+  it('fails a library page with no scene list, and reads an empty list as an empty library', async () => {
+    const config = { baseUrl: 'http://stash.local' };
+    jest.spyOn(adapter, 'supportsProductionDate').mockResolvedValue(true);
+    const reply = (findScenes: unknown) =>
+      fetchMock.mockResolvedValueOnce({
+        ok: true,
+        json: () => Promise.resolve({ data: { findScenes } }),
+      } as Response);
+
+    // An empty reply: the full sync must not take it as every scene gone.
+    reply(null);
+    await expect(
+      adapter.getLocalLibraryScenePage(config, { page: 1, perPage: 10 }),
+    ).rejects.toThrow('no scene list');
+
+    reply({ count: 0, scenes: [] });
+    await expect(
+      adapter.getLocalLibraryScenePage(config, { page: 1, perPage: 10 }),
+    ).resolves.toMatchObject({ items: [], hasMore: false });
+  });
+
   it('says how to let Stashboard in when Stash 0.32 refuses it with a 403', () => {
     expect(withStashAccessHint('Stash provider returned 403', 403)).toContain(
       'public_whitelist',
