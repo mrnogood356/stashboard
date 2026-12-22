@@ -49,6 +49,13 @@ const MAX_REQUESTS_PER_LIST = 4;
 const MAX_FACET_SCENES = 100;
 /** Fingerprints looked up per local file, at most (one request each). */
 const MAX_HASHES_PER_GROUP = 4;
+/**
+ * A scene's fingerprints from a list are kept this long: as long as a scene's
+ * own page is (the HTTP layer's item cache), since they're the same.
+ */
+const LISTED_HASHES_TTL_MS = 30 * 60_000;
+/** Scenes whose listed fingerprints are kept, at most (the oldest go first). */
+const LISTED_HASHES_MAX = 5_000;
 /** Below this, a duration is a placeholder ThePornDB sometimes has (like 1). */
 const MIN_REAL_DURATION_SECONDS = 30;
 
@@ -69,12 +76,27 @@ export class ThePornDbApi {
   readonly http: ThePornDbHttp;
   /** A performer's or site's numeric id, which ThePornDB's filters take, by UUID. */
   private readonly numericIds = new Map<string, number>();
+  /**
+   * Each listed scene's fingerprints, by id. A list already carries them,
+   * the same as the scene's own page: checking a page of scenes against the
+   * library then needs no request per scene, which ran into ThePornDB's
+   * rate limit and made a page take 12 to 40 seconds (issue #182).
+   */
+  private readonly listedHashes = new Map<
+    string,
+    { keys: string[]; at: number }
+  >();
 
   constructor(
     runtimeHealthService: RuntimeHealthService,
     http?: ThePornDbHttp,
   ) {
     this.http = http ?? new ThePornDbHttp(runtimeHealthService);
+  }
+
+  /** Exposed for tests: the time now, in milliseconds. */
+  protected now(): number {
+    return Date.now();
   }
 
   /** Exposed for tests: today's date (YYYY-MM-DD). */
@@ -389,17 +411,36 @@ export class ThePornDbApi {
   ): Promise<Map<string, string[]>> {
     const result = new Map<string, string[]>();
     for (const id of unique(ids)) {
+      // A scene a list showed lately: its fingerprints came with it.
+      const listed = this.listedHashes.get(id);
+      if (listed && this.now() - listed.at < LISTED_HASHES_TTL_MS) {
+        result.set(id, listed.keys);
+        continue;
+      }
       const row = await this.sceneRow(config, id);
       if (!row) {
         continue;
       }
-      const keys = hashesOf(row).flatMap((print) => {
-        const key = fingerprintKey(print.algorithm, print.hash);
-        return key ? [key] : [];
-      });
-      result.set(id, [...new Set(keys)]);
+      result.set(id, fingerprintKeysOf(row));
     }
     return result;
+  }
+
+  /** Keeps the fingerprints of a list's scenes (rows that carry them). */
+  private rememberListedHashes(rows: Row[]): void {
+    const at = this.now();
+    for (const row of rows) {
+      const id = text_(row.id);
+      // Only a row that has the field: one without it says nothing.
+      if (!id || !Array.isArray(row.hashes)) {
+        continue;
+      }
+      this.listedHashes.delete(id);
+      this.listedHashes.set(id, { keys: fingerprintKeysOf(row), at });
+    }
+    while (this.listedHashes.size > LISTED_HASHES_MAX) {
+      this.listedHashes.delete(this.listedHashes.keys().next().value as string);
+    }
   }
 
   async getMatchScenesByIds(
@@ -900,6 +941,7 @@ export class ThePornDbApi {
       return { rows: [], total: 0, last: true, found: false };
     }
     const rows = dataRows(body);
+    this.rememberListedHashes(rows);
     const meta = row_((body as Row)?.meta);
     const total =
       typeof meta?.total === 'number'
@@ -1408,6 +1450,15 @@ function performerNamesOf(row: Row): string[] {
   return performersOf(row).flatMap((performer) => [
     ...new Set([performer.name, performer.as].filter((n): n is string => !!n)),
   ]);
+}
+
+/** A scene's fingerprints as library match keys, each once. */
+function fingerprintKeysOf(row: Row): string[] {
+  const keys = hashesOf(row).flatMap((print) => {
+    const key = fingerprintKey(print.algorithm, print.hash);
+    return key ? [key] : [];
+  });
+  return [...new Set(keys)];
 }
 
 function hashesOf(row: Row): Array<{
