@@ -85,6 +85,17 @@ export interface WhisparrCreateMovieInput {
   };
   qualityProfileId: number;
   tags: number[];
+  /** A full movie from ThePornDB: its UUID, with foreignId `tpdbid:<uuid>`. */
+  tpdbId?: string;
+  itemType?: 'movie';
+}
+
+/** A ThePornDB movie Whisparr has. */
+export interface WhisparrTpdbMovie {
+  movieId: number;
+  tpdbId: string;
+  hasFile: boolean;
+  monitored: boolean;
 }
 
 export interface WhisparrRelease {
@@ -504,6 +515,47 @@ export class WhisparrAdapter {
 
       const movieId = this.readNumber((payload as Record<string, unknown>).id);
       return { movieId };
+    });
+  }
+
+  /**
+   * Which of these ThePornDB movies Whisparr has, by their UUIDs, in one
+   * request (whisparr-next's POST /movie/list, by foreign id).
+   */
+  async findTpdbMovies(
+    tpdbIds: readonly string[],
+    config: WhisparrAdapterBaseConfig,
+  ): Promise<Map<string, WhisparrTpdbMovie>> {
+    const ids = [
+      ...new Set(tpdbIds.map((id) => id.trim().toLowerCase())),
+    ].filter((id) => id.length > 0);
+    const found = new Map<string, WhisparrTpdbMovie>();
+    if (ids.length === 0) {
+      return found;
+    }
+    return this.trackRuntimeHealth(async () => {
+      const parsed = new URL(config.baseUrl);
+      parsed.pathname = `${parsed.pathname.replace(/\/+$/, '')}/api/v3/movie/list`;
+      parsed.search = '';
+      const payload = await this.fetchJsonPayload(parsed.toString(), config, {
+        method: 'POST',
+        body: ids.map((id) => `${TPDB_MOVIE_PREFIX}${id}`),
+      });
+      for (const entry of Array.isArray(payload) ? payload : []) {
+        const row = entry as Record<string, unknown> | null;
+        const movieId = this.readNumber(row?.id);
+        const tpdbId = tpdbMovieIdOf(row);
+        if (!row || movieId === null || !tpdbId || !ids.includes(tpdbId)) {
+          continue;
+        }
+        found.set(tpdbId, {
+          movieId,
+          tpdbId,
+          hasFile: row.hasFile === true,
+          monitored: row.monitored !== false,
+        });
+      }
+      return found;
     });
   }
 
@@ -953,7 +1005,8 @@ export class WhisparrAdapter {
       return (Array.isArray(payload) ? payload : []).flatMap((entry) => {
         const row = entry as Record<string, unknown> | null;
         const id = this.readNumber(row?.id);
-        if (!row || id === null) {
+        // A full movie isn't a scene, and has no scene id.
+        if (!row || id === null || isFullMovie(row)) {
           return [];
         }
         const movieFile = row.movieFile as
@@ -1011,7 +1064,7 @@ export class WhisparrAdapter {
           this.readString(row?.digitalRelease) ??
           ''
         ).slice(0, 10);
-        if (!row || movieId === null || !stashId || !date) {
+        if (!row || movieId === null || !stashId || !date || isFullMovie(row)) {
           return [];
         }
         return [
@@ -2133,6 +2186,34 @@ function endpointPath(endpoint: string): string {
 }
 
 /** The scene's picture: Whisparr's screenshot (or poster) at its source. */
+/** How whisparr-next names a ThePornDB movie's foreign id. */
+const TPDB_MOVIE_PREFIX = 'tpdbid:';
+
+/**
+ * A full movie, not a scene: whisparr-next keeps both, and says which by
+ * `itemType`.
+ */
+function isFullMovie(row: Record<string, unknown>): boolean {
+  return (
+    typeof row.itemType === 'string' && row.itemType.toLowerCase() === 'movie'
+  );
+}
+
+/** A ThePornDB movie's UUID, lowercase, from its tpdbId or foreign id. */
+function tpdbMovieIdOf(row: Record<string, unknown> | null): string | null {
+  if (!row) {
+    return null;
+  }
+  const foreignId =
+    typeof row.foreignId === 'string' ? row.foreignId.trim().toLowerCase() : '';
+  if (foreignId.startsWith(TPDB_MOVIE_PREFIX)) {
+    return foreignId.slice(TPDB_MOVIE_PREFIX.length) || null;
+  }
+  return isFullMovie(row) && typeof row.tpdbId === 'string' && row.tpdbId.trim()
+    ? row.tpdbId.trim().toLowerCase()
+    : null;
+}
+
 function calendarImage(images: unknown): string | null {
   if (!Array.isArray(images)) {
     return null;

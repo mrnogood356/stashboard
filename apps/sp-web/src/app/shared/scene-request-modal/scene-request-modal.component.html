@@ -1,6 +1,6 @@
 <app-sheet
   [open]="open"
-  title="Add to Wanted"
+  [title]="kind === 'movie' ? 'Add to Whisparr' : 'Add to Wanted'"
   [subtitle]="sceneTitle"
   [busy]="requestSubmitLoading()"
   [artUrl]="sceneImageUrl"
@@ -113,7 +113,13 @@
 
         <div class="request-actions">
           <button type="submit" [disabled]="requestSubmitLoading()" pButton>
-            {{ requestSubmitLoading() ? 'Adding…' : 'Add to Wanted' }}
+            {{
+              requestSubmitLoading()
+                ? 'Adding…'
+                : kind === 'movie'
+                  ? 'Add to Whisparr'
+                  : 'Add to Wanted'
+            }}
           </button>
           <button
             type="button"

@@ -587,6 +587,91 @@ describe('ThePornDB catalog (REST)', () => {
     expect(found[0].code).toBe('DBIF-001');
   });
 
+  it('lists full movies apart from scenes, newest first up to today, by studio and text', async () => {
+    const movieId = '3233969a-2ff0-42ae-9398-54dc699e4f2b';
+    routes['/sites/' + SITE_ID] = () =>
+      json({ data: { uuid: SITE_ID, id: 8438, name: 'DBM Video' } });
+    routes['/movies'] = () =>
+      json(
+        page(
+          [
+            sceneRow({
+              id: movieId,
+              type: 'Movie',
+              title: 'Gören: Gefügig Und Geil',
+              image: 'https://movieassets.example.com/front.jpg',
+              duration: 5431,
+            }),
+          ],
+          { total: 5477, last_page: 220 },
+        ),
+      );
+    const today = new Date().toISOString().slice(0, 10);
+
+    const result = await adapter.getMovies(tpdb, {
+      page: 1,
+      perPage: 24,
+      text: 'geil',
+      studioIds: [SITE_ID],
+      sort: 'DATE',
+    });
+
+    const list = asked().find((url) => url.pathname === '/movies');
+    expect(list?.searchParams.get('q')).toBe('geil');
+    expect(list?.searchParams.get('site_id')).toBe('8438');
+    expect(list?.searchParams.get('orderBy')).toBe('recently_released');
+    expect(list?.searchParams.get('date')).toBe(today);
+    expect(list?.searchParams.get('date_operation')).toBe('<=');
+    expect(asked().some((url) => url.pathname === '/scenes')).toBe(false);
+    expect(result.total).toBe(5477);
+    expect(result.movies).toEqual([
+      {
+        id: movieId,
+        title: 'Gören: Gefügig Und Geil',
+        date: '2026-12-20',
+        studioId: SITE_ID,
+        studioName: 'Taboo Heat',
+        coverUrl: 'https://movieassets.example.com/front.jpg',
+        imageUrl: 'https://cdn.theporndb.net/bg-large.jpg',
+        duration: 5431,
+        performers: [{ id: PERFORMER_ID, name: 'Amiee Cambridge' }],
+      },
+    ]);
+  });
+
+  it('opens a movie with its description, back cover and trailer', async () => {
+    const movieId = '3233969a-2ff0-42ae-9398-54dc699e4f2b';
+    routes[`/movies/${movieId}`] = () =>
+      json({
+        data: sceneRow({
+          id: movieId,
+          type: 'Movie',
+          back_image: 'https://movieassets.example.com/back.jpg',
+          trailer: 'https://cdn.example.com/trailer.mp4',
+        }),
+      });
+
+    const movie = await adapter.getMovieById(movieId, tpdb);
+
+    expect(movie).toMatchObject({
+      id: movieId,
+      description: 'A scene.',
+      url: 'https://www.tabooheat.com/en/video/1',
+      backCoverUrl: 'https://movieassets.example.com/back.jpg',
+      trailerUrl: 'https://cdn.example.com/trailer.mp4',
+      tagNames: ['All Sex', 'Pegging'],
+    });
+    await expect(adapter.getMovieById(SCENE_ID, tpdb)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    await expect(
+      adapter.getMovieById(movieId, {
+        baseUrl: 'https://stashdb.org/graphql',
+        apiKey: 'key',
+      }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
   it('maps one scene to what the scene page and Find downloads use', async () => {
     routes[`/scenes/${SCENE_ID}`] = () =>
       json({

@@ -1039,6 +1039,90 @@ describe('WhisparrAdapter', () => {
     );
   });
 
+  describe('ThePornDB movies (whisparr-next)', () => {
+    const config = { baseUrl: 'http://whisparr.local', apiKey: 'secret' };
+    const movieId = '3233969A-2ff0-42ae-9398-54dc699e4f2b';
+
+    it('asks which movies Whisparr has in one request, by their tpdbid foreign ids', async () => {
+      fetchMock.mockResolvedValue({
+        ok: true,
+        json: () =>
+          Promise.resolve([
+            {
+              id: 41,
+              itemType: 'movie',
+              foreignId: `tpdbid:${movieId.toLowerCase()}`,
+              hasFile: true,
+              monitored: true,
+            },
+            // Not one that was asked about.
+            { id: 42, itemType: 'movie', foreignId: 'tpdbid:other' },
+          ]),
+      });
+
+      const found = await adapter.findTpdbMovies(
+        [movieId, 'e5b1f6c4-0000-4000-8000-000000000001'],
+        config,
+      );
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        'http://whisparr.local/api/v3/movie/list',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify([
+            `tpdbid:${movieId.toLowerCase()}`,
+            'tpdbid:e5b1f6c4-0000-4000-8000-000000000001',
+          ]),
+        }),
+      );
+      expect([...found.values()]).toEqual([
+        {
+          movieId: 41,
+          tpdbId: movieId.toLowerCase(),
+          hasFile: true,
+          monitored: true,
+        },
+      ]);
+    });
+
+    it('asks nothing for no movies', async () => {
+      await expect(adapter.findTpdbMovies([], config)).resolves.toEqual(
+        new Map(),
+      );
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('leaves full movies out of its scenes and calendar', async () => {
+      const movie = {
+        id: 41,
+        itemType: 'movie',
+        title: 'A movie',
+        foreignId: `tpdbid:${movieId}`,
+        releaseDate: '2026-12-01',
+      };
+      const scene = {
+        id: 7,
+        itemType: 'scene',
+        title: 'A scene',
+        stashId: 'scene-stash-id',
+        releaseDate: '2026-12-02',
+      };
+      fetchMock.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve([movie, scene]),
+      });
+
+      expect(
+        (await adapter.listMovies(config)).map((entry) => entry.id),
+      ).toEqual([7]);
+      expect(
+        (await adapter.getCalendar(config, '2026-12-01', '2026-12-31')).map(
+          (entry) => entry.movieId,
+        ),
+      ).toEqual([7]);
+    });
+  });
+
   describe('setup check', () => {
     const config = { baseUrl: 'http://whisparr.local/', apiKey: 'k' };
     const reply = (body: unknown) => ({

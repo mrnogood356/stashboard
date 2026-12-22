@@ -88,7 +88,16 @@ const BROWSE_NAV_ITEM: ShellNavItem = {
   route: '/scenes',
   icon: 'pi pi-compass',
   exact: false,
-  activePrefixes: ['/scenes', '/scene/', '/performers', '/performer/', '/studios', '/studio/'],
+  activePrefixes: [
+    '/scenes',
+    '/scene/',
+    '/performers',
+    '/performer/',
+    '/studios',
+    '/studio/',
+    '/movies',
+    '/movie/',
+  ],
 };
 
 const LIBRARY_NAV_ITEM: ShellNavItem = {

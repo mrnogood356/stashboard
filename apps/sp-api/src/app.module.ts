@@ -29,6 +29,7 @@ import { LogsModule } from './logs/logs.module';
 import { MediaModule } from './media/media.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { PerformersModule } from './performers/performers.module';
+import { MoviesModule } from './movies/movies.module';
 import { RequestsModule } from './requests/requests.module';
 import { RuntimeHealthModule } from './runtime-health/runtime-health.module';
 import { ScenesModule } from './scenes/scenes.module';
@@ -63,6 +64,7 @@ import { StudiosModule } from './studios/studios.module';
     SuggestionsModule,
     FollowsModule,
     RequestsModule,
+    MoviesModule,
     DownloadsModule,
     PerformersModule,
     StudiosModule,

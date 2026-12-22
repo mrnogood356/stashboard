@@ -1,0 +1,130 @@
+<main class="app-page-shell">
+  <a class="back" routerLink="/movies" data-testid="movie-back">
+    <i class="pi pi-arrow-left" aria-hidden="true"></i> Movies
+  </a>
+
+  @if (loading()) {
+    <app-skeleton kind="grid" [count]="1" label="Loading the movie" />
+  } @else if (error()) {
+    <p class="state" role="alert" data-testid="movie-error">{{ error() }}</p>
+    <button type="button" class="app-btn retry" (click)="retry()">Try again</button>
+  } @else if (movie(); as movie) {
+    <article class="movie">
+      <div class="covers">
+        @if (movie.coverUrl; as cover) {
+          <img class="cover" [src]="cover" [alt]="movie.title + ' cover'" />
+        }
+        @if (movie.backCoverUrl; as back) {
+          <img class="cover back" [src]="back" [alt]="movie.title + ' back cover'" loading="lazy" />
+        }
+      </div>
+
+      <div class="info">
+        <h1 data-testid="movie-title">{{ movie.title }}</h1>
+        <p class="sub">
+          @if (movie.studioId && movie.studioName) {
+            <a
+              [routerLink]="['/movies']"
+              [queryParams]="{ studio: movie.studioId, studioName: movie.studioName }"
+              data-testid="movie-studio"
+              >{{ movie.studioName }}</a
+            >
+          } @else if (movie.studioName) {
+            <span>{{ movie.studioName }}</span>
+          }
+          @if (movie.date) {
+            <span>{{ movie.date }}</span>
+          }
+          @if (minutes(); as minutes) {
+            <span>{{ minutes }} min</span>
+          }
+        </p>
+
+        <div class="actions">
+          @if (stateLabel(); as label) {
+            <span
+              class="state-chip"
+              [class.is-owned]="movie.whisparrState === 'IN_LIBRARY'"
+              data-testid="movie-state"
+              >{{ label }} in Whisparr</span
+            >
+          }
+          @if (canRequest()) {
+            <button
+              type="button"
+              class="app-btn app-btn--primary"
+              data-testid="movie-want"
+              (click)="requestOpen.set(true)"
+            >
+              <i class="pi pi-plus" aria-hidden="true"></i> Add to Whisparr
+            </button>
+          } @else if (movie.whisparr === 'OFF') {
+            <p class="note" data-testid="movie-whisparr-off">
+              Set up Whisparr in Settings → Integrations to add movies.
+            </p>
+          } @else if (movie.whisparr === 'UNAVAILABLE') {
+            <p class="note" data-testid="movie-whisparr-down">
+              Whisparr didn’t answer: try again in a moment.
+            </p>
+          }
+          @if (movie.url) {
+            <a class="app-btn" [href]="movie.url" target="_blank" rel="noopener noreferrer">
+              Studio page <i class="pi pi-external-link" aria-hidden="true"></i>
+            </a>
+          }
+        </div>
+
+        @if (movie.trailerUrl && !trailerFailed()) {
+          <section class="trailer" aria-label="Trailer">
+            <h2>Trailer</h2>
+            <video
+              controls
+              preload="metadata"
+              playsinline
+              [src]="movie.trailerUrl"
+              [attr.poster]="movie.imageUrl"
+              data-testid="movie-trailer"
+              (error)="trailerFailed.set(true)"
+            ></video>
+          </section>
+        }
+
+        @if (movie.description) {
+          <p class="description">{{ movie.description }}</p>
+        }
+
+        @if (movie.performers.length > 0) {
+          <section aria-label="Performers">
+            <h2>Performers</h2>
+            <div class="chips">
+              @for (performer of movie.performers; track performer.id) {
+                <a class="chip" [routerLink]="['/performer', performer.id]">{{ performer.name }}</a>
+              }
+            </div>
+          </section>
+        }
+
+        @if (movie.tagNames.length > 0) {
+          <section aria-label="Categories">
+            <h2>Categories</h2>
+            <div class="chips">
+              @for (tag of movie.tagNames; track tag) {
+                <span class="chip">{{ tag }}</span>
+              }
+            </div>
+          </section>
+        }
+      </div>
+    </article>
+
+    <app-scene-request-modal
+      kind="movie"
+      [open]="requestOpen()"
+      [sceneId]="movie.id"
+      [sceneTitle]="movie.title"
+      [sceneImageUrl]="movie.imageUrl"
+      (closed)="requestOpen.set(false)"
+      (submitted)="onRequested()"
+    />
+  }
+</main>

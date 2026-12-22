@@ -5,6 +5,7 @@ import { provideRouter } from '@angular/router';
 import { Subject, of, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DiscoverService } from '../../core/api/discover.service';
+import { MoviesService } from '../../core/api/movies.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import { SceneRequestModalComponent } from './scene-request-modal.component';
 
@@ -60,6 +61,58 @@ describe('SceneRequestModalComponent', () => {
     imageUrl: '/api/media/stash/scenes/42/screenshot?v=1&w=480',
     whisparrUrl: null,
   };
+
+  it('adds a ThePornDB movie to Whisparr as a movie, without the scene checks', async () => {
+    const notifications = { success: vi.fn(), error: vi.fn(), info: vi.fn() };
+    const discover = {
+      getSceneRequestOptions: vi.fn(),
+      getOwnedCopies: vi.fn(),
+      submitSceneRequest: vi.fn(),
+    };
+    const movies = {
+      getRequestOptions: vi.fn().mockReturnValue(
+        of({
+          movie: { id: 'movie-1', title: 'Gören', studio: 'DBM Video' },
+          defaults: { monitored: true, searchForMovie: true, qualityProfileId: 3 },
+          rootFolders: [{ id: 1, path: '/data/movies', accessible: true }],
+          qualityProfiles: [{ id: 3, name: 'Any' }],
+          tags: [],
+        }),
+      ),
+      submitRequest: vi.fn().mockReturnValue(of({ accepted: true, alreadyExists: false })),
+    };
+    await TestBed.configureTestingModule({
+      imports: [SceneRequestModalComponent],
+      providers: [
+        provideRouter([{ path: '**', component: StubPageComponent }]),
+        { provide: DiscoverService, useValue: discover },
+        { provide: MoviesService, useValue: movies },
+        { provide: AppNotificationsService, useValue: notifications },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(SceneRequestModalComponent);
+    const component = fixture.componentInstance as any;
+    component.kind = 'movie';
+    component.open = true;
+    component.sceneId = 'movie-1';
+    component.ngOnChanges();
+    component.submitRequest();
+
+    expect(movies.getRequestOptions).toHaveBeenCalledWith('movie-1');
+    expect(movies.submitRequest).toHaveBeenCalledWith('movie-1', {
+      monitored: true,
+      rootFolderPath: '/data/movies',
+      searchForMovie: true,
+      qualityProfileId: 3,
+      tags: [],
+    });
+    expect(discover.getOwnedCopies).not.toHaveBeenCalled();
+    expect(discover.submitSceneRequest).not.toHaveBeenCalled();
+    expect(notifications.success).toHaveBeenCalledWith(
+      'Added to Whisparr',
+      'Whisparr looks for the movie.',
+    );
+  });
 
   it('fills in Whisparr’s defaults and submits the request', async () => {
     const submit = vi.fn().mockReturnValue(of({ accepted: true, alreadyExists: false }));

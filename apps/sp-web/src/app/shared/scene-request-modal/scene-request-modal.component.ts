@@ -11,7 +11,7 @@ import {
 } from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { finalize } from 'rxjs';
-import { Subscription } from 'rxjs';
+import { Observable, Subscription } from 'rxjs';
 import { ButtonDirective } from 'primeng/button';
 import { SheetComponent } from '../sheet/sheet.component';
 import { Message } from 'primeng/message';
@@ -20,8 +20,13 @@ import { ProgressSpinner } from 'primeng/progressspinner';
 import { Select } from 'primeng/select';
 import { ToggleSwitch } from 'primeng/toggleswitch';
 import { DiscoverService } from '../../core/api/discover.service';
+import { MoviesService } from '../../core/api/movies.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
-import { OwnedCopy, SceneRequestOptions } from '../../core/api/discover.types';
+import {
+  OwnedCopy,
+  SceneRequestOptions,
+  SubmitSceneRequestPayload,
+} from '../../core/api/discover.types';
 import { describeMutationError } from '../integration-repair/integration-repair.utils';
 import { OwnedCopiesWarningComponent } from '../owned-copies-warning/owned-copies-warning.component';
 
@@ -55,6 +60,7 @@ type NumberSelectOption = {
 })
 export class SceneRequestModalComponent implements OnChanges, OnDestroy {
   private readonly discoverService = inject(DiscoverService);
+  private readonly moviesService = inject(MoviesService);
   private readonly notifications = inject(AppNotificationsService);
   private loadedForSceneId: string | null = null;
   private loadingSceneId: string | null = null;
@@ -66,13 +72,18 @@ export class SceneRequestModalComponent implements OnChanges, OnDestroy {
   @Input() sceneId: string | null = null;
   @Input() sceneTitle: string | null = null;
   @Input() sceneImageUrl: string | null = null;
+  /**
+   * A full movie from ThePornDB (issue #193) instead of a scene: `sceneId`
+   * is then the movie's id, and Whisparr adds it as a movie.
+   */
+  @Input() kind: 'scene' | 'movie' = 'scene';
 
   @Output() closed = new EventEmitter<void>();
   @Output() submitted = new EventEmitter<string>();
 
   protected readonly requestOptionsLoading = signal(false);
   protected readonly requestOptionsError = signal<string | null>(null);
-  protected readonly requestOptions = signal<SceneRequestOptions | null>(null);
+  protected readonly requestOptions = signal<Omit<SceneRequestOptions, 'scene'> | null>(null);
   protected readonly requestSubmitLoading = signal(false);
   protected readonly requestSubmitError = signal<string | null>(null);
   /** Copies you likely already have; the form waits behind them until you say go. */
@@ -152,7 +163,7 @@ export class SceneRequestModalComponent implements OnChanges, OnDestroy {
 
     // Each time the dialog opens, ask again before requesting.
     this.ownedAcknowledged.set(false);
-    if (this.ownedCheckedFor !== nextSceneId) {
+    if (this.kind === 'scene' && this.ownedCheckedFor !== nextSceneId) {
       this.checkOwnedCopies(nextSceneId);
     }
 
@@ -210,14 +221,18 @@ export class SceneRequestModalComponent implements OnChanges, OnDestroy {
     this.requestSubmitLoading.set(true);
     this.requestSubmitError.set(null);
 
-    this.discoverService
-      .submitSceneRequest(currentSceneId, {
-        monitored: this.requestForm.controls.monitored.value,
-        rootFolderPath: this.requestForm.controls.rootFolderPath.value,
-        searchForMovie: this.requestForm.controls.searchForMovie.value,
-        qualityProfileId,
-        tags: this.requestForm.controls.tags.value,
-      })
+    const payload: SubmitSceneRequestPayload = {
+      monitored: this.requestForm.controls.monitored.value,
+      rootFolderPath: this.requestForm.controls.rootFolderPath.value,
+      searchForMovie: this.requestForm.controls.searchForMovie.value,
+      qualityProfileId,
+      tags: this.requestForm.controls.tags.value,
+    };
+    const movie = this.kind === 'movie';
+    const submit$: Observable<unknown> = movie
+      ? this.moviesService.submitRequest(currentSceneId, payload)
+      : this.discoverService.submitSceneRequest(currentSceneId, payload);
+    submit$
       .pipe(
         finalize(() => {
           this.requestSubmitLoading.set(false);
@@ -225,14 +240,21 @@ export class SceneRequestModalComponent implements OnChanges, OnDestroy {
       )
       .subscribe({
         next: () => {
-          this.notifications.success('Added to Wanted', 'Track progress on Acquisition.');
+          if (movie) {
+            this.notifications.success('Added to Whisparr', 'Whisparr looks for the movie.');
+          } else {
+            this.notifications.success('Added to Wanted', 'Track progress on Acquisition.');
+          }
           this.submitted.emit(currentSceneId);
           this.closed.emit();
         },
         error: (error: unknown) => {
           // The API says why when it can (scene already in Whisparr, folder gone…).
           this.requestSubmitError.set(
-            describeMutationError(error, "Couldn't add the scene to Whisparr."),
+            describeMutationError(
+              error,
+              movie ? "Couldn't add the movie to Whisparr." : "Couldn't add the scene to Whisparr.",
+            ),
           );
         },
       });
@@ -249,8 +271,11 @@ export class SceneRequestModalComponent implements OnChanges, OnDestroy {
     this.requestOptionsError.set(null);
     this.requestOptionsLoading.set(true);
 
-    const subscription = this.discoverService
-      .getSceneRequestOptions(sceneId)
+    const options$: Observable<Omit<SceneRequestOptions, 'scene'>> =
+      this.kind === 'movie'
+        ? this.moviesService.getRequestOptions(sceneId)
+        : this.discoverService.getSceneRequestOptions(sceneId);
+    const subscription = options$
       .pipe(
         finalize(() => {
           this.requestOptionsLoading.set(false);

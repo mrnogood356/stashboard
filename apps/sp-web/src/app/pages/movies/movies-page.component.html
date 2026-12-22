@@ -1,0 +1,136 @@
+<main class="app-page-shell app-page-shell--wide">
+  <app-page-tabs title="Browse" [tabs]="pageTabs" search searchHint="movie titles" />
+  <header class="page-head-compact">
+    <div class="page-head-compact__title">
+      @if (!loading() && !error()) {
+        <p class="state" data-testid="movies-total">
+          {{ total().toLocaleString() }} {{ total() === 1 ? 'movie' : 'movies' }} on ThePornDB
+        </p>
+      }
+    </div>
+  </header>
+
+  <div class="filter-bar" data-testid="movies-filter-bar">
+    @if (studioId()) {
+      <button
+        type="button"
+        class="filter-toggle"
+        aria-pressed="true"
+        data-testid="movies-studio"
+        [attr.aria-label]="'Show movies of every studio, not just ' + (studioName() ?? 'this one')"
+        (click)="clearStudio()"
+      >
+        <span>{{ studioName() ?? 'One studio' }}</span>
+        <i class="pi pi-times" aria-hidden="true"></i>
+      </button>
+    }
+    <app-filter-chip label="Sort" [value]="sortValue()" neutral testId="movies-sort">
+      <ng-template appFilterPanel>
+        <app-filter-options
+          [options]="sortChoices"
+          [selected]="sortPicked()"
+          [clearable]="false"
+          testId="movies-sort-option"
+          (changed)="onSortPicked($event)"
+        />
+      </ng-template>
+    </app-filter-chip>
+  </div>
+
+  @if (whisparr() === 'UNAVAILABLE' && !loading()) {
+    <p class="note" data-testid="movies-whisparr-down">
+      Whisparr didn’t answer, so you can’t see or add which movies it has right now.
+    </p>
+  }
+
+  @if (loading()) {
+    <app-skeleton kind="grid" [count]="12" label="Loading movies" />
+  } @else if (error()) {
+    <p class="state" role="alert" data-testid="movies-error">{{ error() }}</p>
+    <button type="button" class="app-btn retry" (click)="retry()">Try again</button>
+  } @else if (items().length === 0) {
+    <p class="state" data-testid="movies-empty">
+      @if (query()) {
+        No movie matches “{{ query() }}”.
+      } @else {
+        No movies here.
+      }
+    </p>
+  } @else {
+    <section class="movie-grid" data-testid="movies-grid">
+      @for (movie of items(); track movie.id) {
+        <article class="movie-card" data-testid="movie-card">
+          <a
+            class="movie-link"
+            [routerLink]="['/movie', movie.id]"
+            [attr.aria-label]="'Open movie ' + movie.title"
+          ></a>
+          <div class="movie-cover">
+            @if (movie.coverUrl; as cover) {
+              <img [src]="cover" [alt]="movie.title + ' cover'" loading="lazy" />
+            } @else {
+              <i class="pi pi-video" aria-hidden="true"></i>
+            }
+            @if (stateLabel(movie.whisparrState); as label) {
+              <span
+                class="movie-state"
+                [class.is-owned]="movie.whisparrState === 'IN_LIBRARY'"
+                data-testid="movie-state"
+                >{{ label }}</span
+              >
+            }
+          </div>
+          <div class="movie-meta">
+            <p class="movie-title">{{ movie.title }}</p>
+            <p class="movie-sub">
+              @if (movie.studioName) {
+                <span>{{ movie.studioName }}</span>
+              }
+              @if (yearOf(movie); as year) {
+                <span>{{ year }}</span>
+              }
+              @if (minutesOf(movie); as minutes) {
+                <span>{{ minutes }} min</span>
+              }
+            </p>
+            @if (canRequest(movie)) {
+              <button
+                type="button"
+                class="app-btn movie-want"
+                data-testid="movie-want"
+                [attr.aria-label]="'Add ' + movie.title + ' to Whisparr'"
+                (click)="openRequest(movie)"
+              >
+                <i class="pi pi-plus" aria-hidden="true"></i> Want
+              </button>
+            }
+          </div>
+        </article>
+      }
+    </section>
+
+    @if (hasMore()) {
+      <div class="more">
+        <button
+          type="button"
+          class="app-btn"
+          data-testid="movies-more"
+          [disabled]="loadingMore()"
+          (click)="loadMore()"
+        >
+          {{ loadingMore() ? 'Loading…' : 'Show more' }}
+        </button>
+      </div>
+    }
+  }
+
+  <app-scene-request-modal
+    kind="movie"
+    [open]="requesting() !== null"
+    [sceneId]="requesting()?.id ?? null"
+    [sceneTitle]="requesting()?.title ?? null"
+    [sceneImageUrl]="requesting()?.imageUrl ?? null"
+    (closed)="closeRequest()"
+    (submitted)="onRequested($event)"
+  />
+</main>

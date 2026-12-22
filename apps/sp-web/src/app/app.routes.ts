@@ -312,6 +312,17 @@ export const routes: Routes = [
           import('./pages/studios/studios-page.component').then((m) => m.StudiosPageComponent),
       },
       {
+        // Full movies from ThePornDB, a catalog of their own (issue #193).
+        path: 'movies',
+        loadComponent: () =>
+          import('./pages/movies/movies-page.component').then((m) => m.MoviesPageComponent),
+      },
+      {
+        path: 'movie/:movieId',
+        loadComponent: () =>
+          import('./pages/movie/movie-page.component').then((m) => m.MoviePageComponent),
+      },
+      {
         path: 'performer/:performerId',
         loadComponent: () =>
           import('./pages/performer/performer-page.component').then(
