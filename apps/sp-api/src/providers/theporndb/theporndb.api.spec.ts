@@ -403,6 +403,38 @@ describe('ThePornDB catalog (REST)', () => {
     expect(result.total).toBe(1);
   });
 
+  it('gives the true total when the page fills just as the lists run out', async () => {
+    const A = 'f1000000-0000-4000-8000-000000000000';
+    const B = 'f2000000-0000-4000-8000-000000000000';
+    routes[`/sites/${A}`] = () =>
+      json({ data: { uuid: A, id: 500, name: 'A' } });
+    routes[`/sites/${B}`] = () =>
+      json({ data: { uuid: B, id: 600, name: 'B' } });
+    // 10 scenes each, but each list reports 20.
+    routes['/scenes'] = (url) => {
+      const site = url.searchParams.get('site_id');
+      return json({
+        data: Array.from({ length: 10 }, (_, n) =>
+          sceneRow({
+            id: `${site}00000-0000-4000-8000-${String(n).padStart(12, '0')}`,
+          }),
+        ),
+        meta: { total: 20, last_page: 1 },
+      });
+    };
+
+    const result = await adapter.getScenesBySort({
+      ...tpdb,
+      page: 1,
+      perPage: 20,
+      sort: 'DATE',
+      studioIds: [A, B],
+    });
+
+    expect(result.scenes).toHaveLength(20);
+    expect(result.total).toBe(20);
+  });
+
   it('keeps future-dated scenes out of every newest-first list', async () => {
     const today = new Date().toISOString().slice(0, 10);
     routes[`/performers/${PERFORMER_ID}`] = () =>

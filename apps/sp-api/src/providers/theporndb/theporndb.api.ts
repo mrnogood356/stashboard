@@ -840,6 +840,17 @@ export class ThePornDbApi {
       }
       position += 1;
     }
+    // The page filled up just as every list ran out: the count is known too.
+    // (Looking ahead takes a request only for a list whose page ran out, and
+    // that page is the next one's anyway.)
+    if (position >= start + size) {
+      for (const cursor of cursors) {
+        await refill(cursor);
+      }
+      if (cursors.every((cursor) => cursor.buffer.length === 0)) {
+        total = position;
+      }
+    }
     return { rows, total };
   }
 
