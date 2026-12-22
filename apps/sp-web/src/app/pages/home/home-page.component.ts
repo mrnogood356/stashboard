@@ -783,12 +783,7 @@ export class HomePageComponent implements OnInit, OnDestroy {
       // The old scenes are in the old order: drop them, here and in the saved
       // copy, so the row waits for the new order and a failed load shows its
       // error instead of them, now or on a later visit.
-      this.railItemsById.update((current) => {
-        const next = { ...current };
-        delete next[row.id];
-        return next;
-      });
-      removeUserCache(this.cacheUser(), homeCacheItemsKey(row.id));
+      this.forgetRowItems(row.id);
     }
     if (rowLimit(before) !== rowLimit(row) || chosenRowSort(before) !== chosenRowSort(row)) {
       this.startRowLoad(row);
@@ -859,14 +854,25 @@ export class HomePageComponent implements OnInit, OnDestroy {
     this.railFormSaving.set(true);
     this.railFormError.set(null);
 
-    const request$ = this.editingRailId()
-      ? this.homeService.updateRail(this.editingRailId() as string, payload)
+    const editingId = this.editingRailId();
+    const before = editingId ? this.railConfigs().find((rail) => rail.id === editingId) : null;
+    const catalogChanged =
+      !!before &&
+      (before.source !== payload.source ||
+        this.rowCatalog(before) !== (payload.source === 'STASHDB' ? (form.catalog ?? null) : null));
+    const request$ = editingId
+      ? this.homeService.updateRail(editingId, payload)
       : this.homeService.createRail(payload);
 
     this.railFormMutationSubscription = request$
       .pipe(finalize(() => this.railFormSaving.set(false)))
       .subscribe({
         next: () => {
+          if (before && catalogChanged) {
+            // Another catalog's scenes don't belong to the row any more, even
+            // if its reload fails.
+            this.forgetRowItems(before.id);
+          }
           this.closeRailForm();
           this.editorOpen.set(true);
           this.loadHome();
@@ -1350,7 +1356,8 @@ export class HomePageComponent implements OnInit, OnDestroy {
 
     if (rail.source === 'STASHDB') {
       const chosen = catalogSortFor(chosenRowSort(rail));
-      const catalog = this.rowCatalog(rail);
+      // A main row opens on the main catalog, not whichever Browse remembers.
+      const catalog = this.rowCatalog(rail) ?? this.catalogBrowse.instanceKey();
       return {
         path: '/scenes',
         queryParams: {
@@ -1476,6 +1483,16 @@ export class HomePageComponent implements OnInit, OnDestroy {
   }
 
   /** The catalog a catalog row shows, when it's not the main one. */
+  /** Drops a row's scenes, here and in the saved copy, so a failed load shows its error. */
+  private forgetRowItems(id: string): void {
+    this.railItemsById.update((current) => {
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+    removeUserCache(this.cacheUser(), homeCacheItemsKey(id));
+  }
+
   private rowCatalog(rail: HomeRailConfig): CatalogProviderType | null {
     return this.isStashdbConfig(rail.config) ? (rail.config.catalog ?? null) : null;
   }

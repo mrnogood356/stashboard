@@ -21,6 +21,7 @@ import { RuntimeHealthResponse } from '../../core/api/runtime-health.types';
 import { SetupStatusStore } from '../../core/api/setup-status.store';
 import { SetupStatusResponse } from '../../core/api/setup.types';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
+import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
 import { HomePageComponent } from './home-page.component';
 
 function buildDiscoveryItem(overrides: Partial<SceneExplorerItem> = {}): SceneExplorerItem {
@@ -481,11 +482,20 @@ describe('HomePageComponent', () => {
         .querySelector('.see-all-link')
         ?.getAttribute('href') ?? '';
     expect(href).toContain('provider=THEPORNDB');
+    // A main row opens on the main catalog, not whichever one Browse remembers.
+    (TestBed.inject(CatalogBrowseService) as any).providers.set({
+      instance: 'STASHDB',
+      available: [
+        { key: 'STASHDB', label: 'StashDB', browseOnly: false },
+        { key: 'THEPORNDB', label: 'ThePornDB', browseOnly: true },
+      ],
+    });
+    fixture.detectChanges();
     const mainHref =
       railSectionByTitle(fixture, 'Discovery Rail')
         .querySelector('.see-all-link')
         ?.getAttribute('href') ?? '';
-    expect(mainHref).not.toContain('provider=');
+    expect(mainHref).toContain('provider=STASHDB');
   });
 
   it('opens Details and the studio of a ThePornDB scene on ThePornDB', async () => {
@@ -502,6 +512,30 @@ describe('HomePageComponent', () => {
     ) as HTMLElement | undefined;
     expect(details?.getAttribute('href')).toContain('/scene/tpdb-1');
     expect(details?.getAttribute('href')).toContain('provider=THEPORNDB');
+  });
+
+  it('drops a row’s old catalog scenes when it is saved on another catalog and fails to load', async () => {
+    const { fixture, homeService, discoverService } = await renderPage();
+    const component = fixture.componentInstance as any;
+    expect(railSectionByTitle(fixture, 'Discovery Rail').textContent).toContain('Discovery Scene');
+    const row = component.railConfigs().find((rail: HomeRailConfig) => rail.id === 'rail-stashdb');
+    const saved = { ...row, config: { ...row.config, catalog: 'THEPORNDB' } };
+    homeService.updateRail.mockReturnValue(of(saved));
+    homeService.getRails.mockReturnValue(
+      of(
+        component.railConfigs().map((rail: HomeRailConfig) => (rail.id === row.id ? saved : rail)),
+      ),
+    );
+    discoverService.getScenesFeed.mockReturnValue(throwError(() => new Error('down')));
+
+    component.openEditRailForm(row);
+    component.updateRailCatalog('THEPORNDB');
+    component.saveRailForm();
+    fixture.detectChanges();
+
+    const text = railSectionByTitle(fixture, 'Discovery Rail').textContent ?? '';
+    expect(text).not.toContain('Discovery Scene');
+    expect(text).toContain('Unable to load discovery rail right now.');
   });
 
   it('keeps a tag search answer from the old catalog out of the picker', async () => {
