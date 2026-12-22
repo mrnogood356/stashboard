@@ -15,13 +15,7 @@ import {
   sortChoiceLabel,
   sortChoiceOptions,
 } from '../../shared/filter-bar/filter-values';
-import {
-  RecentPick,
-  catalogRecentKey,
-  readRecentPicks,
-  rememberRecentPicks,
-} from '../../shared/filter-bar/recent-picks';
-import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
+import { CatalogRecentPicksService } from '../../core/catalog/catalog-recent-picks.service';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
   AfterViewInit,
@@ -306,19 +300,13 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
       : [this.selectedFavorites()],
   );
 
-  private readonly catalogBrowse = inject(CatalogBrowseService);
-  /** Bumped when a pick is remembered, so the lists below are read again. */
-  private readonly recentRevision = signal(0);
+  private readonly recentPicks = inject(CatalogRecentPicksService);
   /**
    * Picked lately in this catalog, in this browser: the lists open on them
    * before anything is typed. Each catalog keeps its own.
    */
-  private readonly recentTags = computed<RecentPick[]>(() =>
-    this.readRecent(catalogRecentKey('tags', this.catalogBrowse.currentCatalog())),
-  );
-  private readonly recentStudios = computed<RecentPick[]>(() =>
-    this.readRecent(catalogRecentKey('studios', this.catalogBrowse.currentCatalog())),
-  );
+  private readonly recentTags = this.recentPicks.recent('tags');
+  private readonly recentStudios = this.recentPicks.recent('studios');
 
   protected readonly categoryValue = computed(() =>
     pickedLabel(this.selectedTags().map((tag) => tag.name)),
@@ -475,8 +463,8 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
     }
     this.tagOptions.set([...known.values()]);
     this.onTagSelectionChanged(ids);
-    this.remember(
-      catalogRecentKey('tags', this.catalogBrowse.currentCatalog()),
+    this.recentPicks.remember(
+      'tags',
       this.selectedTags().map((tag) => ({ id: tag.id, name: tag.name })),
     );
   }
@@ -490,22 +478,10 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
     }
     this.studioOptions.set([...known.values()]);
     this.onStudioSelectionChanged(ids);
-    this.remember(
-      catalogRecentKey('studios', this.catalogBrowse.currentCatalog()),
+    this.recentPicks.remember(
+      'studios',
       this.selectedStudios().map((studio) => ({ id: studio.id, name: studio.label })),
     );
-  }
-
-  private readRecent(key: string | null): RecentPick[] {
-    this.recentRevision();
-    return key ? readRecentPicks(key) : [];
-  }
-
-  private remember(key: string | null, picks: RecentPick[]): void {
-    if (key) {
-      rememberRecentPicks(key, picks);
-      this.recentRevision.update((revision) => revision + 1);
-    }
   }
 
   protected onFavoritesPicked(ids: string[]): void {

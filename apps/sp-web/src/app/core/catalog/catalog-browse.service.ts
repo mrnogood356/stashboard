@@ -138,7 +138,7 @@ export class CatalogBrowseService {
     this.http.get<CatalogBrowseProviders>('/api/catalog/providers').subscribe({
       next: (providers) => {
         this.loading = false;
-        this.providers.set(providers);
+        this.useProviders(providers);
       },
       error: () => {
         this.loading = false;
@@ -153,7 +153,7 @@ export class CatalogBrowseService {
       return of(loaded);
     }
     this.providersRequest ??= this.http.get<CatalogBrowseProviders>('/api/catalog/providers').pipe(
-      tap((providers) => this.providers.set(providers)),
+      tap((providers) => this.useProviders(providers)),
       catchError(() => {
         this.providersRequest = null;
         return of(null);
@@ -161,6 +161,18 @@ export class CatalogBrowseService {
       shareReplay(1),
     );
     return this.providersRequest;
+  }
+
+  /**
+   * Takes the ready catalogs, and works out the current page's catalog
+   * again: one remembered from an earlier visit that's no longer ready
+   * gives way to the main one, for this page's requests and recent picks.
+   */
+  private useProviders(providers: CatalogBrowseProviders): void {
+    this.providers.set(providers);
+    if (!this.router.getCurrentNavigation()) {
+      this.pageProvider.set(this.providerForUrl(this.router.url, this.pageProvider()));
+    }
   }
 
   select(key: CatalogProviderKey): void {
