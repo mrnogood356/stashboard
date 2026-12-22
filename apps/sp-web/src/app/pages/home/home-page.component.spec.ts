@@ -616,6 +616,50 @@ describe('HomePageComponent', () => {
     expect(railSectionByTitle(fixture, 'Discovery Rail').textContent).toContain('Discovery Scene');
   });
 
+  it('drops a row’s old scenes when an editor answer shows it on another catalog', async () => {
+    for (const via of ['onRowsChanged', 'onRowChanged'] as const) {
+      TestBed.resetTestingModule();
+      const { fixture, discoverService } = await renderPage();
+      const component = fixture.componentInstance as any;
+      const rails = component.railConfigs() as HomeRailConfig[];
+      // The server's answer has the row on ThePornDB (moved in another browser).
+      const moved = rails.map((rail) =>
+        rail.id === 'rail-stashdb'
+          ? ({ ...rail, config: { ...rail.config, catalog: 'THEPORNDB' } } as HomeRailConfig)
+          : rail,
+      );
+      discoverService.getScenesFeed.mockReturnValue(throwError(() => new Error('down')));
+
+      if (via === 'onRowsChanged') {
+        component.onRowsChanged(moved);
+      } else {
+        component.onRowChanged(moved.find((rail) => rail.id === 'rail-stashdb'));
+      }
+      fixture.detectChanges();
+
+      const text = railSectionByTitle(fixture, 'Discovery Rail').textContent ?? '';
+      expect(text, via).not.toContain('Discovery Scene');
+      expect(text, via).toContain('Unable to load discovery rail right now.');
+      expect(discoverService.getScenesFeed.mock.lastCall?.at(-1), via).toBe('THEPORNDB');
+    }
+  });
+
+  it('drops catalog search results when a row switches to your library', async () => {
+    const { fixture, discoverService } = await renderPage();
+    const component = fixture.componentInstance as any;
+    discoverService.searchSceneTags.mockReturnValue(of([{ id: 'catalog-tag', name: 'Anal' }]));
+
+    component.openEditor();
+    component.openCreateRailForm();
+    component.onRailFormTagFilterChanged('anal');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(component.tagOptions()).toEqual([{ id: 'catalog-tag', name: 'Anal' }]);
+
+    component.updateRailSource('STASH');
+
+    expect(component.tagOptions()).toEqual([]);
+  });
+
   it('waits to link a main row’s See all until the main catalog is known', async () => {
     const { fixture } = await renderPage({ mainCatalogUnknown: true });
     const link = () => railSectionByTitle(fixture, 'Discovery Rail').querySelector('.see-all-link');

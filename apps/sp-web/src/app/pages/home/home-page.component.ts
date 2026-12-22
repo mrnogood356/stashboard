@@ -568,15 +568,7 @@ export class HomePageComponent implements OnInit, OnDestroy {
             queueMicrotask(() => this.loadHome());
             return EMPTY;
           }
-          // A row that now shows another catalog (saved here or elsewhere)
-          // drops the old catalog's scenes, even if its reload fails.
-          const before = new Map(this.railConfigs().map((rail) => [rail.id, rail]));
-          for (const rail of rails) {
-            const previous = before.get(rail.id);
-            if (previous && this.rowScope(previous) !== this.rowScope(rail)) {
-              this.forgetRowItems(rail.id);
-            }
-          }
+          this.forgetMovedRows(rails);
           this.railConfigs.set(rails);
           writeUserCache(this.cacheUser(), HOME_CACHE_RAILS_KEY, rails);
           // Keep last visit's items until each rail's fresh ones arrive.
@@ -768,6 +760,7 @@ export class HomePageComponent implements OnInit, OnDestroy {
   protected onRowsChanged(rows: HomeRailConfig[]): void {
     this.rowEdits++;
     const sorted = this.sortRails(rows);
+    this.forgetMovedRows(sorted);
     this.railConfigs.set(sorted);
     writeUserCache(this.cacheUser(), HOME_CACHE_RAILS_KEY, sorted);
     // Rows that just appeared (added or turned on) load their scenes now.
@@ -786,6 +779,14 @@ export class HomePageComponent implements OnInit, OnDestroy {
     this.railConfigs.update((rows) => rows.map((r) => (r.id === row.id ? row : r)));
     writeUserCache(this.cacheUser(), HOME_CACHE_RAILS_KEY, this.railConfigs());
     if (!before) {
+      return;
+    }
+    if (this.rowScope(before) !== this.rowScope(row)) {
+      // Moved to another catalog (in another browser): its scenes go.
+      this.forgetRowItems(row.id);
+      if (row.enabled) {
+        this.startRowLoad(row);
+      }
       return;
     }
     if (chosenRowSort(before) !== chosenRowSort(row)) {
@@ -982,8 +983,13 @@ export class HomePageComponent implements OnInit, OnDestroy {
     this.formStudioSelectedIdsModel.set(
       updatedForm?.selectedStudios.map((studio) => studio.id) ?? [],
     );
-    this.rebuildRailFormTagSelectOptions(this.tagOptions());
-    this.rebuildRailFormStudioSelectOptions(this.studioOptions());
+    // The last search's results came from the other source.
+    this.tagOptions.set([]);
+    this.studioOptions.set([]);
+    this.rebuildRailFormTagSelectOptions([]);
+    this.rebuildRailFormStudioSelectOptions([]);
+    this.tagSearchTerms.next(this.tagSearchTerm());
+    this.studioSearchTerms.next(this.studioSearchTerm());
   }
 
   protected onRailFormTagSelectionChanged(nextValue: string[] | null): void {
@@ -1487,14 +1493,37 @@ export class HomePageComponent implements OnInit, OnDestroy {
 
   /** The catalog a catalog row shows, when it's not the main one. */
   /**
-   * Drops a row's scenes, here and in the saved copy, so a failed load shows
-   * its error. A reload of the row still on its way can't put them back.
+   * Rows whose scenes now come from somewhere else (another catalog, saved
+   * here or in another browser) drop the old scenes, even if their reload fails.
+   */
+  private forgetMovedRows(rails: HomeRailConfig[]): void {
+    const before = new Map(this.railConfigs().map((rail) => [rail.id, rail]));
+    for (const rail of rails) {
+      const previous = before.get(rail.id);
+      if (previous && this.rowScope(previous) !== this.rowScope(rail)) {
+        this.forgetRowItems(rail.id);
+      }
+    }
+  }
+
+  /**
+   * Drops a row's scenes and error, here and in the saved copy, so it loads
+   * afresh and a failed load shows its error. A reload of the row still on
+   * its way can't put them back.
    */
   private forgetRowItems(id: string): void {
     this.rowLoadSubscriptions.get(id)?.unsubscribe();
     this.rowLoadSubscriptions.delete(id);
     this.railLoads.set(id, (this.railLoads.get(id) ?? 0) + 1);
     this.railItemsById.update((current) => {
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+    this.railErrorsById.update((current) => {
+      if (!(id in current)) {
+        return current;
+      }
       const next = { ...current };
       delete next[id];
       return next;
