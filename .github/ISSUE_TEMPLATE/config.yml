@@ -1,5 +1,11 @@
 blank_issues_enabled: true
 contact_links:
   - name: Questions and setup help
+    url: https://github.com/mrnogood356/stashboard/discussions/categories/q-a
+    about: Ask in Discussions, where answers stay easy to find.
+  - name: Ideas and show and tell
+    url: https://github.com/mrnogood356/stashboard/discussions
+    about: Share an idea or your setup, or say thanks.
+  - name: Stash forum thread
     url: https://discourse.stashapp.cc/t/stashboard-a-fork-of-stasharr-portal/19717
-    about: Ask in the Stashboard thread on the Stash forum.
+    about: Talk about Stashboard with the Stash community.

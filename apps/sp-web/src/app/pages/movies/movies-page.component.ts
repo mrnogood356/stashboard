@@ -1,7 +1,9 @@
 import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { Subscription } from 'rxjs';
+import { Subject, Subscription, debounceTime, map, of, switchMap } from 'rxjs';
+import { catchError } from 'rxjs/operators';
+import { DiscoverService } from '../../core/api/discover.service';
 import { MoviesService } from '../../core/api/movies.service';
 import {
   MovieItem,
@@ -15,8 +17,10 @@ import {
   FilterPanelDirective,
 } from '../../shared/filter-bar/filter-chip.component';
 import { FilterOptionsComponent } from '../../shared/filter-bar/filter-options.component';
+import { FilterOption } from '../../shared/filter-bar/filter-options.component';
 import {
   SortChoice,
+  pickedLabel,
   sortChoiceId,
   sortChoiceLabel,
   sortChoiceOptions,
@@ -27,6 +31,8 @@ import { SceneRequestModalComponent } from '../../shared/scene-request-modal/sce
 import { SkeletonComponent } from '../../shared/skeleton/skeleton.component';
 
 const PAGE_SIZE = 24;
+/** The most categories the movie list takes at once (the API refuses more). */
+const MAX_CATEGORIES = 20;
 
 const SORT_CHOICES: SortChoice<MovieSort>[] = [
   { label: 'Newest first', sort: 'DATE', direction: 'DESC' },
@@ -58,7 +64,9 @@ export class MoviesPageComponent implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly discover = inject(DiscoverService);
   private request: Subscription | null = null;
+  private readonly categoryTerms = new Subject<string>();
 
   protected readonly pageTabs = BROWSE_TABS;
   protected readonly stateLabel = movieStateLabel;
@@ -77,6 +85,26 @@ export class MoviesPageComponent implements OnInit {
   protected readonly studioName = signal<string | null>(null);
   protected readonly sort = signal<MovieSort>('DATE');
   protected readonly direction = signal<'ASC' | 'DESC'>('DESC');
+  /** Categories picked ("tags" and "tagNames" in the address), and whether all must match. */
+  protected readonly categories = signal<Array<{ id: string; name: string }>>([]);
+  protected readonly matchAll = signal(false);
+  protected readonly categoryTerm = signal('');
+  protected readonly categoryFound = signal<Array<{ id: string; name: string }>>([]);
+  protected readonly categorySearching = signal(false);
+  /** A pick past the most categories at once was left out. */
+  protected readonly categoryLimitHit = signal(false);
+  protected readonly maxCategories = MAX_CATEGORIES;
+  protected readonly categoryValue = computed(() =>
+    pickedLabel(this.categories().map((category) => category.name)),
+  );
+  /** Typed: what ThePornDB found. Not yet: what's picked. */
+  protected readonly categoryChoices = computed<FilterOption[]>(() =>
+    (this.categoryTerm().trim() ? this.categoryFound() : this.categories()).map((category) => ({
+      id: category.id,
+      label: category.name,
+    })),
+  );
+  protected readonly categoryPicked = computed(() => this.categories().map((c) => c.id));
 
   protected readonly sortChoices = sortChoiceOptions(SORT_CHOICES);
   protected readonly sortValue = computed(() =>
@@ -97,8 +125,42 @@ export class MoviesPageComponent implements OnInit {
       );
       this.sort.set(choice?.sort ?? 'DATE');
       this.direction.set(choice?.direction ?? 'DESC');
+      this.categories.set(categoriesFrom(params.get('tags'), params.get('tagNames')));
+      this.matchAll.set(params.get('all') === '1');
       this.load(true);
     });
+    // Categories are ThePornDB's, whatever catalog the rest of the app browses.
+    this.categoryTerms
+      .pipe(
+        // Every pause searches, the same words again included: an answer for
+        // words typed in between may have been dropped.
+        debounceTime(250),
+        switchMap((term) => {
+          if (!term.trim()) {
+            this.categorySearching.set(false);
+            return of([]);
+          }
+          this.categorySearching.set(true);
+          return this.discover.searchSceneTags(term, 'THEPORNDB').pipe(
+            catchError(() => of([])),
+            map((tags) => ({ term, tags })),
+          );
+        }),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe((answer) => {
+        // An answer for words no longer typed (it came back while the new
+        // words waited their pause) isn't shown.
+        if (!Array.isArray(answer)) {
+          if (answer.term.trim() !== this.categoryTerm().trim()) {
+            return;
+          }
+          this.categoryFound.set(answer.tags.map((tag) => ({ id: tag.id, name: tag.name })));
+        } else {
+          this.categoryFound.set([]);
+        }
+        this.categorySearching.set(false);
+      });
     this.destroyRef.onDestroy(() => this.request?.unsubscribe());
   }
 
@@ -108,6 +170,39 @@ export class MoviesPageComponent implements OnInit {
       return;
     }
     this.navigate({ sort: id === sortChoiceId('DATE', 'DESC') ? null : id });
+  }
+
+  protected onCategorySearched(term: string): void {
+    // What an earlier search found isn't offered for the new words.
+    if (term.trim() !== this.categoryTerm().trim()) {
+      this.categoryFound.set([]);
+    }
+    this.categoryTerm.set(term);
+    this.categoryTerms.next(term);
+  }
+
+  protected onCategoriesPicked(ids: string[]): void {
+    const known = new Map(
+      [...this.categories(), ...this.categoryFound()].map((category) => [category.id, category]),
+    );
+    const all = ids.flatMap((id) => {
+      const category = known.get(id);
+      return category ? [category] : [];
+    });
+    // Taking some off always works; adding past the most at once doesn't.
+    this.categoryLimitHit.set(all.length > MAX_CATEGORIES);
+    const picked = all.slice(0, MAX_CATEGORIES);
+    this.navigate({
+      tags: picked.length ? picked.map((category) => category.id).join(',') : null,
+      tagNames: picked.length
+        ? picked.map((category) => encodeURIComponent(category.name)).join(',')
+        : null,
+      all: picked.length > 1 && this.matchAll() ? '1' : null,
+    });
+  }
+
+  protected toggleMatchAll(): void {
+    this.navigate({ all: this.matchAll() ? null : '1' });
   }
 
   protected clearStudio(): void {
@@ -194,6 +289,8 @@ export class MoviesPageComponent implements OnInit {
         studioId: this.studioId(),
         sort: this.sort(),
         direction: this.direction(),
+        tagIds: this.categories().map((category) => category.id),
+        tagMode: this.matchAll() ? 'AND' : 'OR',
       })
       .subscribe({
         next: (feed) => {
@@ -214,4 +311,27 @@ export class MoviesPageComponent implements OnInit {
         },
       });
   }
+}
+
+/** The picked categories from the address: ids, with their names when given. */
+function categoriesFrom(
+  ids: string | null,
+  names: string | null,
+): Array<{ id: string; name: string }> {
+  const nameList = (names ?? '').split(',').map((name) => {
+    try {
+      return decodeURIComponent(name).trim();
+    } catch {
+      return name.trim();
+    }
+  });
+  // Each id with the name in its own place, before empty ones are dropped.
+  return (ids ?? '')
+    .split(',')
+    .map((rawId, index) => {
+      const id = rawId.trim();
+      return { id, name: nameList[index] || id };
+    })
+    .filter((category) => category.id.length > 0)
+    .slice(0, MAX_CATEGORIES);
 }

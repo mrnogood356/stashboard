@@ -639,6 +639,47 @@ describe('ThePornDB catalog (REST)', () => {
     ]);
   });
 
+  it('filters movies by category, any or all of them, with the ids scenes use', async () => {
+    routes['/movies'] = () => json(page([sceneRow()]));
+
+    await adapter.getMovies(tpdb, {
+      page: 1,
+      perPage: 24,
+      sort: 'DATE',
+      tagIds: ['895', '1139'],
+      tagMode: 'AND',
+    });
+    const all = asked().find((url) => url.pathname === '/movies');
+    expect(all?.searchParams.get('tags[895]')).toBe('895');
+    expect(all?.searchParams.get('tags[1139]')).toBe('1139');
+    expect(all?.searchParams.get('tag_and')).toBe('1');
+
+    // All must match, and one isn't ThePornDB's: no movie can.
+    fetchMock.mockClear();
+    await expect(
+      adapter.getMovies(tpdb, {
+        page: 1,
+        perPage: 24,
+        sort: 'DATE',
+        tagIds: ['895', 'tag-uuid'],
+        tagMode: 'AND',
+      }),
+    ).resolves.toEqual({ total: 0, movies: [] });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Ids of another catalog match nothing here, so nothing is asked.
+    fetchMock.mockClear();
+    await expect(
+      adapter.getMovies(tpdb, {
+        page: 1,
+        perPage: 24,
+        sort: 'DATE',
+        tagIds: ['tag-uuid'],
+      }),
+    ).resolves.toEqual({ total: 0, movies: [] });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('leaves out movies dated in the future whatever the order', async () => {
     const today = new Date().toISOString().slice(0, 10);
     routes['/movies'] = () =>
@@ -693,6 +734,10 @@ describe('ThePornDB catalog (REST)', () => {
       backCoverUrl: 'https://movieassets.example.com/back.jpg',
       trailerUrl: 'https://cdn.example.com/trailer.mp4',
       tagNames: ['All Sex', 'Pegging'],
+      tags: [
+        { id: '895', name: 'All Sex' },
+        { id: '1139', name: 'Pegging' },
+      ],
     });
     await expect(adapter.getMovieById(SCENE_ID, tpdb)).rejects.toBeInstanceOf(
       NotFoundException,

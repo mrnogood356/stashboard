@@ -1,4 +1,12 @@
-import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+import { Transform } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsIn,
+  IsOptional,
+  IsString,
+  MaxLength,
+} from 'class-validator';
 import { DiscoverQueryDto } from '../../discover/dto/discover-query.dto';
 import type { ThePornDbMovie } from '../../providers/theporndb/theporndb.api';
 import type { RequestOptionsDto } from '../../requests/dto/request-options.dto';
@@ -25,6 +33,26 @@ export class MoviesQueryDto extends DiscoverQueryDto {
   @IsOptional()
   @IsIn(['ASC', 'DESC'])
   direction?: 'ASC' | 'DESC';
+
+  /** ThePornDB category ids ("tagIds=895,1139"): only movies with them. */
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    (Array.isArray(value) ? value : [value])
+      .flatMap((entry) =>
+        typeof entry === 'string' ? entry.split(',') : [String(entry)],
+      )
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0),
+  )
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  tagIds?: string[];
+
+  /** With several categories: any of them (OR, the default) or all (AND). */
+  @IsOptional()
+  @IsIn(['AND', 'OR'])
+  tagMode?: 'AND' | 'OR';
 }
 
 /**
@@ -59,6 +87,7 @@ export interface MovieDetailsDto extends MovieItemDto {
   backCoverUrl: string | null;
   trailerUrl: string | null;
   tagNames: string[];
+  tags: Array<{ id: string; name: string }>;
   whisparr: MovieWhisparrStatus;
 }
 

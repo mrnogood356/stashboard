@@ -41,6 +41,8 @@ export interface MovieDetails extends MovieItem {
   backCoverUrl: string | null;
   trailerUrl: string | null;
   tagNames: string[];
+  /** Its categories, with the ids the Movies list filters by. */
+  tags?: Array<{ id: string; name: string }>;
   whisparr: MovieWhisparrStatus;
 }
 
@@ -51,6 +53,10 @@ export interface MovieFeedQuery {
   studioId?: string | null;
   sort?: MovieSort;
   direction?: 'ASC' | 'DESC';
+  /** ThePornDB category ids. */
+  tagIds?: string[];
+  /** With several: any of them (OR) or all of them (AND). */
+  tagMode?: 'AND' | 'OR';
 }
 
 export type MovieRequestOptions = Omit<SceneRequestOptions, 'scene'> & {
