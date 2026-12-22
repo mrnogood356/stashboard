@@ -1278,6 +1278,12 @@ export abstract class IndexingSync extends IndexingCore {
       .filter((id) => !seenSceneIds.has(id));
     let deleted = 0;
     for (let i = 0; i < gone.length; i += GONE_DELETE_CHUNK) {
+      // A sync that outran its lease may have been overtaken by a newer one,
+      // which saw scenes this one didn't and, finding them unchanged, didn't
+      // write them. Only the sync holding the lease deletes.
+      if (await this.libraryLeaseTakenSince(syncStartedAt)) {
+        break;
+      }
       const result = await this.prisma.librarySceneIndex.deleteMany({
         where: {
           stashSceneId: { in: gone.slice(i, i + GONE_DELETE_CHUNK) },
@@ -1287,6 +1293,17 @@ export abstract class IndexingSync extends IndexingCore {
       deleted += result.count;
     }
     return deleted;
+  }
+
+  /** Whether another library sync has claimed the lease since this one began. */
+  private async libraryLeaseTakenSince(syncStartedAt: Date): Promise<boolean> {
+    const state = await this.prisma.syncState.findUnique({
+      where: { jobName: INDEXING_JOB_NAMES.LIBRARY_PROJECTION },
+      select: { startedAt: true },
+    });
+    return (
+      !!state?.startedAt && state.startedAt.getTime() > syncStartedAt.getTime()
+    );
   }
 
   protected async applyLibraryAvailabilitySnapshot(

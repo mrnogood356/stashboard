@@ -72,6 +72,22 @@ export async function readSyncConfirmations(
   };
 }
 
+/** No sync has confirmed anything: rows keep their own times. */
+export const NO_CONFIRMATIONS: SyncConfirmations = {
+  library: null,
+  whisparr: null,
+};
+
+/**
+ * For showing only (diagnostics): the sync times, or none when they can't be
+ * read, so the row is still shown with its own times.
+ */
+export function readSyncConfirmationsForDisplay(
+  prisma: Pick<PrismaService, 'syncState'>,
+): Promise<SyncConfirmations> {
+  return readSyncConfirmations(prisma).catch(() => NO_CONFIRMATIONS);
+}
+
 /** When Stash last vouched for a row: its own time, or the library sync's. */
 export function stashCheckedAtOf(
   row: Pick<SceneIndex, 'stashAvailable' | 'stashLastSyncedAt'>,

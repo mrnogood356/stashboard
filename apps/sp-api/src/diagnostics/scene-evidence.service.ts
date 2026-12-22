@@ -7,7 +7,7 @@ import type { RenamePlanDto, RenameState } from '../organizer/organizer.model';
 import { labelFor, messageOf } from '../organizer/organizer-plan.util';
 import { splitPath } from '../organizer/rename.util';
 import {
-  readSyncConfirmations,
+  readSyncConfirmationsForDisplay,
   withConfirmedTimes,
 } from '../indexing/library-confirmed.util';
 import { PrismaService } from '../prisma/prisma.service';
@@ -63,10 +63,9 @@ export class SceneEvidenceService {
    * and Whisparr syncs: they confirm scenes without writing them.
    */
   private async indexRow(stashId: string): Promise<SceneIndex | null> {
-    const [row, confirmations] = await Promise.all([
-      this.prisma.sceneIndex.findUnique({ where: { stashId } }),
-      readSyncConfirmations(this.prisma),
-    ]);
+    // The sync times first, then the row they vouch for.
+    const confirmations = await readSyncConfirmationsForDisplay(this.prisma);
+    const row = await this.prisma.sceneIndex.findUnique({ where: { stashId } });
     return row ? withConfirmedTimes(row, confirmations) : null;
   }
 

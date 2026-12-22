@@ -860,6 +860,71 @@ describe('IndexingService', () => {
     ]);
   });
 
+  it('leaves the deleting to a newer library sync that took over the lease', async () => {
+    const longAgo = new Date('2026-01-01T00:00:00.000Z');
+    const syncStartedAt = new Date();
+    const { prisma, librarySceneIndexStore } = createPrismaMock({
+      librarySceneIndexRows: [
+        { stashSceneId: 'seen-by-newer', lastSyncedAt: longAgo },
+      ],
+      syncStateRows: [
+        {
+          jobName: 'scene-index-library-projection',
+          // A newer sync claimed the lease after this one began.
+          startedAt: new Date(syncStartedAt.getTime() + 60_000),
+        },
+      ],
+    });
+    const service = new IndexingService(
+      prisma,
+      integrationsService,
+      catalogProviderService,
+      whisparrAdapter,
+      stashAdapter,
+      stashdbAdapter,
+      syncStateService,
+    );
+
+    const deleted = await (
+      service as unknown as {
+        deleteGoneLibraryScenes: (
+          seen: Set<string>,
+          at: Date,
+        ) => Promise<number>;
+      }
+    ).deleteGoneLibraryScenes(new Set(), syncStartedAt);
+
+    expect(deleted).toBe(0);
+    expect(librarySceneIndexStore.has('seen-by-newer')).toBe(true);
+  });
+
+  it('reads the sync times before the rows they vouch for', async () => {
+    const { prisma } = createPrismaMock({
+      sceneIndexRows: [buildSceneIndexRow({ stashId: 'scene-1' })],
+    });
+    const service = new IndexingService(
+      prisma,
+      integrationsService,
+      catalogProviderService,
+      whisparrAdapter,
+      stashAdapter,
+      stashdbAdapter,
+      syncStateService,
+    );
+    const syncStates = prisma.syncState.findMany as unknown as jest.Mock;
+    const rows = prisma.sceneIndex.findMany as unknown as jest.Mock;
+    syncStates.mockClear();
+    rows.mockClear();
+
+    await service.getFreshSceneIndexRows(['scene-1']);
+
+    // Read together, a sync that changed the row and finished in between
+    // would vouch for the row as it was before.
+    expect(syncStates.mock.invocationCallOrder[0]).toBeLessThan(
+      rows.mock.invocationCallOrder[0],
+    );
+  });
+
   it('counts a scene in the library as checked by the last full library sync, not by its row', async () => {
     const hoursAgo = new Date(Date.now() - 3 * 60 * 60_000);
     const { prisma } = createPrismaMock({

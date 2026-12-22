@@ -457,6 +457,11 @@ describe('SceneStatusService', () => {
 
       await expect(service.stashHasScene('scene-1')).resolves.toBe(true);
       expect(findScenesByStashIdMock).not.toHaveBeenCalled();
+      // Judged against the sync times read before the row, not alongside it.
+      expect(getFreshSceneIndexRowsMock).toHaveBeenCalledWith(
+        ['scene-1'],
+        expect.objectContaining({ library: expect.any(Date) }),
+      );
     });
 
     it('says it can’t tell when Stash’s settings can’t be read, and no when Stash isn’t set up', async () => {

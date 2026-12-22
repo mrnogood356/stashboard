@@ -726,17 +726,21 @@ export class IndexingService extends IndexingSync {
     return new Map(rows.map((row) => [row.stashId, row]));
   }
 
+  /**
+   * The rows whose status is recent enough to trust. The sync times are read
+   * before the rows, never alongside: a sync that changed a row and finished
+   * in between would otherwise vouch for the row as it was before.
+   */
   async getFreshSceneIndexRows(
     stashIds: string[],
+    confirmations?: SyncConfirmations,
   ): Promise<Map<string, SceneIndex>> {
-    const [rows, confirmations] = await Promise.all([
-      this.getSceneIndexRows(stashIds),
-      this.syncConfirmations(),
-    ]);
+    const confirmedAt = confirmations ?? (await this.syncConfirmations());
+    const rows = await this.getSceneIndexRows(stashIds);
     const usableRows = new Map<string, SceneIndex>();
 
     for (const [stashId, row] of rows.entries()) {
-      if (this.isIndexedStatusUsable(row, confirmations)) {
+      if (this.isIndexedStatusUsable(row, confirmedAt)) {
         usableRows.set(stashId, row);
       }
     }

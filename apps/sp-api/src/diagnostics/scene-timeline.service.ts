@@ -11,7 +11,7 @@ import { DownloadHandoffService } from '../download-handoff/download-handoff.ser
 import { OrganizerService } from '../organizer/organizer.service';
 import { messageOf } from '../organizer/organizer-plan.util';
 import {
-  readSyncConfirmations,
+  readSyncConfirmationsForDisplay,
   withConfirmedTimes,
 } from '../indexing/library-confirmed.util';
 import { PrismaService } from '../prisma/prisma.service';
@@ -58,12 +58,11 @@ export class SceneTimelineService {
    */
   private async indexRows(stashIds: string[]): Promise<SceneIndex[]> {
     try {
-      const [rows, confirmations] = await Promise.all([
-        this.prisma.sceneIndex.findMany({
-          where: { stashId: { in: stashIds } },
-        }),
-        readSyncConfirmations(this.prisma),
-      ]);
+      // The sync times first, then the rows they vouch for.
+      const confirmations = await readSyncConfirmationsForDisplay(this.prisma);
+      const rows = await this.prisma.sceneIndex.findMany({
+        where: { stashId: { in: stashIds } },
+      });
       return rows.map((row) => withConfirmedTimes(row, confirmations));
     } catch {
       return [];
@@ -72,10 +71,10 @@ export class SceneTimelineService {
 
   private async indexRow(stashId: string): Promise<SceneIndex | null> {
     try {
-      const [row, confirmations] = await Promise.all([
-        this.prisma.sceneIndex.findUnique({ where: { stashId } }),
-        readSyncConfirmations(this.prisma),
-      ]);
+      const confirmations = await readSyncConfirmationsForDisplay(this.prisma);
+      const row = await this.prisma.sceneIndex.findUnique({
+        where: { stashId },
+      });
       return row ? withConfirmedTimes(row, confirmations) : null;
     } catch {
       return null;
