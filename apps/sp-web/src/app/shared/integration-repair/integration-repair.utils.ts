@@ -3,6 +3,7 @@ import { FormControl, FormGroup } from '@angular/forms';
 import {
   IntegrationResponse,
   IntegrationType,
+  THEPORNDB_API_URL,
   UpdateIntegrationPayload,
   isCatalogProviderType,
 } from '../../core/api/integrations.types';
@@ -44,6 +45,7 @@ export function createEmptyIntegrationsRecord(): Record<
     STASHDB: null,
     FANSDB: null,
     JAVSTASH: null,
+    THEPORNDB: null,
   };
 }
 
@@ -76,6 +78,7 @@ export function createActionStateRecord(): Record<IntegrationType, IntegrationAc
     STASHDB: createActionState(),
     FANSDB: createActionState(),
     JAVSTASH: createActionState(),
+    THEPORNDB: createActionState(),
   };
 }
 
@@ -118,6 +121,26 @@ export function buildIntegrationPayload(
   }
 
   return payload;
+}
+
+/** The address to show: the saved one, or ThePornDB's (it has only one). */
+export function defaultBaseUrl(
+  type: IntegrationType,
+  integration: IntegrationResponse | null,
+): string {
+  return integration?.baseUrl ?? (type === 'THEPORNDB' ? THEPORNDB_API_URL : '');
+}
+
+/** Where a catalog's key comes from, when it's not obvious. */
+export const THEPORNDB_TOKEN_HELP =
+  'ThePornDB needs an API token: make one at theporndb.net (your profile → API Tokens) and paste it as the API key. Its address is filled in.';
+
+/** Help text, with ThePornDB's token note added to its panel. */
+export function withCatalogKeyHelp(type: IntegrationType, help: string | null): string | null {
+  if (type !== 'THEPORNDB') {
+    return help;
+  }
+  return help ? `${help} ${THEPORNDB_TOKEN_HELP}` : THEPORNDB_TOKEN_HELP;
 }
 
 export function defaultEnabledValue(

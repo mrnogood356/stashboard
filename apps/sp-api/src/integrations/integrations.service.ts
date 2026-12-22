@@ -36,6 +36,7 @@ import {
   resolveCatalogProviderKey,
 } from '../providers/catalog/catalog-provider.util';
 import { PrismaService } from '../prisma/prisma.service';
+import { normalizeThePornDbAddress } from '../providers/theporndb/theporndb-address';
 import { RuntimeHealthService } from '../runtime-health/runtime-health.service';
 import { RuntimeHealthResponse } from '../runtime-health/runtime-health.types';
 import { runtimeHealthServiceForIntegration } from './integration-runtime-health.util';
@@ -229,7 +230,12 @@ export class IntegrationsService {
       );
     }
     return this.testIntegration(type, {
-      baseUrl: box.endpoint,
+      // Stash knows ThePornDB's stash-box address; the same token works
+      // with its REST API, which is what Stashboard uses.
+      baseUrl:
+        type === IntegrationType.THEPORNDB
+          ? normalizeThePornDbAddress(box.endpoint)
+          : box.endpoint,
       apiKey: box.apiKey,
     });
   }
@@ -276,6 +282,7 @@ export class IntegrationsService {
         case IntegrationType.STASHDB:
         case IntegrationType.FANSDB:
         case IntegrationType.JAVSTASH:
+        case IntegrationType.THEPORNDB:
           await this.stashdbAdapter.testConnection(config);
           break;
         case IntegrationType.WHISPARR:
@@ -516,15 +523,21 @@ export class IntegrationsService {
     dto: UpdateIntegrationDto,
     existing: IntegrationConfig | null,
   ): PersistedIntegrationValues {
+    const apiKey = dto.clearApiKey
+      ? this.normalizeInput(dto.apiKey)
+      : this.mergeNormalizedInput(existing?.apiKey, dto.apiKey);
+    let baseUrl = this.mergeNormalizedInput(existing?.baseUrl, dto.baseUrl);
+    // ThePornDB has one address: its API's, filled in once there's a token.
+    if (type === IntegrationType.THEPORNDB && (baseUrl || apiKey)) {
+      baseUrl = normalizeThePornDbAddress(baseUrl);
+    }
     return {
       enabled: isCatalogProviderIntegrationType(type)
         ? true
         : (dto.enabled ?? existing?.enabled ?? true),
       name: this.mergeNormalizedInput(existing?.name, dto.name),
-      baseUrl: this.mergeNormalizedInput(existing?.baseUrl, dto.baseUrl),
-      apiKey: dto.clearApiKey
-        ? this.normalizeInput(dto.apiKey)
-        : this.mergeNormalizedInput(existing?.apiKey, dto.apiKey),
+      baseUrl,
+      apiKey,
     };
   }
 
@@ -672,6 +685,7 @@ export class IntegrationsService {
       case IntegrationType.STASHDB:
       case IntegrationType.FANSDB:
       case IntegrationType.JAVSTASH:
+      case IntegrationType.THEPORNDB:
         await this.stashdbAdapter.probeConnection(config);
         return;
       case IntegrationType.WHISPARR:
@@ -760,6 +774,7 @@ const INTEGRATION_LABELS: Record<IntegrationType, string> = {
   STASHDB: 'StashDB',
   FANSDB: 'FansDB',
   JAVSTASH: 'JAVStash',
+  THEPORNDB: 'ThePornDB',
   WHISPARR: 'Whisparr',
   PROWLARR: 'Prowlarr',
   SABNZBD: 'SABnzbd',

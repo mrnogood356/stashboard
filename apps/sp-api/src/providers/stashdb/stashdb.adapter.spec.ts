@@ -2829,4 +2829,69 @@ describe('StashdbAdapter', () => {
       }),
     );
   });
+
+  it('finds StashDB scenes by a studio page, and by day and title', async () => {
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            data: {
+              queryScenes: {
+                scenes: [
+                  {
+                    id: 'stashdb-scene',
+                    title: 'The Perfect Christmas',
+                    date: '2026-12-20',
+                    studio: { id: 'studio', name: 'Taboo Heat' },
+                    performers: [],
+                    tags: [],
+                    urls: [{ url: 'https://www.tabooheat.com/en/video/1' }],
+                  },
+                ],
+              },
+            },
+          }),
+          { headers: { 'content-type': 'application/json' } },
+        ),
+      ),
+    );
+    const stashdb = { baseUrl: 'https://stashdb.org/graphql', apiKey: 'key' };
+
+    const byUrl = await adapter.findScenesByUrl(
+      stashdb,
+      'https://www.tabooheat.com/en/video/1',
+    );
+    const byTitle = await adapter.findScenesByDateAndTitle(
+      stashdb,
+      '2026-12-20',
+      'The Perfect Christmas',
+    );
+
+    const bodies = fetchMock.mock.calls.map(
+      ([, init]) =>
+        JSON.parse((init as RequestInit).body as string) as {
+          query: string;
+          variables: Record<string, unknown>;
+        },
+    );
+    expect(bodies[0].query).toContain('url: { value: $url, modifier: EQUALS }');
+    expect(bodies[0].variables).toEqual({
+      url: 'https://www.tabooheat.com/en/video/1',
+    });
+    expect(bodies[1].query).toContain(
+      'date: { value: $date, modifier: EQUALS }',
+    );
+    expect(bodies[1].variables).toEqual({
+      date: '2026-12-20',
+      text: 'The Perfect Christmas',
+    });
+    expect(byUrl.map((scene) => scene.id)).toEqual(['stashdb-scene']);
+    expect(byTitle.complete).toBe(true);
+    expect(byTitle.scenes[0]).toMatchObject({
+      title: 'The Perfect Christmas',
+      studio: { name: 'Taboo Heat' },
+    });
+    // A lookup for another catalog's page doesn't say whether StashDB is up.
+    expect(runtimeHealthService.recordSuccess).not.toHaveBeenCalled();
+  });
 });

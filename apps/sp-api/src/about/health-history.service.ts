@@ -20,6 +20,7 @@ const LABELS: Record<string, string> = {
   STASHDB: 'StashDB',
   FANSDB: 'FansDB',
   JAVSTASH: 'JAVStash',
+  THEPORNDB: 'ThePornDB',
   WHISPARR: 'Whisparr',
   PROWLARR: 'Prowlarr',
   SABNZBD: 'SABnzbd',

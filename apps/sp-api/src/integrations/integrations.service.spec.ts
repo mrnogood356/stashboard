@@ -218,7 +218,13 @@ describe('IntegrationsService', () => {
     expect(updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
-          type: { in: [IntegrationType.STASHDB, IntegrationType.JAVSTASH] },
+          type: {
+            in: [
+              IntegrationType.STASHDB,
+              IntegrationType.JAVSTASH,
+              IntegrationType.THEPORNDB,
+            ],
+          },
         },
       }),
     );
@@ -616,6 +622,43 @@ describe('IntegrationsService', () => {
     expect(clearRuntimeHealth).not.toHaveBeenCalled();
   });
 
+  it('tests ThePornDB at its API address, filled in when none is given', async () => {
+    findMany.mockResolvedValue([
+      {
+        type: IntegrationType.STASHDB,
+        enabled: true,
+        status: IntegrationStatus.CONFIGURED,
+        baseUrl: 'http://stashdb.local/graphql',
+        config: buildCatalogProviderSelectionConfig(),
+      },
+    ]);
+    findUnique.mockResolvedValue(null);
+    stashdbTestConnection.mockResolvedValue(undefined);
+    upsert.mockResolvedValue({
+      type: IntegrationType.THEPORNDB,
+      status: IntegrationStatus.CONFIGURED,
+    });
+
+    await service.testIntegration(IntegrationType.THEPORNDB, {
+      apiKey: 'tpdb-token',
+    });
+    await service.testIntegration(IntegrationType.THEPORNDB, {
+      baseUrl: 'https://theporndb.net/graphql',
+      apiKey: 'tpdb-token',
+    });
+    // Anything else would be taken for a stash-box: ThePornDB's API is used.
+    await service.testIntegration(IntegrationType.THEPORNDB, {
+      baseUrl: 'http://localhost:8080',
+      apiKey: 'tpdb-token',
+    });
+
+    expect(stashdbTestConnection.mock.calls).toEqual([
+      [{ baseUrl: 'https://api.theporndb.net', apiKey: 'tpdb-token' }],
+      [{ baseUrl: 'https://api.theporndb.net', apiKey: 'tpdb-token' }],
+      [{ baseUrl: 'https://api.theporndb.net', apiKey: 'tpdb-token' }],
+    ]);
+  });
+
   it("leaves the main catalog's health alone when saving or resetting a catalog you only browse", async () => {
     findMany.mockResolvedValue([
       {
@@ -980,6 +1023,24 @@ describe('IntegrationsService', () => {
       expect(testIntegration).toHaveBeenCalledWith(IntegrationType.JAVSTASH, {
         baseUrl: 'https://javstash.org/graphql',
         apiKey: 'jav-key',
+      });
+    });
+
+    it("takes ThePornDB's token from Stash, for its API address", async () => {
+      findUnique.mockResolvedValue(stashRow);
+      stashListStashBoxes.mockResolvedValue([
+        {
+          name: 'ThePornDB',
+          endpoint: 'https://theporndb.net/graphql',
+          apiKey: 'tpdb-token',
+        },
+      ]);
+
+      await service.testCatalogFromStash(IntegrationType.THEPORNDB);
+
+      expect(testIntegration).toHaveBeenCalledWith(IntegrationType.THEPORNDB, {
+        baseUrl: 'https://api.theporndb.net',
+        apiKey: 'tpdb-token',
       });
     });
 

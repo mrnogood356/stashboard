@@ -1,5 +1,9 @@
 import { type StashdbMatchScene } from '../providers/stashdb/stashdb.types';
-import { pickStashdbTwin, stashdbSceneIdFromUrls } from './stashdb-twin.util';
+import {
+  pickStashdbTwin,
+  pickStashdbTwinByStudioDateTitle,
+  stashdbSceneIdFromUrls,
+} from './stashdb-twin.util';
 
 const ID = '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b';
 
@@ -79,5 +83,48 @@ describe('pickStashdbTwin', () => {
     expect(
       pickStashdbTwin([scene('a', 601), scene('b', 598)], null),
     ).toBeNull();
+  });
+});
+
+describe('pickStashdbTwinByStudioDateTitle', () => {
+  const on = (
+    id: string,
+    studio: string,
+    title: string,
+  ): StashdbMatchScene => ({
+    ...scene(id, null),
+    title,
+    date: '2026-12-20',
+    studio: { id: `studio-${id}`, name: studio },
+  });
+
+  it('tells studios apart by their non-Latin names', () => {
+    const tokyo = on(ID, '東京 Studio', 'Scène 1');
+    const osaka = on('other', '大阪 Studio', 'Scène 1');
+
+    expect(
+      pickStashdbTwinByStudioDateTitle([osaka], {
+        studioName: '東京 Studio',
+        date: '2026-12-20',
+        title: 'Scène 1',
+      }),
+    ).toBeNull();
+    expect(
+      pickStashdbTwinByStudioDateTitle([tokyo, osaka], {
+        studioName: '東京 studio',
+        date: '2026-12-20',
+        title: 'scene 1!',
+      })?.id,
+    ).toBe(ID);
+  });
+
+  it('matches a title written only in another script', () => {
+    expect(
+      pickStashdbTwinByStudioDateTitle([on(ID, 'Studio', '中出し')], {
+        studioName: 'Studio',
+        date: '2026-12-20',
+        title: '中出し',
+      })?.id,
+    ).toBe(ID);
   });
 });

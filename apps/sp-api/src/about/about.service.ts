@@ -39,6 +39,7 @@ const LABELS: Record<IntegrationType, string> = {
   STASHDB: 'StashDB',
   FANSDB: 'FansDB',
   JAVSTASH: 'JAVStash',
+  THEPORNDB: 'ThePornDB',
   WHISPARR: 'Whisparr',
   PROWLARR: 'Prowlarr',
   SABNZBD: 'SABnzbd',
@@ -48,6 +49,7 @@ const ORDER: IntegrationType[] = [
   'STASHDB',
   'FANSDB',
   'JAVSTASH',
+  'THEPORNDB',
   'WHISPARR',
   'PROWLARR',
   'SABNZBD',
@@ -247,6 +249,7 @@ export class AboutService {
       case 'STASHDB':
       case 'FANSDB':
       case 'JAVSTASH':
+      case 'THEPORNDB':
         return this.stashdb.testConnection(config);
       case 'WHISPARR':
         return this.whisparr.testConnection(config);

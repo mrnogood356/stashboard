@@ -34,6 +34,24 @@ describe('catalog rate limit', () => {
       }
     });
 
+    it('holds ThePornDB’s API to 50 requests a minute', async () => {
+      const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+      try {
+        for (let i = 0; i < 50; i++) {
+          await withCatalogSlot('api.theporndb.net', () => Promise.resolve());
+        }
+        let sent = false;
+        void withCatalogSlot('api.theporndb.net:443', () => {
+          sent = true;
+          return Promise.resolve();
+        });
+        await Promise.resolve();
+        expect(sent).toBe(false);
+      } finally {
+        now.mockRestore();
+      }
+    });
+
     it('sends the next one once the oldest is a window old', async () => {
       setCatalogLimitForTests('javstash.org', { max: 2, windowMs: 300 });
       const started = Date.now();

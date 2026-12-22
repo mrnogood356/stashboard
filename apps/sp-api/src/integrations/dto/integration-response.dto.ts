@@ -3,6 +3,7 @@ export class IntegrationResponseDto {
     | 'STASHDB'
     | 'FANSDB'
     | 'JAVSTASH'
+    | 'THEPORNDB'
     | 'STASH'
     | 'WHISPARR'
     | 'PROWLARR'

@@ -71,7 +71,7 @@ function toHex(h: number, s: number, l: number): string {
 }
 
 /** Where catalogs keep their pictures, besides the site itself. */
-const IMAGE_SUBDOMAINS = ['cdn', 'images', 'img', 'media', 'static'];
+const IMAGE_SUBDOMAINS = ['cdn', 'images', 'img', 'media', 'static', 'thumb'];
 
 /**
  * The address to fetch for a catalog picture, or null when it isn't on the

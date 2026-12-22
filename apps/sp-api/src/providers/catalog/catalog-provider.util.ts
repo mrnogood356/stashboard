@@ -1,6 +1,11 @@
 import { IntegrationStatus } from '@prisma/client';
 
-export const CATALOG_PROVIDER_KEYS = ['STASHDB', 'FANSDB', 'JAVSTASH'] as const;
+export const CATALOG_PROVIDER_KEYS = [
+  'STASHDB',
+  'FANSDB',
+  'JAVSTASH',
+  'THEPORNDB',
+] as const;
 const CATALOG_PROVIDER_SELECTION_KEY = 'selectedForInstanceCatalogProvider';
 
 export type CatalogProviderKey = (typeof CATALOG_PROVIDER_KEYS)[number];
@@ -10,6 +15,7 @@ const PROVIDER_PATTERNS: Record<CatalogProviderKey, readonly string[]> = {
   STASHDB: ['stashdb.org', 'stashdb'],
   FANSDB: ['fansdb.cc', 'fansdb'],
   JAVSTASH: ['javstash.org', 'javstash'],
+  THEPORNDB: ['theporndb.net', 'theporndb'],
 };
 
 const CATALOG_REF_SEPARATOR = '|';
@@ -66,6 +72,8 @@ export function getCatalogProviderLabel(
       return 'FansDB';
     case 'JAVSTASH':
       return 'JAVStash';
+    case 'THEPORNDB':
+      return 'ThePornDB';
     case 'STASHDB':
     default:
       return 'StashDB';

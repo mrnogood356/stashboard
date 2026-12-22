@@ -37,6 +37,8 @@ import {
   createActionStateRecord,
   createEmptyIntegrationsRecord,
   createIntegrationForm,
+  defaultBaseUrl,
+  withCatalogKeyHelp,
   defaultEnabledValue,
   describeMutationError,
   formatOptionalDateTime,
@@ -94,6 +96,7 @@ export class SettingsIntegrationsPageComponent implements OnInit {
     'STASHDB',
     'FANSDB',
     'JAVSTASH',
+    'THEPORNDB',
     'PROWLARR',
     'SABNZBD',
   ];
@@ -135,6 +138,7 @@ export class SettingsIntegrationsPageComponent implements OnInit {
     STASHDB: createIntegrationForm(),
     FANSDB: createIntegrationForm(),
     JAVSTASH: createIntegrationForm(),
+    THEPORNDB: createIntegrationForm(),
   };
 
   protected readonly integrations = signal<Record<IntegrationType, IntegrationResponse | null>>(
@@ -304,12 +308,16 @@ export class SettingsIntegrationsPageComponent implements OnInit {
   }
 
   protected catalogProviderHelp(type: IntegrationType): string | null {
+    return withCatalogKeyHelp(type, this.catalogProviderHelpText(type));
+  }
+
+  private catalogProviderHelpText(type: IntegrationType): string | null {
     if (type === 'SABNZBD') {
       return 'Optional. With SABnzbd and Finished downloads turned on below, Find downloads sends usenet releases to SABnzbd in a category of their own, and Stashboard moves each finished video into your library and links it to its scene. First add a “stashboard” category in SABnzbd (Settings → Categories) with its own folder. Use the address you open SABnzbd at (like http://192.168.1.10:8080) and the API key from its Settings → General.';
     }
 
     if (this.isOptionalService(type)) {
-      return 'Optional. With Prowlarr, scenes Whisparr can’t request (FansDB and JAVStash scenes, for one) get a Find downloads button that searches your Prowlarr indexers and sends the release you pick to Prowlarr’s download client. Use the address you open Prowlarr at (like http://192.168.1.10:9696) and the API key from its Settings → General.';
+      return 'Optional. With Prowlarr, scenes Whisparr can’t request (FansDB, JAVStash and ThePornDB scenes, for one) get a Find downloads button that searches your Prowlarr indexers and sends the release you pick to Prowlarr’s download client. Use the address you open Prowlarr at (like http://192.168.1.10:9696) and the API key from its Settings → General.';
     }
 
     const catalogProvider = this.catalogProvider();
@@ -522,7 +530,7 @@ export class SettingsIntegrationsPageComponent implements OnInit {
         ? 'Reset Catalog Setup?'
         : `Reset ${this.labelFor(type)} Integration?`,
       message: isCatalogProvider
-        ? `Resetting ${this.labelFor(type)} clears this instance's catalog provider choice. Return to setup to choose StashDB, FansDB or JAVStash again.`
+        ? `Resetting ${this.labelFor(type)} clears this instance's catalog provider choice. Return to setup to choose StashDB, FansDB, JAVStash or ThePornDB again.`
         : 'Reset this integration and clear saved configuration?',
       icon: 'pi pi-exclamation-triangle',
       rejectLabel: 'Cancel',
@@ -917,7 +925,7 @@ export class SettingsIntegrationsPageComponent implements OnInit {
       const integration = byType[type];
       this.forms[type].setValue({
         name: integration?.name ?? '',
-        baseUrl: integration?.baseUrl ?? '',
+        baseUrl: defaultBaseUrl(type, integration),
         apiKey: '',
         clearApiKey: false,
         enabled: defaultEnabledValue(type, integration),
@@ -988,7 +996,7 @@ export class SettingsIntegrationsPageComponent implements OnInit {
         state: 'NOT_SAVED',
         ready: false,
         summary:
-          'No catalog provider is locked right now. Return to setup to choose StashDB, FansDB or JAVStash.',
+          'No catalog provider is locked right now. Return to setup to choose StashDB, FansDB, JAVStash or ThePornDB.',
       };
     }
 

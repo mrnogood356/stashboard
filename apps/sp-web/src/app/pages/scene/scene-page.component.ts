@@ -322,7 +322,7 @@ export class ScenePageComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Whisparr only knows StashDB scenes, so FansDB and JAVStash scenes (and any
+   * Whisparr only knows StashDB scenes, so FansDB, JAVStash and ThePornDB scenes (and any
    * scene this instance can't request) can only be downloaded through Prowlarr.
    */
   protected needsProwlarr(scene: SceneDetails): boolean {

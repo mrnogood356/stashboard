@@ -288,6 +288,7 @@ describe('SettingsIntegrationsPageComponent', () => {
       'STASHDB',
       'FANSDB',
       'JAVSTASH',
+      'THEPORNDB',
       'PROWLARR',
       'SABNZBD',
     ]);
@@ -400,6 +401,7 @@ describe('SettingsIntegrationsPageComponent', () => {
       'FANSDB',
       'STASHDB',
       'JAVSTASH',
+      'THEPORNDB',
       'PROWLARR',
       'SABNZBD',
     ]);
@@ -1141,5 +1143,21 @@ describe('SettingsIntegrationsPageComponent', () => {
 
     expect(component.canUseStashSettings('JAVSTASH')).toBe(false);
     expect(component.canUseStashSettings('WHISPARR')).toBe(false);
+  });
+
+  it('fills in ThePornDB’s address and says where its token comes from', async () => {
+    const { fixture, component } = await renderPage(
+      buildSettingsIntegrations(),
+      buildSettingsSetupStatus(),
+    );
+
+    expect(component.serviceTabs()).toContain('THEPORNDB');
+    expect(component.formFor('THEPORNDB').controls.baseUrl.value).toBe('https://api.theporndb.net');
+    expect(component.formFor('JAVSTASH').controls.baseUrl.value).toBe('');
+    component.openType.set('THEPORNDB');
+    fixture.detectChanges();
+    expect(textContent(fixture.nativeElement)).toContain(
+      'ThePornDB needs an API token: make one at theporndb.net',
+    );
   });
 });

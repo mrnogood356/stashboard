@@ -38,8 +38,20 @@ import { SceneTagOptionDto } from './dto/scene-tag-option.dto';
 import {
   STASHDB_TWIN_FINGERPRINTS,
   pickStashdbTwin,
+  pickStashdbTwinByStudioDateTitle,
+  pickStashdbTwinByUrl,
   stashdbSceneIdFromUrls,
 } from './stashdb-twin.util';
+
+/** What finding a scene's StashDB twin needs from the scene. */
+interface StashdbTwinSource {
+  id: string;
+  title: string | null;
+  studioName: string | null;
+  releaseDate: string | null;
+  duration: number | null;
+  sourceUrls: Array<{ url: string; type: string | null }>;
+}
 import {
   SceneDetailsDto,
   SceneStashAvailabilityDto,
@@ -530,11 +542,7 @@ export class ScenesService {
    * isn't sure.
    */
   private async resolveStashdbTwin(
-    scene: {
-      id: string;
-      duration: number | null;
-      sourceUrls: Array<{ url: string }>;
-    },
+    scene: StashdbTwinSource,
     catalogProvider: ConfiguredCatalogProvider,
   ): Promise<string | null> {
     if (catalogProvider.providerKey === 'STASHDB') {
@@ -590,12 +598,18 @@ export class ScenesService {
     return value.then((found) => found ?? null);
   }
 
-  /** Undefined when the lookup failed, so it isn't remembered. */
+  /**
+   * Undefined when the lookup failed, so it isn't remembered. File
+   * fingerprints first; ThePornDB scenes, which seldom have any, are then
+   * looked up by their studio page, and last by studio, date and title.
+   * Only one StashDB scene that fits for sure counts.
+   */
   private async findStashdbTwin(
-    scene: { id: string; duration: number | null },
+    scene: StashdbTwinSource,
     catalogProvider: ConfiguredCatalogProvider,
     stashdb: ConfiguredCatalogProvider,
   ): Promise<string | null | undefined> {
+    const stashdbConfig = { baseUrl: stashdb.baseUrl, apiKey: stashdb.apiKey };
     try {
       const prints = await this.stashdbAdapter.getSceneFingerprints(scene.id, {
         baseUrl: catalogProvider.baseUrl,
@@ -604,18 +618,53 @@ export class ScenesService {
       const group = (prints?.fingerprints ?? [])
         .slice(0, STASHDB_TWIN_FINGERPRINTS)
         .map(({ hash, algorithm }) => ({ hash, algorithm }));
-      if (group.length === 0) {
+      if (group.length > 0) {
+        const [candidates = []] =
+          await this.stashdbAdapter.findScenesByFingerprints(
+            stashdbConfig,
+            [group],
+            false,
+          );
+        const byPrints = pickStashdbTwin(
+          candidates,
+          scene.duration ?? prints?.duration,
+        );
+        if (byPrints) {
+          return byPrints.id;
+        }
+      }
+      if (catalogProvider.providerKey !== 'THEPORNDB') {
         return null;
       }
-      const [candidates = []] =
-        await this.stashdbAdapter.findScenesByFingerprints(
-          { baseUrl: stashdb.baseUrl, apiKey: stashdb.apiKey },
-          [group],
-          false,
+
+      const studioPage = this.resolveStudioUrl(scene.sourceUrls);
+      if (studioPage) {
+        const byUrl = pickStashdbTwinByUrl(
+          await this.stashdbAdapter.findScenesByUrl(stashdbConfig, studioPage),
         );
+        if (byUrl) {
+          return byUrl.id;
+        }
+      }
+
+      if (!scene.releaseDate || !scene.title || !scene.studioName) {
+        return null;
+      }
+      const sameDay = await this.stashdbAdapter.findScenesByDateAndTitle(
+        stashdbConfig,
+        scene.releaseDate,
+        scene.title,
+      );
+      // Only a full list can show that just one fits.
+      if (!sameDay.complete) {
+        return null;
+      }
       return (
-        pickStashdbTwin(candidates, scene.duration ?? prints?.duration)?.id ??
-        null
+        pickStashdbTwinByStudioDateTitle(sameDay.scenes, {
+          studioName: scene.studioName,
+          date: scene.releaseDate,
+          title: scene.title,
+        })?.id ?? null
       );
     } catch {
       return undefined;

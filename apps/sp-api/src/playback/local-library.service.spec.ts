@@ -949,7 +949,7 @@ describe('LocalLibraryService', () => {
         imageUrl: '/api/media/stash/performers/p1/image?v=1&w=640',
         catalogLinks: [
           { id: 'sdb-1', source: 'StashDB', provider: 'STASHDB' },
-          { id: 'tpdb-1', source: 'ThePornDB', provider: null },
+          { id: 'tpdb-1', source: 'ThePornDB', provider: 'THEPORNDB' },
           { id: 'fdb-1', source: 'FansDB', provider: 'FANSDB' },
           { id: 'x-1', source: 'boxes.example', provider: null },
         ],
