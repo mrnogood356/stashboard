@@ -24,6 +24,14 @@ import { AppNotificationsService } from '../../core/notifications/app-notificati
 import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
 import { HomePageComponent } from './home-page.component';
 
+/** The catalogs set up, the first being the main one, as the server would say. */
+function setCatalogs(keys: Array<'STASHDB' | 'FANSDB' | 'JAVSTASH' | 'THEPORNDB'>): void {
+  (TestBed.inject(CatalogBrowseService) as any).providers.set({
+    instance: keys[0],
+    available: keys.map((key, index) => ({ key, label: key, browseOnly: index > 0 })),
+  });
+}
+
 function buildDiscoveryItem(overrides: Partial<SceneExplorerItem> = {}): SceneExplorerItem {
   return {
     id: 'stashdb-scene-1',
@@ -152,6 +160,8 @@ describe('HomePageComponent', () => {
     display?: Record<string, Partial<HomeRowDisplay>>;
     /** Rows after the two every test has. */
     extraRails?: HomeRailConfig[];
+    /** The main catalog isn't known yet (its request hasn't answered). */
+    mainCatalogUnknown?: boolean;
   }) {
     const baseRails: HomeRailConfig[] = [
       {
@@ -302,6 +312,9 @@ describe('HomePageComponent', () => {
       });
     }
 
+    if (!options?.mainCatalogUnknown) {
+      setCatalogs(['STASHDB', 'THEPORNDB']);
+    }
     const fixture = TestBed.createComponent(HomePageComponent);
     fixture.detectChanges();
     await fixture.whenStable();
@@ -483,14 +496,6 @@ describe('HomePageComponent', () => {
         ?.getAttribute('href') ?? '';
     expect(href).toContain('provider=THEPORNDB');
     // A main row opens on the main catalog, not whichever one Browse remembers.
-    (TestBed.inject(CatalogBrowseService) as any).providers.set({
-      instance: 'STASHDB',
-      available: [
-        { key: 'STASHDB', label: 'StashDB', browseOnly: false },
-        { key: 'THEPORNDB', label: 'ThePornDB', browseOnly: true },
-      ],
-    });
-    fixture.detectChanges();
     const mainHref =
       railSectionByTitle(fixture, 'Discovery Rail')
         .querySelector('.see-all-link')
@@ -536,6 +541,90 @@ describe('HomePageComponent', () => {
     const text = railSectionByTitle(fixture, 'Discovery Rail').textContent ?? '';
     expect(text).not.toContain('Discovery Scene');
     expect(text).toContain('Unable to load discovery rail right now.');
+  });
+
+  it('drops a row’s scenes when Home finds it was moved to another catalog elsewhere', async () => {
+    const { fixture, homeService, discoverService } = await renderPage();
+    const component = fixture.componentInstance as any;
+    const rails = component.railConfigs() as HomeRailConfig[];
+    // Another browser moved the row to ThePornDB; that catalog fails to load.
+    homeService.getRails.mockReturnValue(
+      of(
+        rails.map((rail) =>
+          rail.id === 'rail-stashdb'
+            ? ({ ...rail, config: { ...rail.config, catalog: 'THEPORNDB' } } as HomeRailConfig)
+            : rail,
+        ),
+      ),
+    );
+    discoverService.getScenesFeed.mockReturnValue(throwError(() => new Error('down')));
+
+    component.loadHome();
+    fixture.detectChanges();
+
+    const text = railSectionByTitle(fixture, 'Discovery Rail').textContent ?? '';
+    expect(text).not.toContain('Discovery Scene');
+    expect(text).toContain('Unable to load discovery rail right now.');
+  });
+
+  it('does not let a reload still on its way bring back the old catalog’s scenes', async () => {
+    const { fixture, homeService, discoverService } = await renderPage();
+    const component = fixture.componentInstance as any;
+    const rails = component.railConfigs() as HomeRailConfig[];
+    const row = rails.find((rail) => rail.id === 'rail-stashdb')!;
+    // A new sort starts a reload of the row on the main catalog...
+    const oldReload = new Subject<ScenesFeedResponse>();
+    discoverService.getScenesFeed.mockReturnValueOnce(oldReload);
+    component.onRowChanged({ ...row, display: { ...DEFAULT_HOME_ROW_DISPLAY, sort: 'TITLE' } });
+    // ...then the row is saved on ThePornDB, which fails to load.
+    const saved = { ...row, config: { ...row.config, catalog: 'THEPORNDB' } } as HomeRailConfig;
+    homeService.updateRail.mockReturnValue(of(saved));
+    const railList = new Subject<HomeRailConfig[]>();
+    homeService.getRails.mockReturnValue(railList);
+    discoverService.getScenesFeed.mockReturnValue(throwError(() => new Error('down')));
+    component.openEditRailForm(row);
+    component.updateRailCatalog('THEPORNDB');
+    component.saveRailForm();
+
+    // The old reload answers before the new row list does.
+    oldReload.next(buildDiscoverFeed([buildDiscoveryItem({ title: 'Old Catalog Scene' })]));
+    railList.next(rails.map((rail) => (rail.id === row.id ? saved : rail)));
+    fixture.detectChanges();
+
+    const text = railSectionByTitle(fixture, 'Discovery Rail').textContent ?? '';
+    expect(text).not.toContain('Old Catalog Scene');
+    expect(text).toContain('Unable to load discovery rail right now.');
+  });
+
+  it('keeps a row as it was when the row list fails to reload after a catalog save', async () => {
+    const { fixture, homeService } = await renderPage();
+    const component = fixture.componentInstance as any;
+    const row = (component.railConfigs() as HomeRailConfig[]).find(
+      (rail) => rail.id === 'rail-stashdb',
+    )!;
+    homeService.updateRail.mockReturnValue(
+      of({ ...row, config: { ...row.config, catalog: 'THEPORNDB' } }),
+    );
+    homeService.getRails.mockReturnValue(throwError(() => new Error('down')));
+
+    component.openEditRailForm(row);
+    component.updateRailCatalog('THEPORNDB');
+    component.saveRailForm();
+    fixture.detectChanges();
+
+    // Its settings weren't reloaded, so its scenes still match them: no endless skeleton.
+    expect(railSectionByTitle(fixture, 'Discovery Rail').textContent).toContain('Discovery Scene');
+  });
+
+  it('waits to link a main row’s See all until the main catalog is known', async () => {
+    const { fixture } = await renderPage({ mainCatalogUnknown: true });
+    const link = () => railSectionByTitle(fixture, 'Discovery Rail').querySelector('.see-all-link');
+    expect(link()).toBeNull();
+
+    setCatalogs(['STASHDB', 'THEPORNDB']);
+    fixture.detectChanges();
+
+    expect(link()?.getAttribute('href')).toContain('provider=STASHDB');
   });
 
   it('keeps a tag search answer from the old catalog out of the picker', async () => {

@@ -568,6 +568,15 @@ export class HomePageComponent implements OnInit, OnDestroy {
             queueMicrotask(() => this.loadHome());
             return EMPTY;
           }
+          // A row that now shows another catalog (saved here or elsewhere)
+          // drops the old catalog's scenes, even if its reload fails.
+          const before = new Map(this.railConfigs().map((rail) => [rail.id, rail]));
+          for (const rail of rails) {
+            const previous = before.get(rail.id);
+            if (previous && this.rowScope(previous) !== this.rowScope(rail)) {
+              this.forgetRowItems(rail.id);
+            }
+          }
           this.railConfigs.set(rails);
           writeUserCache(this.cacheUser(), HOME_CACHE_RAILS_KEY, rails);
           // Keep last visit's items until each rail's fresh ones arrive.
@@ -855,11 +864,6 @@ export class HomePageComponent implements OnInit, OnDestroy {
     this.railFormError.set(null);
 
     const editingId = this.editingRailId();
-    const before = editingId ? this.railConfigs().find((rail) => rail.id === editingId) : null;
-    const catalogChanged =
-      !!before &&
-      (before.source !== payload.source ||
-        this.rowCatalog(before) !== (payload.source === 'STASHDB' ? (form.catalog ?? null) : null));
     const request$ = editingId
       ? this.homeService.updateRail(editingId, payload)
       : this.homeService.createRail(payload);
@@ -868,11 +872,6 @@ export class HomePageComponent implements OnInit, OnDestroy {
       .pipe(finalize(() => this.railFormSaving.set(false)))
       .subscribe({
         next: () => {
-          if (before && catalogChanged) {
-            // Another catalog's scenes don't belong to the row any more, even
-            // if its reload fails.
-            this.forgetRowItems(before.id);
-          }
           this.closeRailForm();
           this.editorOpen.set(true);
           this.loadHome();
@@ -1356,8 +1355,12 @@ export class HomePageComponent implements OnInit, OnDestroy {
 
     if (rail.source === 'STASHDB') {
       const chosen = catalogSortFor(chosenRowSort(rail));
-      // A main row opens on the main catalog, not whichever Browse remembers.
+      // A main row opens on the main catalog, not whichever Browse remembers,
+      // so its link waits until the main catalog is known.
       const catalog = this.rowCatalog(rail) ?? this.catalogBrowse.instanceKey();
+      if (!catalog) {
+        return null;
+      }
       return {
         path: '/scenes',
         queryParams: {
@@ -1483,14 +1486,25 @@ export class HomePageComponent implements OnInit, OnDestroy {
   }
 
   /** The catalog a catalog row shows, when it's not the main one. */
-  /** Drops a row's scenes, here and in the saved copy, so a failed load shows its error. */
+  /**
+   * Drops a row's scenes, here and in the saved copy, so a failed load shows
+   * its error. A reload of the row still on its way can't put them back.
+   */
   private forgetRowItems(id: string): void {
+    this.rowLoadSubscriptions.get(id)?.unsubscribe();
+    this.rowLoadSubscriptions.delete(id);
+    this.railLoads.set(id, (this.railLoads.get(id) ?? 0) + 1);
     this.railItemsById.update((current) => {
       const next = { ...current };
       delete next[id];
       return next;
     });
     removeUserCache(this.cacheUser(), homeCacheItemsKey(id));
+  }
+
+  /** Where a row's scenes come from: the library or one catalog. */
+  private rowScope(rail: HomeRailConfig): string {
+    return rail.source === 'STASH' ? 'STASH' : (this.rowCatalog(rail) ?? 'MAIN');
   }
 
   private rowCatalog(rail: HomeRailConfig): CatalogProviderType | null {
