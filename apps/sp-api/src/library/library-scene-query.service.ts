@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { readLibraryConfirmedAt } from '../indexing/library-confirmed.util';
 import { stashMediaUrl } from '../media/media-url.util';
 import { stashImageVersion } from '../providers/stash/stash-image-version.util';
 import {
@@ -115,7 +116,7 @@ export class LibrarySceneQueryService {
       normalizedFilters.sort,
       normalizedFilters.direction,
     );
-    const [rows, aggregate] = await Promise.all([
+    const [rows, total, latestSyncAt] = await Promise.all([
       this.prisma.librarySceneIndex.findMany({
         where,
         orderBy,
@@ -123,24 +124,18 @@ export class LibrarySceneQueryService {
         take: perPage,
         select: librarySceneListSelect,
       }),
-      this.prisma.librarySceneIndex.aggregate({
-        where,
-        _count: {
-          _all: true,
-        },
-        _max: {
-          lastSyncedAt: true,
-        },
-      }),
+      this.prisma.librarySceneIndex.count({ where }),
+      // A sync writes only the scenes that changed, so the library is as of
+      // the last one to finish, not the newest row.
+      readLibraryConfirmedAt(this.prisma),
     ]);
-    const total = aggregate._count._all;
 
     return {
       total,
       page,
       perPage,
       hasMore: page * perPage < total,
-      latestSyncAt: aggregate._max.lastSyncedAt,
+      latestSyncAt,
       items: rows.map((row) => this.toSceneFeedItem(row)),
     };
   }

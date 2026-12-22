@@ -26,6 +26,10 @@ import {
   type SyncRunSummary,
 } from './indexing.model';
 import { IndexingSync } from './indexing-sync';
+import {
+  lastSyncedAtOf,
+  readLibraryConfirmedAt,
+} from './library-confirmed.util';
 export * from './indexing.model';
 
 /** Library syncs set off by something happening, merged when close together. */
@@ -724,11 +728,14 @@ export class IndexingService extends IndexingSync {
   async getFreshSceneIndexRows(
     stashIds: string[],
   ): Promise<Map<string, SceneIndex>> {
-    const rows = await this.getSceneIndexRows(stashIds);
+    const [rows, libraryConfirmedAt] = await Promise.all([
+      this.getSceneIndexRows(stashIds),
+      this.libraryConfirmedAt(),
+    ]);
     const usableRows = new Map<string, SceneIndex>();
 
     for (const [stashId, row] of rows.entries()) {
-      if (this.isIndexedStatusUsable(row)) {
+      if (this.isIndexedStatusUsable(row, libraryConfirmedAt)) {
         usableRows.set(stashId, row);
       }
     }
@@ -742,14 +749,25 @@ export class IndexingService extends IndexingSync {
     };
   }
 
-  isIndexedStatusUsable(row: SceneIndex): boolean {
-    if (!row.lastSyncedAt) {
+  /**
+   * When the last full library sync that read Stash began; scenes it found
+   * there count as checked then, though it didn't write them.
+   */
+  libraryConfirmedAt(): Promise<Date | null> {
+    return readLibraryConfirmedAt(this.prisma);
+  }
+
+  isIndexedStatusUsable(
+    row: SceneIndex,
+    libraryConfirmedAt: Date | null = null,
+  ): boolean {
+    const syncedAt = lastSyncedAtOf(row, libraryConfirmedAt);
+    if (!syncedAt) {
       return false;
     }
 
     return (
-      Date.now() - row.lastSyncedAt.getTime() <=
-      INDEXING_LIMITS.INDEX_STATUS_MAX_AGE_MS
+      Date.now() - syncedAt.getTime() <= INDEXING_LIMITS.INDEX_STATUS_MAX_AGE_MS
     );
   }
 

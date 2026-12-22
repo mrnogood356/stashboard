@@ -32,11 +32,13 @@ describe('SceneStatusService', () => {
   const getQueueSnapshotMock = jest.fn();
   const findScenesByStashIdMock = jest.fn();
   const getFreshSceneIndexRowsMock = jest.fn();
+  const libraryConfirmedAtMock = jest.fn().mockResolvedValue(null);
   const canResolveUnknownScenesAsNotRequestedMock = jest.fn();
   const toSceneStatusMock = jest.fn();
 
   const indexingService = {
     getFreshSceneIndexRows: getFreshSceneIndexRowsMock,
+    libraryConfirmedAt: libraryConfirmedAtMock,
     canResolveUnknownScenesAsNotRequested:
       canResolveUnknownScenesAsNotRequestedMock,
     toSceneStatus: toSceneStatusMock,
@@ -430,6 +432,28 @@ describe('SceneStatusService', () => {
       );
       findScenesByStashIdMock.mockResolvedValue([{ id: 'local-1' }]);
       await expect(service.stashHasScene('scene-1')).resolves.toBe(true);
+    });
+
+    it('answers from the index for a scene the last library sync found, though its row is old', async () => {
+      getFreshSceneIndexRowsMock.mockResolvedValue(
+        new Map([
+          [
+            'scene-1',
+            {
+              stashId: 'scene-1',
+              stashAvailable: true,
+              stashLastSyncedAt: new Date(Date.now() - 2 * 3600_000),
+            },
+          ],
+        ]),
+      );
+      // The library sync a minute ago confirmed it without writing the row.
+      libraryConfirmedAtMock.mockResolvedValueOnce(
+        new Date(Date.now() - 60_000),
+      );
+
+      await expect(service.stashHasScene('scene-1')).resolves.toBe(true);
+      expect(findScenesByStashIdMock).not.toHaveBeenCalled();
     });
 
     it('says it can’t tell when Stash’s settings can’t be read, and no when Stash isn’t set up', async () => {

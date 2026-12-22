@@ -6,6 +6,7 @@ import {
 } from '@prisma/client';
 import { INDEXING_LIMITS } from '../indexing/indexing.model';
 import { IndexingService } from '../indexing/indexing.service';
+import { stashCheckedAtOf } from '../indexing/library-confirmed.util';
 import { IntegrationsService } from '../integrations/integrations.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -188,10 +189,14 @@ export class SceneStatusService {
       return true;
     }
     // Only what Stash itself said lately: other syncs touch the row too.
-    const row = (
-      await this.indexingService.getFreshSceneIndexRows([normalized])
-    ).get(normalized);
-    const seenAt = row?.stashLastSyncedAt?.getTime() ?? 0;
+    const [rows, libraryConfirmedAt] = await Promise.all([
+      this.indexingService.getFreshSceneIndexRows([normalized]),
+      this.indexingService.libraryConfirmedAt(),
+    ]);
+    const row = rows.get(normalized);
+    const seenAt = row
+      ? (stashCheckedAtOf(row, libraryConfirmedAt)?.getTime() ?? 0)
+      : 0;
     if (
       row &&
       typeof row.stashAvailable === 'boolean' &&
