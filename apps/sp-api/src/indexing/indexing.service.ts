@@ -28,7 +28,8 @@ import {
 import { IndexingSync } from './indexing-sync';
 import {
   lastSyncedAtOf,
-  readLibraryConfirmedAt,
+  readSyncConfirmations,
+  type SyncConfirmations,
 } from './library-confirmed.util';
 export * from './indexing.model';
 
@@ -728,14 +729,14 @@ export class IndexingService extends IndexingSync {
   async getFreshSceneIndexRows(
     stashIds: string[],
   ): Promise<Map<string, SceneIndex>> {
-    const [rows, libraryConfirmedAt] = await Promise.all([
+    const [rows, confirmations] = await Promise.all([
       this.getSceneIndexRows(stashIds),
-      this.libraryConfirmedAt(),
+      this.syncConfirmations(),
     ]);
     const usableRows = new Map<string, SceneIndex>();
 
     for (const [stashId, row] of rows.entries()) {
-      if (this.isIndexedStatusUsable(row, libraryConfirmedAt)) {
+      if (this.isIndexedStatusUsable(row, confirmations)) {
         usableRows.set(stashId, row);
       }
     }
@@ -750,18 +751,18 @@ export class IndexingService extends IndexingSync {
   }
 
   /**
-   * When the last full library sync that read Stash began; scenes it found
-   * there count as checked then, though it didn't write them.
+   * When the last full library and Whisparr syncs began; the scenes they
+   * found count as checked then, though they weren't written.
    */
-  libraryConfirmedAt(): Promise<Date | null> {
-    return readLibraryConfirmedAt(this.prisma);
+  syncConfirmations(): Promise<SyncConfirmations> {
+    return readSyncConfirmations(this.prisma);
   }
 
   isIndexedStatusUsable(
     row: SceneIndex,
-    libraryConfirmedAt: Date | null = null,
+    confirmations: SyncConfirmations = { library: null, whisparr: null },
   ): boolean {
-    const syncedAt = lastSyncedAtOf(row, libraryConfirmedAt);
+    const syncedAt = lastSyncedAtOf(row, confirmations);
     if (!syncedAt) {
       return false;
     }

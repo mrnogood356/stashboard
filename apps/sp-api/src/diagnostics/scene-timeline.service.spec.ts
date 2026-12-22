@@ -40,6 +40,7 @@ describe('SceneTimelineService', () => {
         findUnique: jest.fn().mockResolvedValue(indexRow()),
         findMany: jest.fn().mockResolvedValue([indexRow()]),
       },
+      syncState: { findMany: jest.fn().mockResolvedValue([]) },
       sceneStashAlias: { findMany: jest.fn().mockResolvedValue([]) },
       request: {
         findFirst: jest.fn().mockResolvedValue({

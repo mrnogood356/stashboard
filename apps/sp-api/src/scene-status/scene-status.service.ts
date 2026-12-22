@@ -189,13 +189,13 @@ export class SceneStatusService {
       return true;
     }
     // Only what Stash itself said lately: other syncs touch the row too.
-    const [rows, libraryConfirmedAt] = await Promise.all([
+    const [rows, confirmations] = await Promise.all([
       this.indexingService.getFreshSceneIndexRows([normalized]),
-      this.indexingService.libraryConfirmedAt(),
+      this.indexingService.syncConfirmations(),
     ]);
     const row = rows.get(normalized);
     const seenAt = row
-      ? (stashCheckedAtOf(row, libraryConfirmedAt)?.getTime() ?? 0)
+      ? (stashCheckedAtOf(row, confirmations)?.getTime() ?? 0)
       : 0;
     if (
       row &&

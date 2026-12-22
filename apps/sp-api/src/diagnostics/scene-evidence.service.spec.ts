@@ -79,7 +79,7 @@ describe('SceneEvidenceService', () => {
   beforeEach(() => {
     prisma = {
       sceneIndex: { findUnique: jest.fn().mockResolvedValue(indexRow()) },
-      syncState: { findUnique: jest.fn().mockResolvedValue(null) },
+      syncState: { findMany: jest.fn().mockResolvedValue([]) },
       sceneStashAlias: { findMany: jest.fn().mockResolvedValue([]) },
       librarySceneIndex: { findUnique: jest.fn().mockResolvedValue(null) },
       downloadHandoff: { findMany: jest.fn().mockResolvedValue([]) },

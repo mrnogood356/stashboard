@@ -1089,6 +1089,82 @@ describe('IndexingService', () => {
     expectInteractiveTransactionsToUseIndexWriteOptions(prisma);
   });
 
+  it('does not rewrite scenes whose Whisparr movie and file are unchanged', async () => {
+    const longAgo = new Date('2026-01-01T00:00:00.000Z');
+    const { prisma, sceneIndexStore } = createPrismaMock({
+      sceneIndexRows: [
+        buildSceneIndexRow({
+          stashId: 'scene-1',
+          whisparrMovieId: 22,
+          whisparrHasFile: true,
+          whisparrLastSyncedAt: longAgo,
+          lastSyncedAt: longAgo,
+        }),
+      ],
+    });
+    getMovieSnapshotMock.mockResolvedValue([
+      { movieId: 22, stashId: 'scene-1', hasFile: true },
+    ]);
+    const service = new IndexingService(
+      prisma,
+      integrationsService,
+      catalogProviderService,
+      whisparrAdapter,
+      stashAdapter,
+      stashdbAdapter,
+      syncStateService,
+    );
+    const updateMany = prisma.sceneIndex.updateMany as unknown as jest.Mock;
+    updateMany.mockClear();
+
+    await service.syncWhisparrMovies('test', true);
+
+    // The sync's own finish says it was checked (issue #190).
+    expect(updateMany).not.toHaveBeenCalled();
+    expect(sceneIndexStore.get('scene-1')?.whisparrLastSyncedAt).toEqual(
+      longAgo,
+    );
+  });
+
+  it('counts a scene linked to a Whisparr movie as checked by the last Whisparr sync', async () => {
+    const hoursAgo = new Date(Date.now() - 3 * 60 * 60_000);
+    const { prisma } = createPrismaMock({
+      sceneIndexRows: [
+        buildSceneIndexRow({
+          stashId: 'linked',
+          whisparrMovieId: 22,
+          lastSyncedAt: hoursAgo,
+        }),
+        buildSceneIndexRow({
+          stashId: 'unlinked',
+          whisparrMovieId: null,
+          lastSyncedAt: hoursAgo,
+        }),
+      ],
+      syncStateRows: [
+        {
+          jobName: 'scene-index-whisparr-movies',
+          lastSuccessAt: new Date(Date.now() - 60_000),
+          lastDurationMs: 5_000,
+          lastProcessedCount: 1,
+        },
+      ],
+    });
+    const service = new IndexingService(
+      prisma,
+      integrationsService,
+      catalogProviderService,
+      whisparrAdapter,
+      stashAdapter,
+      stashdbAdapter,
+      syncStateService,
+    );
+
+    const fresh = await service.getFreshSceneIndexRows(['linked', 'unlinked']);
+
+    expect([...fresh.keys()]).toEqual(['linked']);
+  });
+
   it('finds a scene Stash has under its partner, whichever way the pair was stored', async () => {
     const { prisma, sceneIndexStore } = createPrismaMock({
       sceneIndexRows: [

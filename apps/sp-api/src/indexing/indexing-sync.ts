@@ -20,9 +20,7 @@ import {
 } from './indexing.model';
 import { IndexingCore } from './indexing-core';
 
-/** Scenes marked as checked per statement, well under Postgres's parameter limit. */
-const UNCHANGED_TOUCH_CHUNK = 5000;
-/** Library scenes gone from Stash, deleted this many to a statement. */
+/** Library scenes gone from Stash, deleted this many to a statement (well under Postgres's parameter limit). */
 const GONE_DELETE_CHUNK = 5000;
 
 /**
@@ -328,9 +326,10 @@ export abstract class IndexingSync extends IndexingCore {
       linkedRows.map((row) => [row.stashId, row]),
     );
 
-    // Only scenes whose Whisparr link or file changed are rewritten; the rest
-    // just note they were checked, in a few statements, not 2,000 writes.
-    const unchanged: string[] = [];
+    // Only scenes whose Whisparr link or file changed are written. The rest
+    // aren't: the sync's own finish says they were checked (see
+    // library-confirmed.util). Writing their checked-at times rewrote every
+    // linked row on each sync (issue #190).
     for (const movie of movies) {
       snapshotMovieIds.add(movie.movieId);
       const known = linkedByStashId.get(movie.stashId);
@@ -339,7 +338,6 @@ export abstract class IndexingSync extends IndexingCore {
         known.whisparrMovieId === movie.movieId &&
         known.whisparrHasFile === movie.hasFile
       ) {
-        unchanged.push(movie.stashId);
         continue;
       }
       patches.push({
@@ -349,18 +347,6 @@ export abstract class IndexingSync extends IndexingCore {
         whisparrLastSyncedAt: now,
         lastSyncedAt: now,
       });
-    }
-    // In turn with other writes to the index, so one that read a row before
-    // this can't put back its older sync time.
-    for (let i = 0; i < unchanged.length; i += UNCHANGED_TOUCH_CHUNK) {
-      await this.withSceneIndexWriteBarrier(() =>
-        this.prisma.sceneIndex.updateMany({
-          where: {
-            stashId: { in: unchanged.slice(i, i + UNCHANGED_TOUCH_CHUNK) },
-          },
-          data: { whisparrLastSyncedAt: now, lastSyncedAt: now },
-        }),
-      );
     }
 
     const snapshotStashIds = new Set(movies.map((movie) => movie.stashId));

@@ -32,13 +32,15 @@ describe('SceneStatusService', () => {
   const getQueueSnapshotMock = jest.fn();
   const findScenesByStashIdMock = jest.fn();
   const getFreshSceneIndexRowsMock = jest.fn();
-  const libraryConfirmedAtMock = jest.fn().mockResolvedValue(null);
+  const syncConfirmationsMock = jest
+    .fn()
+    .mockResolvedValue({ library: null, whisparr: null });
   const canResolveUnknownScenesAsNotRequestedMock = jest.fn();
   const toSceneStatusMock = jest.fn();
 
   const indexingService = {
     getFreshSceneIndexRows: getFreshSceneIndexRowsMock,
-    libraryConfirmedAt: libraryConfirmedAtMock,
+    syncConfirmations: syncConfirmationsMock,
     canResolveUnknownScenesAsNotRequested:
       canResolveUnknownScenesAsNotRequestedMock,
     toSceneStatus: toSceneStatusMock,
@@ -448,9 +450,10 @@ describe('SceneStatusService', () => {
         ]),
       );
       // The library sync a minute ago confirmed it without writing the row.
-      libraryConfirmedAtMock.mockResolvedValueOnce(
-        new Date(Date.now() - 60_000),
-      );
+      syncConfirmationsMock.mockResolvedValueOnce({
+        library: new Date(Date.now() - 60_000),
+        whisparr: null,
+      });
 
       await expect(service.stashHasScene('scene-1')).resolves.toBe(true);
       expect(findScenesByStashIdMock).not.toHaveBeenCalled();

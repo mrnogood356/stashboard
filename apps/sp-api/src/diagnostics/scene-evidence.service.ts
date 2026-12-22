@@ -7,9 +7,8 @@ import type { RenamePlanDto, RenameState } from '../organizer/organizer.model';
 import { labelFor, messageOf } from '../organizer/organizer-plan.util';
 import { splitPath } from '../organizer/rename.util';
 import {
-  lastSyncedAtOf,
-  readLibraryConfirmedAt,
-  stashCheckedAtOf,
+  readSyncConfirmations,
+  withConfirmedTimes,
 } from '../indexing/library-confirmed.util';
 import { PrismaService } from '../prisma/prisma.service';
 import type { StashOrganizerScene } from '../providers/stash/stash.adapter';
@@ -61,20 +60,14 @@ export class SceneEvidenceService {
 
   /**
    * A scene's index row, its checked times counting the last full library
-   * sync: that confirms scenes in the library without writing them.
+   * and Whisparr syncs: they confirm scenes without writing them.
    */
   private async indexRow(stashId: string): Promise<SceneIndex | null> {
-    const [row, libraryConfirmedAt] = await Promise.all([
+    const [row, confirmations] = await Promise.all([
       this.prisma.sceneIndex.findUnique({ where: { stashId } }),
-      readLibraryConfirmedAt(this.prisma),
+      readSyncConfirmations(this.prisma),
     ]);
-    return row
-      ? {
-          ...row,
-          stashLastSyncedAt: stashCheckedAtOf(row, libraryConfirmedAt),
-          lastSyncedAt: lastSyncedAtOf(row, libraryConfirmedAt),
-        }
-      : null;
+    return row ? withConfirmedTimes(row, confirmations) : null;
   }
 
   /** A StashDB/FansDB scene, by its catalog id. */
