@@ -11,6 +11,7 @@ import { LogsModule } from '../logs/logs.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { OrganizerModule } from '../organizer/organizer.module';
 import { PlaybackModule } from '../playback/playback.module';
+import { RequestsModule } from '../requests/requests.module';
 import { BackupController } from './backup.controller';
 import { BackupService } from './backup.service';
 
@@ -28,6 +29,7 @@ import { BackupService } from './backup.service';
     NotificationsModule,
     OrganizerModule,
     PlaybackModule,
+    RequestsModule,
     SchedulesModule,
   ],
   controllers: [BackupController],

@@ -1,0 +1,30 @@
+<section class="request-defaults" aria-labelledby="request-defaults-title">
+  <h3 id="request-defaults-title">Requests</h3>
+  <p class="lead">
+    The quality profile Want starts from. You can still pick another one for a single request.
+    Following’s automatic requests use it too.
+  </p>
+  @if (loadError()) {
+    <p-message severity="error" styleClass="inline-message">
+      Couldn’t load the request settings. Reload the page to try again.
+    </p-message>
+  } @else {
+    <div class="field">
+      <span class="field-label" id="default-quality-profile-label">Default quality profile</span>
+      <p-select
+        inputId="default-quality-profile"
+        ariaLabelledBy="default-quality-profile-label"
+        [options]="options()"
+        optionLabel="label"
+        optionValue="value"
+        [ngModel]="selected()"
+        (ngModelChange)="save($event)"
+        [disabled]="!loaded() || saving() || options().length <= 1"
+        appendTo="body"
+      />
+    </div>
+    @if (profilesError(); as error) {
+      <p class="hint">Whisparr’s profiles couldn’t be listed: {{ error }}</p>
+    }
+  }
+</section>

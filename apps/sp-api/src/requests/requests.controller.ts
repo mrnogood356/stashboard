@@ -1,7 +1,13 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Put, Query } from '@nestjs/common';
 import { GrabReleaseDto } from './dto/grab-release.dto';
 import { OwnedCopiesDto, OwnedCopiesQueryDto } from './dto/owned-copies.dto';
 import { RequestOptionsDto } from './dto/request-options.dto';
+import {
+  type RequestSettingsResponse,
+  type RequestSettingsWithProfilesResponse,
+  UpdateRequestSettingsDto,
+} from './dto/request-settings.dto';
+import { RequestSettingsService } from './request-settings.service';
 import { SubmitSceneRequestDto } from './dto/submit-scene-request.dto';
 import { SubmitSceneRequestResponseDto } from './dto/submit-scene-request-response.dto';
 import { OwnedCopiesService } from './owned-copies.service';
@@ -12,7 +18,21 @@ export class RequestsController {
   constructor(
     private readonly requestsService: RequestsService,
     private readonly ownedCopiesService: OwnedCopiesService,
+    private readonly requestSettings: RequestSettingsService,
   ) {}
+
+  /** Settings → Integrations → Whisparr: the quality profile requests start from. */
+  @Get('settings')
+  getSettings(): Promise<RequestSettingsWithProfilesResponse> {
+    return this.requestsService.getRequestSettings();
+  }
+
+  @Put('settings')
+  updateSettings(
+    @Body() body: UpdateRequestSettingsDto,
+  ): Promise<RequestSettingsResponse> {
+    return this.requestSettings.update(body);
+  }
 
   /**
    * Copies you likely already have, checked before a request or a download.

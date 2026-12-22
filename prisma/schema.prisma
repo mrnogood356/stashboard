@@ -687,6 +687,15 @@ model HiddenContentSettings {
 /// Settings → Playback: Stashboard's built-in playback, for installs that only
 /// want the request and download side. No row until saved; everything is on
 /// until then.
+model RequestSettings {
+  key                     String   @id @default("GLOBAL")
+  /// The Whisparr quality profile a request starts from (the Want sheet,
+  /// and Following's automatic requests). Null: Whisparr's first profile.
+  defaultQualityProfileId Int?
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+}
+
 model PlaybackSettings {
   key             String   @id @default("GLOBAL")
   /// The Watch page, Play buttons and streaming from Stash. Off turns all playback off.

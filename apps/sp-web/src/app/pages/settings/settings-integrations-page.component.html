@@ -200,6 +200,9 @@
               }
             </section>
           }
+          @if (type === 'WHISPARR') {
+            <app-request-defaults panel-footer />
+          }
           @if (type === 'SABNZBD') {
             <app-finished-downloads
               panel-footer

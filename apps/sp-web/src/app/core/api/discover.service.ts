@@ -27,6 +27,7 @@ import {
   StudioFeedSort,
   SubmitSceneRequestPayload,
   SubmitSceneRequestResponse,
+  RequestSettings,
 } from './discover.types';
 import { CatalogProviderType } from './integrations.types';
 
@@ -146,6 +147,15 @@ export class DiscoverService {
 
   getSceneDetails(stashId: string): Observable<SceneDetails> {
     return this.http.get<SceneDetails>(`/api/scenes/${encodeURIComponent(stashId)}`);
+  }
+
+  /** Settings → Integrations → Whisparr: the quality profile requests start from. */
+  getRequestSettings(): Observable<RequestSettings> {
+    return this.http.get<RequestSettings>('/api/requests/settings');
+  }
+
+  saveRequestSettings(defaultQualityProfileId: number | null): Observable<RequestSettings> {
+    return this.http.put<RequestSettings>('/api/requests/settings', { defaultQualityProfileId });
   }
 
   getSceneRequestOptions(stashId: string): Observable<SceneRequestOptions> {

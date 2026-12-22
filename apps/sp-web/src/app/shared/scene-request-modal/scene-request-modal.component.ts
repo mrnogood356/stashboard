@@ -271,7 +271,9 @@ export class SceneRequestModalComponent implements OnChanges, OnDestroy {
               options.rootFolders.find((folder) => folder.accessible)?.path ??
               options.rootFolders[0]?.path ??
               '',
-            qualityProfileId: options.qualityProfiles[0]?.id ?? null,
+            // The default from Settings (issue #194); it can still be changed here.
+            qualityProfileId:
+              options.defaults.qualityProfileId ?? options.qualityProfiles[0]?.id ?? null,
             tags: [],
           });
         },

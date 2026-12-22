@@ -25,6 +25,7 @@ import { SetupService } from '../../core/api/setup.service';
 import { SetupStatusStore } from '../../core/api/setup-status.store';
 import { SetupStatusResponse } from '../../core/api/setup.types';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
+import { RequestDefaultsComponent } from '../../shared/request-defaults/request-defaults.component';
 import { FinishedDownloadsComponent } from '../../shared/finished-downloads/finished-downloads.component';
 import {
   IntegrationRepairPanelComponent,
@@ -55,6 +56,7 @@ import {
     Message,
     IntegrationRepairPanelComponent,
     FinishedDownloadsComponent,
+    RequestDefaultsComponent,
   ],
   templateUrl: './settings-integrations-page.component.html',
   styleUrls: ['./settings-integrations-page.component.scss', './settings-shared.scss'],

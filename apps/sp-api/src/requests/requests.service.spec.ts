@@ -15,6 +15,7 @@ import {
   RequestsService,
   sortReleases,
 } from './requests.service';
+import { RequestSettingsService } from './request-settings.service';
 
 describe('RequestsService', () => {
   const findOneMock = jest.fn();
@@ -81,6 +82,12 @@ describe('RequestsService', () => {
     apiKey: 'stashdb-key',
   };
 
+  const requestSettings = {
+    get: jest
+      .fn()
+      .mockResolvedValue({ defaultQualityProfileId: null, updatedAt: null }),
+  } as unknown as RequestSettingsService;
+
   let service: RequestsService;
 
   beforeEach(() => {
@@ -93,6 +100,7 @@ describe('RequestsService', () => {
       whisparrAdapter,
       stashdbAdapter,
       prismaService,
+      requestSettings,
     );
 
     findOneMock.mockImplementation((type: IntegrationType) => {
@@ -153,6 +161,7 @@ describe('RequestsService', () => {
       defaults: {
         monitored: true,
         searchForMovie: true,
+        qualityProfileId: 10,
       },
       rootFolders: [
         { id: 1, path: '/media/a', accessible: false },
@@ -161,6 +170,68 @@ describe('RequestsService', () => {
       qualityProfiles: [{ id: 10, name: 'Default' }],
       tags: [{ id: 50, label: 'VR' }],
     });
+  });
+
+  it('preselects the chosen default quality profile, or Whisparr’s first once it’s gone', async () => {
+    getRootFoldersMock.mockResolvedValue([
+      { id: 2, path: '/media/b', accessible: true },
+    ]);
+    getQualityProfilesMock.mockResolvedValue([
+      { id: 1, name: 'Any' },
+      { id: 4, name: 'HD-1080p' },
+    ]);
+    getTagsMock.mockResolvedValue([]);
+    const settings = requestSettings.get as jest.Mock;
+
+    settings.mockResolvedValueOnce({
+      defaultQualityProfileId: 4,
+      updatedAt: null,
+    });
+    const chosen = await service.getRequestOptions('scene-1');
+    expect(chosen.defaults.qualityProfileId).toBe(4);
+
+    // Deleted in Whisparr since: Whisparr's first, as before.
+    settings.mockResolvedValueOnce({
+      defaultQualityProfileId: 9,
+      updatedAt: null,
+    });
+    const gone = await service.getRequestOptions('scene-1');
+    expect(gone.defaults.qualityProfileId).toBe(1);
+  });
+
+  it('starts Following’s automatic requests from the default quality profile', async () => {
+    getRootFoldersMock.mockResolvedValue([
+      { id: 2, path: '/media/b', accessible: true },
+    ]);
+    getQualityProfilesMock.mockResolvedValue([
+      { id: 1, name: 'Any' },
+      { id: 4, name: 'HD-1080p' },
+    ]);
+    (requestSettings.get as jest.Mock).mockResolvedValueOnce({
+      defaultQualityProfileId: 4,
+      updatedAt: null,
+    });
+
+    await expect(service.getDefaultRequest()).resolves.toMatchObject({
+      qualityProfileId: 4,
+      rootFolderPath: '/media/b',
+    });
+  });
+
+  it('lists Whisparr’s profiles for Settings, and says why when it can’t', async () => {
+    getQualityProfilesMock.mockResolvedValue([{ id: 4, name: 'HD-1080p' }]);
+    await expect(service.getRequestSettings()).resolves.toMatchObject({
+      qualityProfiles: [{ id: 4, name: 'HD-1080p' }],
+      qualityProfilesError: null,
+    });
+
+    findOneMock.mockImplementation(() => ({
+      ...configuredWhisparrIntegration,
+      enabled: false,
+    }));
+    const off = await service.getRequestSettings();
+    expect(off.qualityProfiles).toEqual([]);
+    expect(off.qualityProfilesError).toContain('disabled');
   });
 
   it('throws when there are no accessible root folders', async () => {

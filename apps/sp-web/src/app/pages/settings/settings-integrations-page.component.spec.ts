@@ -1,3 +1,4 @@
+import { DiscoverService } from '../../core/api/discover.service';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { Subject, of, throwError } from 'rxjs';
@@ -163,6 +164,18 @@ describe('SettingsIntegrationsPageComponent', () => {
         {
           provide: OrganizerApiService,
           useValue: organizerApi,
+        },
+        {
+          // Whisparr's Requests settings (the default quality profile).
+          provide: DiscoverService,
+          useValue: {
+            getRequestSettings: vi
+              .fn()
+              .mockReturnValue(
+                of({ defaultQualityProfileId: null, updatedAt: null, qualityProfiles: [] }),
+              ),
+            saveRequestSettings: vi.fn(),
+          },
         },
         {
           provide: DownloadHandoffApiService,

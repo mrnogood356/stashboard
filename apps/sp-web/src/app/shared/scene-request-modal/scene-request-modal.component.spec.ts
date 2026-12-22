@@ -77,6 +77,35 @@ describe('SceneRequestModalComponent', () => {
     expect(notifications.success).toHaveBeenCalled();
   });
 
+  it('starts from the default quality profile from Settings, and lets you pick another', async () => {
+    const submit = vi.fn().mockReturnValue(of({ accepted: true, alreadyExists: false }));
+    const { component } = await create(submit);
+    // Settings → Integrations → Whisparr says HD-1080p.
+    component.requestOptions.set(null);
+    component.loadedForSceneId = null;
+    TestBed.inject(DiscoverService).getSceneRequestOptions = vi.fn().mockReturnValue(
+      of({
+        ...options,
+        defaults: { ...options.defaults, qualityProfileId: 7 },
+        qualityProfiles: [
+          { id: 3, name: 'Any' },
+          { id: 7, name: 'HD-1080p' },
+        ],
+      }),
+    );
+    component.ngOnChanges();
+
+    expect(component.requestForm.controls.qualityProfileId.value).toBe(7);
+
+    // Still yours to change for this one request.
+    component.requestForm.controls.qualityProfileId.setValue(3);
+    component.submitRequest();
+    expect(submit).toHaveBeenCalledWith(
+      'scene-1',
+      expect.objectContaining({ qualityProfileId: 3 }),
+    );
+  });
+
   it('says why the options couldn’t load when the API knows', async () => {
     const { component, fixture } = await create(vi.fn());
     const discover = TestBed.inject(DiscoverService) as unknown as {

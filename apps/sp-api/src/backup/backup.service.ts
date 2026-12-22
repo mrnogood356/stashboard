@@ -30,6 +30,8 @@ import { UpdateOrganizerSettingsDto } from '../organizer/dto/organizer.dto';
 import { OrganizerService } from '../organizer/organizer.service';
 import { UpdatePlaybackSettingsDto } from '../playback/dto/playback-settings.dto';
 import { PlaybackSettingsService } from '../playback/playback-settings.service';
+import { UpdateRequestSettingsDto } from '../requests/dto/request-settings.dto';
+import { RequestSettingsService } from '../requests/request-settings.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { instanceCatalogProviderTypeFromIntegrations } from '../providers/catalog/catalog-provider.util';
 
@@ -118,6 +120,7 @@ export class BackupService {
     follows: FollowsService,
     smallerCopies: SmallerCopiesService,
     schedules: SchedulesService,
+    requests: RequestSettingsService,
   ) {
     this.sections = [
       defineSection({
@@ -234,6 +237,14 @@ export class BackupService {
         fields: ['enabled', 'feedEnabled', 'previewsEnabled'],
         read: async () => ({ ...(await playback.get()) }),
         write: (values) => playback.update(values),
+      }),
+      defineSection({
+        id: 'requests',
+        label: 'Requests',
+        dto: UpdateRequestSettingsDto,
+        fields: ['defaultQualityProfileId'],
+        read: async () => ({ ...(await requests.get()) }),
+        write: (values) => requests.update(values),
       }),
       defineSection({
         id: 'logs',
