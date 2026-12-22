@@ -23,6 +23,7 @@ export class RequestSettingsService {
     });
     return {
       defaultQualityProfileId: row?.defaultQualityProfileId ?? null,
+      movieRootFolderPath: row?.movieRootFolderPath ?? null,
       updatedAt: row?.updatedAt.toISOString() ?? null,
     };
   }
@@ -30,22 +31,56 @@ export class RequestSettingsService {
   async update(
     body: UpdateRequestSettingsDto,
   ): Promise<RequestSettingsResponse> {
-    const data = { defaultQualityProfileId: body.defaultQualityProfileId };
+    // Only what was sent changes: each setting is saved on its own.
+    const data: {
+      defaultQualityProfileId?: number | null;
+      movieRootFolderPath?: string | null;
+    } = {};
+    if (body.defaultQualityProfileId !== undefined) {
+      data.defaultQualityProfileId = body.defaultQualityProfileId;
+    }
+    if (body.movieRootFolderPath !== undefined) {
+      data.movieRootFolderPath = body.movieRootFolderPath?.trim() || null;
+    }
     const row = await this.prisma.requestSettings.upsert({
       where: { key: KEY },
       create: { key: KEY, ...data },
       update: data,
     });
-    this.logger.log(
-      row.defaultQualityProfileId === null
-        ? 'Requests start from Whisparr’s first quality profile.'
-        : `Requests start from Whisparr quality profile ${row.defaultQualityProfileId}.`,
-    );
+    if (data.defaultQualityProfileId !== undefined) {
+      this.logger.log(
+        row.defaultQualityProfileId === null
+          ? 'Requests start from Whisparr’s first quality profile.'
+          : `Requests start from Whisparr quality profile ${row.defaultQualityProfileId}.`,
+      );
+    }
+    if (data.movieRootFolderPath !== undefined) {
+      this.logger.log(
+        row.movieRootFolderPath === null
+          ? 'Movies start from Whisparr’s first root folder.'
+          : `Movies start from Whisparr root folder ${row.movieRootFolderPath}.`,
+      );
+    }
     return {
       defaultQualityProfileId: row.defaultQualityProfileId,
+      movieRootFolderPath: row.movieRootFolderPath,
       updatedAt: row.updatedAt.toISOString(),
     };
   }
+}
+
+/**
+ * The folder a movie request starts from: the chosen one while Whisparr
+ * still has it and can reach it, else null (the sheet takes Whisparr's first).
+ */
+export function startingMovieRootFolder(
+  folders: ReadonlyArray<{ path: string; accessible: boolean }>,
+  chosen: string | null,
+): string | null {
+  return chosen !== null &&
+    folders.some((folder) => folder.path === chosen && folder.accessible)
+    ? chosen
+    : null;
 }
 
 /**

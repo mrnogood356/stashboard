@@ -71,6 +71,8 @@ describe('app routes', () => {
       'library',
       'performers',
       'studios',
+      'movies',
+      'movie/:movieId',
       'performer/:performerId',
       'studio/:studioId',
       'settings',

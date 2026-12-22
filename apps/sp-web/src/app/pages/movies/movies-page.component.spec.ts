@@ -1,0 +1,210 @@
+import { Component, signal } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
+import { BehaviorSubject, of, throwError } from 'rxjs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { HttpErrorResponse } from '@angular/common/http';
+import { DiscoverService } from '../../core/api/discover.service';
+import { MoviesService } from '../../core/api/movies.service';
+import type { MovieFeedResponse, MovieItem } from '../../core/api/movies.types';
+import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
+import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
+import { MoviesPageComponent } from './movies-page.component';
+
+@Component({ template: '' })
+class StubPageComponent {}
+
+function movie(id: string, overrides: Partial<MovieItem> = {}): MovieItem {
+  return {
+    id,
+    title: `Movie ${id}`,
+    date: '2025-11-06',
+    studioId: 'site-1',
+    studioName: 'DBM Video',
+    coverUrl: `https://example.com/${id}.jpg`,
+    imageUrl: null,
+    duration: 5400,
+    performers: [],
+    whisparrState: 'NONE',
+    whisparrMovieId: null,
+    ...overrides,
+  };
+}
+
+function feed(items: MovieItem[], overrides: Partial<MovieFeedResponse> = {}): MovieFeedResponse {
+  return {
+    total: items.length,
+    page: 1,
+    perPage: 24,
+    hasMore: false,
+    items,
+    whisparr: 'OK',
+    ...overrides,
+  };
+}
+
+describe('MoviesPageComponent', () => {
+  afterEach(() => TestBed.resetTestingModule());
+
+  async function render(getMovies: ReturnType<typeof vi.fn>, params: Record<string, string> = {}) {
+    const query = new BehaviorSubject(convertToParamMap(params));
+    await TestBed.configureTestingModule({
+      imports: [MoviesPageComponent],
+      providers: [
+        provideRouter([{ path: '**', component: StubPageComponent }]),
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            queryParamMap: query.asObservable(),
+            snapshot: { queryParamMap: convertToParamMap(params) },
+          },
+        },
+        { provide: MoviesService, useValue: { getMovies } },
+        { provide: DiscoverService, useValue: {} },
+        {
+          provide: CatalogBrowseService,
+          useValue: {
+            options: signal([{ key: 'THEPORNDB', label: 'ThePornDB', browseOnly: true }]),
+            ensureLoaded: vi.fn(),
+          },
+        },
+        { provide: AppNotificationsService, useValue: { success: vi.fn(), error: vi.fn() } },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(MoviesPageComponent);
+    fixture.detectChanges();
+    return { fixture, root: fixture.nativeElement as HTMLElement, query };
+  }
+
+  it('lists ThePornDB movies with what Whisparr has, and asks by the address', async () => {
+    const getMovies = vi
+      .fn()
+      .mockReturnValue(
+        of(
+          feed(
+            [
+              movie('a', { whisparrState: 'IN_LIBRARY', whisparrMovieId: 4 }),
+              movie('b', { whisparrState: 'WANTED', whisparrMovieId: 5 }),
+              movie('c'),
+            ],
+            { total: 5477 },
+          ),
+        ),
+      );
+    const { root } = await render(getMovies, {
+      q: 'geil',
+      studio: 'site-1',
+      studioName: 'DBM Video',
+      sort: 'DATE:ASC',
+    });
+
+    expect(getMovies).toHaveBeenCalledWith({
+      page: 1,
+      perPage: 24,
+      query: 'geil',
+      studioId: 'site-1',
+      sort: 'DATE',
+      direction: 'ASC',
+    });
+    expect(root.querySelector('[data-testid="movies-total"]')?.textContent).toContain('5,477');
+    expect(root.querySelector('[data-testid="movies-studio"]')?.textContent).toContain('DBM Video');
+    const cards = Array.from(root.querySelectorAll('[data-testid="movie-card"]'));
+    expect(
+      cards.map((card) => card.querySelector('[data-testid="movie-state"]')?.textContent),
+    ).toEqual(['In library', 'Wanted', undefined]);
+    // Only a movie Whisparr doesn't have yet can be added.
+    expect(cards.map((card) => !!card.querySelector('[data-testid="movie-want"]'))).toEqual([
+      false,
+      false,
+      true,
+    ]);
+    expect(cards[0].querySelector('a')?.getAttribute('href')).toBe('/movie/a');
+  });
+
+  it('keeps adding the movies Whisparr answered for when it stops answering', async () => {
+    const getMovies = vi
+      .fn()
+      .mockReturnValueOnce(of(feed([movie('a')], { hasMore: true, whisparr: 'OK' })))
+      .mockReturnValueOnce(
+        of(feed([movie('b', { whisparrState: null })], { whisparr: 'UNAVAILABLE' })),
+      );
+    const { root, fixture } = await render(getMovies);
+    (root.querySelector('[data-testid="movies-more"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    const cards = Array.from(root.querySelectorAll('[data-testid="movie-card"]'));
+    expect(cards.map((card) => !!card.querySelector('[data-testid="movie-want"]'))).toEqual([
+      true,
+      false,
+    ]);
+  });
+
+  it('shows more, and offers no adding while Whisparr isn’t answering', async () => {
+    const getMovies = vi
+      .fn()
+      .mockReturnValueOnce(
+        of(feed([movie('a', { whisparrState: null })], { hasMore: true, whisparr: 'UNAVAILABLE' })),
+      )
+      .mockReturnValueOnce(
+        of(feed([movie('b', { whisparrState: null })], { whisparr: 'UNAVAILABLE' })),
+      );
+    const { root, fixture } = await render(getMovies);
+
+    expect(root.querySelector('[data-testid="movies-whisparr-down"]')).toBeTruthy();
+    expect(root.querySelector('[data-testid="movie-want"]')).toBeNull();
+    (root.querySelector('[data-testid="movies-more"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    expect(getMovies).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }));
+    expect(root.querySelectorAll('[data-testid="movie-card"]')).toHaveLength(2);
+    expect(root.querySelector('[data-testid="movies-more"]')).toBeNull();
+  });
+
+  it('shows where an added movie is in Whisparr, and says why a list didn’t load', async () => {
+    const getMovies = vi.fn().mockReturnValue(of(feed([movie('a'), movie('b')])));
+    const { root, fixture } = await render(getMovies);
+    const component = fixture.componentInstance as any;
+    component.onRequested({ movieId: 'a', whisparrState: 'WANTED', whisparrMovieId: 9 });
+    // Whisparr already had this one downloaded.
+    component.onRequested({ movieId: 'b', whisparrState: 'IN_LIBRARY', whisparrMovieId: 8 });
+    fixture.detectChanges();
+    expect(
+      Array.from(root.querySelectorAll('[data-testid="movie-state"]')).map((el) => el.textContent),
+    ).toEqual(['Wanted', 'In library']);
+    expect(root.querySelector('[data-testid="movie-want"]')).toBeNull();
+
+    TestBed.resetTestingModule();
+    const failing = vi.fn().mockReturnValue(
+      throwError(
+        () =>
+          new HttpErrorResponse({
+            status: 409,
+            error: {
+              message: 'Movies come from ThePornDB: set it up in Settings → Integrations first.',
+            },
+          }),
+      ),
+    );
+    const second = await render(failing);
+    expect(second.root.querySelector('[data-testid="movies-error"]')?.textContent).toContain(
+      'set it up in Settings',
+    );
+  });
+
+  it('clears the studio and changes the sort in the address', async () => {
+    const getMovies = vi.fn().mockReturnValue(of(feed([movie('a')])));
+    const { fixture, root } = await render(getMovies, { studio: 'site-1', studioName: 'DBM' });
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+
+    (root.querySelector('[data-testid="movies-studio"]') as HTMLButtonElement).click();
+    expect(navigate).toHaveBeenCalledWith(
+      [],
+      expect.objectContaining({ queryParams: { studio: null, studioName: null } }),
+    );
+    (fixture.componentInstance as any).onSortPicked(['CREATED_AT:DESC']);
+    expect(navigate).toHaveBeenLastCalledWith(
+      [],
+      expect.objectContaining({ queryParams: { sort: 'CREATED_AT:DESC' } }),
+    );
+  });
+});

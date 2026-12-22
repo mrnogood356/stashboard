@@ -66,6 +66,43 @@ interface Listing {
   total: number;
 }
 
+/** A full movie on ThePornDB, as opposed to a scene. */
+export interface ThePornDbMovie {
+  /** ThePornDB's UUID, which Whisparr adds the movie by (`tpdbid:<id>`). */
+  id: string;
+  title: string;
+  /** Release date, YYYY-MM-DD. */
+  date: string | null;
+  studioId: string | null;
+  studioName: string | null;
+  /** The front of the box, upright. */
+  coverUrl: string | null;
+  /** A wide picture, for the page's banner. */
+  imageUrl: string | null;
+  /** Seconds. */
+  duration: number | null;
+  performers: Array<{ id: string; name: string }>;
+}
+
+export interface ThePornDbMovieDetails extends ThePornDbMovie {
+  description: string | null;
+  /** The movie's page at its studio. */
+  url: string | null;
+  backCoverUrl: string | null;
+  /** A video file at the studio, when ThePornDB has one. */
+  trailerUrl: string | null;
+  tagNames: string[];
+}
+
+export interface ThePornDbMovieListOptions {
+  page: number;
+  perPage: number;
+  text?: string | null;
+  studioIds?: readonly string[];
+  sort: StashdbSceneFeedSort;
+  direction?: StashdbSortDirection;
+}
+
 /**
  * ThePornDB as a catalog, through its REST API (api.theporndb.net), answering
  * in the same shapes as the stash-box catalogs (StashdbAdapter), so every page
@@ -742,6 +779,72 @@ export class ThePornDbApi {
     return Promise.reject(noFavorites());
   }
 
+  // ---------- movies ----------
+
+  /**
+   * One page of full movies (issue #193). Some studios only have movies,
+   * like DBM Video. Search, studio and order work as they do for scenes,
+   * and releases dated in the future are left out the same way.
+   */
+  async getMovies(
+    config: StashdbAdapterBaseConfig,
+    options: ThePornDbMovieListOptions,
+  ): Promise<{ total: number; movies: ThePornDbMovie[] }> {
+    const params: QueryParams = {
+      orderBy: sceneOrder(options.sort, options.direction ?? 'DESC'),
+    };
+    const text = options.text?.trim().slice(0, 200);
+    if (text) {
+      params.q = text;
+    }
+    // Some movies are dated years ahead (3024): whatever the order, only
+    // ones released by today are listed.
+    const today = this.today();
+    params.date = today;
+    params.date_operation = '<=';
+    const listing = await this.sceneList(
+      config,
+      '/movies',
+      params,
+      options.studioIds ?? [],
+      options.page,
+      options.perPage,
+    );
+    return {
+      total: listing.total,
+      movies: listing.rows.flatMap((row) => {
+        const movie = isAfter(text_(row.date), today) ? null : toMovie(row);
+        return movie ? [movie] : [];
+      }),
+    };
+  }
+
+  async getMovieById(
+    movieId: string,
+    config: StashdbAdapterBaseConfig,
+  ): Promise<ThePornDbMovieDetails> {
+    const id = movieId.trim();
+    const body = isThePornDbId(id)
+      ? await this.http.get(config, `/movies/${id}`)
+      : NOT_FOUND;
+    const row = body === NOT_FOUND ? null : row_((body as Row)?.data);
+    const movie = row ? toMovie(row) : null;
+    if (!row || !movie) {
+      throw new NotFoundException(`Movie ${id} not found in ThePornDB.`);
+    }
+    return {
+      ...movie,
+      description: text_(row.description),
+      url: text_(row.url),
+      backCoverUrl: text_(row.back_image),
+      trailerUrl: httpUrl(row.trailer),
+      tagNames: rows_(row.tags).flatMap((tag) => {
+        const name = text_(tag.name);
+        return name ? [name] : [];
+      }),
+    };
+  }
+
   // ---------- requests ----------
 
   /**
@@ -941,7 +1044,10 @@ export class ThePornDbApi {
       return { rows: [], total: 0, last: true, found: false };
     }
     const rows = dataRows(body);
-    this.rememberListedHashes(rows);
+    // A movie's fingerprints are never looked up as a scene's.
+    if (path !== '/movies') {
+      this.rememberListedHashes(rows);
+    }
     const meta = row_((body as Row)?.meta);
     const total =
       typeof meta?.total === 'number'
@@ -1124,6 +1230,37 @@ export function toFeedScene(row: Row, withTags = false): StashdbScene {
           performers: performersOf(row).map(({ id, name }) => ({ id, name })),
         }
       : {}),
+  };
+}
+
+/** A movie row as a movie, or null without an id. */
+export function toMovie(row: Row): ThePornDbMovie | null {
+  const id = text_(row.id);
+  if (!id) {
+    return null;
+  }
+  const site = row_(row.site);
+  const posters = row_(row.posters);
+  const background = row_(row.background);
+  const wide =
+    text_(background?.large) ?? text_(background?.full) ?? text_(row.poster);
+  return {
+    id,
+    title: text_(row.title) ?? 'Untitled movie',
+    date: text_(row.date),
+    studioId: text_(site?.uuid),
+    studioName: text_(site?.name),
+    coverUrl:
+      text_(row.image) ??
+      text_(row.poster_image) ??
+      text_(posters?.large) ??
+      wide,
+    imageUrl: wide ?? text_(row.image),
+    duration: durationOf(row),
+    performers: performersOf(row).map(({ id: performerId, name }) => ({
+      id: performerId,
+      name,
+    })),
   };
 }
 
@@ -1746,6 +1883,12 @@ function row_(value: unknown): Row | null {
 
 function text_(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+/** A web address, or null for anything else. */
+function httpUrl(value: unknown): string | null {
+  const url = text_(value);
+  return url && /^https?:\/\//i.test(url) ? url : null;
 }
 
 function idText(value: unknown): string | null {

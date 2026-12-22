@@ -102,6 +102,17 @@
               [imageUrl]="studio.imageUrl"
             />
             <app-hide-toggle kind="studio" [itemId]="studio.id" [name]="studio.name" />
+            @if (isThePornDbStudio()) {
+              <!-- Some studios only have full movies, like DBM Video (issue #193). -->
+              <a
+                class="app-btn"
+                routerLink="/movies"
+                [queryParams]="{ studio: studio.id, studioName: studio.name }"
+                data-testid="studio-movies"
+              >
+                <i class="pi pi-video" aria-hidden="true"></i> Movies
+              </a>
+            }
           </div>
 
           @if (studio.deleted) {

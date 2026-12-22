@@ -240,6 +240,12 @@ export class StudioPageComponent implements OnInit, AfterViewInit, OnDestroy {
   /** The address's provider and returnTo, as of the last navigation. */
   private readonly addressProvider = signal<string | null>(null);
   private readonly addressReturnTo = signal<string | null>(null);
+  /** A ThePornDB studio, whose full movies have their own page (issue #193). */
+  protected readonly isThePornDbStudio = computed(
+    () =>
+      (this.studio()?.provider ?? this.addressProvider()?.toUpperCase() ?? null) === 'THEPORNDB',
+  );
+
   /** The catalog these scenes come from, like StashDB. */
   protected readonly catalogLabel = computed(() => {
     const provider = this.studio()?.provider ?? this.addressProvider()?.toUpperCase() ?? null;

@@ -1,8 +1,8 @@
 <section class="request-defaults" aria-labelledby="request-defaults-title">
   <h3 id="request-defaults-title">Requests</h3>
   <p class="lead">
-    The quality profile Want starts from. You can still pick another one for a single request.
-    Following’s automatic requests use it too.
+    What Want starts from. You can still pick something else for a single request. Following’s
+    automatic requests use the quality profile too.
   </p>
   @if (loadError()) {
     <p-message severity="error" styleClass="inline-message">
@@ -26,8 +26,27 @@
         appendTo="body"
       />
     </div>
+    <div class="field">
+      <span class="field-label" id="default-movie-folder-label">Default folder for movies</span>
+      <p-select
+        inputId="default-movie-folder"
+        ariaLabelledBy="default-movie-folder-label"
+        [options]="folderOptions()"
+        optionLabel="label"
+        optionValue="value"
+        optionDisabled="disabled"
+        [ngModel]="selectedFolder()"
+        (ngModelChange)="saveFolder($event)"
+        [disabled]="!loaded() || saving() || folderOptions().length <= 1"
+        appendTo="body"
+      />
+      <span class="hint">Where full movies from ThePornDB go. Scenes keep their own folder.</span>
+    </div>
     @if (profilesError(); as error) {
       <p class="hint">Whisparr’s profiles couldn’t be listed: {{ error }}</p>
+    }
+    @if (foldersError(); as error) {
+      <p class="hint">Whisparr’s folders couldn’t be listed: {{ error }}</p>
     }
   }
 </section>

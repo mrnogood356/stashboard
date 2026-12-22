@@ -5,17 +5,24 @@ import {
   Input,
   OnInit,
   booleanAttribute,
+  computed,
   inject,
   signal,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink, RouterLinkActive } from '@angular/router';
 import { Subject, map, of, switchMap, timer } from 'rxjs';
+import {
+  CatalogBrowseService,
+  type CatalogProviderKey,
+} from '../../core/catalog/catalog-browse.service';
 
 export interface PageTab {
   label: string;
   route: string;
   testId: string;
+  /** Shown only when this catalog is set up and ready. */
+  needsCatalog?: CatalogProviderKey;
 }
 
 /** Browse: Scenes, Performers and Studios, one page with a tab each. */
@@ -23,6 +30,8 @@ export const BROWSE_TABS: readonly PageTab[] = [
   { label: 'Scenes', route: '/scenes', testId: 'browse-tab-scenes' },
   { label: 'Performers', route: '/performers', testId: 'browse-tab-performers' },
   { label: 'Studios', route: '/studios', testId: 'browse-tab-studios' },
+  // Full movies, a catalog of their own: only ThePornDB has them (issue #193).
+  { label: 'Movies', route: '/movies', testId: 'browse-tab-movies', needsCatalog: 'THEPORNDB' },
 ];
 
 /** Queue: Wanted (what you requested) and the downloads they turn into. */
@@ -72,7 +81,7 @@ export const REQUESTS_TABS: readonly PageTab[] = [
         </label>
       }
       <nav class="page-tabs" [attr.aria-label]="title">
-        @for (tab of tabs; track tab.route) {
+        @for (tab of shownTabs(); track tab.route) {
           <a
             class="page-tab"
             [routerLink]="tab.route"
@@ -99,11 +108,25 @@ export class PageTabsComponent implements OnInit {
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly catalogs = inject(CatalogBrowseService);
   /** What's typed, and whether to search now (Enter, Clear) or once typing pauses. */
   private readonly typed = new Subject<{ value: string; now: boolean }>();
 
   @Input({ required: true }) title = '';
-  @Input({ required: true }) tabs: readonly PageTab[] = [];
+  @Input({ required: true })
+  set tabs(tabs: readonly PageTab[]) {
+    this.allTabs.set(tabs);
+  }
+  private readonly allTabs = signal<readonly PageTab[]>([]);
+  /** The tabs, without those of a catalog that isn't set up. */
+  protected readonly shownTabs = computed(() => {
+    const tabs = this.allTabs();
+    if (!tabs.some((tab) => tab.needsCatalog)) {
+      return tabs;
+    }
+    const ready = new Set(this.catalogs.options().map((option) => option.key));
+    return tabs.filter((tab) => !tab.needsCatalog || ready.has(tab.needsCatalog));
+  });
   /**
    * A search box that searches the tab you're on, as you type ("q" in the
    * URL, which Scenes, Performers and Studios each read), and goes with you to
@@ -121,6 +144,9 @@ export class PageTabsComponent implements OnInit {
   protected readonly draft = signal('');
 
   ngOnInit(): void {
+    if (this.allTabs().some((tab) => tab.needsCatalog)) {
+      this.catalogs.ensureLoaded();
+    }
     this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
       this.query.set(params.get('q') ?? '');
       this.draft.set(params.get('q') ?? '');

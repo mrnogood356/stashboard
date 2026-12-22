@@ -1,0 +1,122 @@
+:host {
+  display: block;
+  color: var(--text-primary);
+  font-family: var(--app-font-family);
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 1rem;
+  color: var(--text-secondary);
+  text-decoration: none;
+}
+
+.state,
+.retry {
+  margin-top: 1rem;
+}
+
+.movie {
+  display: grid;
+  gap: 1.5rem;
+  grid-template-columns: minmax(180px, 280px) minmax(0, 1fr);
+}
+
+@media (max-width: 720px) {
+  .movie {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.covers {
+  display: grid;
+  gap: 0.75rem;
+  align-content: start;
+}
+
+.cover {
+  width: 100%;
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.info {
+  display: grid;
+  gap: 1rem;
+  align-content: start;
+}
+
+.sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
+  color: var(--text-secondary);
+}
+
+.sub a {
+  color: inherit;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.state-chip {
+  padding: 0.3rem 0.7rem;
+  border-radius: 999px;
+  background: var(--surface-2);
+  font-weight: 600;
+}
+
+.state-chip.is-owned {
+  // Dark text on the bright green: readable in both themes.
+  background: var(--success-color, #34c759);
+  color: #062b12;
+}
+
+.note {
+  color: var(--text-secondary);
+}
+
+h2 {
+  font-size: 1rem;
+  margin-bottom: 0.5rem;
+}
+
+.trailer video {
+  width: 100%;
+  max-height: 60vh;
+  border-radius: 12px;
+  background: #000;
+}
+
+.description {
+  white-space: pre-line;
+  line-height: 1.5;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.chip {
+  padding: 0.25rem 0.65rem;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-primary);
+  text-decoration: none;
+  font-size: 0.88rem;
+}

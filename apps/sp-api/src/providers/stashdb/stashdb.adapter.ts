@@ -1,4 +1,9 @@
 import { isThePornDbRestAddress } from '../theporndb/theporndb-address';
+import type {
+  ThePornDbMovie,
+  ThePornDbMovieDetails,
+  ThePornDbMovieListOptions,
+} from '../theporndb/theporndb.api';
 import { fingerprintKey } from '../stash/fingerprints.util';
 import {
   BadGatewayException,
@@ -52,6 +57,27 @@ interface SceneFeedAnswer {
 export class StashdbAdapter extends StashdbPeopleApi {
   constructor(runtimeHealthService: RuntimeHealthService) {
     super(runtimeHealthService);
+  }
+
+  /** One page of full movies. Only ThePornDB has them (issue #193). */
+  async getMovies(
+    config: StashdbAdapterBaseConfig,
+    options: ThePornDbMovieListOptions,
+  ): Promise<{ total: number; movies: ThePornDbMovie[] }> {
+    if (!isThePornDbRestAddress(config.baseUrl)) {
+      return { total: 0, movies: [] };
+    }
+    return this.tpdb.getMovies(config, options);
+  }
+
+  async getMovieById(
+    movieId: string,
+    config: StashdbAdapterBaseConfig,
+  ): Promise<ThePornDbMovieDetails> {
+    if (!isThePornDbRestAddress(config.baseUrl)) {
+      throw new NotFoundException('Only ThePornDB has movies.');
+    }
+    return this.tpdb.getMovieById(movieId, config);
   }
 
   /**

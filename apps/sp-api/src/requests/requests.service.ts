@@ -27,6 +27,7 @@ import { RequestOptionsDto } from './dto/request-options.dto';
 import type { RequestSettingsWithProfilesResponse } from './dto/request-settings.dto';
 import {
   RequestSettingsService,
+  startingMovieRootFolder,
   startingQualityProfileId,
 } from './request-settings.service';
 import {
@@ -70,24 +71,8 @@ export class RequestsService {
       catalogConfig,
     );
 
-    const [rootFolders, qualityProfiles, tags, settings] = await Promise.all([
-      this.whisparrAdapter.getRootFolders(whisparrConfig),
-      this.whisparrAdapter.getQualityProfiles(whisparrConfig),
-      this.whisparrAdapter.getTags(whisparrConfig),
-      this.requestSettings.get(),
-    ]);
-
-    if (rootFolders.filter((folder) => folder.accessible).length === 0) {
-      throw new ConflictException(
-        'No accessible Whisparr root folders are available.',
-      );
-    }
-
-    if (qualityProfiles.length === 0) {
-      throw new ConflictException(
-        'No Whisparr quality profiles are available.',
-      );
-    }
+    const { rootFolders, qualityProfiles, tags, defaults } =
+      await this.loadWhisparrChoices(whisparrConfig);
 
     return {
       scene: {
@@ -95,14 +80,7 @@ export class RequestsService {
         title: scene.title,
         studio: scene.studioName,
       },
-      defaults: {
-        monitored: true,
-        searchForMovie: true,
-        qualityProfileId: startingQualityProfileId(
-          qualityProfiles,
-          settings.defaultQualityProfileId,
-        ),
-      },
+      defaults,
       rootFolders,
       qualityProfiles,
       tags,
@@ -187,55 +165,10 @@ export class RequestsService {
       };
     }
 
-    const [rootFolders, qualityProfiles, tags] = await Promise.all([
-      this.whisparrAdapter.getRootFolders(whisparrConfig),
-      this.whisparrAdapter.getQualityProfiles(whisparrConfig),
-      this.whisparrAdapter.getTags(whisparrConfig),
-    ]);
-
-    if (rootFolders.filter((folder) => folder.accessible).length === 0) {
-      throw new ConflictException(
-        'No accessible Whisparr root folders are available.',
-      );
-    }
-
-    if (qualityProfiles.length === 0) {
-      throw new ConflictException(
-        'No Whisparr quality profiles are available.',
-      );
-    }
-
-    const selectedRootFolder = rootFolders.find(
-      (folder) => folder.path === dto.rootFolderPath,
+    this.checkRequestChoices(
+      dto,
+      await this.loadWhisparrChoices(whisparrConfig),
     );
-    if (!selectedRootFolder) {
-      throw new BadRequestException(
-        'Selected root folder does not exist in Whisparr.',
-      );
-    }
-    if (!selectedRootFolder.accessible) {
-      throw new BadRequestException(
-        'Selected root folder is not accessible in Whisparr.',
-      );
-    }
-
-    const selectedQualityProfile = qualityProfiles.find(
-      (profile) => profile.id === dto.qualityProfileId,
-    );
-    if (!selectedQualityProfile) {
-      throw new BadRequestException(
-        'Selected quality profile does not exist in Whisparr.',
-      );
-    }
-
-    const allowedTagIds = new Set(tags.map((tag) => tag.id));
-    for (const tagId of dto.tags) {
-      if (!allowedTagIds.has(tagId)) {
-        throw new BadRequestException(
-          `Selected tag id ${tagId} does not exist in Whisparr.`,
-        );
-      }
-    }
 
     const createdMovie = await this.whisparrAdapter.createMovie(
       {
@@ -289,6 +222,94 @@ export class RequestsService {
       stashId: normalizedStashId,
       whisparrMovieId: createdMovie.movieId ?? null,
     };
+  }
+
+  /**
+   * Whisparr's root folders, quality profiles and tags, and what a request
+   * starts from. Refused when there's no folder Whisparr can reach or no
+   * quality profile. Scenes and movies (issue #193) both use these.
+   */
+  async loadWhisparrChoices(
+    whisparrConfig: {
+      baseUrl: string;
+      apiKey: string | null;
+    },
+    kind: 'scene' | 'movie' = 'scene',
+  ): Promise<Omit<RequestOptionsDto, 'scene'>> {
+    const [rootFolders, qualityProfiles, tags, settings] = await Promise.all([
+      this.whisparrAdapter.getRootFolders(whisparrConfig),
+      this.whisparrAdapter.getQualityProfiles(whisparrConfig),
+      this.whisparrAdapter.getTags(whisparrConfig),
+      this.requestSettings.get(),
+    ]);
+
+    if (rootFolders.filter((folder) => folder.accessible).length === 0) {
+      throw new ConflictException(
+        'No accessible Whisparr root folders are available.',
+      );
+    }
+
+    if (qualityProfiles.length === 0) {
+      throw new ConflictException(
+        'No Whisparr quality profiles are available.',
+      );
+    }
+
+    return {
+      defaults: {
+        monitored: true,
+        searchForMovie: true,
+        qualityProfileId: startingQualityProfileId(
+          qualityProfiles,
+          settings.defaultQualityProfileId,
+        ),
+        rootFolderPath:
+          kind === 'movie'
+            ? startingMovieRootFolder(rootFolders, settings.movieRootFolderPath)
+            : null,
+      },
+      rootFolders,
+      qualityProfiles,
+      tags,
+    };
+  }
+
+  /** Refuses a folder, quality profile or tag Whisparr doesn't have. */
+  checkRequestChoices(
+    dto: SubmitSceneRequestDto,
+    choices: Omit<RequestOptionsDto, 'scene' | 'defaults'>,
+  ): void {
+    const selectedRootFolder = choices.rootFolders.find(
+      (folder) => folder.path === dto.rootFolderPath,
+    );
+    if (!selectedRootFolder) {
+      throw new BadRequestException(
+        'Selected root folder does not exist in Whisparr.',
+      );
+    }
+    if (!selectedRootFolder.accessible) {
+      throw new BadRequestException(
+        'Selected root folder is not accessible in Whisparr.',
+      );
+    }
+
+    const selectedQualityProfile = choices.qualityProfiles.find(
+      (profile) => profile.id === dto.qualityProfileId,
+    );
+    if (!selectedQualityProfile) {
+      throw new BadRequestException(
+        'Selected quality profile does not exist in Whisparr.',
+      );
+    }
+
+    const allowedTagIds = new Set(choices.tags.map((tag) => tag.id));
+    for (const tagId of dto.tags) {
+      if (!allowedTagIds.has(tagId)) {
+        throw new BadRequestException(
+          `Selected tag id ${tagId} does not exist in Whisparr.`,
+        );
+      }
+    }
   }
 
   /**
@@ -480,28 +501,49 @@ export class RequestsService {
    */
   async getRequestSettings(): Promise<RequestSettingsWithProfilesResponse> {
     const settings = await this.requestSettings.get();
+    const why = (error: unknown, fallback: string) =>
+      error instanceof Error ? error.message : fallback;
+    let whisparrConfig: { baseUrl: string; apiKey: string | null };
     try {
-      const whisparrConfig = await this.getWhisparrConfig();
-      const qualityProfiles =
-        await this.whisparrAdapter.getQualityProfiles(whisparrConfig);
-      return {
-        ...settings,
-        qualityProfiles: qualityProfiles.map(({ id, name }) => ({ id, name })),
-        qualityProfilesError: null,
-      };
+      whisparrConfig = await this.getWhisparrConfig();
     } catch (error) {
       return {
         ...settings,
         qualityProfiles: [],
-        qualityProfilesError:
-          error instanceof Error
-            ? error.message
-            : 'Couldn’t read Whisparr’s quality profiles.',
+        rootFolders: [],
+        qualityProfilesError: why(
+          error,
+          'Couldn’t read Whisparr’s quality profiles.',
+        ),
       };
     }
+    // Each list on its own: one Whisparr can't give leaves the other usable.
+    const [profiles, folders] = await Promise.allSettled([
+      this.whisparrAdapter.getQualityProfiles(whisparrConfig),
+      this.whisparrAdapter.getRootFolders(whisparrConfig),
+    ]);
+    return {
+      ...settings,
+      qualityProfiles:
+        profiles.status === 'fulfilled'
+          ? profiles.value.map(({ id, name }) => ({ id, name }))
+          : [],
+      rootFolders:
+        folders.status === 'fulfilled'
+          ? folders.value.map(({ path, accessible }) => ({ path, accessible }))
+          : [],
+      qualityProfilesError:
+        profiles.status === 'rejected'
+          ? why(profiles.reason, 'Couldn’t read Whisparr’s quality profiles.')
+          : null,
+      rootFoldersError:
+        folders.status === 'rejected'
+          ? why(folders.reason, 'Couldn’t read Whisparr’s root folders.')
+          : null,
+    };
   }
 
-  private async getWhisparrConfig(): Promise<{
+  async getWhisparrConfig(): Promise<{
     baseUrl: string;
     apiKey: string | null;
   }> {

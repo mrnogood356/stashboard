@@ -1,14 +1,21 @@
 import { TestBed } from '@angular/core/testing';
+import { signal } from '@angular/core';
 import { Router, provideRouter } from '@angular/router';
+import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
 import { BROWSE_TABS, PageTabsComponent, REQUESTS_TABS } from './page-tabs.component';
 
 describe('PageTabsComponent', () => {
   afterEach(() => TestBed.resetTestingModule());
 
+  const catalogs = {
+    options: signal<Array<{ key: string; label: string; browseOnly: boolean }>>([]),
+    ensureLoaded: vi.fn(),
+  };
+
   async function render(tabs = BROWSE_TABS, search = true) {
     await TestBed.configureTestingModule({
       imports: [PageTabsComponent],
-      providers: [provideRouter([])],
+      providers: [provideRouter([]), { provide: CatalogBrowseService, useValue: catalogs }],
     }).compileComponents();
     const fixture = TestBed.createComponent(PageTabsComponent);
     fixture.componentRef.setInput('title', 'Browse');
@@ -31,6 +38,21 @@ describe('PageTabsComponent', () => {
     ]);
   });
 
+  it('shows Movies only once ThePornDB is set up', async () => {
+    catalogs.options.set([{ key: 'THEPORNDB', label: 'ThePornDB', browseOnly: true }]);
+    const root = await render();
+    expect(catalogs.ensureLoaded).toHaveBeenCalled();
+    const tabs = Array.from(root.querySelectorAll('.page-tab'));
+    expect(tabs.map((tab) => tab.textContent?.trim())).toEqual([
+      'Scenes',
+      'Performers',
+      'Studios',
+      'Movies',
+    ]);
+    expect(tabs[3].getAttribute('href')).toBe('/movies');
+    catalogs.options.set([]);
+  });
+
   it('searches the tab you are on as you type, and keeps the words across tabs', async () => {
     const root = await render();
     const router = TestBed.inject(Router);
@@ -47,7 +69,7 @@ describe('PageTabsComponent', () => {
   async function renderFixture() {
     await TestBed.configureTestingModule({
       imports: [PageTabsComponent],
-      providers: [provideRouter([])],
+      providers: [provideRouter([]), { provide: CatalogBrowseService, useValue: catalogs }],
     }).compileComponents();
     const fixture = TestBed.createComponent(PageTabsComponent);
     fixture.componentRef.setInput('title', 'Browse');

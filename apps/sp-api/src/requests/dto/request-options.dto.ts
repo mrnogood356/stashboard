@@ -9,6 +9,11 @@ export class RequestOptionsDefaultsDto {
   searchForMovie!: boolean;
   /** The quality profile to preselect: the chosen default, or Whisparr's first. */
   qualityProfileId!: number | null;
+  /**
+   * The root folder to preselect: for a movie, the movie folder chosen in
+   * Settings while Whisparr has it; null for Whisparr's first it can reach.
+   */
+  rootFolderPath!: string | null;
 }
 
 export class RequestOptionsRootFolderDto {
