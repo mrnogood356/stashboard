@@ -6,8 +6,11 @@
   </p>
   @if (loadError()) {
     <p-message severity="error" styleClass="inline-message">
-      Couldn’t load the request settings. Reload the page to try again.
+      Couldn’t load the request settings.
     </p-message>
+    <button type="button" class="app-btn" data-testid="request-defaults-retry" (click)="load()">
+      Try again
+    </button>
   } @else {
     <div class="field">
       <span class="field-label" id="default-quality-profile-label">Default quality profile</span>
