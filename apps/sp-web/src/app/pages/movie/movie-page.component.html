@@ -110,7 +110,23 @@
           </section>
         }
 
-        @if (movie.tagNames.length > 0) {
+        @if (movie.tags?.length) {
+          <section aria-label="Categories">
+            <h2>Categories</h2>
+            <div class="chips">
+              <!-- Each opens the movies in that category. -->
+              @for (tag of movie.tags; track tag.id) {
+                <a
+                  class="chip"
+                  routerLink="/movies"
+                  [queryParams]="{ tags: tag.id, tagNames: encodeName(tag.name) }"
+                  data-testid="movie-category"
+                  >{{ tag.name }}</a
+                >
+              }
+            </div>
+          </section>
+        } @else if (movie.tagNames.length > 0) {
           <section aria-label="Categories">
             <h2>Categories</h2>
             <div class="chips">

@@ -48,6 +48,11 @@ export class MoviePageComponent implements OnInit {
     this.destroyRef.onDestroy(() => this.request?.unsubscribe());
   }
 
+  /** A category's name for the Movies address, where names are comma-separated. */
+  protected encodeName(name: string): string {
+    return encodeURIComponent(name);
+  }
+
   protected retry(): void {
     this.load(this.route.snapshot.paramMap.get('movieId') ?? '');
   }
