@@ -31,6 +31,8 @@ import { SceneRequestModalComponent } from '../../shared/scene-request-modal/sce
 import { SkeletonComponent } from '../../shared/skeleton/skeleton.component';
 
 const PAGE_SIZE = 24;
+/** The most categories the movie list takes at once (the API refuses more). */
+const MAX_CATEGORIES = 20;
 
 const SORT_CHOICES: SortChoice<MovieSort>[] = [
   { label: 'Newest first', sort: 'DATE', direction: 'DESC' },
@@ -89,6 +91,9 @@ export class MoviesPageComponent implements OnInit {
   protected readonly categoryTerm = signal('');
   protected readonly categoryFound = signal<Array<{ id: string; name: string }>>([]);
   protected readonly categorySearching = signal(false);
+  /** A pick past the most categories at once was left out. */
+  protected readonly categoryLimitHit = signal(false);
+  protected readonly maxCategories = MAX_CATEGORIES;
   protected readonly categoryValue = computed(() =>
     pickedLabel(this.categories().map((category) => category.name)),
   );
@@ -155,6 +160,10 @@ export class MoviesPageComponent implements OnInit {
   }
 
   protected onCategorySearched(term: string): void {
+    // What an earlier search found isn't offered for the new words.
+    if (term.trim() !== this.categoryTerm().trim()) {
+      this.categoryFound.set([]);
+    }
     this.categoryTerm.set(term);
     this.categoryTerms.next(term);
   }
@@ -163,10 +172,13 @@ export class MoviesPageComponent implements OnInit {
     const known = new Map(
       [...this.categories(), ...this.categoryFound()].map((category) => [category.id, category]),
     );
-    const picked = ids.flatMap((id) => {
+    const all = ids.flatMap((id) => {
       const category = known.get(id);
       return category ? [category] : [];
     });
+    // Taking some off always works; adding past the most at once doesn't.
+    this.categoryLimitHit.set(all.length > MAX_CATEGORIES);
+    const picked = all.slice(0, MAX_CATEGORIES);
     this.navigate({
       tags: picked.length ? picked.map((category) => category.id).join(',') : null,
       tagNames: picked.length
@@ -293,10 +305,6 @@ function categoriesFrom(
   ids: string | null,
   names: string | null,
 ): Array<{ id: string; name: string }> {
-  const idList = (ids ?? '')
-    .split(',')
-    .map((id) => id.trim())
-    .filter((id) => id.length > 0);
   const nameList = (names ?? '').split(',').map((name) => {
     try {
       return decodeURIComponent(name).trim();
@@ -304,5 +312,13 @@ function categoriesFrom(
       return name.trim();
     }
   });
-  return idList.map((id, index) => ({ id, name: nameList[index] || id }));
+  // Each id with the name in its own place, before empty ones are dropped.
+  return (ids ?? '')
+    .split(',')
+    .map((rawId, index) => {
+      const id = rawId.trim();
+      return { id, name: nameList[index] || id };
+    })
+    .filter((category) => category.id.length > 0)
+    .slice(0, MAX_CATEGORIES);
 }

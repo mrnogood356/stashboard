@@ -805,7 +805,16 @@ export class ThePornDbApi {
     }
     // Movies have the same categories as scenes, with the same ids.
     const tagIds = tagNumbers(options.tagIds ?? []);
-    if ((options.tagIds?.length ?? 0) > 0 && tagIds.length === 0) {
+    const asked = new Set(
+      (options.tagIds ?? []).map((id) => id.trim()).filter((id) => id),
+    );
+    // A category ThePornDB doesn't have matches nothing: with none it knows,
+    // or when all must match, no movie can.
+    if (
+      asked.size > 0 &&
+      (tagIds.length === 0 ||
+        (options.tagMode === 'AND' && tagIds.length < asked.size))
+    ) {
       return { total: 0, movies: [] };
     }
     addTags(params, tagIds, options.tagMode === 'AND');

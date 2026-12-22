@@ -244,6 +244,35 @@ describe('MoviesPageComponent', () => {
     }
   });
 
+  it('keeps each category’s name in its place, past an empty id in the address', async () => {
+    const getMovies = vi.fn().mockReturnValue(of(feed([movie('a')])));
+    const { fixture } = await render(getMovies, { tags: '1,,2', tagNames: 'A,B,C' });
+
+    expect((fixture.componentInstance as any).categories()).toEqual([
+      { id: '1', name: 'A' },
+      { id: '2', name: 'C' },
+    ]);
+  });
+
+  it('takes at most 20 categories, says so, and drops what an older search found', async () => {
+    const getMovies = vi.fn().mockReturnValue(of(feed([movie('a')])));
+    const tags = Array.from({ length: 20 }, (_, i) => String(i + 1)).join(',');
+    const { fixture, root } = await render(getMovies, { tags });
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    const component = fixture.componentInstance as any;
+
+    component.categoryFound.set([{ id: '99', name: 'Extra' }]);
+    component.onCategoriesPicked([...tags.split(','), '99']);
+    fixture.detectChanges();
+    const sent = navigate.mock.lastCall?.[1]?.queryParams as Record<string, string>;
+    expect(sent['tags'].split(',')).toHaveLength(20);
+    expect(sent['tags']).not.toContain('99');
+    expect(root.querySelector('[data-testid="movies-category-limit"]')).toBeTruthy();
+
+    component.onCategorySearched('new words');
+    expect(component.categoryFound()).toEqual([]);
+  });
+
   it('clears the studio and changes the sort in the address', async () => {
     const getMovies = vi.fn().mockReturnValue(of(feed([movie('a')])));
     const { fixture, root } = await render(getMovies, { studio: 'site-1', studioName: 'DBM' });

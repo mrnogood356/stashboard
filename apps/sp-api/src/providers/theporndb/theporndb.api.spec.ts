@@ -654,6 +654,19 @@ describe('ThePornDB catalog (REST)', () => {
     expect(all?.searchParams.get('tags[1139]')).toBe('1139');
     expect(all?.searchParams.get('tag_and')).toBe('1');
 
+    // All must match, and one isn't ThePornDB's: no movie can.
+    fetchMock.mockClear();
+    await expect(
+      adapter.getMovies(tpdb, {
+        page: 1,
+        perPage: 24,
+        sort: 'DATE',
+        tagIds: ['895', 'tag-uuid'],
+        tagMode: 'AND',
+      }),
+    ).resolves.toEqual({ total: 0, movies: [] });
+    expect(fetchMock).not.toHaveBeenCalled();
+
     // Ids of another catalog match nothing here, so nothing is asked.
     fetchMock.mockClear();
     await expect(

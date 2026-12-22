@@ -71,6 +71,12 @@
     </app-filter-chip>
   </div>
 
+  @if (categoryLimitHit()) {
+    <p class="note" role="status" data-testid="movies-category-limit">
+      At most {{ maxCategories }} categories at once: take one off to add another.
+    </p>
+  }
+
   @if (whisparr() === 'UNAVAILABLE' && !loading()) {
     <p class="note" data-testid="movies-whisparr-down">
       Whisparr didn’t answer, so you can’t see or add which movies it has right now.
