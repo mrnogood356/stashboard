@@ -73,8 +73,17 @@ describe('SceneRequestModalComponent', () => {
       getRequestOptions: vi.fn().mockReturnValue(
         of({
           movie: { id: 'movie-1', title: 'Gören', studio: 'DBM Video' },
-          defaults: { monitored: true, searchForMovie: true, qualityProfileId: 3 },
-          rootFolders: [{ id: 1, path: '/data/movies', accessible: true }],
+          defaults: {
+            monitored: true,
+            searchForMovie: true,
+            qualityProfileId: 3,
+            // The movie folder from Settings, not Whisparr's first.
+            rootFolderPath: '/data/movies',
+          },
+          rootFolders: [
+            { id: 1, path: '/data/scenes', accessible: true },
+            { id: 2, path: '/data/movies', accessible: true },
+          ],
           qualityProfiles: [{ id: 3, name: 'Any' }],
           tags: [],
         }),

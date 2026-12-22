@@ -198,6 +198,8 @@ export interface SceneRequestOptions {
     searchForMovie: boolean;
     /** The profile to preselect: the default from Settings, or Whisparr's first. */
     qualityProfileId?: number | null;
+    /** The folder to preselect (a movie's, from Settings); null: Whisparr's first. */
+    rootFolderPath?: string | null;
   };
   rootFolders: SceneRequestOptionsRootFolder[];
   qualityProfiles: SceneRequestOptionsQualityProfile[];
@@ -208,9 +210,13 @@ export interface SceneRequestOptions {
 export interface RequestSettings {
   /** Null: Whisparr's first quality profile. */
   defaultQualityProfileId: number | null;
+  /** The folder a full movie starts from; null: Whisparr's first it can reach. */
+  movieRootFolderPath?: string | null;
   updatedAt: string | null;
   /** Whisparr's profiles to choose from; empty when it can't be asked. */
   qualityProfiles?: SceneRequestOptionsQualityProfile[];
+  /** Whisparr's root folders to choose from; empty when it can't be asked. */
+  rootFolders?: Array<{ path: string; accessible: boolean }>;
   qualityProfilesError?: string | null;
 }
 

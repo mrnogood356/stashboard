@@ -242,9 +242,9 @@ export class BackupService {
         id: 'requests',
         label: 'Requests',
         dto: UpdateRequestSettingsDto,
-        fields: ['defaultQualityProfileId'],
-        // Null is a choice of its own: Whisparr's first profile.
-        nullableFields: ['defaultQualityProfileId'],
+        fields: ['defaultQualityProfileId', 'movieRootFolderPath'],
+        // Null is a choice of its own: Whisparr's first profile or folder.
+        nullableFields: ['defaultQualityProfileId', 'movieRootFolderPath'],
         read: async () => ({ ...(await requests.get()) }),
         write: (values) => requests.update(values),
       }),

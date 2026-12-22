@@ -202,6 +202,7 @@ function setup() {
   const requests = {
     get: jest.fn().mockResolvedValue({
       defaultQualityProfileId: 7,
+      movieRootFolderPath: '/data/movies',
       updatedAt: null,
     }),
     update: jest.fn(),
@@ -287,7 +288,10 @@ describe('BackupService', () => {
     // Only what the page saves: not when it was saved.
     expect(file.settings.appearance).not.toHaveProperty('updatedAt');
     expect(file.settings.logs).toEqual({ level: 'info', fileEnabled: true });
-    expect(file.settings.requests).toEqual({ defaultQualityProfileId: 7 });
+    expect(file.settings.requests).toEqual({
+      defaultQualityProfileId: 7,
+      movieRootFolderPath: '/data/movies',
+    });
     expect(file.settings.follows).toEqual({
       follows: [expect.objectContaining({ entityId: 'p1', autoRequest: true })],
     });
@@ -356,13 +360,18 @@ describe('BackupService', () => {
     // The file was made with no default: Whisparr's first profile …
     requests.get.mockResolvedValueOnce({
       defaultQualityProfileId: null,
+      movieRootFolderPath: null,
       updatedAt: null,
     });
     const file = await service.export(false);
-    expect(file.settings.requests).toEqual({ defaultQualityProfileId: null });
-    // … and this server has profile 7.
+    expect(file.settings.requests).toEqual({
+      defaultQualityProfileId: null,
+      movieRootFolderPath: null,
+    });
+    // … and this server has profile 7 and a movie folder.
     requests.get.mockResolvedValue({
       defaultQualityProfileId: 7,
+      movieRootFolderPath: '/data/movies',
       updatedAt: null,
     });
 
@@ -370,6 +379,7 @@ describe('BackupService', () => {
 
     expect(requests.update).toHaveBeenCalledWith({
       defaultQualityProfileId: null,
+      movieRootFolderPath: null,
     });
   });
 

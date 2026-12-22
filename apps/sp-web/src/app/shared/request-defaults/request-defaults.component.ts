@@ -12,6 +12,12 @@ interface ProfileOption {
   label: string;
 }
 
+interface FolderOption {
+  value: string | null;
+  label: string;
+  disabled?: boolean;
+}
+
 /**
  * Whisparr's "Requests" settings, under its integration card: the quality
  * profile the Want sheet starts from, and that Following's automatic requests
@@ -33,6 +39,8 @@ export class RequestDefaultsComponent implements OnInit, OnChanges {
   protected readonly profilesError = signal<string | null>(null);
   protected readonly options = signal<ProfileOption[]>([]);
   protected readonly selected = signal<number | null>(null);
+  protected readonly folderOptions = signal<FolderOption[]>([]);
+  protected readonly selectedFolder = signal<string | null>(null);
   private loadSub: Subscription | null = null;
 
   /**
@@ -66,6 +74,14 @@ export class RequestDefaultsComponent implements OnInit, OnChanges {
             ? settings.defaultQualityProfileId
             : null,
         );
+        const folders = settings.rootFolders ?? [];
+        this.folderOptions.set(folderOptionsFor(folders));
+        // A folder Whisparr no longer has shows as its first, which is what's used.
+        this.selectedFolder.set(
+          folders.some((folder) => folder.path === settings.movieRootFolderPath)
+            ? (settings.movieRootFolderPath ?? null)
+            : null,
+        );
         this.profilesError.set(settings.qualityProfilesError ?? null);
         this.loaded.set(true);
       },
@@ -77,7 +93,7 @@ export class RequestDefaultsComponent implements OnInit, OnChanges {
     const before = this.selected();
     this.selected.set(value);
     this.saving.set(true);
-    this.api.saveRequestSettings(value).subscribe({
+    this.api.saveRequestSettings({ defaultQualityProfileId: value }).subscribe({
       next: () => {
         this.saving.set(false);
         this.notifications.success('Default quality profile saved.');
@@ -89,6 +105,36 @@ export class RequestDefaultsComponent implements OnInit, OnChanges {
       },
     });
   }
+
+  protected saveFolder(value: string | null): void {
+    const before = this.selectedFolder();
+    this.selectedFolder.set(value);
+    this.saving.set(true);
+    this.api.saveRequestSettings({ movieRootFolderPath: value }).subscribe({
+      next: () => {
+        this.saving.set(false);
+        this.notifications.success('Default folder for movies saved.');
+      },
+      error: () => {
+        this.saving.set(false);
+        this.selectedFolder.set(before);
+        this.notifications.error('Couldn’t save the default folder for movies.');
+      },
+    });
+  }
+}
+
+/** The folder full movies go to (issue #193): any of Whisparr's root folders. */
+function folderOptionsFor(folders: Array<{ path: string; accessible: boolean }>): FolderOption[] {
+  const first = folders.find((folder) => folder.accessible);
+  return [
+    { value: null, label: first ? `Whisparr’s first (${first.path})` : 'Whisparr’s first' },
+    ...folders.map((folder) => ({
+      value: folder.path,
+      label: folder.accessible ? folder.path : `${folder.path} (unavailable)`,
+      disabled: !folder.accessible,
+    })),
+  ];
 }
 
 function optionsFor(profiles: SceneRequestOptionsQualityProfile[]): ProfileOption[] {

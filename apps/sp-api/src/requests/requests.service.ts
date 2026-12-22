@@ -27,6 +27,7 @@ import { RequestOptionsDto } from './dto/request-options.dto';
 import type { RequestSettingsWithProfilesResponse } from './dto/request-settings.dto';
 import {
   RequestSettingsService,
+  startingMovieRootFolder,
   startingQualityProfileId,
 } from './request-settings.service';
 import {
@@ -228,10 +229,13 @@ export class RequestsService {
    * starts from. Refused when there's no folder Whisparr can reach or no
    * quality profile. Scenes and movies (issue #193) both use these.
    */
-  async loadWhisparrChoices(whisparrConfig: {
-    baseUrl: string;
-    apiKey: string | null;
-  }): Promise<Omit<RequestOptionsDto, 'scene'>> {
+  async loadWhisparrChoices(
+    whisparrConfig: {
+      baseUrl: string;
+      apiKey: string | null;
+    },
+    kind: 'scene' | 'movie' = 'scene',
+  ): Promise<Omit<RequestOptionsDto, 'scene'>> {
     const [rootFolders, qualityProfiles, tags, settings] = await Promise.all([
       this.whisparrAdapter.getRootFolders(whisparrConfig),
       this.whisparrAdapter.getQualityProfiles(whisparrConfig),
@@ -259,6 +263,10 @@ export class RequestsService {
           qualityProfiles,
           settings.defaultQualityProfileId,
         ),
+        rootFolderPath:
+          kind === 'movie'
+            ? startingMovieRootFolder(rootFolders, settings.movieRootFolderPath)
+            : null,
       },
       rootFolders,
       qualityProfiles,
@@ -495,17 +503,24 @@ export class RequestsService {
     const settings = await this.requestSettings.get();
     try {
       const whisparrConfig = await this.getWhisparrConfig();
-      const qualityProfiles =
-        await this.whisparrAdapter.getQualityProfiles(whisparrConfig);
+      const [qualityProfiles, rootFolders] = await Promise.all([
+        this.whisparrAdapter.getQualityProfiles(whisparrConfig),
+        this.whisparrAdapter.getRootFolders(whisparrConfig),
+      ]);
       return {
         ...settings,
         qualityProfiles: qualityProfiles.map(({ id, name }) => ({ id, name })),
+        rootFolders: rootFolders.map(({ path, accessible }) => ({
+          path,
+          accessible,
+        })),
         qualityProfilesError: null,
       };
     } catch (error) {
       return {
         ...settings,
         qualityProfiles: [],
+        rootFolders: [],
         qualityProfilesError:
           error instanceof Error
             ? error.message

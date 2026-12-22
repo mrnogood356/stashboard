@@ -99,13 +99,56 @@ describe('RequestDefaultsComponent', () => {
     );
 
     component.save(4);
-    expect(save).toHaveBeenCalledWith(4);
+    expect(save).toHaveBeenCalledWith({ defaultQualityProfileId: 4 });
     expect(component.selected()).toBe(4);
     expect(notifications.success).toHaveBeenCalled();
 
     save.mockReturnValue(throwError(() => new Error('down')));
     component.save(1);
     expect(component.selected()).toBe(4);
+    expect(notifications.error).toHaveBeenCalled();
+  });
+
+  it('offers Whisparr’s folders for movies, and saves the one picked on its own', async () => {
+    const save = vi.fn().mockReturnValue(of({}));
+    const { component, notifications } = await create(
+      {
+        defaultQualityProfileId: 4,
+        movieRootFolderPath: '/data/movies',
+        updatedAt: null,
+        qualityProfiles: profiles,
+        rootFolders: [
+          { path: '/data/scenes', accessible: true },
+          { path: '/data/movies', accessible: true },
+          { path: '/data/offline', accessible: false },
+        ],
+      },
+      save,
+    );
+
+    expect(
+      component
+        .folderOptions()
+        .map((option: { label: string; disabled?: boolean }) => [
+          option.label,
+          option.disabled ?? false,
+        ]),
+    ).toEqual([
+      ['Whisparr’s first (/data/scenes)', false],
+      ['/data/scenes', false],
+      ['/data/movies', false],
+      ['/data/offline (unavailable)', true],
+    ]);
+    expect(component.selectedFolder()).toBe('/data/movies');
+
+    component.saveFolder(null);
+    expect(save).toHaveBeenCalledWith({ movieRootFolderPath: null });
+    expect(component.selectedFolder()).toBeNull();
+    expect(notifications.success).toHaveBeenCalledWith('Default folder for movies saved.');
+
+    save.mockReturnValue(throwError(() => new Error('down')));
+    component.saveFolder('/data/scenes');
+    expect(component.selectedFolder()).toBeNull();
     expect(notifications.error).toHaveBeenCalled();
   });
 

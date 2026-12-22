@@ -293,6 +293,7 @@ export class SceneRequestModalComponent implements OnChanges, OnDestroy {
             monitored: options.defaults.monitored,
             searchForMovie: options.defaults.searchForMovie,
             rootFolderPath:
+              options.defaults.rootFolderPath ??
               options.rootFolders.find((folder) => folder.accessible)?.path ??
               options.rootFolders[0]?.path ??
               '',

@@ -91,7 +91,10 @@ export class MoviesService {
     );
     return {
       movie: { id: movie.id, title: movie.title, studio: movie.studioName },
-      ...(await this.requestsService.loadWhisparrChoices(whisparrConfig)),
+      ...(await this.requestsService.loadWhisparrChoices(
+        whisparrConfig,
+        'movie',
+      )),
     };
   }
 

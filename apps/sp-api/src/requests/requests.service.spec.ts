@@ -162,6 +162,7 @@ describe('RequestsService', () => {
         monitored: true,
         searchForMovie: true,
         qualityProfileId: 10,
+        rootFolderPath: null,
       },
       rootFolders: [
         { id: 1, path: '/media/a', accessible: false },
@@ -220,8 +221,12 @@ describe('RequestsService', () => {
 
   it('lists Whisparr’s profiles for Settings, and says why when it can’t', async () => {
     getQualityProfilesMock.mockResolvedValue([{ id: 4, name: 'HD-1080p' }]);
+    getRootFoldersMock.mockResolvedValue([
+      { id: 2, path: '/data/movies', accessible: true, freeSpace: 1 },
+    ]);
     await expect(service.getRequestSettings()).resolves.toMatchObject({
       qualityProfiles: [{ id: 4, name: 'HD-1080p' }],
+      rootFolders: [{ path: '/data/movies', accessible: true }],
       qualityProfilesError: null,
     });
 
@@ -232,6 +237,51 @@ describe('RequestsService', () => {
     const off = await service.getRequestSettings();
     expect(off.qualityProfiles).toEqual([]);
     expect(off.qualityProfilesError).toContain('disabled');
+  });
+
+  it('starts a movie in the movie folder from Settings while Whisparr can reach it', async () => {
+    getRootFoldersMock.mockResolvedValue([
+      { id: 1, path: '/data/scenes', accessible: true },
+      { id: 2, path: '/data/movies', accessible: true },
+      { id: 3, path: '/data/offline', accessible: false },
+    ]);
+    getQualityProfilesMock.mockResolvedValue([{ id: 10, name: 'Default' }]);
+    getTagsMock.mockResolvedValue([]);
+    const settings = requestSettings.get as jest.Mock;
+    const config = { baseUrl: 'http://whisparr.local', apiKey: 'k' };
+
+    settings.mockResolvedValueOnce({
+      defaultQualityProfileId: null,
+      movieRootFolderPath: '/data/movies',
+      updatedAt: null,
+    });
+    expect(
+      (await service.loadWhisparrChoices(config, 'movie')).defaults
+        .rootFolderPath,
+    ).toBe('/data/movies');
+
+    // Scenes keep Whisparr's first.
+    settings.mockResolvedValueOnce({
+      defaultQualityProfileId: null,
+      movieRootFolderPath: '/data/movies',
+      updatedAt: null,
+    });
+    expect(
+      (await service.loadWhisparrChoices(config)).defaults.rootFolderPath,
+    ).toBeNull();
+
+    // A folder Whisparr can't reach, or no longer has, isn't preselected.
+    for (const gone of ['/data/offline', '/data/removed']) {
+      settings.mockResolvedValueOnce({
+        defaultQualityProfileId: null,
+        movieRootFolderPath: gone,
+        updatedAt: null,
+      });
+      expect(
+        (await service.loadWhisparrChoices(config, 'movie')).defaults
+          .rootFolderPath,
+      ).toBeNull();
+    }
   });
 
   it('throws when there are no accessible root folders', async () => {

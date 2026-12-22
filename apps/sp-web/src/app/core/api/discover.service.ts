@@ -154,8 +154,11 @@ export class DiscoverService {
     return this.http.get<RequestSettings>('/api/requests/settings');
   }
 
-  saveRequestSettings(defaultQualityProfileId: number | null): Observable<RequestSettings> {
-    return this.http.put<RequestSettings>('/api/requests/settings', { defaultQualityProfileId });
+  /** Saves only what's given: each default is saved on its own. */
+  saveRequestSettings(
+    changes: Partial<Pick<RequestSettings, 'defaultQualityProfileId' | 'movieRootFolderPath'>>,
+  ): Observable<RequestSettings> {
+    return this.http.put<RequestSettings>('/api/requests/settings', changes);
   }
 
   getSceneRequestOptions(stashId: string): Observable<SceneRequestOptions> {

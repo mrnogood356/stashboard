@@ -692,6 +692,9 @@ model RequestSettings {
   /// The Whisparr quality profile a request starts from (the Want sheet,
   /// and Following's automatic requests). Null: Whisparr's first profile.
   defaultQualityProfileId Int?
+  /// The Whisparr root folder a full movie (ThePornDB, issue #193) starts
+  /// from. Null: Whisparr's first folder it can reach, as for scenes.
+  movieRootFolderPath     String?
   createdAt               DateTime @default(now())
   updatedAt               DateTime @updatedAt
 }
