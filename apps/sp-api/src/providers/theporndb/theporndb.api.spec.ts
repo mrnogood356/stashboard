@@ -868,6 +868,67 @@ describe('ThePornDB catalog (REST)', () => {
     expect(runtimeHealthService.recordFailure).toHaveBeenCalled();
   });
 
+  it('checks a listed page against the library from the list, without a request per scene', async () => {
+    const ids = Array.from(
+      { length: 24 },
+      (_, index) =>
+        `00000000-0000-4000-8000-0000000000${String(index).padStart(2, '0')}`,
+    );
+    routes['/scenes'] = () =>
+      json(
+        page(
+          ids.map((id) => sceneRow({ id })),
+          { total: 24 },
+        ),
+      );
+    const unlisted = '11111111-1111-4111-8111-111111111111';
+    routes[`/scenes/${unlisted}`] = () =>
+      json({ data: sceneRow({ id: unlisted }) });
+
+    await adapter.getScenesBySort({
+      ...tpdb,
+      page: 1,
+      perPage: 24,
+      sort: 'DATE',
+    });
+    fetchMock.mockClear();
+    const keys = await adapter.getFingerprintKeysByIds(tpdb, [
+      ...ids,
+      unlisted,
+    ]);
+
+    // Only the scene no list showed is asked for: 24 scenes no longer take
+    // 24 requests, past ThePornDB's 15 per 10 seconds (issue #182).
+    expect(asked().map((url) => url.pathname)).toEqual([`/scenes/${unlisted}`]);
+    expect(keys.get(ids[0])).toEqual(keys.get(unlisted));
+    expect(keys.get(ids[0])?.length).toBeGreaterThan(0);
+  });
+
+  it('asks for a listed scene’s fingerprints again once they’re half an hour old', async () => {
+    routes['/scenes'] = () => json(page([sceneRow()]));
+    routes[`/scenes/${SCENE_ID}`] = () => json({ data: sceneRow() });
+    const start = Date.now();
+    const now = jest.spyOn(Date, 'now').mockReturnValue(start);
+    try {
+      await adapter.getScenesBySort({
+        ...tpdb,
+        page: 1,
+        perPage: 24,
+        sort: 'DATE',
+      });
+      now.mockReturnValue(start + 31 * 60_000);
+      fetchMock.mockClear();
+
+      await adapter.getFingerprintKeysByIds(tpdb, [SCENE_ID]);
+
+      expect(asked().map((url) => url.pathname)).toEqual([
+        `/scenes/${SCENE_ID}`,
+      ]);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('keeps a scene for half an hour, but a list only for minutes', async () => {
     routes[`/scenes/${SCENE_ID}`] = () => json({ data: sceneRow() });
     routes['/tags'] = () => json(page([{ id: 1139, name: 'Pegging' }]));
