@@ -1,7 +1,15 @@
 import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { Subject, Subscription, debounceTime, distinctUntilChanged, switchMap, of } from 'rxjs';
+import {
+  Subject,
+  Subscription,
+  debounceTime,
+  distinctUntilChanged,
+  map,
+  of,
+  switchMap,
+} from 'rxjs';
 import { catchError } from 'rxjs/operators';
 import { DiscoverService } from '../../core/api/discover.service';
 import { MoviesService } from '../../core/api/movies.service';
@@ -140,13 +148,25 @@ export class MoviesPageComponent implements OnInit {
             return of([]);
           }
           this.categorySearching.set(true);
-          return this.discover.searchSceneTags(term, 'THEPORNDB').pipe(catchError(() => of([])));
+          return this.discover.searchSceneTags(term, 'THEPORNDB').pipe(
+            catchError(() => of([])),
+            map((tags) => ({ term, tags })),
+          );
         }),
         takeUntilDestroyed(this.destroyRef),
       )
-      .subscribe((tags) => {
+      .subscribe((answer) => {
+        // An answer for words no longer typed (it came back while the new
+        // words waited their pause) isn't shown.
+        if (!Array.isArray(answer)) {
+          if (answer.term.trim() !== this.categoryTerm().trim()) {
+            return;
+          }
+          this.categoryFound.set(answer.tags.map((tag) => ({ id: tag.id, name: tag.name })));
+        } else {
+          this.categoryFound.set([]);
+        }
         this.categorySearching.set(false);
-        this.categoryFound.set(tags.map((tag) => ({ id: tag.id, name: tag.name })));
       });
     this.destroyRef.onDestroy(() => this.request?.unsubscribe());
   }

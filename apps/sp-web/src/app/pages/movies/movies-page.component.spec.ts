@@ -1,7 +1,7 @@
 import { Component, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
-import { BehaviorSubject, of, throwError } from 'rxjs';
+import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HttpErrorResponse } from '@angular/common/http';
 import { DiscoverService } from '../../core/api/discover.service';
@@ -271,6 +271,28 @@ describe('MoviesPageComponent', () => {
 
     component.onCategorySearched('new words');
     expect(component.categoryFound()).toEqual([]);
+  });
+
+  it('doesn’t show an answer for words no longer typed', async () => {
+    vi.useFakeTimers();
+    try {
+      const answer = new Subject<Array<{ id: string; name: string }>>();
+      const searchSceneTags = vi.fn().mockReturnValue(answer.asObservable());
+      const getMovies = vi.fn().mockReturnValue(of(feed([movie('a')])));
+      const { fixture } = await render(getMovies, {}, searchSceneTags);
+      const component = fixture.componentInstance as any;
+
+      component.onCategorySearched('old');
+      vi.advanceTimersByTime(300);
+      expect(searchSceneTags).toHaveBeenCalledWith('old', 'THEPORNDB');
+      // New words are typed; the old search answers during their pause.
+      component.onCategorySearched('new');
+      answer.next([{ id: '1', name: 'Old match' }]);
+
+      expect(component.categoryFound()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('clears the studio and changes the sort in the address', async () => {
