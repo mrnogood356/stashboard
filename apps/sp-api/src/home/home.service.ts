@@ -93,6 +93,10 @@ import {
   type LegacyHomeRailHybridSceneConfig,
   type LegacyHomeRailLibraryAvailability,
 } from './home-rail-hybrid.internal';
+import {
+  type CatalogProviderKey,
+  isCatalogProviderIntegrationType,
+} from '../providers/catalog/catalog-provider.util';
 
 type HomeRailStoredSceneConfig =
   HomeRailSceneConfigDto | LegacyHomeRailHybridSceneConfig;
@@ -197,6 +201,7 @@ const DEFAULT_HOME_RAILS: Array<{
     source: HomeRailSource.STASHDB,
     contentType: HomeRailContentType.SCENES,
     config: {
+      catalog: null,
       sort: 'DATE',
       direction: 'DESC',
       favorites: 'STUDIO',
@@ -217,6 +222,7 @@ const DEFAULT_HOME_RAILS: Array<{
     source: HomeRailSource.STASHDB,
     contentType: HomeRailContentType.SCENES,
     config: {
+      catalog: null,
       sort: 'DATE',
       direction: 'DESC',
       favorites: 'PERFORMER',
@@ -1604,8 +1610,14 @@ export class HomeService {
       record.limit,
       fallbackConfig?.limit ?? HOME_RAIL_SCENE_LIMIT_DEFAULT,
     );
+    const catalog = isCatalogProviderIntegrationType(
+      typeof record.catalog === 'string' ? record.catalog : null,
+    )
+      ? (String(record.catalog).trim().toUpperCase() as CatalogProviderKey)
+      : null;
 
     return {
+      catalog,
       sort,
       direction,
       favorites,
@@ -1623,6 +1635,7 @@ export class HomeService {
     fallback: Partial<HomeRailStoredSceneConfig> | null,
   ): HomeRailStashSceneConfigDto {
     this.ensureNullishField(record.favorites, 'favorites', 'STASH');
+    this.ensureNullishField(record.catalog, 'catalog', 'STASH');
     this.ensureNullishField(
       record.stashdbFavorites,
       'stashdbFavorites',

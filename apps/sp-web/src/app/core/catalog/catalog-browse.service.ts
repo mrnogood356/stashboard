@@ -19,6 +19,8 @@ export interface CatalogBrowseProviders {
 const STORAGE_KEY = 'stashboard.browseProvider';
 /** Pages that follow the catalog switch (StashDB, FansDB, JAVStash, ThePornDB). */
 const LIST_ROUTE = /^\/(scenes|performers|studios)(\/|$)/;
+/** Home, which never takes a catalog from its address. */
+const HOME_ROUTE = /^\/home(\/|$)/;
 /** Pages that inherit the provider of the page they were opened from. */
 const DETAIL_ROUTE = /^\/(scene|performer|studio)\//;
 
@@ -110,6 +112,10 @@ export class CatalogBrowseService {
     previous: CatalogProviderKey | null,
   ): CatalogProviderKey | null {
     const [path, query = ''] = url.split('?', 2);
+    if (HOME_ROUTE.test(path)) {
+      // Home rows pick their own catalog; the rest of Home uses the instance's.
+      return null;
+    }
     const explicit = new URLSearchParams(query).get('provider')?.toUpperCase();
     if (isCatalogProviderType(explicit)) {
       return explicit;

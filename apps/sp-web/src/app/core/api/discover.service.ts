@@ -1,4 +1,4 @@
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import {
@@ -88,6 +88,8 @@ export class DiscoverService {
     showHidden?: boolean,
     /** Text to find in scene titles and details (Search's "See all"). */
     query?: string,
+    /** A catalog to ask instead of the page's (a Home row's own catalog). */
+    catalog?: CatalogProviderType | null,
   ): Observable<ScenesFeedResponse> {
     let params = new HttpParams().set('page', page.toString()).set('perPage', perPage.toString());
 
@@ -124,12 +126,22 @@ export class DiscoverService {
       params = params.set('showHidden', '1');
     }
 
-    return this.http.get<ScenesFeedResponse>('/api/scenes', { params });
+    return this.http.get<ScenesFeedResponse>('/api/scenes', {
+      params,
+      headers: catalogHeaders(catalog),
+    });
   }
 
-  searchSceneTags(query: string): Observable<SceneTagOption[]> {
+  /** Categories by name; in `catalog` when given, else the page's catalog. */
+  searchSceneTags(
+    query: string,
+    catalog?: CatalogProviderType | null,
+  ): Observable<SceneTagOption[]> {
     const params = new HttpParams().set('query', query);
-    return this.http.get<SceneTagOption[]>('/api/scenes/tags', { params });
+    return this.http.get<SceneTagOption[]>('/api/scenes/tags', {
+      params,
+      headers: catalogHeaders(catalog),
+    });
   }
 
   getSceneDetails(stashId: string): Observable<SceneDetails> {
@@ -275,10 +287,15 @@ export class DiscoverService {
     );
   }
 
-  searchPerformerStudios(query: string): Observable<PerformerStudioOption[]> {
+  /** Studios by name; in `catalog` when given, else the page's catalog. */
+  searchPerformerStudios(
+    query: string,
+    catalog?: CatalogProviderType | null,
+  ): Observable<PerformerStudioOption[]> {
     const params = new HttpParams().set('query', query);
     return this.http.get<PerformerStudioOption[]>('/api/performers/studios', {
       params,
+      headers: catalogHeaders(catalog),
     });
   }
 
@@ -338,4 +355,12 @@ export class DiscoverService {
 /** The catalog header for one request; the interceptor keeps it. */
 function providerHeader(provider: CatalogProviderType | null | undefined): Record<string, string> {
   return provider ? { 'X-Catalog-Provider': provider } : {};
+}
+
+/**
+ * Names the catalog a request is for; the catalog interceptor leaves a
+ * request that names one alone. None: the page's catalog.
+ */
+function catalogHeaders(catalog: CatalogProviderType | null | undefined): HttpHeaders | undefined {
+  return catalog ? new HttpHeaders({ 'X-Catalog-Provider': catalog }) : undefined;
 }

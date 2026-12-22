@@ -1,4 +1,9 @@
-import { isCatalogProviderType } from '../../core/api/integrations.types';
+import {
+  type CatalogProviderType,
+  integrationLabel,
+  isCatalogProviderType,
+} from '../../core/api/integrations.types';
+import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
 import { HideOwnedService, isOwned } from '../../core/preferences/hide-owned.service';
 import { ImageObscurationToggleComponent } from '../../shared/image-obscuration-toggle/image-obscuration-toggle.component';
 import { Observable } from 'rxjs';
@@ -27,7 +32,7 @@ import {
   Subscription,
   catchError,
   debounceTime,
-  distinctUntilChanged,
+  filter,
   finalize,
   forkJoin,
   map,
@@ -291,11 +296,35 @@ export class HomePageComponent implements OnInit, OnDestroy {
   protected readonly stashSortOptions = HomePageComponent.STASH_SORT_OPTIONS;
   protected readonly directionOptions = HomePageComponent.DIRECTION_OPTIONS;
   protected readonly sourceOptions = HomePageComponent.SOURCE_OPTIONS;
+  private readonly catalogBrowse = inject(CatalogBrowseService);
+  /**
+   * Which catalog a catalog row shows: the main one (MAIN) or another that's
+   * ready to browse.
+   */
+  protected readonly catalogOptions = computed<Array<{ value: string; label: string }>>(() => {
+    const instance = this.catalogBrowse.instanceKey();
+    // A row saved on one catalog by name keeps it, even the main one's: that
+    // stays put if the main catalog changes, unlike "Main catalog".
+    const saved = this.railForm()?.catalog ?? null;
+    const options = [
+      { value: 'MAIN', label: `Main catalog (${this.catalogBrowse.instanceLabel()})` },
+      ...this.catalogBrowse
+        .options()
+        .filter((option) => option.key !== instance || option.key === saved)
+        .map((option) => ({ value: option.key, label: option.label })),
+    ];
+    if (saved && !options.some((option) => option.value === saved)) {
+      options.push({ value: saved, label: integrationLabel(saved) });
+    }
+    return options;
+  });
   protected readonly favoritesOptions = HomePageComponent.FAVORITES_OPTIONS;
   protected readonly tagMatchOptions = HomePageComponent.TAG_MATCH_OPTIONS;
 
   ngOnInit(): void {
     this.runtimeHealthService.ensureStarted();
+    // Which catalogs a row can show.
+    this.catalogBrowse.ensureLoaded();
     this.setupTagSearch();
     this.setupStudioSearch();
     this.loadHome();
@@ -549,6 +578,7 @@ export class HomePageComponent implements OnInit, OnDestroy {
             queueMicrotask(() => this.loadHome());
             return EMPTY;
           }
+          this.forgetMovedRows(rails);
           this.railConfigs.set(rails);
           writeUserCache(this.cacheUser(), HOME_CACHE_RAILS_KEY, rails);
           // Keep last visit's items until each rail's fresh ones arrive.
@@ -740,6 +770,7 @@ export class HomePageComponent implements OnInit, OnDestroy {
   protected onRowsChanged(rows: HomeRailConfig[]): void {
     this.rowEdits++;
     const sorted = this.sortRails(rows);
+    this.forgetMovedRows(sorted);
     this.railConfigs.set(sorted);
     writeUserCache(this.cacheUser(), HOME_CACHE_RAILS_KEY, sorted);
     // Rows that just appeared (added or turned on) load their scenes now.
@@ -760,16 +791,19 @@ export class HomePageComponent implements OnInit, OnDestroy {
     if (!before) {
       return;
     }
+    if (this.rowScope(before) !== this.rowScope(row)) {
+      // Moved to another catalog (in another browser): its scenes go.
+      this.forgetRowItems(row.id);
+      if (row.enabled) {
+        this.startRowLoad(row);
+      }
+      return;
+    }
     if (chosenRowSort(before) !== chosenRowSort(row)) {
       // The old scenes are in the old order: drop them, here and in the saved
       // copy, so the row waits for the new order and a failed load shows its
       // error instead of them, now or on a later visit.
-      this.railItemsById.update((current) => {
-        const next = { ...current };
-        delete next[row.id];
-        return next;
-      });
-      removeUserCache(this.cacheUser(), homeCacheItemsKey(row.id));
+      this.forgetRowItems(row.id);
     }
     if (rowLimit(before) !== rowLimit(row) || chosenRowSort(before) !== chosenRowSort(row)) {
       this.startRowLoad(row);
@@ -840,8 +874,9 @@ export class HomePageComponent implements OnInit, OnDestroy {
     this.railFormSaving.set(true);
     this.railFormError.set(null);
 
-    const request$ = this.editingRailId()
-      ? this.homeService.updateRail(this.editingRailId() as string, payload)
+    const editingId = this.editingRailId();
+    const request$ = editingId
+      ? this.homeService.updateRail(editingId, payload)
       : this.homeService.createRail(payload);
 
     this.railFormMutationSubscription = request$
@@ -879,6 +914,40 @@ export class HomePageComponent implements OnInit, OnDestroy {
     this.railForm.update((current) => (current ? { ...current, [field]: value } : current));
   }
 
+  /**
+   * Picks the catalog a catalog row shows. Categories and studios belong to
+   * one catalog, so the ones picked go.
+   */
+  protected updateRailCatalog(value: string): void {
+    const catalog = isCatalogProviderType(value) ? value : null;
+    this.railForm.update((current) =>
+      current && current.catalog !== catalog
+        ? { ...current, catalog, selectedTags: [], selectedStudios: [] }
+        : current,
+    );
+    this.formTagSelectedIdsModel.set([]);
+    this.formStudioSelectedIdsModel.set([]);
+    this.tagOptions.set([]);
+    this.studioOptions.set([]);
+    this.rebuildRailFormTagSelectOptions([]);
+    this.rebuildRailFormStudioSelectOptions([]);
+    // Search what was typed again, in the new catalog.
+    this.tagSearchTerms.next(this.tagSearchTerm());
+    this.studioSearchTerms.next(this.studioSearchTerm());
+  }
+
+  /** A row's scene links open the scene in the catalog it came from. */
+  protected sceneLinkParams(item: HomeRailItem): Record<string, string> | null {
+    if (!this.isInternalSceneRoute(item)) {
+      return null;
+    }
+    const params: Record<string, string> = { returnTo: this.currentRouteUrl() };
+    if (item.source !== 'STASH' && item.source !== this.catalogBrowse.instanceKey()) {
+      params['provider'] = item.source;
+    }
+    return params;
+  }
+
   protected updateRailSource(nextSource: HomeRailSource): void {
     this.railForm.update((current) => {
       if (!current) {
@@ -893,6 +962,7 @@ export class HomePageComponent implements OnInit, OnDestroy {
         return {
           ...current,
           source: 'STASH',
+          catalog: null,
           sort: 'CREATED_AT',
           titleQuery: '',
           favorites: 'NONE',
@@ -923,8 +993,13 @@ export class HomePageComponent implements OnInit, OnDestroy {
     this.formStudioSelectedIdsModel.set(
       updatedForm?.selectedStudios.map((studio) => studio.id) ?? [],
     );
-    this.rebuildRailFormTagSelectOptions(this.tagOptions());
-    this.rebuildRailFormStudioSelectOptions(this.studioOptions());
+    // The last search's results came from the other source.
+    this.tagOptions.set([]);
+    this.studioOptions.set([]);
+    this.rebuildRailFormTagSelectOptions([]);
+    this.rebuildRailFormStudioSelectOptions([]);
+    this.tagSearchTerms.next(this.tagSearchTerm());
+    this.studioSearchTerms.next(this.studioSearchTerm());
   }
 
   protected onRailFormTagSelectionChanged(nextValue: string[] | null): void {
@@ -1250,6 +1325,11 @@ export class HomePageComponent implements OnInit, OnDestroy {
         rail.config.tagIds.length > 0 ? (rail.config.tagMode ?? 'OR') : undefined,
         rail.config.favorites ?? undefined,
         rail.config.studioIds,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        this.rowCatalog(rail),
       )
       .pipe(
         map((response): RailLoadResult => ({
@@ -1291,9 +1371,16 @@ export class HomePageComponent implements OnInit, OnDestroy {
 
     if (rail.source === 'STASHDB') {
       const chosen = catalogSortFor(chosenRowSort(rail));
+      // A main row opens on the main catalog, not whichever Browse remembers,
+      // so its link waits until the main catalog is known.
+      const catalog = this.rowCatalog(rail) ?? this.catalogBrowse.instanceKey();
+      if (!catalog) {
+        return null;
+      }
       return {
         path: '/scenes',
         queryParams: {
+          ...(catalog ? { provider: catalog } : {}),
           ...this.buildDiscoverySeeAllQueryParams(rail.config),
           ...(chosen ? { sort: chosen.sort, dir: chosen.direction } : {}),
         },
@@ -1414,6 +1501,55 @@ export class HomePageComponent implements OnInit, OnDestroy {
     });
   }
 
+  /** The catalog a catalog row shows, when it's not the main one. */
+  /**
+   * Rows whose scenes now come from somewhere else (another catalog, saved
+   * here or in another browser) drop the old scenes, even if their reload fails.
+   */
+  private forgetMovedRows(rails: HomeRailConfig[]): void {
+    const before = new Map(this.railConfigs().map((rail) => [rail.id, rail]));
+    for (const rail of rails) {
+      const previous = before.get(rail.id);
+      if (previous && this.rowScope(previous) !== this.rowScope(rail)) {
+        this.forgetRowItems(rail.id);
+      }
+    }
+  }
+
+  /**
+   * Drops a row's scenes and error, here and in the saved copy, so it loads
+   * afresh and a failed load shows its error. A reload of the row still on
+   * its way can't put them back.
+   */
+  private forgetRowItems(id: string): void {
+    this.rowLoadSubscriptions.get(id)?.unsubscribe();
+    this.rowLoadSubscriptions.delete(id);
+    this.railLoads.set(id, (this.railLoads.get(id) ?? 0) + 1);
+    this.railItemsById.update((current) => {
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+    this.railErrorsById.update((current) => {
+      if (!(id in current)) {
+        return current;
+      }
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+    removeUserCache(this.cacheUser(), homeCacheItemsKey(id));
+  }
+
+  /** Where a row's scenes come from: the library or one catalog. */
+  private rowScope(rail: HomeRailConfig): string {
+    return rail.source === 'STASH' ? 'STASH' : (this.rowCatalog(rail) ?? 'MAIN');
+  }
+
+  private rowCatalog(rail: HomeRailConfig): CatalogProviderType | null {
+    return this.isStashdbConfig(rail.config) ? (rail.config.catalog ?? null) : null;
+  }
+
   private buildFormFromRail(rail: HomeRailConfig): HomeRailFormDraft {
     const config = rail.config;
     return {
@@ -1421,6 +1557,7 @@ export class HomePageComponent implements OnInit, OnDestroy {
       subtitle: rail.subtitle ?? '',
       enabled: rail.enabled,
       source: rail.source,
+      catalog: this.isStashdbConfig(config) ? (config.catalog ?? null) : null,
       sort: config.sort,
       direction: config.direction,
       titleQuery: this.isStashConfig(config) ? (config.titleQuery ?? '') : '',
@@ -1453,6 +1590,7 @@ export class HomePageComponent implements OnInit, OnDestroy {
       subtitle: '',
       enabled: true,
       source: 'STASHDB',
+      catalog: null,
       sort: HomePageComponent.DEFAULT_SORT,
       direction: HomePageComponent.DEFAULT_DIRECTION,
       titleQuery: '',
@@ -1503,6 +1641,7 @@ export class HomePageComponent implements OnInit, OnDestroy {
       subtitle: form.subtitle.trim() || null,
       enabled: form.enabled,
       config: {
+        catalog: form.catalog,
         sort: form.sort,
         direction: form.direction,
         favorites: form.favorites === 'NONE' ? null : form.favorites,
@@ -1525,10 +1664,9 @@ export class HomePageComponent implements OnInit, OnDestroy {
   private setupTagSearch(): void {
     this.tagSearchSubscription = this.tagSearchTerms
       .pipe(
-        map((value) => value.trim()),
+        map((value) => ({ query: value.trim(), scope: this.railSearchScope() })),
         debounceTime(HomePageComponent.SEARCH_DEBOUNCE_MS),
-        distinctUntilChanged(),
-        switchMap((query) => {
+        switchMap(({ query, scope }) => {
           if (!query) {
             this.tagOptions.set([]);
             this.tagSearchError.set(null);
@@ -1540,6 +1678,8 @@ export class HomePageComponent implements OnInit, OnDestroy {
           this.tagSearchError.set(null);
 
           return this.searchRailTags(query).pipe(
+            // An answer for a catalog the row no longer uses must not fill the picker.
+            filter(() => this.railSearchScope() === scope),
             catchError(() => {
               this.tagSearchError.set('Failed to load tag options.');
               return of<SceneTagOption[]>([]);
@@ -1559,10 +1699,9 @@ export class HomePageComponent implements OnInit, OnDestroy {
   private setupStudioSearch(): void {
     this.studioSearchSubscription = this.studioSearchTerms
       .pipe(
-        map((value) => value.trim()),
+        map((value) => ({ query: value.trim(), scope: this.railSearchScope() })),
         debounceTime(HomePageComponent.SEARCH_DEBOUNCE_MS),
-        distinctUntilChanged(),
-        switchMap((query) => {
+        switchMap(({ query, scope }) => {
           if (!query) {
             this.studioOptions.set([]);
             this.studioSearchError.set(null);
@@ -1574,6 +1713,8 @@ export class HomePageComponent implements OnInit, OnDestroy {
           this.studioSearchError.set(null);
 
           return this.searchRailStudios(query).pipe(
+            // An answer for a catalog the row no longer uses must not fill the picker.
+            filter(() => this.railSearchScope() === scope),
             catchError(() => {
               this.studioSearchError.set('Failed to load studio options.');
               return of<PerformerStudioOption[]>([]);
@@ -1768,16 +1909,22 @@ export class HomePageComponent implements OnInit, OnDestroy {
     return labels.length > 0 ? `Stash Local ${labels.join(' + ')}` : null;
   }
 
+  /** Where the row editor's tag and studio searches look: the library or one catalog. */
+  private railSearchScope(): string {
+    const form = this.railForm();
+    return form?.source === 'STASH' ? 'STASH' : (form?.catalog ?? 'MAIN');
+  }
+
   private searchRailTags(query: string) {
     return this.isStashForm()
       ? this.homeService.searchStashTags(query)
-      : this.discoverService.searchSceneTags(query);
+      : this.discoverService.searchSceneTags(query, this.railForm()?.catalog);
   }
 
   private searchRailStudios(query: string) {
     return this.isStashForm()
       ? this.homeService.searchStashStudios(query)
-      : this.discoverService.searchPerformerStudios(query);
+      : this.discoverService.searchPerformerStudios(query, this.railForm()?.catalog);
   }
 }
 

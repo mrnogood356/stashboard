@@ -43,6 +43,8 @@ export type HomeRailContentType = 'SCENES';
 export type HomeStashSceneSort = 'CREATED_AT' | 'UPDATED_AT' | 'TITLE';
 
 export interface HomeStashdbSceneRailConfig {
+  /** The catalog the row shows (FansDB, say); null or missing: the main one. */
+  catalog?: CatalogProviderType | null;
   sort: SceneFeedSort;
   direction: SortDirection;
   favorites: SceneFavoritesFilter | null;
@@ -205,6 +207,8 @@ export interface SaveHomeRailPayload {
 
 export interface HomeRailFormDraft {
   source: HomeRailSource;
+  /** Catalog rows: the catalog they show; null for the main one. */
+  catalog: CatalogProviderType | null;
   title: string;
   subtitle: string;
   enabled: boolean;
