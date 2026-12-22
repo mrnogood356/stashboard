@@ -243,6 +243,7 @@ function setup() {
     organizer,
     handoff,
     appearance,
+    requests,
   };
 }
 
@@ -348,6 +349,28 @@ describe('BackupService', () => {
         timeZone: null,
       }),
     );
+  });
+
+  it('restores the default quality profile “Whisparr’s first” over a profile set here', async () => {
+    const { service, requests } = setup();
+    // The file was made with no default: Whisparr's first profile …
+    requests.get.mockResolvedValueOnce({
+      defaultQualityProfileId: null,
+      updatedAt: null,
+    });
+    const file = await service.export(false);
+    expect(file.settings.requests).toEqual({ defaultQualityProfileId: null });
+    // … and this server has profile 7.
+    requests.get.mockResolvedValue({
+      defaultQualityProfileId: 7,
+      updatedAt: null,
+    });
+
+    await service.restore(file);
+
+    expect(requests.update).toHaveBeenCalledWith({
+      defaultQualityProfileId: null,
+    });
   });
 
   it('leaves keys, tokens and webhook links out when asked', async () => {

@@ -1,6 +1,7 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, Input, OnChanges, OnInit, SimpleChanges, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Message } from 'primeng/message';
+import { Subscription } from 'rxjs';
 import { Select } from 'primeng/select';
 import { DiscoverService } from '../../core/api/discover.service';
 import { SceneRequestOptionsQualityProfile } from '../../core/api/discover.types';
@@ -22,7 +23,7 @@ interface ProfileOption {
   templateUrl: './request-defaults.component.html',
   styleUrl: './request-defaults.component.scss',
 })
-export class RequestDefaultsComponent implements OnInit {
+export class RequestDefaultsComponent implements OnInit, OnChanges {
   private readonly api = inject(DiscoverService);
   private readonly notifications = inject(AppNotificationsService);
 
@@ -32,9 +33,30 @@ export class RequestDefaultsComponent implements OnInit {
   protected readonly profilesError = signal<string | null>(null);
   protected readonly options = signal<ProfileOption[]>([]);
   protected readonly selected = signal<number | null>(null);
+  private loadSub: Subscription | null = null;
+
+  /**
+   * Changes when Whisparr is saved and tested (its address, its last good
+   * test): the profiles are listed again, so a Whisparr that was off or
+   * moved shows its own without reloading the page.
+   */
+  @Input() refreshKey: string | null = null;
 
   ngOnInit(): void {
-    this.api.getRequestSettings().subscribe({
+    this.load();
+  }
+
+  ngOnChanges(changes: SimpleChanges): void {
+    const change = changes['refreshKey'];
+    if (change && !change.firstChange && change.previousValue !== change.currentValue) {
+      this.load();
+    }
+  }
+
+  protected load(): void {
+    this.loadSub?.unsubscribe();
+    this.loadError.set(false);
+    this.loadSub = this.api.getRequestSettings().subscribe({
       next: (settings) => {
         const profiles = settings.qualityProfiles ?? [];
         this.options.set(optionsFor(profiles));

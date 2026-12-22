@@ -49,6 +49,37 @@ describe('RequestDefaultsComponent', () => {
     expect(component.selected()).toBe(4);
   });
 
+  it('lists Whisparr’s profiles again once Whisparr is saved and tested', async () => {
+    const { component, fixture } = await create({
+      defaultQualityProfileId: null,
+      updatedAt: null,
+      qualityProfiles: [],
+      qualityProfilesError: 'WHISPARR integration is disabled.',
+    });
+    // As on the page: Whisparr's address and last good test, as it loads.
+    fixture.componentRef.setInput('refreshKey', '|');
+    fixture.detectChanges();
+    expect(component.options()).toHaveLength(1);
+    const api = TestBed.inject(DiscoverService) as unknown as {
+      getRequestSettings: ReturnType<typeof vi.fn>;
+    };
+    api.getRequestSettings.mockReturnValue(
+      of({
+        defaultQualityProfileId: null,
+        updatedAt: null,
+        qualityProfiles: profiles,
+        qualityProfilesError: null,
+      }),
+    );
+
+    fixture.componentRef.setInput('refreshKey', 'http://whisparr:6969|2026-12-22T15:00:00Z');
+    fixture.detectChanges();
+
+    expect(api.getRequestSettings).toHaveBeenCalledTimes(2);
+    expect(component.options()).toHaveLength(3);
+    expect(component.profilesError()).toBeNull();
+  });
+
   it('shows a default Whisparr no longer has as its first, which is what’s used', async () => {
     const { component } = await create({
       defaultQualityProfileId: 9,

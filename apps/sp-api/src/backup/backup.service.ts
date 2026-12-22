@@ -243,6 +243,8 @@ export class BackupService {
         label: 'Requests',
         dto: UpdateRequestSettingsDto,
         fields: ['defaultQualityProfileId'],
+        // Null is a choice of its own: Whisparr's first profile.
+        nullableFields: ['defaultQualityProfileId'],
         read: async () => ({ ...(await requests.get()) }),
         write: (values) => requests.update(values),
       }),
