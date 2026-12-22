@@ -1,3 +1,5 @@
+import { mapPath } from '../organizer/whisparr-handoff.service';
+import type { LibraryKind } from './dto/library-scenes-query.dto';
 import type { LibraryPerformersDto } from './dto/library-performers.dto';
 import { stashMediaUrl } from '../media/media-url.util';
 import { randomUUID } from 'node:crypto';
@@ -41,19 +43,64 @@ export class LibraryService {
     favoriteStudiosOnly = false,
     favoriteTagsOnly = false,
     resolution?: LibraryResolution,
+    kind?: LibraryKind,
   ): Promise<LibraryScenesFeedDto> {
-    return this.librarySceneQueryService.getScenesFeed(page, perPage, {
-      sort,
-      direction,
-      query,
-      tagIds,
-      tagMode,
-      studioIds,
-      favoritePerformersOnly,
-      favoriteStudiosOnly,
-      favoriteTagsOnly,
-      resolution,
-    });
+    const movieFolder = kind ? await this.movieFolder() : undefined;
+    if (kind === 'MOVIES' && !movieFolder) {
+      // No movie folder chosen: no file can be told to be a movie.
+      return {
+        total: 0,
+        page,
+        perPage,
+        hasMore: false,
+        latestSyncAt: null,
+        items: [],
+        movieFolder: null,
+      };
+    }
+    const feed = await this.librarySceneQueryService.getScenesFeed(
+      page,
+      perPage,
+      {
+        sort,
+        direction,
+        query,
+        tagIds,
+        tagMode,
+        studioIds,
+        favoritePerformersOnly,
+        favoriteStudiosOnly,
+        favoriteTagsOnly,
+        resolution,
+        ...(movieFolder
+          ? kind === 'MOVIES'
+            ? { insideFolder: movieFolder }
+            : { outsideFolder: movieFolder }
+          : {}),
+      },
+    );
+    return kind ? { ...feed, movieFolder: movieFolder ?? null } : feed;
+  }
+
+  /**
+   * The movie folder chosen in Settings → Integrations → Whisparr, as Stash
+   * sees it: Whisparr's path turned into Stash's with the folder mapping in
+   * Settings → Automation (as renames and scans do).
+   */
+  private async movieFolder(): Promise<string | null> {
+    const [requests, organizer] = await Promise.all([
+      this.prisma.requestSettings.findUnique({ where: { key: 'GLOBAL' } }),
+      this.prisma.organizerSettings.findUnique({ where: { key: 'GLOBAL' } }),
+    ]);
+    const folder = requests?.movieRootFolderPath?.trim();
+    if (!folder) {
+      return null;
+    }
+    return (
+      mapPath(folder, organizer?.whisparrPathTo, organizer?.whisparrPathFrom)
+        // Shown as a folder, without the separator it may end with.
+        .replace(/(.)[\\/]+$/, '$1')
+    );
   }
 
   async getScenesPreview(

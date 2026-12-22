@@ -50,13 +50,22 @@ interface LibrarySceneQueryFilters {
   favoriteStudiosOnly?: boolean;
   favoriteTagsOnly?: boolean;
   resolution?: LibraryResolution;
+  /** Only scenes whose file is inside this folder (as Stash sees it). */
+  insideFolder?: string;
+  /** Only scenes whose file isn't (or that have no file known). */
+  outsideFolder?: string;
 }
 
 type NormalizedFilters = Required<
-  Omit<LibrarySceneQueryFilters, 'resolution'>
+  Omit<
+    LibrarySceneQueryFilters,
+    'resolution' | 'insideFolder' | 'outsideFolder'
+  >
 > & {
   query: string;
   resolution: LibraryResolution | null;
+  insideFolder: string | null;
+  outsideFolder: string | null;
 };
 
 /**
@@ -173,6 +182,8 @@ export class LibrarySceneQueryService {
       favoriteStudiosOnly: filters.favoriteStudiosOnly ?? false,
       favoriteTagsOnly: filters.favoriteTagsOnly ?? false,
       resolution: filters.resolution ?? null,
+      insideFolder: folderPrefix(filters.insideFolder),
+      outsideFolder: folderPrefix(filters.outsideFolder),
     };
   }
 
@@ -247,6 +258,21 @@ export class LibrarySceneQueryService {
 
     if (filters.resolution) {
       andClauses.push(resolutionWhere(filters.resolution));
+    }
+
+    if (filters.insideFolder) {
+      andClauses.push({ filePath: { startsWith: filters.insideFolder } });
+    }
+
+    if (filters.outsideFolder) {
+      // A scene whose file isn't known yet (synced before paths were kept)
+      // stays with the scenes.
+      andClauses.push({
+        OR: [
+          { filePath: null },
+          { NOT: { filePath: { startsWith: filters.outsideFolder } } },
+        ],
+      });
     }
 
     return andClauses.length > 0 ? { AND: andClauses } : {};
@@ -339,4 +365,18 @@ export class LibrarySceneQueryService {
       ),
     );
   }
+}
+
+/**
+ * A folder as the start of the paths inside it: "/data/movies" matches
+ * "/data/movies/x.mp4", not "/data/movies-old/x.mp4".
+ */
+export function folderPrefix(folder: string | undefined): string | null {
+  const trimmed = folder?.trim().replace(/[\\/]+$/, '');
+  if (!trimmed) {
+    return null;
+  }
+  const separator =
+    trimmed.includes('\\') && !trimmed.includes('/') ? '\\' : '/';
+  return `${trimmed}${separator}`;
 }

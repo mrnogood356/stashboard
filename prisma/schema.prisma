@@ -160,6 +160,9 @@ model LibrarySceneIndex {
   /// The main file's picture size, for its quality (4K, 1080p…).
   width                Int?
   height               Int?
+  /// The main file, as Stash sees it: Library tells movies (in the movie
+  /// folder from Settings) from scenes by it.
+  filePath             String?
   viewUrl              String
   localCreatedAt       DateTime?
   localUpdatedAt       DateTime?

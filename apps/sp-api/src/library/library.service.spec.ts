@@ -59,6 +59,8 @@ describe('LibraryService', () => {
   const librarySceneIndexCountMock = jest.fn();
   const syncStateFindUniqueMock = jest.fn();
   const queryRawMock = jest.fn();
+  const requestSettingsFindUniqueMock = jest.fn();
+  const organizerSettingsFindUniqueMock = jest.fn();
 
   const prismaService = {
     librarySceneIndex: {
@@ -66,6 +68,8 @@ describe('LibraryService', () => {
       count: librarySceneIndexCountMock,
     },
     syncState: { findUnique: syncStateFindUniqueMock },
+    requestSettings: { findUnique: requestSettingsFindUniqueMock },
+    organizerSettings: { findUnique: organizerSettingsFindUniqueMock },
     $queryRaw: queryRawMock,
   } as unknown as PrismaService;
 
@@ -283,6 +287,82 @@ describe('LibraryService', () => {
         ],
       }),
     );
+  });
+
+  describe('movies and scenes', () => {
+    const feed = (kind: 'MOVIES' | 'SCENES') =>
+      service.getScenesFeed(
+        1,
+        24,
+        'UPDATED_AT',
+        'DESC',
+        undefined,
+        [],
+        'OR',
+        [],
+        false,
+        false,
+        false,
+        undefined,
+        kind,
+      );
+
+    beforeEach(() => {
+      // Whisparr's movie folder, and where Stash sees Whisparr's /data.
+      requestSettingsFindUniqueMock.mockResolvedValue({
+        movieRootFolderPath: '/data/movies/',
+      });
+      organizerSettingsFindUniqueMock.mockResolvedValue({
+        whisparrPathTo: '/data',
+        whisparrPathFrom: '/media',
+      });
+    });
+
+    it('shows as movies the files in the movie folder, as Stash sees it', async () => {
+      const result = await feed('MOVIES');
+
+      expect(librarySceneIndexFindManyMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { AND: [{ filePath: { startsWith: '/media/movies/' } }] },
+        }),
+      );
+      expect(result.movieFolder).toBe('/media/movies');
+    });
+
+    it('shows as scenes everything else, and files not known yet', async () => {
+      await feed('SCENES');
+
+      expect(librarySceneIndexFindManyMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            AND: [
+              {
+                OR: [
+                  { filePath: null },
+                  { NOT: { filePath: { startsWith: '/media/movies/' } } },
+                ],
+              },
+            ],
+          },
+        }),
+      );
+    });
+
+    it('has no movies, and every scene, while no movie folder is chosen', async () => {
+      requestSettingsFindUniqueMock.mockResolvedValue({
+        movieRootFolderPath: null,
+      });
+
+      const movies = await feed('MOVIES');
+      expect(movies).toMatchObject({ total: 0, items: [], movieFolder: null });
+      expect(librarySceneIndexFindManyMock).not.toHaveBeenCalled();
+
+      const scenes = await feed('SCENES');
+      expect(scenes.movieFolder).toBeNull();
+      expect(librarySceneIndexFindManyMock).toHaveBeenCalledWith(
+        expect.objectContaining({ where: {} }),
+      );
+    });
   });
 
   it('applies local favorite overlay filters from the library surface', async () => {

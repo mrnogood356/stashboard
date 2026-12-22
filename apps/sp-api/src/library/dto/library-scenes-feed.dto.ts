@@ -29,4 +29,9 @@ export class LibraryScenesFeedDto {
   hasMore!: boolean;
   latestSyncAt!: Date | null;
   items!: LibrarySceneFeedItemDto[];
+  /**
+   * The movie folder, as Stash sees it, when Movies or Scenes was asked for;
+   * null when none is chosen in Settings (then Movies is empty).
+   */
+  movieFolder?: string | null;
 }

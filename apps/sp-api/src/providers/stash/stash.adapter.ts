@@ -1531,6 +1531,7 @@ export class StashAdapter extends StashLibraryToolsApi {
               favorite
             }
             files {
+              path
               duration
               width
               height
@@ -1965,6 +1966,7 @@ export class StashAdapter extends StashLibraryToolsApi {
           : undefined,
       duration,
       ...this.pickFirstSize(scene.files ?? []),
+      filePath: this.normalizeOptionalString(scene.files?.[0]?.path) ?? null,
       viewUrl: this.resolveSceneViewUrl(baseUrl, id),
       createdAt: this.parseOptionalDate(scene.created_at),
       updatedAt: this.parseOptionalDate(scene.updated_at),

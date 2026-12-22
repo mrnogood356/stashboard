@@ -49,4 +49,12 @@ export interface LibraryScenesFeedResponse {
   hasMore: boolean;
   latestSyncAt: string | null;
   items: LibrarySceneItem[];
+  /**
+   * The movie folder as Stash sees it, when Scenes or Movies was asked for;
+   * null when none is chosen in Settings.
+   */
+  movieFolder?: string | null;
 }
+
+/** Movies: what's in the movie folder from Settings. Scenes: the rest. */
+export type LibraryKind = 'SCENES' | 'MOVIES';

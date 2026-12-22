@@ -222,6 +222,42 @@ describe('LibraryPageComponent', () => {
     return { fixture, libraryService, navigateSpy, runtimeHealthService, localLibrary };
   }
 
+  it('shows movies from the address, and switches between scenes and movies', async () => {
+    const { fixture, libraryService, navigateSpy } = await renderPage({
+      initialQueryParams: { kind: 'movies' },
+      feedResponse: buildFeedResponse([buildScene()], { movieFolder: '/media/movies' }),
+    });
+    const root = fixture.nativeElement as HTMLElement;
+
+    expect(libraryService.getScenesFeed).toHaveBeenCalledWith(
+      1,
+      24,
+      expect.objectContaining({ kind: 'MOVIES' }),
+    );
+    expect(
+      root.querySelector('[data-testid="library-kind-movies"]')?.getAttribute('aria-pressed'),
+    ).toBe('true');
+
+    (root.querySelector('[data-testid="library-kind-scenes"]') as HTMLButtonElement).click();
+    expect(navigateSpy).toHaveBeenCalledWith(
+      [],
+      expect.objectContaining({ queryParams: { kind: null } }),
+    );
+  });
+
+  it('says where to choose the movie folder when there is none', async () => {
+    const { fixture } = await renderPage({
+      initialQueryParams: { kind: 'movies' },
+      feedResponse: buildFeedResponse([], { movieFolder: null }),
+    });
+    const root = fixture.nativeElement as HTMLElement;
+
+    expect(root.querySelector('[data-testid="library-no-movie-folder"]')?.textContent).toContain(
+      'Default folder for movies',
+    );
+    expect(root.querySelector('[data-testid="library-empty-state"]')).toBeNull();
+  });
+
   it('picks scenes and deletes them only after a second tap', async () => {
     const { fixture, localLibrary } = await renderPage();
     const root = fixture.nativeElement as HTMLElement;
@@ -321,6 +357,7 @@ describe('LibraryPageComponent', () => {
       favoritePerformersOnly: false,
       favoriteStudiosOnly: false,
       favoriteTagsOnly: false,
+      kind: 'SCENES',
     });
     expect(navigateSpy).not.toHaveBeenCalled();
     // Nothing to clear yet, so no Clear all.
@@ -396,6 +433,7 @@ describe('LibraryPageComponent', () => {
       favoritePerformersOnly: false,
       favoriteStudiosOnly: false,
       favoriteTagsOnly: false,
+      kind: 'SCENES',
     });
     expect(navigateSpy).toHaveBeenCalledWith([], {
       relativeTo: expect.anything(),
@@ -437,6 +475,7 @@ describe('LibraryPageComponent', () => {
       favoritePerformersOnly: true,
       favoriteStudiosOnly: true,
       favoriteTagsOnly: true,
+      kind: 'SCENES',
     });
   });
 

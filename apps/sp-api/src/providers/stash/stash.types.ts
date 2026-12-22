@@ -96,6 +96,8 @@ export interface StashLocalLibrarySceneItem {
   /** The main file's picture size, for its quality (4K, 1080p…). */
   width: number | null;
   height: number | null;
+  /** The main file, as Stash sees it. */
+  filePath?: string | null;
   viewUrl: string;
   createdAt: Date | null;
   updatedAt: Date | null;
@@ -434,6 +436,7 @@ export interface StashLocalSceneRecord {
     favorite?: unknown;
   }> | null;
   files?: Array<{
+    path?: unknown;
     width?: unknown;
     height?: unknown;
     duration?: unknown;
