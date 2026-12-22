@@ -200,6 +200,16 @@
               }
             </section>
           }
+          @if (type === 'WHISPARR') {
+            <app-request-defaults
+              panel-footer
+              [refreshKey]="
+                (integrations().WHISPARR?.baseUrl ?? '') +
+                '|' +
+                (integrations().WHISPARR?.lastHealthyAt ?? '')
+              "
+            />
+          }
           @if (type === 'SABNZBD') {
             <app-finished-downloads
               panel-footer

@@ -24,6 +24,11 @@ import {
   WhisparrRelease,
 } from '../providers/whisparr/whisparr.adapter';
 import { RequestOptionsDto } from './dto/request-options.dto';
+import type { RequestSettingsWithProfilesResponse } from './dto/request-settings.dto';
+import {
+  RequestSettingsService,
+  startingQualityProfileId,
+} from './request-settings.service';
 import {
   compareReleaseMatch,
   matchRelease,
@@ -44,6 +49,7 @@ export class RequestsService {
     private readonly whisparrAdapter: WhisparrAdapter,
     private readonly stashdbAdapter: StashdbAdapter,
     private readonly prisma: PrismaService,
+    private readonly requestSettings: RequestSettingsService,
   ) {}
 
   @Optional()
@@ -64,10 +70,11 @@ export class RequestsService {
       catalogConfig,
     );
 
-    const [rootFolders, qualityProfiles, tags] = await Promise.all([
+    const [rootFolders, qualityProfiles, tags, settings] = await Promise.all([
       this.whisparrAdapter.getRootFolders(whisparrConfig),
       this.whisparrAdapter.getQualityProfiles(whisparrConfig),
       this.whisparrAdapter.getTags(whisparrConfig),
+      this.requestSettings.get(),
     ]);
 
     if (rootFolders.filter((folder) => folder.accessible).length === 0) {
@@ -91,6 +98,10 @@ export class RequestsService {
       defaults: {
         monitored: true,
         searchForMovie: true,
+        qualityProfileId: startingQualityProfileId(
+          qualityProfiles,
+          settings.defaultQualityProfileId,
+        ),
       },
       rootFolders,
       qualityProfiles,
@@ -282,23 +293,28 @@ export class RequestsService {
 
   /**
    * What an automatic request uses, like the request sheet's preselection:
-   * the first root folder Whisparr can reach and its first quality profile,
-   * monitored and searched for. Read once per run, not once per scene.
+   * the first root folder Whisparr can reach and the default quality profile
+   * (Whisparr's first unless one is chosen in Settings), monitored and
+   * searched for. Read once per run, not once per scene.
    */
   async getDefaultRequest(): Promise<SubmitSceneRequestDto> {
     const whisparrConfig = await this.getWhisparrConfig();
-    const [rootFolders, qualityProfiles] = await Promise.all([
+    const [rootFolders, qualityProfiles, settings] = await Promise.all([
       this.whisparrAdapter.getRootFolders(whisparrConfig),
       this.whisparrAdapter.getQualityProfiles(whisparrConfig),
+      this.requestSettings.get(),
     ]);
     const root = rootFolders.find((folder) => folder.accessible);
-    const profile = qualityProfiles[0];
+    const profileId = startingQualityProfileId(
+      qualityProfiles,
+      settings.defaultQualityProfileId,
+    );
     if (!root) {
       throw new ConflictException(
         'No accessible Whisparr root folders are available.',
       );
     }
-    if (!profile) {
+    if (profileId === null) {
       throw new ConflictException(
         'No Whisparr quality profiles are available.',
       );
@@ -307,7 +323,7 @@ export class RequestsService {
       monitored: true,
       searchForMovie: true,
       rootFolderPath: root.path,
-      qualityProfileId: profile.id,
+      qualityProfileId: profileId,
       tags: [],
     };
   }
@@ -455,6 +471,34 @@ export class RequestsService {
         status: RequestStatus.REQUESTED,
       },
     });
+  }
+
+  /**
+   * Settings → Integrations → Whisparr: the default quality profile, with
+   * Whisparr's profiles to choose from. Never fails for want of Whisparr:
+   * the list is then empty and says why.
+   */
+  async getRequestSettings(): Promise<RequestSettingsWithProfilesResponse> {
+    const settings = await this.requestSettings.get();
+    try {
+      const whisparrConfig = await this.getWhisparrConfig();
+      const qualityProfiles =
+        await this.whisparrAdapter.getQualityProfiles(whisparrConfig);
+      return {
+        ...settings,
+        qualityProfiles: qualityProfiles.map(({ id, name }) => ({ id, name })),
+        qualityProfilesError: null,
+      };
+    } catch (error) {
+      return {
+        ...settings,
+        qualityProfiles: [],
+        qualityProfilesError:
+          error instanceof Error
+            ? error.message
+            : 'Couldn’t read Whisparr’s quality profiles.',
+      };
+    }
   }
 
   private async getWhisparrConfig(): Promise<{

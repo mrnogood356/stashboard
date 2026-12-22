@@ -196,10 +196,22 @@ export interface SceneRequestOptions {
   defaults: {
     monitored: boolean;
     searchForMovie: boolean;
+    /** The profile to preselect: the default from Settings, or Whisparr's first. */
+    qualityProfileId?: number | null;
   };
   rootFolders: SceneRequestOptionsRootFolder[];
   qualityProfiles: SceneRequestOptionsQualityProfile[];
   tags: SceneRequestOptionsTag[];
+}
+
+/** Settings → Integrations → Whisparr: what a request starts from. */
+export interface RequestSettings {
+  /** Null: Whisparr's first quality profile. */
+  defaultQualityProfileId: number | null;
+  updatedAt: string | null;
+  /** Whisparr's profiles to choose from; empty when it can't be asked. */
+  qualityProfiles?: SceneRequestOptionsQualityProfile[];
+  qualityProfilesError?: string | null;
 }
 
 export interface SubmitSceneRequestPayload {

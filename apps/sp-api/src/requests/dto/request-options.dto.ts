@@ -7,6 +7,8 @@ export class RequestOptionsSceneDto {
 export class RequestOptionsDefaultsDto {
   monitored!: boolean;
   searchForMovie!: boolean;
+  /** The quality profile to preselect: the chosen default, or Whisparr's first. */
+  qualityProfileId!: number | null;
 }
 
 export class RequestOptionsRootFolderDto {

@@ -6,6 +6,7 @@ import { StashdbModule } from '../providers/stashdb/stashdb.module';
 import { WhisparrModule } from '../providers/whisparr/whisparr.module';
 import { RequestsController } from './requests.controller';
 import { OwnedCopiesService } from './owned-copies.service';
+import { RequestSettingsService } from './request-settings.service';
 import { RequestsService } from './requests.service';
 
 @Module({
@@ -17,7 +18,7 @@ import { RequestsService } from './requests.service';
     StashModule,
   ],
   controllers: [RequestsController],
-  providers: [RequestsService, OwnedCopiesService],
-  exports: [RequestsService],
+  providers: [RequestsService, OwnedCopiesService, RequestSettingsService],
+  exports: [RequestsService, RequestSettingsService],
 })
 export class RequestsModule {}

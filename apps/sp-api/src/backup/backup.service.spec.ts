@@ -12,6 +12,7 @@ import type { LogsService } from '../logs/logs.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { OrganizerService } from '../organizer/organizer.service';
 import type { PlaybackSettingsService } from '../playback/playback-settings.service';
+import type { RequestSettingsService } from '../requests/request-settings.service';
 import type { PrismaService } from '../prisma/prisma.service';
 import { BackupService, type SettingsBackup } from './backup.service';
 
@@ -198,6 +199,13 @@ function setup() {
     }),
     saveSettings: jest.fn(),
   };
+  const requests = {
+    get: jest.fn().mockResolvedValue({
+      defaultQualityProfileId: 7,
+      updatedAt: null,
+    }),
+    update: jest.fn(),
+  };
   const schedules = {
     exportForBackup: jest.fn().mockResolvedValue({
       schedules: [
@@ -221,6 +229,7 @@ function setup() {
     follows as unknown as FollowsService,
     smallerCopies as unknown as SmallerCopiesService,
     schedules as unknown as SchedulesService,
+    requests as unknown as RequestSettingsService,
   );
   return {
     service,
@@ -234,6 +243,7 @@ function setup() {
     organizer,
     handoff,
     appearance,
+    requests,
   };
 }
 
@@ -277,6 +287,7 @@ describe('BackupService', () => {
     // Only what the page saves: not when it was saved.
     expect(file.settings.appearance).not.toHaveProperty('updatedAt');
     expect(file.settings.logs).toEqual({ level: 'info', fileEnabled: true });
+    expect(file.settings.requests).toEqual({ defaultQualityProfileId: 7 });
     expect(file.settings.follows).toEqual({
       follows: [expect.objectContaining({ entityId: 'p1', autoRequest: true })],
     });
@@ -338,6 +349,28 @@ describe('BackupService', () => {
         timeZone: null,
       }),
     );
+  });
+
+  it('restores the default quality profile “Whisparr’s first” over a profile set here', async () => {
+    const { service, requests } = setup();
+    // The file was made with no default: Whisparr's first profile …
+    requests.get.mockResolvedValueOnce({
+      defaultQualityProfileId: null,
+      updatedAt: null,
+    });
+    const file = await service.export(false);
+    expect(file.settings.requests).toEqual({ defaultQualityProfileId: null });
+    // … and this server has profile 7.
+    requests.get.mockResolvedValue({
+      defaultQualityProfileId: 7,
+      updatedAt: null,
+    });
+
+    await service.restore(file);
+
+    expect(requests.update).toHaveBeenCalledWith({
+      defaultQualityProfileId: null,
+    });
   });
 
   it('leaves keys, tokens and webhook links out when asked', async () => {
