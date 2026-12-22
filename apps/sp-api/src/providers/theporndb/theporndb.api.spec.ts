@@ -435,6 +435,60 @@ describe('ThePornDB catalog (REST)', () => {
     expect(result.total).toBe(20);
   });
 
+  it('keeps the count of an earlier page when a later one is not there', async () => {
+    routes['/scenes'] = (url) =>
+      url.searchParams.get('page') === '1'
+        ? json({
+            data: Array.from({ length: 25 }, (_, n) =>
+              sceneRow({
+                id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
+              }),
+            ),
+            meta: { total: 50, last_page: 2 },
+          })
+        : json({ message: 'not found' }, 404);
+
+    const result = await adapter.getScenesBySort({
+      ...tpdb,
+      page: 1,
+      perPage: 40,
+      sort: 'CREATED_AT',
+    });
+
+    expect(result.scenes).toHaveLength(25);
+    expect(result.total).toBe(50);
+  });
+
+  it('gives the true total when the scenes left are ones already shown', async () => {
+    const A = 'f3000000-0000-4000-8000-000000000000';
+    const B = 'f4000000-0000-4000-8000-000000000000';
+    routes[`/sites/${A}`] = () =>
+      json({ data: { uuid: A, id: 700, name: 'A' } });
+    routes[`/sites/${B}`] = () =>
+      json({ data: { uuid: B, id: 800, name: 'B' } });
+    // Both lists hold the same 24 scenes (a scene credited to both).
+    routes['/scenes'] = () =>
+      json({
+        data: Array.from({ length: 24 }, (_, n) =>
+          sceneRow({
+            id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
+          }),
+        ),
+        meta: { total: 24, last_page: 1 },
+      });
+
+    const result = await adapter.getScenesBySort({
+      ...tpdb,
+      page: 1,
+      perPage: 24,
+      sort: 'DATE',
+      studioIds: [A, B],
+    });
+
+    expect(result.scenes).toHaveLength(24);
+    expect(result.total).toBe(24);
+  });
+
   it('keeps future-dated scenes out of every newest-first list', async () => {
     const today = new Date().toISOString().slice(0, 10);
     routes[`/performers/${PERFORMER_ID}`] = () =>
@@ -844,8 +898,16 @@ describe('ThePornDB addresses', () => {
     expect(normalizeThePornDbAddress('https://api.theporndb.net/graphql')).toBe(
       'https://api.theporndb.net',
     );
+    // Any other address would go to the stash-box client: ThePornDB's API
+    // is used instead.
     expect(normalizeThePornDbAddress('http://localhost:8080')).toBe(
-      'http://localhost:8080',
+      'https://api.theporndb.net',
+    );
+    expect(normalizeThePornDbAddress('not an address')).toBe(
+      'https://api.theporndb.net',
+    );
+    expect(normalizeThePornDbAddress('https://api.theporndb.net/')).toBe(
+      'https://api.theporndb.net/',
     );
   });
 

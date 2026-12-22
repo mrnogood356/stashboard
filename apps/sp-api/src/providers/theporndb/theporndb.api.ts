@@ -843,9 +843,18 @@ export class ThePornDbApi {
     // The page filled up just as every list ran out: the count is known too.
     // (Looking ahead takes a request only for a list whose page ran out, and
     // that page is the next one's anyway.)
+    // Scenes already shown that are still waiting in another studio's list
+    // don't count as more.
     if (position >= start + size) {
       for (const cursor of cursors) {
-        await refill(cursor);
+        for (;;) {
+          await refill(cursor);
+          const id = text_(cursor.buffer[0]?.id);
+          if (!id || !seen.has(id)) {
+            break;
+          }
+          cursor.buffer.shift();
+        }
       }
       if (cursors.every((cursor) => cursor.buffer.length === 0)) {
         total = position;
@@ -881,14 +890,14 @@ export class ThePornDbApi {
     path: string,
     params: QueryParams,
     page: number,
-  ): Promise<{ rows: Row[]; total: number; last: boolean }> {
+  ): Promise<{ rows: Row[]; total: number; last: boolean; found: boolean }> {
     const body = await this.http.get(config, path, {
       ...params,
       page,
       per_page: THEPORNDB_PAGE_SIZE,
     });
     if (body === NOT_FOUND) {
-      return { rows: [], total: 0, last: true };
+      return { rows: [], total: 0, last: true, found: false };
     }
     const rows = dataRows(body);
     const meta = row_((body as Row)?.meta);
@@ -903,6 +912,7 @@ export class ThePornDbApi {
       rows,
       total,
       last: rows.length < THEPORNDB_PAGE_SIZE || page >= lastPage,
+      found: true,
     };
   }
 
@@ -929,6 +939,10 @@ export class ThePornDbApi {
     let total = 0;
     for (let current = first; current <= last; current += 1) {
       const answer = await this.page(config, path, params, current);
+      // A later page that isn't there leaves the count an earlier one gave.
+      if (!answer.found) {
+        break;
+      }
       total = answer.total;
       rows.push(...answer.rows);
       if (answer.last) {

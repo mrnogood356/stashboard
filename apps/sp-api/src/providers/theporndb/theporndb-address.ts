@@ -25,9 +25,10 @@ export function isThePornDbRestAddress(
 }
 
 /**
- * The REST address to save for a ThePornDB catalog: the default when none
- * is given, and ThePornDB's site or stash-box address (theporndb.net,
- * theporndb.net/graphql, as Stash has it) turned into its API's.
+ * The REST address to save for a ThePornDB catalog: its API's, whatever was
+ * typed. ThePornDB has one API, and Stashboard reaches it only at an address
+ * isThePornDbRestAddress knows; any other would be sent to the stash-box
+ * client. Another address of ThePornDB's API (another of its hosts) is kept.
  */
 export function normalizeThePornDbAddress(
   baseUrl: string | null | undefined,
@@ -50,7 +51,7 @@ export function normalizeThePornDbAddress(
       return url.toString().replace(/\/$/, '');
     }
   } catch {
-    // Not an address: saved as typed, and the test says what's wrong.
+    // Not an address at all: ThePornDB's is used.
   }
-  return trimmed;
+  return isThePornDbRestAddress(trimmed) ? trimmed : THEPORNDB_API_URL;
 }

@@ -646,8 +646,14 @@ describe('IntegrationsService', () => {
       baseUrl: 'https://theporndb.net/graphql',
       apiKey: 'tpdb-token',
     });
+    // Anything else would be taken for a stash-box: ThePornDB's API is used.
+    await service.testIntegration(IntegrationType.THEPORNDB, {
+      baseUrl: 'http://localhost:8080',
+      apiKey: 'tpdb-token',
+    });
 
     expect(stashdbTestConnection.mock.calls).toEqual([
+      [{ baseUrl: 'https://api.theporndb.net', apiKey: 'tpdb-token' }],
       [{ baseUrl: 'https://api.theporndb.net', apiKey: 'tpdb-token' }],
       [{ baseUrl: 'https://api.theporndb.net', apiKey: 'tpdb-token' }],
     ]);
