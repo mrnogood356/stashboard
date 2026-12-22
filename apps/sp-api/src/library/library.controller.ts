@@ -31,6 +31,7 @@ export class LibraryController {
       query.favoriteStudiosOnly,
       query.favoriteTagsOnly,
       query.resolution,
+      query.kind,
     );
   }
 

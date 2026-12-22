@@ -1297,6 +1297,7 @@ describe('StashAdapter', () => {
                   ],
                   files: [
                     {
+                      path: '/media/movies/Some Movie.mp4',
                       duration: 1800,
                       fingerprints: [
                         { type: 'oshash', value: 'ABC123' },
@@ -1353,6 +1354,8 @@ describe('StashAdapter', () => {
           duration: 1800,
           width: null,
           height: null,
+          // The file, which Library tells movies from scenes by.
+          filePath: '/media/movies/Some Movie.mp4',
           viewUrl: 'http://stash.local/scenes/411',
           createdAt: new Date('2026-03-23T11:00:00.000Z'),
           updatedAt: new Date('2026-03-24T12:00:00.000Z'),

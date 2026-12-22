@@ -61,6 +61,7 @@ import {
   LibraryStudioOption,
   LibraryTagMatchMode,
   LibraryTagOption,
+  LibraryKind,
 } from '../../core/api/library.types';
 import {
   SceneCardComponent,
@@ -329,6 +330,10 @@ export class LibraryPageComponent implements OnInit, AfterViewInit, OnDestroy {
   protected readonly favoriteTagsOnly = signal(false);
   /** One quality only (from the Stats page's groups); null for all. */
   protected readonly resolution = signal<LibraryResolution | null>(null);
+  /** Scenes or Movies ("kind=movies" in the address): split by the movie folder. */
+  protected readonly kind = signal<LibraryKind>('SCENES');
+  /** The movie folder as Stash sees it; null when none is chosen in Settings. */
+  protected readonly movieFolder = signal<string | null | undefined>(undefined);
   protected readonly resolutionChoices: FilterOption[] = LIBRARY_RESOLUTION_CHOICES;
   protected readonly resolutionValue = computed(
     () =>
@@ -680,7 +685,28 @@ export class LibraryPageComponent implements OnInit, AfterViewInit, OnDestroy {
     return countLabel;
   }
 
+  /** Scenes or Movies: the address says which, so Back and links keep it. */
+  protected showKind(kind: LibraryKind): void {
+    if (kind === this.kind()) {
+      return;
+    }
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { kind: kind === 'MOVIES' ? 'movies' : null },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    });
+  }
+
+  /** Movies, with no movie folder chosen: nothing can be told to be a movie. */
+  protected readonly noMovieFolder = computed(
+    () => this.kind() === 'MOVIES' && this.movieFolder() === null,
+  );
+
   protected emptyStateTitle(): string {
+    if (this.kind() === 'MOVIES' && !this.hasNarrowingFilters()) {
+      return 'No movies in your library yet';
+    }
     if (this.hasNarrowingFilters()) {
       return 'Nothing matches the current library view';
     }
@@ -690,6 +716,9 @@ export class LibraryPageComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   protected emptyStateMessage(): string {
+    if (this.kind() === 'MOVIES' && !this.hasNarrowingFilters()) {
+      return `Stash has nothing in ${this.movieFolder() ?? 'your movie folder'} yet. Once Whisparr downloads a movie and Stash scans it, it shows here.`;
+    }
     if (this.hasNarrowingFilters()) {
       return 'Clear or adjust the current filters to bring local scenes back into view. If you just imported something, Stash or indexing may still be catching up.';
     }
@@ -933,6 +962,7 @@ export class LibraryPageComponent implements OnInit, AfterViewInit, OnDestroy {
         favoriteStudiosOnly: this.favoriteStudiosOnly(),
         favoriteTagsOnly: this.favoriteTagsOnly(),
         resolution: this.resolution() ?? undefined,
+        kind: this.kind(),
       })
       .pipe(
         finalize(() => {
@@ -967,6 +997,7 @@ export class LibraryPageComponent implements OnInit, AfterViewInit, OnDestroy {
           this.page.set(response.page);
           this.hasMore.set(response.hasMore);
           this.latestSyncAt.set(response.latestSyncAt);
+          this.movieFolder.set(response.movieFolder);
           this.items.update((current) =>
             isInitialPage ? response.items : [...current, ...response.items],
           );
@@ -1054,6 +1085,7 @@ export class LibraryPageComponent implements OnInit, AfterViewInit, OnDestroy {
     favoriteStudiosOnly: boolean;
     favoriteTagsOnly: boolean;
     resolution: LibraryResolution | null;
+    kind: LibraryKind;
     mode: LibraryTagMatchMode;
     tagIds: string[];
     tagNamesById: Map<string, string>;
@@ -1125,6 +1157,7 @@ export class LibraryPageComponent implements OnInit, AfterViewInit, OnDestroy {
       favoriteStudiosOnly,
       favoriteTagsOnly,
       resolution: resolution as LibraryResolution | null,
+      kind: queryParamMap.get('kind') === 'movies' ? 'MOVIES' : 'SCENES',
       mode,
       tagIds: this.dedupeStrings(rawTagIds),
       tagNamesById,
@@ -1141,6 +1174,7 @@ export class LibraryPageComponent implements OnInit, AfterViewInit, OnDestroy {
     favoriteStudiosOnly: boolean;
     favoriteTagsOnly: boolean;
     resolution: LibraryResolution | null;
+    kind: LibraryKind;
     mode: LibraryTagMatchMode;
     tagIds: string[];
     tagNamesById: Map<string, string>;
@@ -1159,6 +1193,7 @@ export class LibraryPageComponent implements OnInit, AfterViewInit, OnDestroy {
       this.favoriteStudiosOnly() !== state.favoriteStudiosOnly ||
       this.favoriteTagsOnly() !== state.favoriteTagsOnly ||
       this.resolution() !== state.resolution ||
+      this.kind() !== state.kind ||
       this.selectedTagMode() !== state.mode ||
       tagsChanged ||
       studiosChanged;
@@ -1174,6 +1209,7 @@ export class LibraryPageComponent implements OnInit, AfterViewInit, OnDestroy {
     this.favoriteStudiosOnly.set(state.favoriteStudiosOnly);
     this.favoriteTagsOnly.set(state.favoriteTagsOnly);
     this.resolution.set(state.resolution);
+    this.kind.set(state.kind);
     this.selectedTagMode.set(state.mode);
     this.selectedTagIdsModel.set(state.tagIds);
 

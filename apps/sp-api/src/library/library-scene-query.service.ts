@@ -50,13 +50,22 @@ interface LibrarySceneQueryFilters {
   favoriteStudiosOnly?: boolean;
   favoriteTagsOnly?: boolean;
   resolution?: LibraryResolution;
+  /** Only scenes whose file is inside this folder (as Stash sees it). */
+  insideFolder?: string;
+  /** Only scenes whose file isn't (or that have no file known). */
+  outsideFolder?: string;
 }
 
 type NormalizedFilters = Required<
-  Omit<LibrarySceneQueryFilters, 'resolution'>
+  Omit<
+    LibrarySceneQueryFilters,
+    'resolution' | 'insideFolder' | 'outsideFolder'
+  >
 > & {
   query: string;
   resolution: LibraryResolution | null;
+  insideFolder: string | null;
+  outsideFolder: string | null;
 };
 
 /**
@@ -173,6 +182,8 @@ export class LibrarySceneQueryService {
       favoriteStudiosOnly: filters.favoriteStudiosOnly ?? false,
       favoriteTagsOnly: filters.favoriteTagsOnly ?? false,
       resolution: filters.resolution ?? null,
+      insideFolder: folderPrefix(filters.insideFolder),
+      outsideFolder: folderPrefix(filters.outsideFolder),
     };
   }
 
@@ -247,6 +258,29 @@ export class LibrarySceneQueryService {
 
     if (filters.resolution) {
       andClauses.push(resolutionWhere(filters.resolution));
+    }
+
+    // startsWith is a LIKE pattern: the folder's own % _ and \ are matched
+    // as they are, not as wildcards ("movies_hd" isn't "moviesXhd").
+    if (filters.insideFolder) {
+      andClauses.push({
+        filePath: { startsWith: likeLiteral(filters.insideFolder) },
+      });
+    }
+
+    if (filters.outsideFolder) {
+      // A scene whose file isn't known yet (synced before paths were kept)
+      // stays with the scenes.
+      andClauses.push({
+        OR: [
+          { filePath: null },
+          {
+            NOT: {
+              filePath: { startsWith: likeLiteral(filters.outsideFolder) },
+            },
+          },
+        ],
+      });
     }
 
     return andClauses.length > 0 ? { AND: andClauses } : {};
@@ -339,4 +373,28 @@ export class LibrarySceneQueryService {
       ),
     );
   }
+}
+
+/**
+ * A folder as the start of the paths inside it: "/data/movies" matches
+ * "/data/movies/x.mp4", not "/data/movies-old/x.mp4".
+ */
+export function folderPrefix(folder: string | undefined): string | null {
+  const raw = folder?.trim() ?? '';
+  if (!raw) {
+    return null;
+  }
+  const trimmed = raw.replace(/[\\/]+$/, '');
+  if (!trimmed) {
+    // The root itself: every path is inside it.
+    return raw.startsWith('\\') ? '\\' : '/';
+  }
+  const separator =
+    trimmed.includes('\\') && !trimmed.includes('/') ? '\\' : '/';
+  return `${trimmed}${separator}`;
+}
+
+/** Text matched as it is in a LIKE pattern (Postgres' escape is \\). */
+function likeLiteral(text: string): string {
+  return text.replace(/[\\%_]/g, (character) => `\\${character}`);
 }

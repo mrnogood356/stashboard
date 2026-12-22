@@ -8,6 +8,9 @@ import {
 } from 'class-validator';
 import { DiscoverQueryDto } from '../../discover/dto/discover-query.dto';
 
+export const LIBRARY_KINDS = ['SCENES', 'MOVIES'] as const;
+export type LibraryKind = (typeof LIBRARY_KINDS)[number];
+
 /** The Stats page's resolution groups: by a video's short side. */
 export const LIBRARY_RESOLUTIONS = [
   '4k',
@@ -100,4 +103,12 @@ export class LibraryScenesQueryDto extends DiscoverQueryDto {
   @IsOptional()
   @IsIn(LIBRARY_RESOLUTIONS)
   resolution?: LibraryResolution;
+
+  /**
+   * Movies: only what's in the movie folder from Settings → Integrations →
+   * Whisparr. Scenes: everything else. Left out: the whole library.
+   */
+  @IsOptional()
+  @IsIn(LIBRARY_KINDS)
+  kind?: LibraryKind;
 }

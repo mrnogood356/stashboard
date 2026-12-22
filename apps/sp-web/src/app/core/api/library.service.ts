@@ -8,6 +8,7 @@ import {
   LibraryStudioOption,
   LibraryTagMatchMode,
   LibraryTagOption,
+  LibraryKind,
 } from './library.types';
 
 /** The Stats page's quality groups, by a video's short side. */
@@ -41,6 +42,7 @@ export class LibraryService {
       favoriteStudiosOnly?: boolean;
       favoriteTagsOnly?: boolean;
       resolution?: LibraryResolution;
+      kind?: LibraryKind;
     },
   ): Observable<LibraryScenesFeedResponse> {
     let params = new HttpParams().set('page', page.toString()).set('perPage', perPage.toString());
@@ -74,6 +76,9 @@ export class LibraryService {
     }
     if (filters?.resolution) {
       params = params.set('resolution', filters.resolution);
+    }
+    if (filters?.kind) {
+      params = params.set('kind', filters.kind);
     }
 
     return this.http.get<LibraryScenesFeedResponse>('/api/library/scenes', { params });

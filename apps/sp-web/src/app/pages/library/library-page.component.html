@@ -32,6 +32,29 @@
     </div>
   </header>
 
+  <div class="library-kinds" role="group" aria-label="Show">
+    <button
+      type="button"
+      class="filter-toggle"
+      data-testid="library-kind-scenes"
+      [attr.aria-pressed]="kind() === 'SCENES'"
+      (click)="showKind('SCENES')"
+    >
+      <i class="pi pi-images" aria-hidden="true"></i>
+      <span>Scenes</span>
+    </button>
+    <button
+      type="button"
+      class="filter-toggle"
+      data-testid="library-kind-movies"
+      [attr.aria-pressed]="kind() === 'MOVIES'"
+      (click)="showKind('MOVIES')"
+    >
+      <i class="pi pi-video" aria-hidden="true"></i>
+      <span>Movies</span>
+    </button>
+  </div>
+
   <nav class="library-links" aria-label="Your lists">
     <a class="filters-toggle" routerLink="/watch-later" data-testid="watch-later-link">
       <i class="pi pi-bookmark" aria-hidden="true"></i>
@@ -196,6 +219,17 @@
   } @else if (error()) {
     <p-message severity="error" styleClass="app-page-message">{{ error() }}</p-message>
     <button type="button" class="retry-button" (click)="retryInitialLoad()">Retry</button>
+  } @else if (noMovieFolder()) {
+    <section class="state-shell empty-shell app-state-block" data-testid="library-no-movie-folder">
+      <h2>Choose where your movies are</h2>
+      <p class="state-copy app-state-copy">
+        Movies are the videos in your movie folder. Pick it under Settings → Integrations → Whisparr
+        → Requests → Default folder for movies, and they show here.
+      </p>
+      <div class="state-actions app-action-row">
+        <a class="app-btn app-btn--primary" routerLink="/settings/integrations">Open Settings</a>
+      </div>
+    </section>
   } @else if (!hasItems()) {
     <section class="state-shell empty-shell app-state-block" data-testid="library-empty-state">
       <h2>{{ emptyStateTitle() }}</h2>

@@ -1198,6 +1198,7 @@ export abstract class IndexingSync extends IndexingCore {
       duration: wholeNumber(item.duration),
       width: wholeNumber(item.width),
       height: wholeNumber(item.height),
+      filePath: item.filePath ?? null,
       viewUrl: item.viewUrl,
       localCreatedAt: item.createdAt,
       localUpdatedAt: item.updatedAt,
