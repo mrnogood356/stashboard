@@ -44,7 +44,9 @@ type TransactionCallback = (tx: {
       create: LibrarySceneIndexRow;
       update: LibrarySceneIndexRow;
     }) => Promise<unknown>;
+    deleteMany: (args?: Record<string, unknown>) => Promise<{ count: number }>;
   };
+  $queryRaw: () => Promise<Array<{ startedAt: unknown }>>;
   sceneIndexSummary: {
     update: (args: {
       where: { key: string };
@@ -638,6 +640,14 @@ function createPrismaMock(config: {
               },
               librarySceneIndex: {
                 upsert: async (args) => librarySceneIndex.upsert(args)(),
+                deleteMany: async (args) => librarySceneIndex.deleteMany(args),
+              },
+              // The library job's lease row, locked: its startedAt.
+              $queryRaw: async () => {
+                const state = syncStateStore.get(
+                  'scene-index-library-projection',
+                );
+                return state ? [{ startedAt: state.startedAt ?? null }] : [];
               },
               sceneIndexSummary: {
                 update: async (args) => sceneIndexSummary.update(args)(),

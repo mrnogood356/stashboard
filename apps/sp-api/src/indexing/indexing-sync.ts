@@ -1278,32 +1278,36 @@ export abstract class IndexingSync extends IndexingCore {
       .filter((id) => !seenSceneIds.has(id));
     let deleted = 0;
     for (let i = 0; i < gone.length; i += GONE_DELETE_CHUNK) {
-      // A sync that outran its lease may have been overtaken by a newer one,
-      // which saw scenes this one didn't and, finding them unchanged, didn't
-      // write them. Only the sync holding the lease deletes.
-      if (await this.libraryLeaseTakenSince(syncStartedAt)) {
+      const chunk = gone.slice(i, i + GONE_DELETE_CHUNK);
+      const count = await this.prisma.$transaction(async (tx) => {
+        // A sync that outran its lease may have been overtaken by a newer
+        // one, which saw scenes this one didn't and, finding them unchanged,
+        // didn't write them. Only the sync holding the lease deletes. The
+        // job's row stays locked until the delete is done, so no sync can
+        // claim the lease between the check and the delete.
+        const [lease] = await tx.$queryRaw<Array<{ startedAt: Date | null }>>(
+          Prisma.sql`SELECT "startedAt" FROM "SyncState" WHERE "jobName" = ${INDEXING_JOB_NAMES.LIBRARY_PROJECTION} FOR UPDATE`,
+        );
+        if (
+          lease?.startedAt &&
+          lease.startedAt.getTime() > syncStartedAt.getTime()
+        ) {
+          return null;
+        }
+        const result = await tx.librarySceneIndex.deleteMany({
+          where: {
+            stashSceneId: { in: chunk },
+            lastSyncedAt: { lt: syncStartedAt },
+          },
+        });
+        return result.count;
+      }, this.indexWriteTransactionOptions());
+      if (count === null) {
         break;
       }
-      const result = await this.prisma.librarySceneIndex.deleteMany({
-        where: {
-          stashSceneId: { in: gone.slice(i, i + GONE_DELETE_CHUNK) },
-          lastSyncedAt: { lt: syncStartedAt },
-        },
-      });
-      deleted += result.count;
+      deleted += count;
     }
     return deleted;
-  }
-
-  /** Whether another library sync has claimed the lease since this one began. */
-  private async libraryLeaseTakenSince(syncStartedAt: Date): Promise<boolean> {
-    const state = await this.prisma.syncState.findUnique({
-      where: { jobName: INDEXING_JOB_NAMES.LIBRARY_PROJECTION },
-      select: { startedAt: true },
-    });
-    return (
-      !!state?.startedAt && state.startedAt.getTime() > syncStartedAt.getTime()
-    );
   }
 
   protected async applyLibraryAvailabilitySnapshot(
