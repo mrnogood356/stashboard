@@ -203,4 +203,64 @@ describe('Library sync: deleting gone scenes under the lease (Postgres)', () => 
     ).resolves.toBe(0);
     expect(await remaining()).toEqual(['e2e-lease-gone', 'e2e-lease-kept']);
   });
+
+  it('keeps the claim it wrote, though a newer sync claims the lease before it reads it back', async () => {
+    await leaseRunOut(new Date(Date.now() - 60_000));
+    let open: () => void = () => undefined;
+    const readBack = new Promise<void>((resolve) => (open = resolve));
+    let claimed: () => void = () => undefined;
+    const claimDone = new Promise<void>((resolve) => (claimed = resolve));
+    // The old sync's lease service pauses between its claim and reading
+    // the lease row back.
+    const pausing = new Proxy(prisma, {
+      get(target, prop) {
+        if (prop === 'syncState') {
+          return new Proxy(target.syncState, {
+            get(state, method) {
+              if (method === 'findUnique') {
+                return async (args: object) => {
+                  claimed();
+                  await readBack;
+                  return target.syncState.findUnique(args as never);
+                };
+              }
+              const value = Reflect.get(state, method) as unknown;
+              return typeof value === 'function'
+                ? (value as (...a: unknown[]) => unknown).bind(state)
+                : value;
+            },
+          });
+        }
+        const value = Reflect.get(target, prop) as unknown;
+        return typeof value === 'function'
+          ? (value as (...a: unknown[]) => unknown).bind(target)
+          : value;
+      },
+    }) as unknown as PrismaService;
+
+    const oldClaiming = new SyncStateService(pausing).tryAcquireLease(
+      job,
+      60_000,
+    );
+    await claimDone;
+    // Its lease runs out while it's paused, and a newer sync claims it.
+    await prisma.syncState.update({
+      where: { jobName: job },
+      data: { leaseUntil: new Date(Date.now() - 1_000) },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const newLease = await leases.tryAcquireLease(job, 60_000);
+    expect(newLease).not.toBeNull();
+    open();
+    const oldLease = await oldClaiming;
+
+    // The old sync keeps its own claim, so its deletes see the lease taken.
+    expect(oldLease?.startedAt?.getTime()).not.toBe(
+      newLease?.startedAt?.getTime(),
+    );
+    await expect(
+      deleteGone(['e2e-lease-kept'], new Date(), oldLease?.startedAt ?? null),
+    ).resolves.toBe(0);
+    expect(await remaining()).toEqual(['e2e-lease-gone', 'e2e-lease-kept']);
+  });
 });

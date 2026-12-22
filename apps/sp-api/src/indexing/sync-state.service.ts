@@ -108,9 +108,13 @@ export class SyncStateService {
       return null;
     }
 
-    return this.prisma.syncState.findUnique({
+    const state = await this.prisma.syncState.findUnique({
       where: { jobName },
     });
+    // The claim is the time this call wrote, not whatever the row says by
+    // now: had this paused until the lease ran out, another run's claim
+    // could be there, and this run would take it for its own.
+    return state ? { ...state, startedAt: now } : null;
   }
 
   async markSuccess(
