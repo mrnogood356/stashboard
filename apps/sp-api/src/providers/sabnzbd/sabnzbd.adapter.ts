@@ -36,6 +36,38 @@ export function downloadClientName(
   return config?.client === 'NZBGET' ? 'NZBGet' : 'SABnzbd';
 }
 
+/** Where things are in a download client's own settings, for hints. */
+export interface DownloadClientPlaces {
+  /** Its sign-in, as in “address and API key”. */
+  signIn: string;
+  /** Where categories are set up. */
+  categories: string;
+  /** A category's own folder setting. */
+  categoryFolder: string;
+  /** The folder finished downloads go to by default. */
+  completedFolder: string;
+  /** Where that folder is set. */
+  folders: string;
+}
+
+export function downloadClientPlaces(client: string): DownloadClientPlaces {
+  return client === 'NZBGet'
+    ? {
+        signIn: 'username and password',
+        categories: 'Settings → Categories',
+        categoryFolder: 'DestDir',
+        completedFolder: 'DestDir',
+        folders: 'Settings → Paths',
+      }
+    : {
+        signIn: 'API key',
+        categories: 'Settings → Categories',
+        categoryFolder: 'Folder/Path',
+        completedFolder: 'Completed Download Folder',
+        folders: 'Settings → Folders',
+      };
+}
+
 /** One finished (or failed) download in SABnzbd's history. */
 export interface SabnzbdHistoryEntry {
   nzoId: string;

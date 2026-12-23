@@ -20,12 +20,12 @@ import type {
   SceneEvidenceDto,
 } from './scene-evidence.model';
 
-/** Downloads sent to SABnzbd shown for one scene. */
+/** Downloads sent to the download client shown for one scene. */
 const MAX_DOWNLOADS = 3;
 
 const DOWNLOAD_STATUS: Record<string, string> = {
-  sent: 'Sent to SABnzbd',
-  downloading: 'Downloading in SABnzbd',
+  sent: 'Sent to the download client',
+  downloading: 'Downloading',
   completed: 'Moved into your library; waiting for Stash',
   imported: 'In your library and linked',
   failed: 'Failed',
@@ -492,7 +492,7 @@ function downloadsSection(rows: Attempt<DownloadHandoff[]>): EvidenceSection[] {
       {
         ...base,
         summary: null,
-        error: `Couldn’t read the downloads sent to SABnzbd: ${rows.error}`,
+        error: `Couldn’t read the downloads Stashboard sent: ${rows.error}`,
         groups: [],
       },
     ];

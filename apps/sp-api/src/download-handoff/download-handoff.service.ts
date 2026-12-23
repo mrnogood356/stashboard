@@ -37,6 +37,7 @@ import {
   getCatalogProviderLabel,
 } from '../providers/catalog/catalog-provider.util';
 import {
+  downloadClientName,
   SabnzbdAdapter,
   SABNZBD_LIST_LIMIT,
   SabnzbdAdapterBaseConfig,
@@ -200,7 +201,7 @@ export class DownloadHandoffService {
       update.category !== undefined ? update.category.trim() : current.category;
     if (!category || category === '*') {
       throw new BadRequestException(
-        'Pick a SABnzbd category of its own for Stashboard, like “stashboard”.',
+        `Pick a ${this.clientName} category of its own for Stashboard, like “stashboard”.`,
       );
     }
     let destination = current.destination;
@@ -241,11 +242,11 @@ export class DownloadHandoffService {
       },
     });
     this.logger.log(
-      `Finished downloads settings saved: ${saved.enabled ? 'on' : 'off'}, category “${saved.category}”, destination ${saved.destination ?? 'not set'}, ${importModeOf(saved.importMode)} mode, drop-ins ${saved.dropIns ? 'on' : 'off'}, downloads added in SABnzbd ${saved.sabManualJobs ? 'on' : 'off'}.`,
+      `Finished downloads settings saved: ${saved.enabled ? 'on' : 'off'}, category “${saved.category}”, destination ${saved.destination ?? 'not set'}, ${importModeOf(saved.importMode)} mode, drop-ins ${saved.dropIns ? 'on' : 'off'}, downloads added in ${this.clientName} ${saved.sabManualJobs ? 'on' : 'off'}.`,
     );
     if (manualTurnedOn) {
       this.logger.log(
-        `Downloads added to SABnzbd’s “${saved.category}” category by hand are brought in once SABnzbd finishes them, from now on.`,
+        `Downloads added to ${this.clientName}’s “${saved.category}” category by hand are brought in once ${this.clientName} finishes them, from now on.`,
       );
     }
     return this.toSettingsDto(saved);
@@ -326,9 +327,11 @@ export class DownloadHandoffService {
       this.sabConfig(),
     ]);
     if (!config) {
-      this.logger.warn('SABnzbd is not set up, so the download was not sent.');
+      this.logger.warn(
+        'No download client is set up, so the download was not sent.',
+      );
       throw new ConflictException(
-        'Set up SABnzbd in Settings → Integrations to send downloads to it.',
+        'Set up SABnzbd or NZBGet in Settings → Integrations to send downloads to it.',
       );
     }
     const releaseTitle = input.releaseTitle.trim() || 'Download';
@@ -358,7 +361,7 @@ export class DownloadHandoffService {
       } catch (error) {
         if (attempt >= SAVE_TRIES) {
           this.logger.error(
-            `SABnzbd took “${releaseTitle}” (job ${nzoId}), but Stashboard couldn’t remember it: ${messageOf(error)}. Remove it from SABnzbd, or it may be brought in as one added there by hand.`,
+            `${this.clientName} took “${releaseTitle}” (job ${nzoId}), but Stashboard couldn’t remember it: ${messageOf(error)}. Remove it from ${this.clientName}, or it may be brought in as one added there by hand.`,
           );
           throw error;
         }
@@ -367,16 +370,16 @@ export class DownloadHandoffService {
     }
     const label = getCatalogProviderLabel(input.scene.provider);
     this.logger.log(
-      `Sent “${releaseTitle}” to SABnzbd (job ${nzoId}, category “${settings.category}”) for ${label} scene ${input.scene.id}.`,
+      `Sent “${releaseTitle}” to ${this.clientName} (job ${nzoId}, category “${settings.category}”) for ${label} scene ${input.scene.id}.`,
     );
     await this.activity?.record({
       kind: 'download',
       title: input.scene.title
-        ? `Sent “${input.scene.title}” to SABnzbd`
-        : 'Sent a release to SABnzbd',
+        ? `Sent “${input.scene.title}” to ${this.clientName}`
+        : `Sent a release to ${this.clientName}`,
       detail: [
         releaseTitle,
-        `For ${label} scene ${input.scene.id}, in SABnzbd’s “${settings.category}” category.`,
+        `For ${label} scene ${input.scene.id}, in ${this.clientName}’s “${settings.category}” category.`,
         `Once it’s done it goes to ${settings.destination ?? 'your library'}.`,
       ].join('\n'),
     });
@@ -411,7 +414,13 @@ export class DownloadHandoffService {
     // spaced differently from one indexer to the next. Every one is read
     // (two short columns): a failure left unread would let it be sent again.
     const rows = await this.prisma.downloadHandoff.findMany({
-      where: { status: 'failed', error: { startsWith: SAB_DOWNLOAD_FAILED } },
+      where: {
+        status: 'failed',
+        OR: [
+          { error: { startsWith: SAB_DOWNLOAD_FAILED } },
+          { error: { startsWith: NZBGET_DOWNLOAD_FAILED } },
+        ],
+      },
       select: { releaseTitle: true, error: true },
       orderBy: { updatedAt: 'desc' },
     });
@@ -419,7 +428,14 @@ export class DownloadHandoffService {
     for (const row of rows) {
       const key = releaseKeyOf(row.releaseTitle);
       if (keys.has(key) && !failed.has(key)) {
-        const why = (row.error ?? '').slice(SAB_DOWNLOAD_FAILED.length).trim();
+        const error = row.error ?? '';
+        const prefix = [SAB_DOWNLOAD_FAILED, NZBGET_DOWNLOAD_FAILED].find(
+          (start) => error.startsWith(start),
+        );
+        if (prefix === undefined) {
+          continue;
+        }
+        const why = error.slice(prefix.length).trim();
         failed.set(key, why || 'It failed to download.');
       }
     }
@@ -982,7 +998,7 @@ export class DownloadHandoffService {
     if (!row.finalPath && !(await this.sabnzbdStillHas(row))) {
       // Failed in SABnzbd, so removed there: watching again finds nothing.
       throw new ConflictException(
-        'SABnzbd doesn’t have this download any more (a failed download is removed there). Find a download for the scene again to grab another release.',
+        `${this.clientName} doesn’t have this download any more (a failed download is removed there). Find a download for the scene again to grab another release.`,
       );
     }
     this.logger.log(`Trying download “${row.releaseTitle}” again.`);
@@ -1057,7 +1073,7 @@ export class DownloadHandoffService {
       // Picked up first, so they're moved in on this same check.
       await this.adoptManualJobs(settings).catch((error: unknown) =>
         this.logger.warn(
-          `Looking for downloads added in SABnzbd failed: ${messageOf(error)}`,
+          `Looking for downloads added in ${this.clientName} failed: ${messageOf(error)}`,
         ),
       );
     }
@@ -1102,7 +1118,7 @@ export class DownloadHandoffService {
         await this.checkWithSabnzbd(config, settings, waiting);
       } else {
         this.logger.warn(
-          `${waiting.length} download(s) waiting, but SABnzbd is not set up.`,
+          `${waiting.length} download(s) waiting, but no download client is set up.`,
         );
       }
     }
@@ -1143,7 +1159,7 @@ export class DownloadHandoffService {
         data: { sabManualSince: cutoff },
       });
       this.logger.log(
-        `Bringing in downloads added to SABnzbd’s “${settings.category}” category by hand, finished since ${cutoff.toISOString()}.`,
+        `Bringing in downloads added to ${this.clientName}’s “${settings.category}” category by hand, finished since ${cutoff.toISOString()}.`,
       );
     }
     const history = await this.historySince(config, settings.category, cutoff);
@@ -1171,16 +1187,17 @@ export class DownloadHandoffService {
     const layout = manualLayoutProblem(
       await this.sabFolders(config, settings),
       settings.category,
+      this.clientName,
     );
     if (layout) {
       if (this.manualProblem !== layout) {
         this.manualProblem = layout;
         this.logger.warn(
-          `Not bringing in ${fresh.length} download(s) added in SABnzbd: ${layout}`,
+          `Not bringing in ${fresh.length} download(s) added in ${this.clientName}: ${layout}`,
         );
         await this.activity?.record({
           kind: 'download',
-          title: 'Can’t bring in downloads added in SABnzbd',
+          title: `Can’t bring in downloads added in ${this.clientName}`,
           detail: layout,
           status: 'failed',
         });
@@ -1212,13 +1229,13 @@ export class DownloadHandoffService {
       }
       adopted += 1;
       this.logger.log(
-        `Picked up “${releaseTitle}” (job ${entry.nzoId}), added to SABnzbd’s “${settings.category}” category by hand; bringing it into the library.`,
+        `Picked up “${releaseTitle}” (job ${entry.nzoId}), added to ${this.clientName}’s “${settings.category}” category by hand; bringing it into the library.`,
       );
       await this.activity?.record({
         kind: 'download',
-        title: `Picked up “${releaseTitle}” from SABnzbd`,
+        title: `Picked up “${releaseTitle}” from ${this.clientName}`,
         detail: [
-          `Added in SABnzbd under “${settings.category}”, not sent by Stashboard.`,
+          `Added in ${this.clientName} under “${settings.category}”, not sent by Stashboard.`,
           `It goes to ${settings.destination ?? 'your library'} and is identified against the catalog.`,
         ].join('\n'),
       });
@@ -1247,7 +1264,7 @@ export class DownloadHandoffService {
       } catch (error) {
         // What was read still counts; the rest waits for the next check.
         this.logger.warn(
-          `Couldn't read SABnzbd's history past ${read} entries: ${messageOf(error)}`,
+          `Couldn't read ${this.clientName}'s history past ${read} entries: ${messageOf(error)}`,
         );
         break;
       }
@@ -1276,7 +1293,7 @@ export class DownloadHandoffService {
             .queue(config, settings.category)
             .catch((error: unknown) => {
               this.logger.warn(
-                `Couldn't read SABnzbd's queue: ${messageOf(error)}`,
+                `Couldn't read ${this.clientName}'s queue: ${messageOf(error)}`,
               );
               return null;
             });
@@ -1288,7 +1305,9 @@ export class DownloadHandoffService {
         }
         if (queued.has(row.nzoId)) {
           if (row.status !== 'downloading') {
-            this.logger.log(`SABnzbd is downloading “${row.releaseTitle}”.`);
+            this.logger.log(
+              `${this.clientName} is downloading “${row.releaseTitle}”.`,
+            );
             await this.setStatus(row, 'downloading');
           }
         } else if (
@@ -1296,11 +1315,10 @@ export class DownloadHandoffService {
           Date.now() - row.createdAt.getTime() > FORGOTTEN_AFTER_MS
         ) {
           this.logger.warn(
-            `SABnzbd no longer lists “${row.releaseTitle}” (job ${row.nzoId}); stopped watching it.`,
+            `${this.clientName} no longer lists “${row.releaseTitle}” (job ${row.nzoId}); stopped watching it.`,
           );
           await this.setStatus(row, 'ignored', {
-            error:
-              'SABnzbd doesn’t list it any more (removed from its queue or history), so Stashboard stopped watching it.',
+            error: `${this.clientName} doesn’t list it any more (removed from its queue or history), so Stashboard stopped watching it.`,
             finishedAt: new Date(),
           });
         }
@@ -1325,7 +1343,7 @@ export class DownloadHandoffService {
     ) {
       await this.fail(
         row,
-        `SABnzbd has it in the “${entry.category}” category now, so Stashboard left it alone.`,
+        `${this.clientName} has it in the “${entry.category}” category now, so Stashboard left it alone.`,
       );
       return;
     }
@@ -1333,7 +1351,7 @@ export class DownloadHandoffService {
     if (status === 'failed') {
       await this.fail(
         row,
-        `${SAB_DOWNLOAD_FAILED} ${entry.failMessage ?? 'it gave no reason'}.`,
+        `${downloadFailedPrefix(this.clientName)} ${entry.failMessage ?? 'it gave no reason'}.`,
       );
       // What it downloaded before failing stays behind otherwise, and
       // nothing ever picks it up.
@@ -1347,7 +1365,9 @@ export class DownloadHandoffService {
       }
       return;
     }
-    this.logger.log(`SABnzbd finished downloading “${row.releaseTitle}”.`);
+    this.logger.log(
+      `${this.clientName} finished downloading “${row.releaseTitle}”.`,
+    );
     const moved = await this.moveFinished(config, row, entry, settings);
     if (moved) {
       await this.linkMoved(moved);
@@ -1371,7 +1391,7 @@ export class DownloadHandoffService {
     await this.sabnzbd
       .deleteFailed(config, entry.nzoId)
       .catch((error: unknown) => {
-        problems.push(`SABnzbd: ${messageOf(error)}`);
+        problems.push(`${this.clientName}: ${messageOf(error)}`);
       });
     if (entry.storage && SAB_WORK_FOLDER.test(path.basename(entry.storage))) {
       const folder = mapPath(
@@ -1386,13 +1406,14 @@ export class DownloadHandoffService {
               folder,
               categoryFolder: folders.category,
               completedFolder: folders.completed,
+              client: this.clientName,
             })
           : {
               result: 'kept' as const,
-              reason: `SABnzbd didn’t say where its “${settings.category}” downloads go.`,
+              reason: `${this.clientName} didn’t say where its “${settings.category}” downloads go.`,
             };
         if (result.result === 'removed') {
-          this.logger.debug(`Removed SABnzbd's folder ${folder}.`);
+          this.logger.debug(`Removed ${this.clientName}'s folder ${folder}.`);
         } else if (result.result === 'kept') {
           problems.push(result.reason);
         }
@@ -1415,7 +1436,7 @@ export class DownloadHandoffService {
         title: `Couldn’t clear away the failed download “${row.releaseTitle}”`,
         detail: [
           ...problems,
-          'Delete it from SABnzbd’s history, with its files, by hand.',
+          `Delete it from ${this.clientName}’s history, with its files, by hand.`,
         ].join('\n'),
         status: 'failed',
       })
@@ -1429,7 +1450,10 @@ export class DownloadHandoffService {
     settings: DownloadHandoffSettings,
   ): Promise<DownloadHandoff | null> {
     if (!entry.storage) {
-      await this.fail(row, 'SABnzbd didn’t say where it put the download.');
+      await this.fail(
+        row,
+        `${this.clientName} didn’t say where it put the download.`,
+      );
       return null;
     }
     if (!settings.destination) {
@@ -1456,7 +1480,7 @@ export class DownloadHandoffService {
     if (!insideLibrary(settings.destination, roots)) {
       await this.fail(
         row,
-        `The destination ${settings.destination} isn’t inside one of Stash’s library folders any more; left the download in SABnzbd’s folder.`,
+        `The destination ${settings.destination} isn’t inside one of Stash’s library folders any more; left the download in ${this.clientName}’s folder.`,
       );
       return null;
     }
@@ -1495,6 +1519,7 @@ export class DownloadHandoffService {
         mode: importModeOf(settings.importMode),
         tag: row.id,
         within: settings.sabPathTo || folder,
+        client: this.clientName,
       });
       const updated = await this.prisma.downloadHandoff.update({
         where: { id: row.id },
@@ -1541,13 +1566,17 @@ export class DownloadHandoffService {
     folder: string,
   ): Promise<string | null> {
     const folders = await this.sabFolders(config, settings);
-    const layout = manualLayoutProblem(folders, settings.category);
+    const layout = manualLayoutProblem(
+      folders,
+      settings.category,
+      this.clientName,
+    );
     if (layout || !folders.category) {
-      return layout ?? 'SABnzbd didn’t say where its downloads go.';
+      return layout ?? `${this.clientName} didn’t say where its downloads go.`;
     }
     const stat = await fs.lstat(folder).catch(() => null);
     if (!stat) {
-      return `Stashboard can’t see ${folder}. If it sees SABnzbd’s folders at a different path, check the folder mapping.`;
+      return `Stashboard can’t see ${folder}. If it sees ${this.clientName}’s folders at a different path, check the folder mapping.`;
     }
     if (stat.isSymbolicLink() || !stat.isDirectory()) {
       return `${folder} isn’t a download’s own folder; left it alone.`;
@@ -1560,17 +1589,17 @@ export class DownloadHandoffService {
         : Promise.resolve(null),
     ]);
     if (!real || !category) {
-      return `Stashboard can’t see SABnzbd’s “${settings.category}” folder (${folders.category}). Check the folder mapping.`;
+      return `Stashboard can’t see ${this.clientName}’s “${settings.category}” folder (${folders.category}). Check the folder mapping.`;
     }
     if (
       real === category ||
       !isInside(real, category) ||
       (completed && isInside(completed, real))
     ) {
-      return `${folder} isn’t a download’s own folder inside SABnzbd’s “${settings.category}” folder (${folders.category}); left it alone.`;
+      return `${folder} isn’t a download’s own folder inside ${this.clientName}’s “${settings.category}” folder (${folders.category}); left it alone.`;
     }
     if (SAB_WORK_FOLDER.test(path.basename(real))) {
-      return `SABnzbd is still working in ${folder}; left it alone.`;
+      return `${this.clientName} is still working in ${folder}; left it alone.`;
     }
     return null;
   }
@@ -1594,18 +1623,19 @@ export class DownloadHandoffService {
             folder,
             categoryFolder: folders.category,
             completedFolder: folders.completed,
+            client: this.clientName,
           })
         : {
             result: 'kept',
             folder,
-            reason: `SABnzbd didn’t say where its “${settings.category}” downloads go.`,
+            reason: `${this.clientName} didn’t say where its “${settings.category}” downloads go.`,
             videos: [],
           };
       if (result.result === 'removed') {
-        this.logger.debug(`Removed SABnzbd's folder ${folder}.`);
+        this.logger.debug(`Removed ${this.clientName}'s folder ${folder}.`);
       } else if (result.result === 'kept') {
         this.logger.log(
-          `Left SABnzbd's folder ${folder} for “${name}”: ${result.reason}`,
+          `Left ${this.clientName}'s folder ${folder} for “${name}”: ${result.reason}`,
         );
       }
       if (
@@ -1614,7 +1644,7 @@ export class DownloadHandoffService {
       ) {
         await this.activity?.record({
           kind: 'download',
-          title: `Left SABnzbd’s folder for “${name}”`,
+          title: `Left ${this.clientName}’s folder for “${name}”`,
           detail: result.reason,
           status: 'partial',
         });
@@ -1622,7 +1652,7 @@ export class DownloadHandoffService {
       return result;
     } catch (error) {
       this.logger.warn(
-        `Cleaning up SABnzbd's folder ${folder} failed: ${messageOf(error)}`,
+        `Cleaning up ${this.clientName}'s folder ${folder} failed: ${messageOf(error)}`,
       );
       return null;
     }
@@ -2407,7 +2437,7 @@ export class DownloadHandoffService {
       },
     });
     this.logger.log(
-      `Imported “${row.releaseTitle}” (added in SABnzbd) into the library as Stash scene ${sceneId}${placed.to !== finalPath ? `, placed in ${placed.to}` : ''}: ${result.outcome}`,
+      `Imported “${row.releaseTitle}” (added in ${this.clientName}) into the library as Stash scene ${sceneId}${placed.to !== finalPath ? `, placed in ${placed.to}` : ''}: ${result.outcome}`,
     );
     if (placed.reason) {
       this.logger.warn(placed.reason);
@@ -2419,7 +2449,7 @@ export class DownloadHandoffService {
         `${row.sabPath ?? row.releaseTitle} → ${finalPath}`,
         ...placedLines(finalPath, placed),
         result.outcome,
-        'Added in SABnzbd, not sent by Stashboard.',
+        `Added in ${this.clientName}, not sent by Stashboard.`,
       ].join('\n'),
       ...(placed.reason ? { status: 'partial' as const } : {}),
     });
@@ -2975,9 +3005,19 @@ export class DownloadHandoffService {
    * The download client's connection (SABnzbd, or NZBGet), when one is
    * turned on and passed its test.
    */
-  sabConfig(): Promise<SabnzbdAdapterBaseConfig | null> {
-    return readDownloadClientConfig(this.prisma);
+  async sabConfig(): Promise<SabnzbdAdapterBaseConfig | null> {
+    const config = await readDownloadClientConfig(this.prisma);
+    if (config) {
+      this.clientName = downloadClientName(config);
+    }
+    return config;
   }
+
+  /**
+   * The download client's name, for messages: the one sabConfig() last
+   * found ("SABnzbd" or "NZBGet"), SABnzbd until then.
+   */
+  clientName = 'SABnzbd';
 
   async stashConfig(): Promise<StashAdapterBaseConfig | null> {
     const integration = await this.prisma.integrationConfig
@@ -3020,6 +3060,7 @@ export class DownloadHandoffService {
       sabManualSince: settings.sabManualSince?.toISOString() ?? null,
       dropInFolder: folders?.category ?? null,
       sabnzbdReady: sab !== null,
+      downloadClient: this.clientName,
       libraryRoots,
     };
   }
@@ -3060,18 +3101,19 @@ async function jobFolderOf(storage: string): Promise<string> {
 export function manualLayoutProblem(
   folders: Pick<SabFolders, 'found' | 'category' | 'ownFolder' | 'jobFolders'>,
   category: string,
+  client = 'SABnzbd',
 ): string | null {
   if (!folders.found) {
-    return `SABnzbd has no “${category}” category.`;
+    return `${client} has no “${category}” category.`;
   }
   if (!folders.category) {
-    return `SABnzbd didn’t say where its “${category}” downloads go.`;
+    return `${client} didn’t say where its “${category}” downloads go.`;
   }
   if (!folders.ownFolder) {
-    return `SABnzbd’s “${category}” category has no folder of its own, so its downloads land in the shared Completed Download Folder with everything else. Give it a folder in SABnzbd (Settings → Categories).`;
+    return `${client}’s “${category}” category has no folder of its own, so its downloads land in the shared Completed Download Folder with everything else. Give it a folder in ${client} (Settings → Categories).`;
   }
   if (!folders.jobFolders) {
-    return `SABnzbd’s “${category}” folder ends in “*”, so its downloads don’t get folders of their own. Remove the “*” in SABnzbd (Settings → Categories).`;
+    return `${client}’s “${category}” folder ends in “*”, so its downloads don’t get folders of their own. Remove the “*” in ${client} (Settings → Categories).`;
   }
   return null;
 }
@@ -3096,8 +3138,17 @@ export function placedLines(
   ];
 }
 
-/** How a download SABnzbd itself failed starts its error. */
+/**
+ * How a download the download client itself failed starts its error, by
+ * client: kept as they are, since failed downloads are found by them.
+ */
 export const SAB_DOWNLOAD_FAILED = 'SABnzbd couldn’t download it:';
+export const NZBGET_DOWNLOAD_FAILED = 'NZBGet couldn’t download it:';
+
+/** The start of a failed download's error, for the client that failed it. */
+export function downloadFailedPrefix(client: string): string {
+  return client === 'NZBGet' ? NZBGET_DOWNLOAD_FAILED : SAB_DOWNLOAD_FAILED;
+}
 
 /**
  * A release title as it's compared: case and spacing don't make a different

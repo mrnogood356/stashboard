@@ -22,6 +22,7 @@ import { CatalogProviderService } from '../providers/catalog/catalog-provider.se
 import { withStashImageSize } from '../providers/stashdb/stashdb-image-url.util';
 import {
   SabnzbdAdapter,
+  downloadClientName,
   type SabnzbdAdapterBaseConfig,
 } from '../providers/sabnzbd/sabnzbd.adapter';
 import { WhisparrAdapter } from '../providers/whisparr/whisparr.adapter';
@@ -431,7 +432,8 @@ export class AcquisitionService {
         this.sabnzbd.jobs(config, [...ids]),
         new Promise<never>((_, reject) => {
           timer = setTimeout(
-            () => reject(new Error('SABnzbd took too long')),
+            () =>
+              reject(new Error(`${downloadClientName(config)} took too long`)),
             AcquisitionService.PROGRESS_TIMEOUT_MS,
           );
         }),
@@ -460,7 +462,7 @@ export class AcquisitionService {
       }
     } catch (error) {
       this.logger.debug(
-        `SABnzbd's own progress left off: ${error instanceof Error ? error.message : String(error)}`,
+        `${downloadClientName(config)}'s own progress left off: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
     return found;

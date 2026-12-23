@@ -243,7 +243,7 @@ export class DownloadsService {
     if (replacing && !handoffActive) {
       // Only Finished downloads can swap the file in; Prowlarr's client can't.
       throw new ConflictException(
-        'Turn on Finished downloads (with SABnzbd) to replace a file with a smaller copy.',
+        'Turn on Finished downloads (with SABnzbd or NZBGet) to replace a file with a smaller copy.',
       );
     }
     if (this.handoff && handoffActive) {
@@ -280,7 +280,7 @@ export class DownloadsService {
           releaseSize: found.size,
         });
         this.logger.log(
-          `Sent “${found.title}”${found.indexer ? ` from ${found.indexer}` : ''} to SABnzbd for “${scene.title ?? scene.id}”.`,
+          `Sent “${found.title}”${found.indexer ? ` from ${found.indexer}` : ''} to ${this.handoff?.clientName ?? 'SABnzbd'} for “${scene.title ?? scene.id}”.`,
         );
         return { accepted: true, sentTo: 'sabnzbd', handoffId: sent.id };
       }

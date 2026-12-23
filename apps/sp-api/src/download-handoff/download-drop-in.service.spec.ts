@@ -1096,6 +1096,41 @@ describe('DownloadDropInService', () => {
       });
     });
 
+    it('names NZBGet, and where its settings are, when NZBGet is the download client', async () => {
+      const others =
+        prisma.integrationConfig.findUnique.getMockImplementation()!;
+      prisma.integrationConfig.findUnique.mockImplementation(
+        (args: { where: { type: string } }) =>
+          args.where.type === 'SABNZBD'
+            ? Promise.resolve(null)
+            : args.where.type === 'NZBGET'
+              ? Promise.resolve({
+                  enabled: true,
+                  status: 'CONFIGURED',
+                  baseUrl: 'http://nzbget:6789',
+                  apiKey: 'secret',
+                  config: { username: 'nzbget' },
+                })
+              : others(args),
+      );
+      sabnzbd.categoryFolders.mockResolvedValue({
+        completed: '/downloads/complete',
+        category: '/downloads/complete',
+        found: true,
+        ownFolder: false,
+        jobFolders: true,
+      });
+      await service.check();
+      expect(service.status()).toMatchObject({
+        reason: 'shared-folder',
+        message: expect.stringContaining('NZBGet’s “stashboard” category'),
+        hint: expect.stringContaining(
+          'in NZBGet (Settings → Categories → DestDir)',
+        ),
+      });
+      expect(service.status().message).not.toContain('SABnzbd');
+    });
+
     it('explains a missing category or one without job folders', async () => {
       sabnzbd.categoryFolders.mockResolvedValue({
         completed: '/downloads/complete',

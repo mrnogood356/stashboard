@@ -147,6 +147,7 @@ export class SceneTimelineService {
       queue,
       history,
       sabQueue,
+      downloadClient: this.handoff.clientName,
       stash,
       renames,
       waiting,
@@ -208,6 +209,7 @@ export class SceneTimelineService {
               }
             : null,
         sabQueue,
+        downloadClient: this.handoff.clientName,
       });
     });
   }

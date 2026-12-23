@@ -60,8 +60,10 @@ export interface DownloadHandoffSettingsDto {
    * the folder mapping); null when SABnzbd can't be asked or doesn't say.
    */
   dropInFolder: string | null;
-  /** SABnzbd is added and passed its test. */
+  /** The download client (SABnzbd or NZBGet) is added and passed its test. */
   sabnzbdReady: boolean;
+  /** The download client's name: "SABnzbd" or "NZBGet". */
+  downloadClient: string;
   /** Stash's library folders; the destination has to be inside one. */
   libraryRoots: string[];
 }
@@ -293,6 +295,8 @@ export interface ProcessingDto {
   handoff: {
     enabled: boolean;
     sabnzbdReady: boolean;
+    /** The download client's name: "SABnzbd" or "NZBGet". */
+    downloadClient: string;
     category: string;
     /** SABnzbd's queue couldn't be read just now, so progress is missing. */
     sabnzbdUnreachable: boolean;

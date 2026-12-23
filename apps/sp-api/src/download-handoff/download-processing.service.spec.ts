@@ -178,6 +178,21 @@ describe('handoffItem', () => {
     ]),
   };
 
+  it('names NZBGet when it is the download client', () => {
+    expect(handoffItem(handoff({ nzoId: 'q2' }), live, 'NZBGet')).toMatchObject(
+      {
+        stage: 'queued',
+        detail: 'Paused in NZBGet.',
+      },
+    );
+    expect(
+      handoffItem(handoff({ nzoId: 'h-failed' }), live, 'NZBGet').detail,
+    ).toMatch(/^NZBGet couldn’t download it/);
+    expect(handoffItem(handoff(), null, 'NZBGet').detail).toBe(
+      'Sent to NZBGet.',
+    );
+  });
+
   it('follows a download from SABnzbd’s queue to the library', () => {
     expect(handoffItem(handoff({ nzoId: 'q1' }), live)).toMatchObject({
       stage: 'downloading',

@@ -32,6 +32,7 @@ describe('SmallerCopiesService', () => {
     stashConfig: jest.Mock;
     isActive: jest.Mock;
     failedReleases: jest.Mock;
+    clientName: string;
   };
   let stash: { listLibraryFiles: jest.Mock; getJobQueue: jest.Mock };
   let service: SmallerCopiesService;
@@ -334,6 +335,7 @@ describe('SmallerCopiesService', () => {
       ),
     };
     handoff = {
+      clientName: 'SABnzbd',
       stashConfig: jest
         .fn()
         .mockResolvedValue({ baseUrl: 'http://stash:9999' }),

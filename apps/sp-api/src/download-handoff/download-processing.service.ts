@@ -157,13 +157,13 @@ export class DownloadProcessingService {
         libraryScene(item.stashSceneId, item.releaseTitle),
     });
     const handoffs = open.map((row) =>
-      withScene(handoffItem(row, live ?? null)),
+      withScene(handoffItem(row, live ?? null, this.handoff.clientName)),
     );
     // From the pending list, in its order: different and held before
     // unconfirmed, however recent the unconfirmed ones are.
     const reviews = await this.reviewsFor(pending);
     const recentHandoffs = done.map((row) => {
-      const item = withScene(handoffItem(row, null));
+      const item = withScene(handoffItem(row, null, this.handoff.clientName));
       // Not on one answered between the two reads.
       const review = row.reviewedAt ? undefined : reviews.get(row.id);
       return review ? { ...item, review } : item;
@@ -181,6 +181,7 @@ export class DownloadProcessingService {
       handoff: {
         enabled: settings.enabled,
         sabnzbdReady: sab !== null,
+        downloadClient: this.handoff.clientName,
         category,
         sabnzbdUnreachable: live === null,
       },
@@ -589,7 +590,7 @@ export class DownloadProcessingService {
       return this.live;
     } catch (error) {
       this.logger.debug(
-        `Couldn't read SABnzbd's queue for the Processing page: ${error instanceof Error ? error.message : 'unknown error'}`,
+        `Couldn't read ${this.handoff.clientName}'s queue for the Processing page: ${error instanceof Error ? error.message : 'unknown error'}`,
       );
       return null;
     }
@@ -609,6 +610,7 @@ const FINISHED_FIRST = [
 export function handoffItem(
   row: DownloadHandoff,
   live: Pick<LiveSab, 'queue' | 'history'> | null,
+  client = 'SABnzbd',
 ): ProcessingHandoffDto {
   const base = toDto(row);
   const item = (
@@ -655,8 +657,8 @@ export function handoffItem(
       : item(
           'queued',
           status === 'paused'
-            ? 'Paused in SABnzbd.'
-            : `${queued.status} in SABnzbd.`,
+            ? `Paused in ${client}.`
+            : `${queued.status} in ${client}.`,
           progress,
           queued.timeLeft ?? null,
         );
@@ -667,21 +669,21 @@ export function handoffItem(
     if (status === 'completed') {
       return item(
         'moving',
-        'SABnzbd finished it; Stashboard moves it into your library on its next check.',
+        `${client} finished it; Stashboard moves it into your library on its next check.`,
         100,
       );
     }
     if (status === 'failed') {
       return item(
         'failed',
-        `SABnzbd couldn’t download it: ${finished.failMessage ?? 'it gave no reason'}.`,
+        `${client} couldn’t download it: ${finished.failMessage ?? 'it gave no reason'}.`,
       );
     }
-    return item('unpacking', `${finished.status} in SABnzbd.`, 100);
+    return item('unpacking', `${finished.status} in ${client}.`, 100);
   }
   return row.status === 'downloading'
     ? item('downloading', row.error)
-    : item('queued', row.error ?? 'Sent to SABnzbd.');
+    : item('queued', row.error ?? `Sent to ${client}.`);
 }
 
 /**

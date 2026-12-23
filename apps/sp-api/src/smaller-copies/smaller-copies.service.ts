@@ -557,7 +557,7 @@ export class SmallerCopiesService {
         handoff?.status === 'failed'
           ? `The download failed: ${handoff.error ?? 'no reason given'}`
           : handoff?.status === 'ignored'
-            ? 'Stashboard stopped watching the download (SABnzbd no longer listed it, or it was stopped).'
+            ? `Stashboard stopped watching the download (${this.handoff.clientName} no longer listed it, or it was stopped).`
             : 'Stashboard lost track of the download.';
       const detail =
         `${/[.!?]$/.test(why) ? why : `${why}.`} This release won’t be grabbed again; another is looked for next.`.slice(
@@ -752,7 +752,9 @@ export class SmallerCopiesService {
         ...release,
         problems: [
           ...(release.failedBefore
-            ? [`SABnzbd couldn’t download it before: ${release.failedBefore}`]
+            ? [
+                `${this.handoff.clientName} couldn’t download it before: ${release.failedBefore}`,
+              ]
             : []),
           ...(grabbed.has(release.guid) ||
           tried.has(releaseKeyOf(release.title))
@@ -843,7 +845,7 @@ export class SmallerCopiesService {
     );
     if (failed) {
       throw new BadRequestException(
-        `SABnzbd couldn’t download that release before (${failed}), so it wasn’t sent again. Pick another.`,
+        `${this.handoff.clientName} couldn’t download that release before (${failed}), so it wasn’t sent again. Pick another.`,
       );
     }
     if (await this.replacementOnTheWay(stashSceneId)) {
@@ -951,11 +953,11 @@ export class SmallerCopiesService {
         title: row.title,
         oldSize: row.oldSize,
         outcome: 'none-found',
-        detail: `The match SABnzbd couldn’t download before: ${failedBefore}`,
+        detail: `The match ${this.handoff.clientName} couldn’t download before: ${failedBefore}`,
         retryAfter: new Date(this.now()),
       });
       throw new BadRequestException(
-        `SABnzbd couldn’t download that release before (${failedBefore}), so it wasn’t sent again. It’ll look for another.`,
+        `${this.handoff.clientName} couldn’t download that release before (${failedBefore}), so it wasn’t sent again. It’ll look for another.`,
       );
     }
     if (await this.replacementOnTheWay(stashSceneId)) {
@@ -1289,8 +1291,8 @@ export class SmallerCopiesService {
       outcome: 'grabbed',
       detail:
         settings.oldCopy === 'delete'
-          ? 'Sent to SABnzbd. The old file is deleted once the new one is in Stash.'
-          : 'Sent to SABnzbd. Both files stay on the scene once the new one is in Stash.',
+          ? `Sent to ${this.handoff.clientName}. The old file is deleted once the new one is in Stash.`
+          : `Sent to ${this.handoff.clientName}. Both files stay on the scene once the new one is in Stash.`,
       retryAfter: new Date(this.now() + LONG_WAIT),
     });
   }
@@ -1327,7 +1329,7 @@ export class SmallerCopiesService {
       return 'Stash isn’t set up.';
     }
     if (!(await this.handoff.isActive())) {
-      return 'Turn on Finished downloads (with SABnzbd) first: that is what brings the new copy in and replaces the old one.';
+      return 'Turn on Finished downloads (with SABnzbd or NZBGet) first: that is what brings the new copy in and replaces the old one.';
     }
     return null;
   }

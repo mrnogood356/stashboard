@@ -69,6 +69,8 @@ export interface TimelineFacts {
   history?: Known<WhisparrHistoryEvent[]> | null;
   /** SABnzbd's queue, for a download still in it. */
   sabQueue?: Known<SabnzbdQueueEntry[]> | null;
+  /** The download client's name, for messages; SABnzbd by default. */
+  downloadClient?: string;
   /** The Stash scenes linked to it. */
   stash?: Known<StashOrganizerScene[]>;
   /** Stashboard's renames of those scenes' files, newest first. */
@@ -460,11 +462,12 @@ function handoffSteps(facts: TimelineFacts): Drafts {
     (entry) => entry.nzoId === handoff.nzoId,
   );
   const moved = !!handoff.finalPath;
+  const client = facts.downloadClient ?? 'SABnzbd';
   const drafts: Drafts = {
     requested: {
       status: 'done',
       at: handoff.createdAt.toISOString(),
-      detail: 'Picked in Find downloads (Prowlarr) and sent to SABnzbd.',
+      detail: `Picked in Find downloads (Prowlarr) and sent to ${client}.`,
     },
     grabbed: {
       status: 'done',
@@ -480,7 +483,7 @@ function handoffSteps(facts: TimelineFacts): Drafts {
       progress,
       detail:
         handoff.status === 'sent' && !queued
-          ? 'Waiting in SABnzbd.'
+          ? `Waiting in ${client}.`
           : progressLine(
               progress,
               queued?.timeLeft ? eta(queued.timeLeft, null, new Date()) : null,
@@ -495,7 +498,7 @@ function handoffSteps(facts: TimelineFacts): Drafts {
         handoff.error ??
         (handoff.status === 'ignored'
           ? 'Stashboard stopped watching it.'
-          : 'SABnzbd couldn’t download it.'),
+          : `${client} couldn’t download it.`),
       action: SEARCH_AGAIN,
     };
     return drafts;
@@ -755,7 +758,7 @@ function unknownSources(facts: TimelineFacts): string[] {
   return [
     ...(facts.queue?.error || facts.history?.error ? ['Whisparr'] : []),
     ...(facts.stash?.error ? ['Stash'] : []),
-    ...(facts.sabQueue?.error ? ['SABnzbd'] : []),
+    ...(facts.sabQueue?.error ? [facts.downloadClient ?? 'SABnzbd'] : []),
     ...(facts.activity?.error ? ['the activity log'] : []),
   ];
 }
