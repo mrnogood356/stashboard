@@ -22,6 +22,8 @@ const librarySceneListSelect =
     title: true,
     description: true,
     imageUrl: true,
+    posterGroupId: true,
+    posterUrl: true,
     studioId: true,
     studioName: true,
     studioImageUrl: true,
@@ -354,6 +356,14 @@ export class LibrarySceneQueryService {
       cardImageUrl: screenshotVersion
         ? stashMediaUrl(screenshotPath, screenshotVersion, 480)
         : null,
+      posterUrl:
+        row.posterGroupId && row.posterUrl
+          ? stashMediaUrl(
+              `groups/${encodeURIComponent(row.posterGroupId)}/front`,
+              stashImageVersion(row.posterUrl),
+              480,
+            )
+          : null,
       studioId: row.studioId,
       studio: row.studioName,
       studioImageUrl: studioLogoUrl,

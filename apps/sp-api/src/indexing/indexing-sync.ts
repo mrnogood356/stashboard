@@ -1199,6 +1199,9 @@ export abstract class IndexingSync extends IndexingCore {
       width: wholeNumber(item.width),
       height: wholeNumber(item.height),
       filePath: item.filePath ?? null,
+      // Undefined when Stash wasn't asked (before groups): left as it is.
+      posterGroupId: item.posterGroupId,
+      posterUrl: item.posterUrl,
       viewUrl: item.viewUrl,
       localCreatedAt: item.createdAt,
       localUpdatedAt: item.updatedAt,

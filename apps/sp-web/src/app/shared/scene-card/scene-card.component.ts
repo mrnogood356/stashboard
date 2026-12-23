@@ -76,6 +76,8 @@ export class SceneCardComponent implements OnInit {
   @Input() footerBadgeLabel: string | null = null;
   /** Stash scene id; shows a Play button that opens the built-in player. */
   @Input() playSceneId: string | null = null;
+  /** Hover previews; off for posters, where a clip would play over the cover. */
+  @Input() previews = true;
   @Input() playQueryParams: Params | null = null;
   @Input() progress: number | null = null;
   /** Which details the card shows under its title (Home rows can turn them off). */
@@ -126,7 +128,7 @@ export class SceneCardComponent implements OnInit {
    * Settings → Playback has card previews off.
    */
   protected previewUrl(): string | null {
-    return this.playSceneId && this.playbackSettings.previewsEnabled()
+    return this.previews && this.playSceneId && this.playbackSettings.previewsEnabled()
       ? `/api/playback/scenes/${encodeURIComponent(this.playSceneId)}/preview`
       : null;
   }

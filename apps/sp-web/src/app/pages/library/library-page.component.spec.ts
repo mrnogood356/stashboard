@@ -245,6 +245,43 @@ describe('LibraryPageComponent', () => {
     );
   });
 
+  it('shows movies as posters, with no preview clip over them', async () => {
+    const { fixture } = await renderPage({
+      initialQueryParams: { kind: 'movies' },
+      feedResponse: buildFeedResponse(
+        [
+          buildScene({ id: '41', posterUrl: '/api/media/stash/groups/5/front?v=1700&w=480' }),
+          buildScene({ id: '42', title: 'No poster yet' }),
+        ],
+        { movieFolder: '/data/movies' },
+      ),
+    });
+    const root = fixture.nativeElement as HTMLElement;
+    const images = Array.from(root.querySelectorAll<HTMLImageElement>('img.thumbnail')).map((img) =>
+      img.getAttribute('src'),
+    );
+
+    expect(root.querySelector('.grid')?.classList).toContain('posters');
+    expect(images).toEqual([
+      '/api/media/stash/groups/5/front?v=1700&w=480',
+      '/api/media/stash/scenes/411/screenshot',
+    ]);
+  });
+
+  it('keeps scenes as scene cards', async () => {
+    const { fixture } = await renderPage({
+      feedResponse: buildFeedResponse([
+        buildScene({ posterUrl: '/api/media/stash/groups/5/front?v=1700&w=480' }),
+      ]),
+    });
+    const root = fixture.nativeElement as HTMLElement;
+
+    expect(root.querySelector('.grid')?.classList).not.toContain('posters');
+    expect(root.querySelector('img.thumbnail')?.getAttribute('src')).toBe(
+      '/api/media/stash/scenes/411/screenshot',
+    );
+  });
+
   it('says how to get movies when Whisparr has none', async () => {
     const { fixture } = await renderPage({
       initialQueryParams: { kind: 'movies' },

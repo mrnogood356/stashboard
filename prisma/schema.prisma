@@ -163,6 +163,10 @@ model LibrarySceneIndex {
   /// The main file, as Stash sees it: Library tells movies (in the movie
   /// folder from Settings) from scenes by it.
   filePath             String?
+  /// A movie's poster: its Stash group, and that group's front cover as
+  /// Stash sends it (for its version).
+  posterGroupId        String?
+  posterUrl            String?
   viewUrl              String
   localCreatedAt       DateTime?
   localUpdatedAt       DateTime?

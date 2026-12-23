@@ -34,6 +34,7 @@ describe('StashAdapter', () => {
     (adapter as unknown as { laneGatherMs: number }).laneGatherMs = 0;
     // An older Stash by default; the tests for 0.32 say so.
     jest.spyOn(adapter, 'supportsProductionDate').mockResolvedValue(false);
+    jest.spyOn(adapter, 'supportsGroups').mockResolvedValue(false);
   });
 
   /** Stash answering the check list, the coverless ids and each file. */
@@ -1465,6 +1466,84 @@ describe('StashAdapter', () => {
     expect(older.items[0].productionDate).toBeUndefined();
     expect(older.items[0]).toMatchObject({ width: 2560 });
     expect(query()).not.toContain('production_date');
+  });
+
+  it('reads a movie’s poster from its group’s front cover on a Stash with groups, and asks an older one without them', async () => {
+    const config = { baseUrl: 'http://stash.local' };
+    const page = (groups: boolean, sceneGroups: unknown) => {
+      jest.spyOn(adapter, 'supportsGroups').mockResolvedValue(groups);
+      fetchMock.mockResolvedValue({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            data: {
+              findScenes: {
+                count: 1,
+                scenes: [
+                  {
+                    id: '9',
+                    title: 'A movie',
+                    ...(groups ? { groups: sceneGroups } : {}),
+                    files: [{ duration: 6000 }],
+                  },
+                ],
+              },
+            },
+          }),
+      } as Response);
+      return adapter.getLocalLibraryScenePage(config, { page: 1, perPage: 10 });
+    };
+    const query = () =>
+      String(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)).query);
+
+    // The first group with a cover of its own; Stash's stand-in is skipped.
+    const movie = await page(true, [
+      {
+        group: {
+          id: '3',
+          front_image_path:
+            'http://stash.local/group/3/frontimage?default=true',
+        },
+      },
+      {
+        group: {
+          id: '5',
+          front_image_path: 'http://stash.local/group/5/frontimage?t=1700',
+        },
+      },
+    ]);
+    expect(movie.items[0]).toMatchObject({
+      posterGroupId: '5',
+      posterUrl: 'http://stash.local/group/5/frontimage?t=1700',
+    });
+    expect(query()).toContain('front_image_path');
+
+    const scene = await page(true, []);
+    expect(scene.items[0]).toMatchObject({
+      posterGroupId: null,
+      posterUrl: null,
+    });
+
+    const older = await page(false, undefined);
+    // Not asked: left out, so the library index keeps the poster it has.
+    expect(older.items[0].posterUrl).toBeUndefined();
+    expect(query()).not.toContain('front_image_path');
+  });
+
+  it('knows 0.27 and later have groups', async () => {
+    const fresh = new StashAdapter(
+      runtimeHealthService as unknown as RuntimeHealthService,
+    );
+    jest
+      .spyOn(fresh, 'getVersion')
+      .mockResolvedValueOnce('v0.27.0')
+      .mockResolvedValueOnce('v0.26.2');
+    await expect(
+      fresh.supportsGroups({ baseUrl: 'http://groups.test' }),
+    ).resolves.toBe(true);
+    await expect(
+      fresh.supportsGroups({ baseUrl: 'http://no-groups.test' }),
+    ).resolves.toBe(false);
   });
 
   it('fails a library page with no scene list, and reads an empty list as an empty library', async () => {
