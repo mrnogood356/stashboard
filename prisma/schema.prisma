@@ -984,10 +984,35 @@ model FindMissingSettings {
 }
 
 /// Find missing: the last search for a wanted scene, and when it's due again.
+/// A scene from a catalog Whisparr doesn't know (FansDB, ThePornDB, …),
+/// wanted all the same: Find missing searches Prowlarr for it, and it's
+/// gone from the list once it's in the library.
+model CatalogWant {
+  id          String   @id @default(cuid())
+  /// FANSDB, THEPORNDB or JAVSTASH: never the instance's own catalog.
+  provider    String
+  sceneId     String
+  /// The scene's other ids in its catalog (ThePornDB's number, which
+  /// Stash's links use): a Stash scene with any of them has it.
+  otherIds    String[] @default([])
+  title       String?
+  imageUrl    String?
+  studioName  String?
+  releaseDate String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([provider, sceneId])
+  @@index([createdAt])
+}
+
 model FindMissingAttempt {
   /// The catalog scene (SceneIndex.stashId).
   sceneId      String   @id
   title        String
+  /// The catalog the scene is from, when not the instance's (wanted from
+  /// FansDB, say): kept so its link opens it there after it leaves Wanted.
+  provider     String?
   /// found | grabbed | none-found | failed | skipped
   outcome      String
   detail       String?

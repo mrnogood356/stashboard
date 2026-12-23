@@ -69,6 +69,9 @@ importers:
       compression:
         specifier: ^1.8.2
         version: 1.8.2
+      express:
+        specifier: 5.2.1
+        version: 5.2.1
       helmet:
         specifier: ^8.3.1
         version: 8.3.1

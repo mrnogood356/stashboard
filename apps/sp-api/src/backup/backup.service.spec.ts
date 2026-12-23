@@ -13,6 +13,7 @@ import type { NotificationsService } from '../notifications/notifications.servic
 import type { OrganizerService } from '../organizer/organizer.service';
 import type { PlaybackSettingsService } from '../playback/playback-settings.service';
 import type { RequestSettingsService } from '../requests/request-settings.service';
+import type { CatalogWantsService } from '../find-missing/catalog-wants.service';
 import type { PrismaService } from '../prisma/prisma.service';
 import { BackupService, type SettingsBackup } from './backup.service';
 
@@ -216,6 +217,15 @@ function setup() {
     restoreFromBackup: jest.fn(),
   };
 
+  const catalogWants = {
+    exportForBackup: jest.fn().mockResolvedValue({
+      catalogWants: [
+        { provider: 'FANSDB', sceneId: 'f1', title: 'Fans Scene' },
+      ],
+    }),
+    restoreFromBackup: jest.fn(),
+  };
+
   const service = new BackupService(
     prisma as unknown as PrismaService,
     integrations as unknown as IntegrationsService,
@@ -231,9 +241,11 @@ function setup() {
     smallerCopies as unknown as SmallerCopiesService,
     schedules as unknown as SchedulesService,
     requests as unknown as RequestSettingsService,
+    catalogWants as unknown as CatalogWantsService,
   );
   return {
     service,
+    catalogWants,
     follows,
     smallerCopies,
     schedules,
@@ -294,6 +306,12 @@ describe('BackupService', () => {
     });
     expect(file.settings.follows).toEqual({
       follows: [expect.objectContaining({ entityId: 'p1', autoRequest: true })],
+    });
+    // Wanted from other catalogs: kept only here, so in the backup too.
+    expect(file.settings.catalogWants).toEqual({
+      catalogWants: [
+        { provider: 'FANSDB', sceneId: 'f1', title: 'Fans Scene' },
+      ],
     });
     // Better copies' rules, not its running totals.
     expect(file.settings.betterCopies).toEqual(

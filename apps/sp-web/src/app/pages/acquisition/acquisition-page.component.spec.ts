@@ -1,4 +1,6 @@
 import { SuggestionsApiService } from '../../core/api/suggestions.service';
+import { CatalogWantsComponent } from './catalog-wants/catalog-wants.component';
+import { CatalogWantsApiService, type CatalogWant } from '../../core/api/catalog-wants.service';
 import {
   DownloadHandoffApiService,
   Processing,
@@ -6,6 +8,7 @@ import {
 } from '../../core/api/download-handoff.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import { signal } from '@angular/core';
+import { By } from '@angular/platform-browser';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { Subject, of, throwError } from 'rxjs';
@@ -185,7 +188,17 @@ describe('AcquisitionPageComponent', () => {
     queryParams?: Record<string, string>;
     handoffs?: ProcessingHandoff[];
     recentHandoffs?: ProcessingHandoff[];
+    catalogWants?: CatalogWant[];
+    catalogWantsError?: boolean;
   }) {
+    const catalogWantsApi = {
+      list: vi.fn(() =>
+        options?.catalogWantsError
+          ? throwError(() => ({ error: { message: 'Database busy' } }))
+          : of(options?.catalogWants ?? []),
+      ),
+      remove: vi.fn(() => of(undefined)),
+    };
     const downloadsApi = {
       processing: vi.fn(() =>
         of({
@@ -347,6 +360,7 @@ describe('AcquisitionPageComponent', () => {
         },
         { provide: TimelineApiService, useValue: timelineApi },
         { provide: DownloadHandoffApiService, useValue: downloadsApi },
+        { provide: CatalogWantsApiService, useValue: catalogWantsApi },
         { provide: CatalogBrowseService, useValue: catalogBrowseStub },
         {
           provide: AcquisitionService,
@@ -390,6 +404,7 @@ describe('AcquisitionPageComponent', () => {
       setRuntimeHealth: (next: RuntimeHealthResponse) => runtimeHealthState.set(next),
       notifications,
       timelineApi,
+      catalogWantsApi,
     };
   }
 
@@ -1134,6 +1149,199 @@ describe('AcquisitionPageComponent', () => {
       fixture.nativeElement.querySelectorAll('.lifecycle-section h3') as NodeListOf<HTMLElement>,
     ).map((element) => element.textContent?.trim());
     expect(headings).toEqual(['Failed', 'Downloading', 'Waiting for Stash', 'Wanted']);
+  });
+
+  it('lists scenes wanted from other catalogs, linked to their catalog, and removes one', async () => {
+    const { fixture, catalogWantsApi } = await renderPage({
+      catalogWants: [
+        {
+          provider: 'FANSDB',
+          providerLabel: 'FansDB',
+          sceneId: 'f1',
+          title: 'Fans Scene',
+          imageUrl: null,
+          studio: 'Fan Studio',
+          releaseDate: null,
+          addedAt: '2026-12-23T00:00:00.000Z',
+          state: 'downloading',
+          detail: null,
+          nextSearchAt: null,
+        },
+        {
+          provider: 'THEPORNDB',
+          providerLabel: 'ThePornDB',
+          sceneId: 't1',
+          title: 'Porn DB Scene',
+          imageUrl: null,
+          studio: null,
+          releaseDate: null,
+          addedAt: '2026-12-23T00:00:00.000Z',
+          state: 'searching',
+          detail: null,
+          nextSearchAt: null,
+        },
+      ],
+    });
+    const root = fixture.nativeElement as HTMLElement;
+    const rows = [...root.querySelectorAll('[data-testid="catalog-want-row"]')];
+
+    expect(rows.map((row) => row.querySelector('.title')?.textContent?.trim())).toEqual([
+      'Fans Scene',
+      'Porn DB Scene',
+    ]);
+    expect(rows[0].querySelector('.title')?.getAttribute('href')).toBe('/scene/f1?provider=FANSDB');
+    expect(rows[0].textContent).toContain('FansDB');
+    expect(rows[0].textContent).toContain('Downloading');
+    expect(rows[1].textContent).toContain('Waiting to be searched');
+
+    (rows[1].querySelector('.remove') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    expect(catalogWantsApi.remove).toHaveBeenCalledWith('THEPORNDB', 't1');
+    expect(root.querySelectorAll('[data-testid="catalog-want-row"]')).toHaveLength(1);
+  });
+
+  it('won’t bring back a removed scene from a list read before the removal', async () => {
+    const want = (sceneId: string, title: string): CatalogWant => ({
+      provider: 'FANSDB',
+      providerLabel: 'FansDB',
+      sceneId,
+      title,
+      imageUrl: null,
+      studio: null,
+      releaseDate: null,
+      addedAt: '2026-12-23T00:00:00.000Z',
+      state: 'searching',
+      detail: null,
+      nextSearchAt: null,
+    });
+    const { fixture, catalogWantsApi } = await renderPage({
+      catalogWants: [want('a', 'Beach Day'), want('b', 'Pool Party')],
+    });
+    const root = fixture.nativeElement as HTMLElement;
+    const titles = () =>
+      [...root.querySelectorAll('[data-testid="catalog-want-row"] .title')].map((node) =>
+        node.textContent?.trim(),
+      );
+    const list = fixture.debugElement.query(By.directive(CatalogWantsComponent))
+      .componentInstance as CatalogWantsComponent;
+
+    // A live refresh starts, then the removal finishes before its answer.
+    const answer = new Subject<CatalogWant[]>();
+    catalogWantsApi.list.mockReturnValueOnce(answer).mockReturnValue(of([want('a', 'Beach Day')]));
+    list.refresh();
+    (
+      root
+        .querySelectorAll('[data-testid="catalog-want-row"]')[1]
+        .querySelector('.remove') as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    answer.next([want('a', 'Beach Day'), want('b', 'Pool Party')]);
+    answer.complete();
+    fixture.detectChanges();
+
+    expect(titles()).toEqual(['Beach Day']);
+  });
+
+  it('keeps a scene whose removal failed, read again while it was being removed', async () => {
+    const want = (sceneId: string, title: string): CatalogWant => ({
+      provider: 'FANSDB',
+      providerLabel: 'FansDB',
+      sceneId,
+      title,
+      imageUrl: null,
+      studio: null,
+      releaseDate: null,
+      addedAt: '2026-12-23T00:00:00.000Z',
+      state: 'searching',
+      detail: null,
+      nextSearchAt: null,
+    });
+    const both = [want('a', 'Beach Day'), want('b', 'Pool Party')];
+    const { fixture, catalogWantsApi } = await renderPage({ catalogWants: both });
+    const root = fixture.nativeElement as HTMLElement;
+    const list = fixture.debugElement.query(By.directive(CatalogWantsComponent))
+      .componentInstance as CatalogWantsComponent;
+    const removing = new Subject<undefined>();
+    catalogWantsApi.remove.mockReturnValue(removing);
+    (
+      root
+        .querySelectorAll('[data-testid="catalog-want-row"]')[1]
+        .querySelector('.remove') as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+
+    // Read again while it's being removed, then the removal fails.
+    list.refresh();
+    removing.error({ error: { message: 'Database busy' } });
+    fixture.detectChanges();
+
+    const rows = root.querySelectorAll('[data-testid="catalog-want-row"]');
+    expect(rows).toHaveLength(2);
+    expect((rows[1].querySelector('.remove') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('says when the other-catalog list can’t be read, and tries again', async () => {
+    const { fixture, catalogWantsApi } = await renderPage({ catalogWantsError: true });
+    const root = fixture.nativeElement as HTMLElement;
+    const box = root.querySelector('[data-testid="catalog-wants-error"]');
+    expect(box?.textContent).toContain('Database busy');
+
+    catalogWantsApi.list.mockReturnValue(of([]));
+    (box?.querySelector('button') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    expect(catalogWantsApi.list).toHaveBeenCalledTimes(2);
+    expect(root.querySelector('[data-testid="catalog-wants-error"]')).toBeNull();
+  });
+
+  it('filters the other-catalog list like the page, and says when it’s searched next', async () => {
+    const want = (sceneId: string, title: string, state: CatalogWant['state']): CatalogWant => ({
+      provider: 'FANSDB',
+      providerLabel: 'FansDB',
+      sceneId,
+      title,
+      imageUrl: null,
+      studio: null,
+      releaseDate: null,
+      addedAt: '2026-12-23T00:00:00.000Z',
+      state,
+      detail: null,
+      nextSearchAt: state === 'not-found' ? '2026-12-30T00:00:00.000Z' : null,
+    });
+    const { fixture } = await renderPage({
+      catalogWants: [want('a', 'Beach Day', 'not-found'), want('b', 'Pool Party', 'downloading')],
+    });
+    const root = fixture.nativeElement as HTMLElement;
+    const titles = () =>
+      [...root.querySelectorAll('[data-testid="catalog-want-row"] .title')].map((node) =>
+        node.textContent?.trim(),
+      );
+    expect(root.textContent).toContain('next search');
+    expect(root.textContent).not.toContain('searched again');
+
+    const list = fixture.debugElement.query(By.directive(CatalogWantsComponent))
+      .componentInstance as CatalogWantsComponent;
+    list.search = 'pool';
+    fixture.detectChanges();
+    expect(titles()).toEqual(['Pool Party']);
+
+    list.search = '';
+    list.lifecycleFilter = 'REQUESTED';
+    fixture.detectChanges();
+    expect(titles()).toEqual(['Beach Day']);
+
+    // A tab these can't be on shows none of them.
+    list.lifecycleFilter = 'FAILED';
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="catalog-wants"]')).toBeNull();
+  });
+
+  it('shows no other-catalog list when there are none', async () => {
+    const { fixture } = await renderPage();
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelector('[data-testid="catalog-wants"]'),
+    ).toBeNull();
   });
 
   it('searches after a pause and keeps the search in the address', async () => {

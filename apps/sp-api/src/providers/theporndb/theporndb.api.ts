@@ -1316,7 +1316,13 @@ export function toSceneDetails(row: Row): StashdbSceneDetails {
       sourceUrls.push({ url: link, type: null });
     }
   }
+  // Stash's ThePornDB links name a scene by its number, not its UUID.
+  const numericId =
+    typeof row._id === 'number' || typeof row._id === 'string'
+      ? String(row._id).trim()
+      : '';
   return {
+    ...(numericId && numericId !== scene.id ? { otherIds: [numericId] } : {}),
     id: scene.id,
     title: scene.title,
     details: scene.details,

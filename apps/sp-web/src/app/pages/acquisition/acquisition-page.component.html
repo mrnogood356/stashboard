@@ -97,6 +97,8 @@
       }
     </nav>
 
+    <app-catalog-wants [search]="searchQuery()" [lifecycleFilter]="selectedLifecycle()" />
+
     @if (extraHandoffs().length > 0) {
       <section
         class="lifecycle-section app-section-panel handoff-section"

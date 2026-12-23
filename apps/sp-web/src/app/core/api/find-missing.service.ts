@@ -22,6 +22,8 @@ export type FindMissingOutcome = 'found' | 'grabbed' | 'none-found' | 'failed' |
 
 export interface FindMissingScene {
   sceneId: string;
+  /** The catalog it's from, when not the instance's (wanted from FansDB, say). */
+  provider?: string;
   title: string;
   imageUrl?: string | null;
   studio?: string | null;
@@ -82,6 +84,8 @@ export interface FindMissingPicture {
   imageUrl: string | null;
   studio: string | null;
   releaseDate: string | null;
+  /** The catalog it's from, when not the instance's (wanted from FansDB, say). */
+  provider?: string;
 }
 
 /**

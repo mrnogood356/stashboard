@@ -14,6 +14,10 @@ import { Message } from 'primeng/message';
 import { Select } from 'primeng/select';
 import { DiscoverService } from '../../core/api/discover.service';
 import { ReleasesApiService } from '../../core/api/releases.service';
+import {
+  CatalogWantsApiService,
+  type CatalogWantStatus,
+} from '../../core/api/catalog-wants.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import {
   SceneDetails,
@@ -57,6 +61,7 @@ export class ScenePageComponent implements OnInit, OnDestroy {
   private readonly discoverService = inject(DiscoverService);
   private readonly notifications = inject(AppNotificationsService);
   private readonly releasesApi = inject(ReleasesApiService);
+  private readonly catalogWants = inject(CatalogWantsApiService);
   /** Settings → Playback: off hides the Play button. */
   protected readonly playbackOn = inject(PlaybackSettingsService).playbackEnabled;
   private previousFocusedElement: HTMLElement | null = null;
@@ -95,6 +100,14 @@ export class ScenePageComponent implements OnInit, OnDestroy {
   protected readonly findDownloadsOpen = signal(false);
   /** Whether Prowlarr is set up; null until known. */
   protected readonly prowlarrConfigured = signal<boolean | null>(null);
+  /**
+   * For a scene Whisparr can't request (FansDB, ThePornDB…) with no StashDB
+   * twin: whether it's on Stashboard's own Wanted, which Find missing
+   * searches. Null when that doesn't apply, or isn't known yet.
+   */
+  protected readonly catalogWant = signal<CatalogWantStatus | null>(null);
+  protected readonly catalogWantBusy = signal(false);
+  private catalogWantRequest: Subscription | null = null;
   protected readonly requestContext = signal<SceneRequestContext | null>(null);
   protected readonly favoritingStudio = signal(false);
   protected readonly performerFavoriteInFlightById = signal<Record<string, boolean>>({});
@@ -139,6 +152,7 @@ export class ScenePageComponent implements OnInit, OnDestroy {
     this.requestButtonObserver?.disconnect();
     this.routeSubscription?.unsubscribe();
     this.sceneRequest?.unsubscribe();
+    this.catalogWantRequest?.unsubscribe();
   }
 
   protected retry(): void {
@@ -164,8 +178,102 @@ export class ScenePageComponent implements OnInit, OnDestroy {
       this.hasWhisparrLink(scene) ||
       this.canRequestScene(scene) ||
       this.canPickRelease(scene) ||
-      this.canFindDownloads(scene)
+      this.canFindDownloads(scene) ||
+      this.catalogWantButton(scene) !== null
     );
+  }
+
+  /**
+   * Add to Wanted (or take it off) for a scene Whisparr can't request: shown
+   * when it's on Wanted, or when nothing stops it being added.
+   */
+  protected catalogWantButton(scene: SceneDetails): CatalogWantStatus | null {
+    const want = this.catalogWant();
+    if (!want || !this.needsProwlarr(scene) || this.showStashdbTwin(scene)) {
+      return null;
+    }
+    return want.wanted || !want.blockedBy ? want : null;
+  }
+
+  /** What Wanted means for this scene, or what to set up first. */
+  protected catalogWantNote(scene: SceneDetails): string | null {
+    const want = this.catalogWant();
+    if (!want || !this.needsProwlarr(scene) || this.showStashdbTwin(scene)) {
+      return null;
+    }
+    if (want.wanted) {
+      return 'On Wanted: Find missing searches Prowlarr for it, and Finished downloads brings it in.';
+    }
+    return want.blockedBy
+      ? `Whisparr can’t request this scene, but Stashboard can search for it. ${want.blockedBy}`
+      : null;
+  }
+
+  protected toggleCatalogWant(scene: SceneDetails): void {
+    const want = this.catalogWant();
+    if (!want || this.catalogWantBusy()) {
+      return;
+    }
+    this.catalogWantBusy.set(true);
+    const done = () => this.catalogWantBusy.set(false);
+    // An answer counts only for the scene it was about: another may be open by then.
+    const stillOpen = () => this.scene()?.id === scene.id && this.scene()?.source === scene.source;
+    if (want.wanted) {
+      this.catalogWants.remove(scene.source, scene.id).subscribe({
+        next: () => {
+          done();
+          if (!stillOpen()) {
+            return;
+          }
+          // A status read from before this answer mustn't undo it.
+          this.catalogWantRequest?.unsubscribe();
+          this.catalogWant.set({ ...want, wanted: false });
+          this.notifications.success('Off Wanted', 'It won’t be searched for any more.');
+        },
+        error: (error: { error?: { message?: string } }) => {
+          done();
+          this.notifications.error('Couldn’t take it off Wanted', error.error?.message ?? '');
+        },
+      });
+      return;
+    }
+    this.catalogWants.add(scene.source, scene.id).subscribe({
+      next: () => {
+        done();
+        if (!stillOpen()) {
+          return;
+        }
+        // A status read from before this answer mustn't undo it.
+        this.catalogWantRequest?.unsubscribe();
+        this.catalogWant.set({ ...want, wanted: true });
+        this.notifications.success(
+          'Added to Wanted',
+          'Find missing searches Prowlarr for it on its next turns.',
+        );
+      },
+      error: (error: { error?: { message?: string } }) => {
+        done();
+        this.notifications.error('Couldn’t add it to Wanted', error.error?.message ?? '');
+      },
+    });
+  }
+
+  /** Asks whether a scene Whisparr can't request is on Stashboard's own Wanted. */
+  private loadCatalogWant(scene: SceneDetails): void {
+    this.catalogWantRequest?.unsubscribe();
+    this.catalogWant.set(null);
+    if (scene.requestable !== false || scene.stashdbSceneId || this.hasStashCopy(scene)) {
+      return;
+    }
+    // Refused for the instance's own catalog (those go to Whisparr): left null.
+    this.catalogWantRequest = this.catalogWants.status(scene.source, scene.id).subscribe({
+      next: (status) => {
+        if (this.scene()?.id === scene.id) {
+          this.catalogWant.set(status);
+        }
+      },
+      error: () => this.catalogWant.set(null),
+    });
   }
 
   protected hasWhisparrLink(scene: SceneDetails): boolean {
@@ -590,6 +698,7 @@ export class ScenePageComponent implements OnInit, OnDestroy {
             });
           }
           this.scene.set(scene);
+          this.loadCatalogWant(scene);
           this.selectedStashCopyUrl.set(scene.stash?.copies[0]?.viewUrl ?? null);
           this.requestContext.set({
             id: scene.id,

@@ -4,6 +4,7 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
+import { largestCatalogWantsBackup } from '../src/find-missing/largest-catalog-wants-backup';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { assertDisposableDatabase } from './disposable-database';
 
@@ -63,6 +64,29 @@ describe('Stashboard API (e2e)', () => {
   it('refuses protected routes without a session', async () => {
     await request(server).get('/api/setup/status').expect(401);
     await request(server).get('/api/studios').expect(401);
+  });
+
+  it('takes a settings backup bigger than other requests may be', async () => {
+    // About 2 MB: over the 100 KB limit of every other request.
+    const big = {
+      catalogWants: Array.from({ length: 1000 }, (_, index) => ({
+        provider: 'FANSDB',
+        sceneId: `scene-${index}`,
+        title: 'x'.repeat(2000),
+      })),
+    };
+    // Read, and only then refused for want of a session.
+    await request(server).post('/api/backup/restore').send(big).expect(401);
+    await request(server).post('/api/auth/login').send(big).expect(413);
+  });
+
+  it('takes the biggest backup the settings can make', async () => {
+    const largest = largestCatalogWantsBackup();
+    // Under the limit with room to spare for the other settings.
+    expect(Buffer.byteLength(JSON.stringify(largest))).toBeLessThan(
+      20 * 1024 * 1024,
+    );
+    await request(server).post('/api/backup/restore').send(largest).expect(401);
   });
 
   it('validates the bootstrap request body', async () => {

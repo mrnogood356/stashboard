@@ -20,6 +20,8 @@ import {
   DownloadHandoffService,
   releaseKeyOf,
 } from '../download-handoff/download-handoff.service';
+import { CatalogWantsService } from './catalog-wants.service';
+import type { CatalogProviderKey } from '../providers/catalog/catalog-provider.util';
 import {
   DownloadsService,
   type MatchedProwlarrRelease,
@@ -78,6 +80,15 @@ const GRAB_BATCH = 200;
 /** Read at most this many for one Show more page before handing back. */
 const GRAB_SCAN_LIMIT = 5000;
 
+/** The scene isn't wanted any more, so nothing was sent. */
+class NoLongerWanted extends ConflictException {
+  constructor() {
+    super(
+      'It isn’t wanted any more (it may be in your library now), so nothing was sent.',
+    );
+  }
+}
+
 /** A grab that was sent, but whose record couldn't be written. */
 class GrabbedButNotNoted extends Error {}
 
@@ -105,6 +116,8 @@ export interface FindMissingSettingsInput {
 
 export interface FindMissingSceneDto {
   sceneId: string;
+  /** The catalog it's from, when not the instance's (wanted from FansDB, say). */
+  provider?: CatalogProviderKey;
   title: string;
   imageUrl: string | null;
   studio: string | null;
@@ -160,6 +173,8 @@ export interface FindMissingDto {
 /** A wanted scene and where it is in the search. */
 interface PlannedScene {
   sceneId: string;
+  /** The catalog it's from, when not the instance's: a scene added to Wanted from FansDB, say. */
+  provider?: CatalogProviderKey;
   title: string;
   imageUrl: string | null;
   studio: string | null;
@@ -196,7 +211,11 @@ export class FindMissingService {
     private readonly downloads: DownloadsService,
     private readonly handoff: DownloadHandoffService,
     private readonly catalog: CatalogProviderService,
-  ) {}
+    private readonly wants: CatalogWantsService,
+  ) {
+    // It asks whether Find missing is on before taking a scene.
+    this.wants.findMissing = this;
+  }
 
   async getSettings(): Promise<FindMissingSettings> {
     return this.prisma.findMissingSettings.upsert({
@@ -278,6 +297,13 @@ export class FindMissingService {
     const picture = new Map(plan.map((scene) => [scene.sceneId, scene]));
     const toDto = (row: FindMissingAttempt): FindMissingSceneDto => ({
       sceneId: row.sceneId,
+      // Kept with the search; else the wanted scene's (searched before that).
+      ...((row.provider ?? picture.get(row.sceneId)?.provider)
+        ? {
+            provider: (row.provider ??
+              picture.get(row.sceneId)?.provider) as CatalogProviderKey,
+          }
+        : {}),
       title: row.title,
       imageUrl: picture.get(row.sceneId)?.imageUrl ?? null,
       studio: picture.get(row.sceneId)?.studio ?? null,
@@ -374,8 +400,12 @@ export class FindMissingService {
       if (!row || row.outcome !== 'found' || !row.releaseTitle) {
         throw new NotFoundException('There’s no match waiting for this scene.');
       }
-      const provider = (await this.catalog.getInstanceCatalogProvider())
-        .providerKey;
+      // Listed a while ago, maybe: one in the library since (or no longer
+      // wanted) isn't sent, whichever catalog it's from.
+      await this.stillWanted(sceneId);
+      const provider =
+        (await this.wants.providerOf(sceneId)) ??
+        (await this.catalog.getInstanceCatalogProvider()).providerKey;
       // Searched again: Prowlarr only remembers a search for a while, and
       // the release must still be there under the same name.
       const found = await this.downloads.searchReleases(sceneId, provider);
@@ -531,14 +561,20 @@ export class FindMissingService {
   private async searchOne(scene: {
     sceneId: string;
     title: string;
+    provider?: CatalogProviderKey;
   }): Promise<void> {
     const before = await this.prisma.findMissingAttempt.findUnique({
       where: { sceneId: scene.sceneId },
     });
+    // Kept with each search of a scene from another catalog, so its link
+    // opens it there even once it's no longer wanted.
+    const kept = scene.provider ? { provider: scene.provider } : {};
     const misses = before?.misses ?? 0;
     try {
-      const provider = (await this.catalog.getInstanceCatalogProvider())
-        .providerKey;
+      // Its own catalog for one added from FansDB, say; else the instance's.
+      const provider =
+        scene.provider ??
+        (await this.catalog.getInstanceCatalogProvider()).providerKey;
       const found = await this.downloads.searchReleases(
         scene.sceneId,
         provider,
@@ -562,6 +598,7 @@ export class FindMissingService {
       if (!release) {
         const wait = waitAfterMisses(misses + 1);
         await this.note(scene.sceneId, {
+          ...kept,
           title: scene.title,
           outcome: 'none-found',
           detail:
@@ -575,6 +612,7 @@ export class FindMissingService {
       }
       if (!settings.autoGrab) {
         await this.note(scene.sceneId, {
+          ...kept,
           title: scene.title,
           outcome: 'found',
           detail: 'A sure match. Grab it, or skip it if it isn’t the scene.',
@@ -587,12 +625,21 @@ export class FindMissingService {
         });
         return;
       }
-      await this.send(scene.sceneId, scene.title, release, provider);
+      await this.send(scene.sceneId, scene.title, release, provider, kept);
     } catch (error) {
       if (error instanceof GrabbedButNotNoted) {
         throw error;
       }
+      // Taken off Wanted (or in the library now) while it was searched:
+      // nothing sent, and it's not searched again.
+      if (error instanceof NoLongerWanted) {
+        this.logger.log(
+          `Find missing: ${scene.title} isn’t wanted any more; nothing sent.`,
+        );
+        return;
+      }
       await this.note(scene.sceneId, {
+        ...kept,
         title: scene.title,
         outcome: 'failed',
         detail: messageOf(error).slice(0, 300),
@@ -609,7 +656,11 @@ export class FindMissingService {
     provider: Awaited<
       ReturnType<CatalogProviderService['getInstanceCatalogProvider']>
     >['providerKey'],
+    kept: { provider?: string } = {},
   ): Promise<void> {
+    // Read again right before it's sent: it may have been taken off Wanted
+    // (or come into the library) while its search ran.
+    await this.stillWanted(sceneId);
     const sent = await this.downloads.grabRelease(
       sceneId,
       {
@@ -629,6 +680,7 @@ export class FindMissingService {
     // search (that would lose the download). The open download keeps the
     // scene from being searched again and counts towards the cap.
     const record = this.note(sceneId, {
+      ...kept,
       title,
       outcome: 'grabbed',
       detail:
@@ -668,6 +720,7 @@ export class FindMissingService {
       | 'indexerId'
       | 'releaseSize'
       | 'handoffId'
+      | 'provider'
     > &
       Partial<
         Pick<
@@ -678,6 +731,7 @@ export class FindMissingService {
           | 'indexerId'
           | 'releaseSize'
           | 'handoffId'
+          | 'provider'
         >
       >,
   ): Promise<void> {
@@ -752,13 +806,26 @@ export class FindMissingService {
   }
 
   /** Wanted scenes not yet downloading or in the library, oldest request first. */
+  /** Throws NoLongerWanted unless the scene is still wanted. */
+  private async stillWanted(sceneId: string): Promise<void> {
+    if (!(await this.wantedIds()).includes(sceneId)) {
+      throw new NoLongerWanted();
+    }
+  }
+
   private async wantedIds(): Promise<string[]> {
-    const rows = await this.prisma.sceneIndex.findMany({
-      where: { computedLifecycle: { in: WANTED } },
-      select: { stashId: true },
-      orderBy: { requestUpdatedAt: 'asc' },
-    });
-    return rows.map((row) => row.stashId);
+    const [rows, others] = await Promise.all([
+      this.prisma.sceneIndex.findMany({
+        where: { computedLifecycle: { in: WANTED } },
+        select: { stashId: true },
+        orderBy: { requestUpdatedAt: 'asc' },
+      }),
+      this.wants.wanted(),
+    ]);
+    return [
+      ...rows.map((row) => row.stashId),
+      ...others.map((want) => want.sceneId),
+    ];
   }
 
   /** The next wanted scene due a search: never searched first, then the longest due. */
@@ -786,10 +853,16 @@ export class FindMissingService {
       },
       orderBy: { requestUpdatedAt: 'asc' },
     });
-    if (scenes.length === 0) {
+    // Wanted from another catalog (Whisparr can't search those): after
+    // Whisparr's, oldest first.
+    const others = await this.wants.wanted();
+    if (scenes.length === 0 && others.length === 0) {
       return [];
     }
-    const ids = scenes.map((scene) => scene.stashId);
+    const ids = [
+      ...scenes.map((scene) => scene.stashId),
+      ...others.map((want) => want.sceneId),
+    ];
     const [attempts, sent] = await Promise.all([
       this.prisma.findMissingAttempt.findMany({
         where: { sceneId: { in: ids } },
@@ -804,15 +877,27 @@ export class FindMissingService {
     const retryAt = new Map(
       attempts.map((row) => [row.sceneId, row.retryAfter.getTime()]),
     );
-    return scenes.map((scene) => ({
-      sceneId: scene.stashId,
-      title: scene.title ?? `Scene ${scene.stashId}`,
-      imageUrl: scene.imageUrl ?? null,
-      studio: scene.studioName ?? null,
-      releaseDate: scene.releaseDate ?? null,
-      busy: busy.has(scene.stashId),
-      retryAt: retryAt.get(scene.stashId) ?? 0,
-    }));
+    return [
+      ...scenes.map((scene) => ({
+        sceneId: scene.stashId,
+        title: scene.title ?? `Scene ${scene.stashId}`,
+        imageUrl: scene.imageUrl ?? null,
+        studio: scene.studioName ?? null,
+        releaseDate: scene.releaseDate ?? null,
+        busy: busy.has(scene.stashId),
+        retryAt: retryAt.get(scene.stashId) ?? 0,
+      })),
+      ...others.map((want) => ({
+        sceneId: want.sceneId,
+        provider: want.provider as CatalogProviderKey,
+        title: want.title ?? `Scene ${want.sceneId}`,
+        imageUrl: want.imageUrl,
+        studio: want.studioName,
+        releaseDate: want.releaseDate,
+        busy: busy.has(want.sceneId),
+        retryAt: retryAt.get(want.sceneId) ?? 0,
+      })),
+    ];
   }
 
   /**
@@ -953,9 +1038,28 @@ export class FindMissingService {
           })
         : [];
     const scenes = new Map(known.map((scene) => [scene.stashId, scene]));
+    // A scene from another catalog isn't in the index: its title is the
+    // one its search noted.
+    const unknown = sceneIds.filter((id) => !scenes.has(id));
+    const noted =
+      unknown.length > 0
+        ? await this.prisma.findMissingAttempt.findMany({
+            where: { sceneId: { in: unknown } },
+            select: { sceneId: true, title: true },
+          })
+        : [];
+    const notedTitle = new Map(noted.map((row) => [row.sceneId, row.title]));
+    // Downloads for a scene from another catalog (FansDB, say) name it,
+    // so its links open it there: checked against that catalog, the scene
+    // it really is is from there too.
+    const instance = await this.catalog
+      .getInstanceCatalogProvider()
+      .then((provider) => provider.providerKey as string)
+      .catch(() => null);
     const picture = (
       id: string | null,
       fallbackTitle: string | null,
+      provider: string | null,
     ): FindMissingPictureDto | null => {
       if (!id) {
         return null;
@@ -963,19 +1067,23 @@ export class FindMissingService {
       const scene = scenes.get(id);
       return {
         sceneId: id,
-        title: scene?.title ?? fallbackTitle ?? `Scene ${id}`,
+        title:
+          scene?.title ?? notedTitle.get(id) ?? fallbackTitle ?? `Scene ${id}`,
         imageUrl: scene?.imageUrl
           ? withStashImageSize(scene.imageUrl, 600)
           : null,
         studio: scene?.studioName ?? null,
         releaseDate: scene?.releaseDate ?? null,
+        ...(provider && provider !== instance
+          ? { provider: provider as CatalogProviderKey }
+          : {}),
       };
     };
     return rows.map((row) => {
       const state = grabStateOf(row);
       return {
         id: row.id,
-        wanted: picture(row.sceneId, null),
+        wanted: picture(row.sceneId, null, row.provider),
         releaseTitle: row.releaseTitle,
         state,
         detail:
@@ -984,7 +1092,7 @@ export class FindMissingService {
             : row.verdictDetail,
         actual:
           state === 'wrong-scene'
-            ? picture(row.actualSceneId, row.actualTitle)
+            ? picture(row.actualSceneId, row.actualTitle, row.provider)
             : null,
         // The file that came in, once Stash has it (and it wasn't deleted).
         arrivedImageUrl:
@@ -1138,5 +1246,6 @@ function pictureOf(scene: PlannedScene): FindMissingPictureDto {
     imageUrl: scene.imageUrl ? withStashImageSize(scene.imageUrl, 600) : null,
     studio: scene.studio,
     releaseDate: scene.releaseDate,
+    ...(scene.provider ? { provider: scene.provider } : {}),
   };
 }

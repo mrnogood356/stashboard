@@ -340,6 +340,16 @@ describe('TodoPageComponent', () => {
     expect(all('[data-testid="todo-wrong-scene-item"]').length).toBe(0);
   });
 
+  it('opens a match from another catalog in that catalog', async () => {
+    const { all } = await render({
+      matches: [{ ...found('f1'), provider: 'FANSDB' }, found('s1')],
+    });
+
+    const links = [...all('[data-testid="todo-match-item"] a.thumb')];
+    expect(links[0].getAttribute('href')).toBe('/scene/f1?provider=FANSDB');
+    expect(links[1].getAttribute('href')).toBe('/scene/s1');
+  });
+
   it('grabs or skips a match here', async () => {
     const { click, all, missing } = await render({ matches: [found('s1'), found('s2')] });
     missing.grab.mockReturnValue(of(findMissing([found('s2')])));

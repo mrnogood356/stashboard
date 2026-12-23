@@ -1,0 +1,73 @@
+@if (loadError(); as problem) {
+  <section class="catalog-wants app-section-panel" data-testid="catalog-wants-error">
+    <p class="error" role="alert">
+      Couldn’t read the scenes wanted from other catalogs: {{ problem }}
+    </p>
+    <button type="button" class="app-btn" [disabled]="loadingList()" (click)="refresh()">
+      Try again
+    </button>
+  </section>
+} @else if (shown().length > 0) {
+  <section
+    class="catalog-wants app-section-panel"
+    data-tone="active"
+    aria-labelledby="catalog-wants-title"
+    data-testid="catalog-wants"
+  >
+    <div class="head app-section-head">
+      <div class="app-section-head__copy">
+        <div class="title-row">
+          <h3 id="catalog-wants-title">From other catalogs</h3>
+          <span class="count">{{ shown().length }}</span>
+        </div>
+        <p>
+          Whisparr can’t search for these, so
+          <a routerLink="/tools/find-missing">Find missing</a> searches Prowlarr for them. Each
+          leaves this list once it’s in your library.
+        </p>
+      </div>
+    </div>
+
+    <ul class="list">
+      @for (want of shown(); track keyOf(want)) {
+        <li class="row" data-testid="catalog-want-row">
+          <a
+            class="picture"
+            [routerLink]="['/scene', want.sceneId]"
+            [queryParams]="{ provider: want.provider }"
+            tabindex="-1"
+            aria-hidden="true"
+          >
+            @if (want.imageUrl) {
+              <img [src]="want.imageUrl" alt="" loading="lazy" />
+            }
+          </a>
+          <div class="copy">
+            <a
+              class="title"
+              [routerLink]="['/scene', want.sceneId]"
+              [queryParams]="{ provider: want.provider }"
+              >{{ want.title }}</a
+            >
+            <span class="meta">
+              {{ want.providerLabel }}
+              @if (want.studio) {
+                · {{ want.studio }}
+              }
+            </span>
+            <span class="state" [attr.data-state]="want.state">{{ stateText(want) }}</span>
+          </div>
+          <button
+            type="button"
+            class="app-btn remove"
+            [disabled]="removing().has(keyOf(want))"
+            [attr.aria-label]="'Remove ' + want.title + ' from Wanted'"
+            (click)="remove(want)"
+          >
+            Remove
+          </button>
+        </li>
+      }
+    </ul>
+  </section>
+}

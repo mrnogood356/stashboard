@@ -1,3 +1,4 @@
+import { CatalogWantsComponent } from './catalog-wants/catalog-wants.component';
 import {
   FilterChipComponent,
   FilterPanelDirective,
@@ -118,6 +119,7 @@ interface AcquisitionPageAlert {
 @Component({
   selector: 'app-acquisition-page',
   imports: [
+    CatalogWantsComponent,
     FilterChipComponent,
     FilterPanelDirective,
     FilterOptionsComponent,
@@ -424,6 +426,9 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
    */
   private handoffFinishes = 0;
   private handoffFinishesFetched = 0;
+
+  /** The list of scenes wanted from other catalogs; refreshed with the page. */
+  @ViewChild(CatalogWantsComponent) private catalogWantsList?: CatalogWantsComponent;
 
   @ViewChild('loadMoreSentinel')
   set loadMoreSentinel(elementRef: ElementRef<HTMLDivElement> | undefined) {
@@ -1156,6 +1161,9 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
     const visible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
     if (visible && this.handoffsActive()) {
       this.loadHandoffs();
+    }
+    if (visible) {
+      this.catalogWantsList?.refresh();
     }
     if (
       this.liveRefreshing ||

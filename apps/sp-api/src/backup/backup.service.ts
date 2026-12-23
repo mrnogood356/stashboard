@@ -12,6 +12,8 @@ import { UpdateAutomationDto } from '../automation/automation.controller';
 import { AutomationService } from '../automation/automation.service';
 import { DownloadHandoffService } from '../download-handoff/download-handoff.service';
 import { FollowsBackupDto } from '../follows/dto/follow.dto';
+import { CatalogWantsBackupDto } from '../find-missing/catalog-wants.dto';
+import { CatalogWantsService } from '../find-missing/catalog-wants.service';
 import { FollowsService } from '../follows/follows.service';
 import { UpdateDownloadHandoffDto } from '../download-handoff/dto/update-download-handoff.dto';
 import { resolveAppVersion } from '../health/health.controller';
@@ -121,6 +123,7 @@ export class BackupService {
     smallerCopies: SmallerCopiesService,
     schedules: SchedulesService,
     requests: RequestSettingsService,
+    catalogWants: CatalogWantsService,
   ) {
     this.sections = [
       defineSection({
@@ -314,6 +317,14 @@ export class BackupService {
         fields: ['follows'],
         read: async () => ({ ...(await follows.exportForBackup()) }),
         write: (values) => follows.restoreFromBackup(values),
+      }),
+      defineSection({
+        id: 'catalogWants',
+        label: 'Wanted from other catalogs',
+        dto: CatalogWantsBackupDto,
+        fields: ['catalogWants'],
+        read: async () => ({ ...(await catalogWants.exportForBackup()) }),
+        write: (values) => catalogWants.restoreFromBackup(values),
       }),
     ];
   }
