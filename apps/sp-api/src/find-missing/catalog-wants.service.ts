@@ -278,34 +278,44 @@ export class CatalogWantsService {
       seen.add(key);
       items.push({ ...item, sceneId });
     }
-    for (const item of items) {
-      const data = {
-        otherIds: (item.otherIds ?? [])
-          .map((other) => other.trim())
-          .filter((other) => other && other !== item.sceneId),
-        title: item.title ?? null,
-        imageUrl: item.imageUrl ?? null,
-        studioName: item.studioName ?? null,
-        releaseDate: item.releaseDate ?? null,
-      };
-      await this.prisma.catalogWant.upsert({
-        where: {
-          provider_sceneId: { provider: item.provider, sceneId: item.sceneId },
-        },
-        create: { provider: item.provider, sceneId: item.sceneId, ...data },
-        update: data,
-      });
-    }
-    await this.prisma.catalogWant.deleteMany({
-      where: {
-        NOT: {
-          OR: items.map((item) => ({
-            provider: item.provider,
-            sceneId: item.sceneId,
-          })),
-        },
-      },
-    });
+    // One transaction, the old ones out before the backup's go in: the list
+    // never passes the limit, and a failed restore leaves it as it was. Run
+    // like an add, so neither sees the other half done.
+    await this.oneAtATime(() =>
+      this.prisma.$transaction([
+        this.prisma.catalogWant.deleteMany({
+          where: {
+            NOT: {
+              OR: items.map((item) => ({
+                provider: item.provider,
+                sceneId: item.sceneId,
+              })),
+            },
+          },
+        }),
+        ...items.map((item) => {
+          const data = {
+            otherIds: (item.otherIds ?? [])
+              .map((other) => other.trim())
+              .filter((other) => other && other !== item.sceneId),
+            title: item.title ?? null,
+            imageUrl: item.imageUrl ?? null,
+            studioName: item.studioName ?? null,
+            releaseDate: item.releaseDate ?? null,
+          };
+          return this.prisma.catalogWant.upsert({
+            where: {
+              provider_sceneId: {
+                provider: item.provider,
+                sceneId: item.sceneId,
+              },
+            },
+            create: { provider: item.provider, sceneId: item.sceneId, ...data },
+            update: data,
+          });
+        }),
+      ]),
+    );
   }
 
   /** The catalog a wanted scene is from, when it's one of these; else null. */

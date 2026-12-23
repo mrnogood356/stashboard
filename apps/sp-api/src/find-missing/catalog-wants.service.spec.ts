@@ -33,6 +33,10 @@ function setup(
 ) {
   let rows = [...(options.rows ?? [])];
   const prisma = {
+    // Run in order, as the database would.
+    $transaction: jest.fn((operations: Promise<unknown>[]) =>
+      Promise.all(operations),
+    ),
     catalogWant: {
       findMany: jest.fn(() => Promise.resolve(rows)),
       count: jest.fn(() => Promise.resolve(rows.length)),
@@ -286,6 +290,50 @@ describe('CatalogWantsService', () => {
         NOT: { OR: [{ provider: 'THEPORNDB', sceneId: 't1' }] },
       },
     });
+  });
+
+  it('restores in one transaction, taking the old ones out before adding', async () => {
+    const { service, prisma } = setup({ rows: [want()] });
+
+    await service.restoreFromBackup({
+      catalogWants: [
+        { provider: 'THEPORNDB', sceneId: 't1' },
+        { provider: 'FANSDB', sceneId: 'f2' },
+      ],
+    });
+
+    // All or nothing, and never more than the limit along the way.
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(prisma.$transaction.mock.calls[0][0]).toHaveLength(3);
+    const removed = prisma.catalogWant.deleteMany.mock.invocationCallOrder[0];
+    for (const added of prisma.catalogWant.upsert.mock.invocationCallOrder) {
+      expect(removed).toBeLessThan(added);
+    }
+  });
+
+  it('waits for an add under way before restoring', async () => {
+    const { service, prisma } = setup();
+    let finishCount!: () => void;
+    prisma.catalogWant.count.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishCount = () => resolve(0);
+        }),
+    );
+    const adding = service.add('FANSDB', 'f1');
+    while (!finishCount) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    const restoring = service.restoreFromBackup({
+      catalogWants: [{ provider: 'THEPORNDB', sceneId: 't1' }],
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+
+    finishCount();
+    await adding;
+    await restoring;
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
   });
 
   it('keeps ThePornDB’s number with a scene, and drops it once Stash links that number', async () => {
