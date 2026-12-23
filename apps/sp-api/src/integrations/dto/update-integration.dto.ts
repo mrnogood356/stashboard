@@ -31,6 +31,12 @@ export class UpdateIntegrationDto {
   @MaxLength(4096)
   apiKey?: string;
 
+  /** NZBGet's username (its password goes in apiKey); blank clears it. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  username?: string;
+
   /** Removes the saved API key (a blank apiKey keeps it). A new apiKey wins. */
   @IsOptional()
   @IsBoolean()

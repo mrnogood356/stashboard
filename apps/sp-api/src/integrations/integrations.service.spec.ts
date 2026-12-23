@@ -785,12 +785,64 @@ describe('IntegrationsService', () => {
     expect(sabnzbdTestConnection).toHaveBeenCalledWith({
       baseUrl: 'http://sab:8080',
       apiKey: 's-key',
+      client: 'SABNZBD',
+      username: null,
     });
     const args = upsert.mock.calls[0][0] as {
       update: Record<string, unknown>;
     };
     expect(args.update.status).toBe(IntegrationStatus.CONFIGURED);
     expect(recordManualRecovery).not.toHaveBeenCalled();
+  });
+
+  it('tests NZBGet with its username, keeps the username, and names it in a missing category', async () => {
+    findUnique.mockResolvedValue({
+      type: IntegrationType.NZBGET,
+      baseUrl: 'http://nzbget:6789',
+      apiKey: 'old-password',
+      config: { username: 'old' },
+    });
+    handoffSettingsFindUnique.mockResolvedValue({ category: 'stashboard' });
+    sabnzbdTestConnection.mockResolvedValue(undefined);
+    sabnzbdListCategories.mockResolvedValue(['Stashboard']);
+    upsert.mockResolvedValue({
+      type: IntegrationType.NZBGET,
+      status: IntegrationStatus.CONFIGURED,
+    });
+
+    await service.testIntegration(IntegrationType.NZBGET, {
+      baseUrl: 'http://nzbget:6789',
+      apiKey: 'password',
+      username: ' nzbget ',
+    });
+
+    expect(sabnzbdTestConnection).toHaveBeenCalledWith({
+      baseUrl: 'http://nzbget:6789',
+      apiKey: 'password',
+      client: 'NZBGET',
+      username: 'nzbget',
+    });
+    const args = upsert.mock.calls[0][0] as {
+      update: Record<string, unknown>;
+    };
+    expect(args.update.config).toEqual({ username: 'nzbget' });
+
+    // Left out, the saved username stays.
+    upsert.mockClear();
+    await service.testIntegration(IntegrationType.NZBGET, {});
+    expect(sabnzbdTestConnection).toHaveBeenLastCalledWith(
+      expect.objectContaining({ username: 'old' }),
+    );
+
+    sabnzbdListCategories.mockResolvedValue(['movies']);
+    await service.testIntegration(IntegrationType.NZBGET, {});
+    const failure = upsert.mock.calls.at(-1)?.[0] as {
+      update: Record<string, unknown>;
+    };
+    expect(failure.update.status).toBe(IntegrationStatus.ERROR);
+    expect(failure.update.lastErrorMessage).toContain(
+      'NZBGet has no “stashboard” category',
+    );
   });
 
   it('fails the SABnzbd test when its category is missing', async () => {

@@ -14,6 +14,7 @@ const INTEGRATION_RUNTIME_HEALTH_SERVICE_MAP: Record<
   [IntegrationType.THEPORNDB]: RuntimeHealthServiceKey.CATALOG,
   [IntegrationType.PROWLARR]: null,
   [IntegrationType.SABNZBD]: null,
+  [IntegrationType.NZBGET]: null,
 };
 
 export function runtimeHealthServiceForIntegration(

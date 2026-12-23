@@ -1,4 +1,9 @@
-import { BadGatewayException, Injectable, Logger } from '@nestjs/common';
+import {
+  BadGatewayException,
+  Injectable,
+  Logger,
+  Optional,
+} from '@nestjs/common';
 import { fetchWithTimeout } from '../fetch-with-timeout';
 import {
   describeErrorResponse,
@@ -9,10 +14,26 @@ import {
   trimTrailingSeparators,
   trimTrailingSeparatorsKeepFirst,
 } from '../../path-separators';
+import { NzbgetAdapter } from './nzbget.adapter';
+
+/** The download clients Stashboard can send downloads to. */
+export type DownloadClientKind = 'SABNZBD' | 'NZBGET';
 
 export interface SabnzbdAdapterBaseConfig {
   baseUrl: string;
+  /** SABnzbd's API key, or NZBGet's password. */
   apiKey?: string | null;
+  /** Which client this is; SABnzbd when not said. */
+  client?: DownloadClientKind;
+  /** NZBGet's username (SABnzbd has none). */
+  username?: string | null;
+}
+
+/** "SABnzbd" or "NZBGet", for messages. */
+export function downloadClientName(
+  config: Pick<SabnzbdAdapterBaseConfig, 'client'> | null | undefined,
+): string {
+  return config?.client === 'NZBGET' ? 'NZBGet' : 'SABnzbd';
 }
 
 /** One finished (or failed) download in SABnzbd's history. */
@@ -60,19 +81,39 @@ export const SABNZBD_LIST_LIMIT = 200;
 const LIST_LIMIT = SABNZBD_LIST_LIMIT;
 
 /**
- * Talks to SABnzbd's API: checks the connection and its categories, adds an
- * NZB to one category, and reads the queue and history. It never deletes,
- * retries or pauses anything.
+ * Talks to the download client: SABnzbd's API, or NZBGet's when the config
+ * says so (see NzbgetAdapter, which answers in SABnzbd's shapes). Checks the
+ * connection and its categories, adds an NZB to one category, and reads the
+ * queue and history. It never retries or pauses anything; it only removes
+ * a failed download from the history.
  */
 @Injectable()
 export class SabnzbdAdapter {
   private readonly logger = new Logger(SabnzbdAdapter.name);
 
+  constructor(@Optional() private nzbget?: NzbgetAdapter) {}
+
+  /** NZBGet's adapter for an NZBGet config; null for SABnzbd. */
+  private nzbgetFor(config: SabnzbdAdapterBaseConfig): NzbgetAdapter | null {
+    if (config.client !== 'NZBGET') {
+      return null;
+    }
+    return (this.nzbget ??= new NzbgetAdapter());
+  }
+
   async testConnection(config: SabnzbdAdapterBaseConfig): Promise<void> {
+    const nzbget = this.nzbgetFor(config);
+    if (nzbget) {
+      return nzbget.testConnection(config);
+    }
     await this.getVersion(config);
   }
 
   async getVersion(config: SabnzbdAdapterBaseConfig): Promise<string | null> {
+    const nzbget = this.nzbgetFor(config);
+    if (nzbget) {
+      return nzbget.getVersion(config);
+    }
     const payload = await this.call(config, 'version');
     const version = (payload as { version?: unknown } | null)?.version;
     return typeof version === 'string' ? version : null;
@@ -80,6 +121,10 @@ export class SabnzbdAdapter {
 
   /** The categories set up in SABnzbd (Settings → Categories). */
   async listCategories(config: SabnzbdAdapterBaseConfig): Promise<string[]> {
+    const nzbget = this.nzbgetFor(config);
+    if (nzbget) {
+      return nzbget.listCategories(config);
+    }
     const payload = await this.call(config, 'get_cats');
     const categories = (payload as { categories?: unknown } | null)?.categories;
     return Array.isArray(categories)
@@ -98,6 +143,10 @@ export class SabnzbdAdapter {
     config: SabnzbdAdapterBaseConfig,
     category: string,
   ): Promise<string | null> {
+    const nzbget = this.nzbgetFor(config);
+    if (nzbget) {
+      return nzbget.categoryFolder(config, category);
+    }
     return (await this.categoryFolders(config, category)).category;
   }
 
@@ -113,6 +162,10 @@ export class SabnzbdAdapter {
     config: SabnzbdAdapterBaseConfig,
     category: string,
   ): Promise<SabnzbdCategoryFolders> {
+    const nzbget = this.nzbgetFor(config);
+    if (nzbget) {
+      return nzbget.categoryFolders(config, category);
+    }
     const [misc, categories] = await Promise.all([
       this.call(config, 'get_config', { section: 'misc' }),
       this.call(config, 'get_config', { section: 'categories' }),
@@ -174,6 +227,10 @@ export class SabnzbdAdapter {
       name: string;
     },
   ): Promise<string> {
+    const nzbget = this.nzbgetFor(config);
+    if (nzbget) {
+      return nzbget.addNzb(config, nzb);
+    }
     const form = new FormData();
     form.append(
       'name',
@@ -212,6 +269,10 @@ export class SabnzbdAdapter {
     category: string,
     start = 0,
   ): Promise<SabnzbdHistoryEntry[]> {
+    const nzbget = this.nzbgetFor(config);
+    if (nzbget) {
+      return nzbget.history(config, category, start);
+    }
     const payload = await this.call(config, 'history', {
       category,
       limit: String(LIST_LIMIT),
@@ -230,6 +291,10 @@ export class SabnzbdAdapter {
     config: SabnzbdAdapterBaseConfig,
     nzoIds: string[],
   ): Promise<{ queue: SabnzbdQueueEntry[]; history: SabnzbdHistoryEntry[] }> {
+    const nzbget = this.nzbgetFor(config);
+    if (nzbget) {
+      return nzbget.jobs(config, nzoIds);
+    }
     if (nzoIds.length === 0) {
       return { queue: [], history: [] };
     }
@@ -251,6 +316,10 @@ export class SabnzbdAdapter {
     config: SabnzbdAdapterBaseConfig,
     nzoId: string,
   ): Promise<void> {
+    const nzbget = this.nzbgetFor(config);
+    if (nzbget) {
+      return nzbget.deleteFailed(config, nzoId);
+    }
     const payload = (await this.call(config, 'history', {
       name: 'delete',
       value: nzoId,
@@ -270,6 +339,10 @@ export class SabnzbdAdapter {
     config: SabnzbdAdapterBaseConfig,
     category: string,
   ): Promise<SabnzbdQueueEntry[]> {
+    const nzbget = this.nzbgetFor(config);
+    if (nzbget) {
+      return nzbget.queue(config, category);
+    }
     return queueSlots(
       await this.call(config, 'queue', {
         category,

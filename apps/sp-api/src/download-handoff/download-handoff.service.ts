@@ -1,3 +1,4 @@
+import { readDownloadClientConfig } from '../providers/sabnzbd/download-client-config';
 import {
   DEFAULT_RULES,
   checkNewCopy,
@@ -2970,21 +2971,12 @@ export class DownloadHandoffService {
 
   // ---------- connections ----------
 
-  /** SABnzbd's address and key, when it's turned on and passed its test. */
-  async sabConfig(): Promise<SabnzbdAdapterBaseConfig | null> {
-    const integration = await this.prisma.integrationConfig
-      .findUnique({ where: { type: 'SABNZBD' } })
-      .catch(() => null);
-    const baseUrl = integration?.baseUrl?.trim();
-    if (
-      !integration ||
-      !integration.enabled ||
-      integration.status !== IntegrationStatus.CONFIGURED ||
-      !baseUrl
-    ) {
-      return null;
-    }
-    return { baseUrl, apiKey: integration.apiKey };
+  /**
+   * The download client's connection (SABnzbd, or NZBGet), when one is
+   * turned on and passed its test.
+   */
+  sabConfig(): Promise<SabnzbdAdapterBaseConfig | null> {
+    return readDownloadClientConfig(this.prisma);
   }
 
   async stashConfig(): Promise<StashAdapterBaseConfig | null> {

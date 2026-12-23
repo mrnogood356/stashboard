@@ -1,3 +1,4 @@
+import { usernameOf } from '../providers/sabnzbd/download-client-config';
 import {
   BadRequestException,
   Body,
@@ -96,6 +97,7 @@ export class IntegrationsController {
     name: string | null;
     baseUrl: string | null;
     apiKey: string | null;
+    config?: unknown;
     lastHealthyAt: Date | null;
     lastErrorAt: Date | null;
     lastErrorMessage: string | null;
@@ -107,6 +109,8 @@ export class IntegrationsController {
       name: integration.name,
       baseUrl: integration.baseUrl,
       hasApiKey: !!integration.apiKey,
+      username:
+        integration.type === 'NZBGET' ? usernameOf(integration.config) : null,
       lastHealthyAt: integration.lastHealthyAt?.toISOString() ?? null,
       lastErrorAt: integration.lastErrorAt?.toISOString() ?? null,
       lastErrorMessage: integration.lastErrorMessage,

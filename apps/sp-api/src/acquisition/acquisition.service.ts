@@ -1,3 +1,4 @@
+import { readDownloadClientConfig } from '../providers/sabnzbd/download-client-config';
 import { type CatalogProviderKey } from '../providers/catalog/catalog-provider.util';
 import {
   BadRequestException,
@@ -465,16 +466,9 @@ export class AcquisitionService {
     return found;
   }
 
-  private async sabConfig(): Promise<SabnzbdAdapterBaseConfig | null> {
-    const integration = await this.prisma.integrationConfig
-      .findUnique({ where: { type: 'SABNZBD' } })
-      .catch(() => null);
-    const baseUrl = integration?.baseUrl?.trim();
-    return integration?.enabled &&
-      integration.status === IntegrationStatus.CONFIGURED &&
-      baseUrl
-      ? { baseUrl, apiKey: integration.apiKey }
-      : null;
+  /** The download client (SABnzbd or NZBGet), when one is ready. */
+  private sabConfig(): Promise<SabnzbdAdapterBaseConfig | null> {
+    return readDownloadClientConfig(this.prisma);
   }
 
   /**

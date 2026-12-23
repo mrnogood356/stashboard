@@ -1,3 +1,4 @@
+import { usernameOf } from '../providers/sabnzbd/download-client-config';
 import { Injectable } from '@nestjs/common';
 import {
   IntegrationConfig,
@@ -43,6 +44,7 @@ const LABELS: Record<IntegrationType, string> = {
   WHISPARR: 'Whisparr',
   PROWLARR: 'Prowlarr',
   SABNZBD: 'SABnzbd',
+  NZBGET: 'NZBGet',
 };
 const ORDER: IntegrationType[] = [
   'STASH',
@@ -53,9 +55,16 @@ const ORDER: IntegrationType[] = [
   'WHISPARR',
   'PROWLARR',
   'SABNZBD',
+  'NZBGET',
 ];
 
-type StashConfig = { baseUrl: string; apiKey: string | null };
+type StashConfig = {
+  baseUrl: string;
+  apiKey: string | null;
+  /** Which download client (SABnzbd or NZBGet), and NZBGet's username. */
+  client?: 'SABNZBD' | 'NZBGET';
+  username?: string | null;
+};
 
 /**
  * About & health: which build is running, whether what Stashboard depends on
@@ -256,6 +265,7 @@ export class AboutService {
       case 'PROWLARR':
         return this.prowlarr.testConnection(config);
       case 'SABNZBD':
+      case 'NZBGET':
         return this.sabnzbd.testConnection(config);
     }
   }
@@ -451,7 +461,16 @@ function lastOk(
 }
 
 function connection(config: IntegrationConfig): StashConfig {
-  return { baseUrl: config.baseUrl!.trim(), apiKey: config.apiKey };
+  return {
+    baseUrl: config.baseUrl!.trim(),
+    apiKey: config.apiKey,
+    ...(config.type === 'SABNZBD' || config.type === 'NZBGET'
+      ? {
+          client: config.type,
+          username: config.type === 'NZBGET' ? usernameOf(config.config) : null,
+        }
+      : {}),
+  };
 }
 
 function withTimeout<T>(work: Promise<T>): Promise<T> {

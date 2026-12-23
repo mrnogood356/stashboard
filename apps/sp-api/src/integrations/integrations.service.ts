@@ -24,7 +24,12 @@ import {
   WhisparrAdapterBaseConfig,
 } from '../providers/whisparr/whisparr.adapter';
 import { ProwlarrAdapter } from '../providers/prowlarr/prowlarr.adapter';
-import { SabnzbdAdapter } from '../providers/sabnzbd/sabnzbd.adapter';
+import { usernameOf } from '../providers/sabnzbd/download-client-config';
+import {
+  downloadClientName,
+  SabnzbdAdapter,
+  type SabnzbdAdapterBaseConfig,
+} from '../providers/sabnzbd/sabnzbd.adapter';
 import {
   CATALOG_PROVIDER_KEYS,
   type CatalogProviderIntegrationType,
@@ -47,6 +52,8 @@ type PersistedIntegrationValues = {
   name: string | null;
   baseUrl: string | null;
   apiKey: string | null;
+  /** NZBGet's username (its password is the apiKey); NZBGet only. */
+  config?: { username: string | null };
 };
 
 type PersistedIntegrationState = {
@@ -273,7 +280,7 @@ export class IntegrationsService {
     this.logger.debug(`Testing the connection to ${integrationLabel(type)}.`);
 
     try {
-      const config = this.resolveTestConfig(persistedValues);
+      const config = this.resolveTestConfig(persistedValues, type);
 
       switch (type) {
         case IntegrationType.STASH:
@@ -292,7 +299,8 @@ export class IntegrationsService {
           await this.prowlarrAdapter.testConnection(config);
           break;
         case IntegrationType.SABNZBD:
-          await this.testSabnzbd(config);
+        case IntegrationType.NZBGET:
+          await this.testDownloadClient(config);
           break;
       }
 
@@ -433,7 +441,7 @@ export class IntegrationsService {
       .map((integration) =>
         this.probeRuntimeHealthForIntegration(
           integration.type,
-          this.resolveTestConfig(integration),
+          this.resolveTestConfig(integration, integration.type),
         ),
       );
 
@@ -500,11 +508,15 @@ export class IntegrationsService {
   }
 
   private resolveTestConfig(
-    values: PersistedIntegrationValues,
+    values: Pick<PersistedIntegrationValues, 'baseUrl' | 'apiKey'> & {
+      config?: unknown;
+    },
+    type?: IntegrationType,
   ):
     | StashAdapterBaseConfig
     | StashdbAdapterBaseConfig
-    | WhisparrAdapterBaseConfig {
+    | WhisparrAdapterBaseConfig
+    | SabnzbdAdapterBaseConfig {
     const baseUrl = values.baseUrl;
     const apiKey = values.apiKey;
 
@@ -512,6 +524,16 @@ export class IntegrationsService {
       throw new Error('Base URL is required to test this integration.');
     }
 
+    // A download client says which one it is, and NZBGet who signs in.
+    if (type === IntegrationType.SABNZBD || type === IntegrationType.NZBGET) {
+      return {
+        baseUrl,
+        apiKey,
+        client: type,
+        username:
+          type === IntegrationType.NZBGET ? usernameOf(values.config) : null,
+      };
+    }
     return {
       baseUrl,
       apiKey,
@@ -538,6 +560,17 @@ export class IntegrationsService {
       name: this.mergeNormalizedInput(existing?.name, dto.name),
       baseUrl,
       apiKey,
+      // NZBGet signs in with a username too; left out, the saved one stays.
+      ...(type === IntegrationType.NZBGET
+        ? {
+            config: {
+              username:
+                dto.username === undefined
+                  ? usernameOf(existing?.config)
+                  : this.normalizeInput(dto.username),
+            },
+          }
+        : {}),
     };
   }
 
@@ -624,17 +657,19 @@ export class IntegrationsService {
 
   private connectionDetailsChanged(
     existing: IntegrationConfig | null,
-    values: Pick<PersistedIntegrationValues, 'baseUrl' | 'apiKey'>,
+    values: Pick<PersistedIntegrationValues, 'baseUrl' | 'apiKey' | 'config'>,
   ): boolean {
     return (
       (existing?.baseUrl ?? null) !== values.baseUrl ||
-      (existing?.apiKey ?? null) !== values.apiKey
+      (existing?.apiKey ?? null) !== values.apiKey ||
+      (values.config !== undefined &&
+        usernameOf(existing?.config) !== values.config.username)
     );
   }
 
   private runtimeHealthInvalidatedBySave(
     existing: IntegrationConfig | null,
-    values: Pick<PersistedIntegrationValues, 'baseUrl' | 'apiKey'>,
+    values: Pick<PersistedIntegrationValues, 'baseUrl' | 'apiKey' | 'config'>,
     configured: boolean,
   ): boolean {
     return !configured || this.connectionDetailsChanged(existing, values);
@@ -693,18 +728,18 @@ export class IntegrationsService {
         return;
       case IntegrationType.PROWLARR:
       case IntegrationType.SABNZBD:
+      case IntegrationType.NZBGET:
         return;
     }
   }
 
   /**
-   * SABnzbd answers, and has the category Finished downloads sends to
-   * (made in SABnzbd under Settings → Categories).
+   * The download client (SABnzbd or NZBGet) answers, and has the category
+   * Finished downloads sends to (made under its Settings → Categories).
    */
-  private async testSabnzbd(config: {
-    baseUrl: string;
-    apiKey?: string | null;
-  }): Promise<void> {
+  private async testDownloadClient(
+    config: SabnzbdAdapterBaseConfig,
+  ): Promise<void> {
     await this.sabnzbdAdapter.testConnection(config);
     const settings = await this.prisma.downloadHandoffSettings
       .findUnique({ where: { key: 'GLOBAL' } })
@@ -721,8 +756,9 @@ export class IntegrationsService {
         (entry) => entry.toLowerCase() === category.toLowerCase(),
       )
     ) {
+      const name = downloadClientName(config);
       throw new Error(
-        `SABnzbd has no “${category}” category. Add it in SABnzbd under Settings → Categories, with its own folder.`,
+        `${name} has no “${category}” category. Add it in ${name} under Settings → Categories, with its own folder.`,
       );
     }
   }
@@ -778,6 +814,7 @@ const INTEGRATION_LABELS: Record<IntegrationType, string> = {
   WHISPARR: 'Whisparr',
   PROWLARR: 'Prowlarr',
   SABNZBD: 'SABnzbd',
+  NZBGET: 'NZBGet',
 };
 
 /** "Whisparr", not "WHISPARR", for log lines. */

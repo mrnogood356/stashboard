@@ -376,7 +376,12 @@ describe('DownloadHandoffService', () => {
       });
 
       expect(sabnzbd.addNzb).toHaveBeenCalledWith(
-        { baseUrl: 'http://sab:8080', apiKey: 'sab-key' },
+        {
+          baseUrl: 'http://sab:8080',
+          apiKey: 'sab-key',
+          client: 'SABNZBD',
+          username: null,
+        },
         expect.objectContaining({
           category: 'stashboard',
           name: 'Jane.Doe.Beach.Day',
@@ -444,7 +449,12 @@ describe('DownloadHandoffService', () => {
       await service.checkOpen();
 
       expect(sabnzbd.history).toHaveBeenCalledWith(
-        { baseUrl: 'http://sab:8080', apiKey: 'sab-key' },
+        {
+          baseUrl: 'http://sab:8080',
+          apiKey: 'sab-key',
+          client: 'SABNZBD',
+          username: null,
+        },
         'stashboard',
         0,
       );
