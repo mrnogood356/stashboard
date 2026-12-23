@@ -1132,6 +1132,11 @@ export class OrganizerService
                     ...new Set([...kept.reasons, ...candidate.reasons]),
                   ],
                 };
+                // What's saved is what was shown: the name result's details
+                // when it's the one kept.
+                if (surer === candidate) {
+                  pool.set(candidate.id, { scene: match, source });
+                }
                 continue;
               }
               pool.set(candidate.id, { scene: match, source });

@@ -1189,6 +1189,26 @@ describe('OrganizerService', () => {
     );
   });
 
+  it('saves the details it showed when the name result is the one kept', async () => {
+    // The fingerprint finds it a little off on length (likely); the name
+    // search, answering a moment later, has a newer title (strong).
+    const byPrint = { ...remote, duration: 1830, title: 'Old Title' };
+    stashdb.findScenesByFingerprints.mockResolvedValue([[byPrint]]);
+    stashdb.searchScenesByText.mockResolvedValue([remote]);
+
+    const [result] = await service.lookup(['7']);
+    const [shown] = result.candidates;
+    expect(shown.confidence).toBe('strong');
+    expect(shown.title).toBe('Summer Afternoon');
+
+    await service.apply('7', shown.id);
+    expect(stash.applySceneMatch).toHaveBeenCalledWith(
+      expect.anything(),
+      '7',
+      expect.objectContaining({ title: 'Summer Afternoon' }),
+    );
+  });
+
   it('matches against ThePornDB set up in Integrations, without a key in Match scenes', async () => {
     catalog.getProvider = jest.fn().mockResolvedValue({
       baseUrl: 'https://api.theporndb.net',
