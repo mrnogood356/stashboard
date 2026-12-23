@@ -300,6 +300,26 @@ describe('MovieGroupsService', () => {
     );
   });
 
+  it('never uses a group remembered from another Stash server', async () => {
+    stashdb.getMovieById.mockResolvedValue({ ...details, pageUrl: null });
+    stash.addSceneToGroup
+      .mockRejectedValueOnce(new Error('Stash is busy'))
+      .mockResolvedValue(undefined);
+    await service.groupNewMovies(config);
+    expect(stash.createGroup).toHaveBeenCalledTimes(1);
+
+    // Scene 41 on another Stash: a group of its own there.
+    stash.createGroup.mockResolvedValue('7');
+    await service.groupNewMovies({ baseUrl: 'http://other-stash' });
+    expect(stash.createGroup).toHaveBeenCalledTimes(2);
+    expect(stash.addSceneToGroup).toHaveBeenLastCalledWith(
+      { baseUrl: 'http://other-stash' },
+      '41',
+      '7',
+      expect.anything(),
+    );
+  });
+
   it('doesn’t count a movie as grouped when Stash lost its scene', async () => {
     stash.addSceneToGroup.mockRejectedValue(
       new Error('Stash no longer has scene 41'),

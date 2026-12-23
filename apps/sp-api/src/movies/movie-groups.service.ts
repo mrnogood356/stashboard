@@ -106,13 +106,16 @@ export class MovieGroupsService {
           const movie = movieFor(scene, folder, movies, toStash);
           return movie ? [{ scene, movie }] : [];
         })
-        .filter(({ scene }) => (this.retryAt.get(scene.id) ?? 0) <= now)
+        .filter(
+          ({ scene }) =>
+            (this.retryAt.get(keyOf(config, scene.id)) ?? 0) <= now,
+        )
         // Never tried first, then the ones tried longest ago: movies that
         // keep failing take their turn after the rest, not before.
         .sort(
           (left, right) =>
-            (this.triedAt.get(left.scene.id) ?? 0) -
-            (this.triedAt.get(right.scene.id) ?? 0),
+            (this.triedAt.get(keyOf(config, left.scene.id)) ?? 0) -
+            (this.triedAt.get(keyOf(config, right.scene.id)) ?? 0),
         )
         .slice(0, PER_RUN);
       const details = new Map<string, Promise<ThePornDbMovieDetails>>();
@@ -129,12 +132,12 @@ export class MovieGroupsService {
           }
           const info = await details.get(movie.tpdbId)!;
           await this.group(config, scene, info);
-          this.retryAt.delete(scene.id);
-          this.triedAt.delete(scene.id);
-          this.madeFor.delete(scene.id);
+          this.retryAt.delete(keyOf(config, scene.id));
+          this.triedAt.delete(keyOf(config, scene.id));
+          this.madeFor.delete(keyOf(config, scene.id));
           result.grouped.push(info.title);
         } catch (error) {
-          this.later(scene.id);
+          this.later(keyOf(config, scene.id));
           result.problem ??= `Couldn't put “${movie.title}” in a group: ${messageOf(error)}`;
         }
       }
@@ -205,7 +208,7 @@ export class MovieGroupsService {
     // A group made for this scene on an earlier try that couldn't put the
     // scene in it is used again, not made a second time.
     const groupId =
-      this.madeFor.get(scene.id) ??
+      this.madeFor.get(keyOf(config, scene.id)) ??
       (info.pageUrl
         ? await this.stash.findGroupByUrl(config, info.pageUrl)
         : null) ??
@@ -219,7 +222,7 @@ export class MovieGroupsService {
         frontImageUrl: info.coverUrl,
         backImageUrl: info.backCoverUrl,
       }));
-    this.madeFor.set(scene.id, groupId);
+    this.madeFor.set(keyOf(config, scene.id), groupId);
     await this.stash.addSceneToGroup(config, scene.id, groupId, {
       title: info.title,
       date: info.date,
@@ -230,9 +233,10 @@ export class MovieGroupsService {
     });
   }
 
-  private later(sceneId: string): void {
-    this.triedAt.set(sceneId, this.now());
-    this.retryAt.set(sceneId, this.now() + RETRY_AFTER_MS);
+  /** key: the scene on its Stash server (see keyOf). */
+  private later(key: string): void {
+    this.triedAt.set(key, this.now());
+    this.retryAt.set(key, this.now() + RETRY_AFTER_MS);
   }
 }
 
@@ -265,6 +269,14 @@ export function movieFor(
         files.some((path) => isInMovieFolder(path, toStash(movie.path!))),
     ) ?? null
   );
+}
+
+/**
+ * A scene's key in the retry state: its id on its own Stash server, since
+ * the same id on another server is another scene.
+ */
+function keyOf(config: StashAdapterBaseConfig, sceneId: string): string {
+  return `${config.baseUrl}|${sceneId}`;
 }
 
 function slashes(path: string): string {

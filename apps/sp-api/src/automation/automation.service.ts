@@ -116,8 +116,11 @@ export class AutomationService
   private foldersVisible: boolean | null = null;
   /** An import came in without a folder: only a full scan will find it. */
   private pendingFullScan = false;
-  /** New scenes Stash couldn't show to tell movie from scene; tried again next run. */
-  private readonly unclassified = new Set<string>();
+  /**
+   * New scenes Stash couldn't show to tell movie from scene, by Stash
+   * server (ids mean nothing on another); tried again next run.
+   */
+  private readonly unclassified = new Map<string, Set<string>>();
   private lastWaitingSignature: string | null = null;
   /** How often previews were asked for each scene, so a broken file isn't asked about forever. */
   private readonly previewTries = new Map<string, number>();
@@ -577,7 +580,7 @@ export class AutomationService
       }
 
       if (
-        (newIds.length > 0 || this.unclassified.size > 0) &&
+        (newIds.length > 0 || this.pendingFor(config).size > 0) &&
         settings.identifyNew
       ) {
         await this.record(
@@ -676,7 +679,8 @@ export class AutomationService
   ): Promise<string[]> {
     const steps: string[] = [];
     // Scenes an earlier run couldn't look at come along again.
-    sceneIds = [...new Set([...sceneIds, ...this.unclassified])];
+    const pending = this.pendingFor(config);
+    sceneIds = [...new Set([...sceneIds, ...pending])];
     let left = sceneIds;
     if (this.organizer) {
       try {
@@ -697,7 +701,7 @@ export class AutomationService
         // waiting to be told apart from movies.
         for (const id of sceneIds) {
           if (!left.includes(id)) {
-            this.unclassified.delete(id);
+            pending.delete(id);
           }
         }
       } catch (error) {
@@ -793,8 +797,22 @@ export class AutomationService
     config: StashAdapterBaseConfig,
     sceneIds: string[],
   ): Promise<string[]> {
-    const folder = await readMovieFolder(this.prisma);
-    if (!folder || sceneIds.length === 0) {
+    const pending = this.pendingFor(config);
+    let folder: string | null;
+    try {
+      folder = await readMovieFolder(this.prisma);
+    } catch (error) {
+      // The settings couldn't be read: nothing can be told apart, so these
+      // wait for the next run, and the rest of this one goes on.
+      sceneIds.forEach((id) => pending.add(id));
+      this.logger.warn(
+        `Couldn't read the movie folder, so new scenes wait for the next run before Identify: ${messageOf(error)}`,
+      );
+      return [];
+    }
+    if (!folder) {
+      // No movie folder: every scene is a scene, and none waits any more.
+      sceneIds.forEach((id) => pending.delete(id));
       return sceneIds;
     }
     const kept: string[] = [];
@@ -806,10 +824,10 @@ export class AutomationService
         () => ({ found: null, failed: true }),
       );
       if (scene.failed) {
-        this.unclassified.add(id);
+        pending.add(id);
         continue;
       }
-      this.unclassified.delete(id);
+      pending.delete(id);
       if (scene.found && !hasMovieFile(scene.found, folder)) {
         kept.push(id);
       }
@@ -854,6 +872,16 @@ export class AutomationService
   }
 
   /** Attempts are counted per Stash, so a different one starts afresh. */
+  /** The scenes waiting to be told apart from movies on this Stash. */
+  private pendingFor(config: StashAdapterBaseConfig): Set<string> {
+    let pending = this.unclassified.get(config.baseUrl);
+    if (!pending) {
+      pending = new Set();
+      this.unclassified.set(config.baseUrl, pending);
+    }
+    return pending;
+  }
+
   private previewTryKey(config: StashAdapterBaseConfig, id: string): string {
     return `${config.baseUrl}|${id}`;
   }
