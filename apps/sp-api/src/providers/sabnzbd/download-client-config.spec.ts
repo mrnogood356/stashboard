@@ -64,6 +64,20 @@ describe('readDownloadClientConfig', () => {
     ).resolves.toBeNull();
   });
 
+  it('takes no client, not NZBGet, when SABnzbd’s settings can’t be read', async () => {
+    const prisma = {
+      integrationConfig: {
+        findUnique: jest.fn(({ where }: { where: { type: string } }) =>
+          where.type === 'SABNZBD'
+            ? Promise.reject(new Error('db busy'))
+            : Promise.resolve(row()),
+        ),
+      },
+    };
+    await expect(readDownloadClientConfig(prisma as never)).resolves.toBeNull();
+    expect(prisma.integrationConfig.findUnique).toHaveBeenCalledTimes(1);
+  });
+
   it('reads a username only when it’s text', () => {
     expect(usernameOf({ username: 'a' })).toBe('a');
     expect(usernameOf({ username: '  ' })).toBeNull();

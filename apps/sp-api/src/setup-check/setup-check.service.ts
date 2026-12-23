@@ -84,7 +84,12 @@ export class SetupCheckService {
         this.integration('STASH'),
         this.integration('WHISPARR'),
         this.savedOptional('PROWLARR'),
-        readDownloadClientConfig(this.prisma, { tested: false }),
+        // The client Stashboard uses; else a saved one that failed its
+        // test, so what's wrong with it can be said.
+        readDownloadClientConfig(this.prisma).then(
+          (active) =>
+            active ?? readDownloadClientConfig(this.prisma, { tested: false }),
+        ),
       ]);
     const [stashCheck, whisparrCheck] = await Promise.all([
       this.guard('stash', 'Stash', () => this.checkStash(stashConfig)),

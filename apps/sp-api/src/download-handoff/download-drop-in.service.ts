@@ -20,6 +20,7 @@ import {
   SabnzbdAdapterBaseConfig,
   SabnzbdHistoryEntry,
   SabnzbdQueueEntry,
+  downloadClientName,
   downloadClientPlaces,
 } from '../providers/sabnzbd/sabnzbd.adapter';
 import { StashAdapter } from '../providers/stash/stash.adapter';
@@ -320,6 +321,8 @@ export class DownloadDropInService {
     this.extrasOnly = extrasOnly;
     if (off) {
       this.skipped = [];
+      // Named for the client set up now, read before it's said.
+      this.client = downloadClientName(await this.handoff.sabConfig());
       this.setOff(off.reason, off.message);
       if (!extrasOnly) {
         this.settling.keepOnly(new Set());
@@ -341,6 +344,8 @@ export class DownloadDropInService {
     }
 
     const config = await this.handoff.sabConfig();
+    // This look's own client, named in everything it says.
+    this.client = downloadClientName(config);
     if (!config) {
       await this.setProblem({
         reason: 'sab-not-set-up',
@@ -444,7 +449,7 @@ export class DownloadDropInService {
         folder: top,
         categoryFolder: found.folder,
         completedFolder: found.completed,
-        client: this.handoff.clientName,
+        client: this.client,
       });
       if (result.result !== 'gone') {
         looked += 1;
@@ -482,15 +487,15 @@ export class DownloadDropInService {
     } catch (error) {
       await this.setProblem({
         reason: 'sab-unreachable',
-        message: `Couldn’t ask ${this.handoff.clientName} where its “${settings.category}” downloads go: ${messageOf(error)}`,
-        hint: `Check that ${this.handoff.clientName} is running and its address and ${downloadClientPlaces(this.handoff.clientName).signIn} in Settings → Integrations still work.`,
+        message: `Couldn’t ask ${this.client} where its “${settings.category}” downloads go: ${messageOf(error)}`,
+        hint: `Check that ${this.client} is running and its address and ${downloadClientPlaces(this.client).signIn} in Settings → Integrations still work.`,
       });
       return null;
     }
     const folder = folders.category
       ? trimTrailingSeparatorsKeepFirst(folders.category)
       : null;
-    const client = this.handoff.clientName;
+    const client = this.client;
     const places = downloadClientPlaces(client);
     const sabFolder = folders.sabCategory;
     const where = { folder, sabFolder };
@@ -603,8 +608,7 @@ export class DownloadDropInService {
               {
                 path: clean(mapped(entry.storage)),
                 detail:
-                  kinds.get(entry.nzoId) ??
-                  sabJobDetails(this.handoff.clientName).other,
+                  kinds.get(entry.nzoId) ?? sabJobDetails(this.client).other,
               },
             ]
           : [],
@@ -614,7 +618,7 @@ export class DownloadDropInService {
           ? [
               {
                 path: clean(mapped(row.sabPath)),
-                detail: sabJobDetails(this.handoff.clientName).sent,
+                detail: sabJobDetails(this.client).sent,
               },
             ]
           : [],
@@ -626,8 +630,7 @@ export class DownloadDropInService {
               {
                 path: clean(path.join(folder, entry.name)),
                 detail:
-                  kinds.get(entry.nzoId) ??
-                  sabJobDetails(this.handoff.clientName).other,
+                  kinds.get(entry.nzoId) ?? sabJobDetails(this.client).other,
               },
             ]
           : [],
@@ -646,8 +649,8 @@ export class DownloadDropInService {
         entry.reason,
         entry.reason === 'sab-job'
           ? (jobs.find((job) => job.path && isInside(entry.path, job.path))
-              ?.detail ?? skipDetails(this.handoff.clientName)[entry.reason])
-          : skipDetails(this.handoff.clientName)[entry.reason],
+              ?.detail ?? skipDetails(this.client)[entry.reason])
+          : skipDetails(this.client)[entry.reason],
       ),
     );
     const known = new Map(
@@ -807,8 +810,8 @@ export class DownloadDropInService {
           : `${why} Retry it on Downloads once that’s fixed.`;
       }
       return row.source === MANUAL_HANDOFF_SOURCE
-        ? sabJobDetails(this.handoff.clientName).manual
-        : sabJobDetails(this.handoff.clientName).sent;
+        ? sabJobDetails(this.client).manual
+        : sabJobDetails(this.client).sent;
     };
     for (const entry of queue) {
       kinds.set(
@@ -816,8 +819,8 @@ export class DownloadDropInService {
         followed.has(entry.nzoId)
           ? followedDetail(entry.nzoId)
           : on
-            ? sabJobDetails(this.handoff.clientName).manualQueued
-            : sabJobDetails(this.handoff.clientName).manualOff,
+            ? sabJobDetails(this.client).manualQueued
+            : sabJobDetails(this.client).manualOff,
       );
     }
     for (const entry of history) {
@@ -826,10 +829,7 @@ export class DownloadDropInService {
         continue;
       }
       if (!on) {
-        kinds.set(
-          entry.nzoId,
-          sabJobDetails(this.handoff.clientName).manualOff,
-        );
+        kinds.set(entry.nzoId, sabJobDetails(this.client).manualOff);
         continue;
       }
       const reason = manualSkipReason(entry, {
@@ -840,13 +840,13 @@ export class DownloadDropInService {
       kinds.set(
         entry.nzoId,
         reason === null
-          ? sabJobDetails(this.handoff.clientName).manual
+          ? sabJobDetails(this.client).manual
           : reason === 'before-cutoff' || reason === 'no-completed-time'
-            ? sabJobDetails(this.handoff.clientName).manualBefore
+            ? sabJobDetails(this.client).manualBefore
             : reason === 'not-completed' &&
                 entry.status.toLowerCase() !== 'failed'
-              ? sabJobDetails(this.handoff.clientName).manualQueued
-              : sabJobDetails(this.handoff.clientName).other,
+              ? sabJobDetails(this.client).manualQueued
+              : sabJobDetails(this.client).other,
       );
     }
     return kinds;
@@ -871,8 +871,8 @@ export class DownloadDropInService {
       const before = this.watchStatus;
       this.logger.log(
         before.state === 'watching' && before.folder !== folder
-          ? `The drop-in folder changed to ${folder} (${this.handoff.clientName}: ${sabFolder}); watching that instead of ${before.folder}.`
-          : `Watching ${folder} (${this.handoff.clientName}: ${sabFolder}) for drop-ins; videos put there are brought in once they stop changing.`,
+          ? `The drop-in folder changed to ${folder} (${this.client}: ${sabFolder}); watching that instead of ${before.folder}.`
+          : `Watching ${folder} (${this.client}: ${sabFolder}) for drop-ins; videos put there are brought in once they stop changing.`,
       );
       this.announcedKey = key;
     }
@@ -885,6 +885,9 @@ export class DownloadDropInService {
       sabFolder,
     };
   }
+
+  /** The download client the current look is about, by name. */
+  private client = 'SABnzbd';
 
   private setOff(reason: DropInWatchReason, message: string): void {
     const key = `off:${reason}`;
@@ -899,7 +902,7 @@ export class DownloadDropInService {
       state: 'off',
       reason,
       message,
-      hint: offHint(reason, this.handoff.clientName),
+      hint: offHint(reason, this.client),
       folder: null,
       sabFolder: null,
     };
@@ -998,7 +1001,7 @@ export class DownloadDropInService {
         mode,
         tag: `dropin-${createHash('sha1').update(file).digest('hex').slice(0, 16)}`,
         within: folder,
-        client: this.handoff.clientName,
+        client: this.client,
       }));
     } catch (error) {
       this.logger.error(

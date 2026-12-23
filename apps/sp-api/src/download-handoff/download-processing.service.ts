@@ -157,13 +157,13 @@ export class DownloadProcessingService {
         libraryScene(item.stashSceneId, item.releaseTitle),
     });
     const handoffs = open.map((row) =>
-      withScene(handoffItem(row, live ?? null, this.handoff.clientName)),
+      withScene(handoffItem(row, live ?? null)),
     );
     // From the pending list, in its order: different and held before
     // unconfirmed, however recent the unconfirmed ones are.
     const reviews = await this.reviewsFor(pending);
     const recentHandoffs = done.map((row) => {
-      const item = withScene(handoffItem(row, null, this.handoff.clientName));
+      const item = withScene(handoffItem(row, null));
       // Not on one answered between the two reads.
       const review = row.reviewedAt ? undefined : reviews.get(row.id);
       return review ? { ...item, review } : item;
@@ -610,9 +610,10 @@ const FINISHED_FIRST = [
 export function handoffItem(
   row: DownloadHandoff,
   live: Pick<LiveSab, 'queue' | 'history'> | null,
-  client = 'SABnzbd',
 ): ProcessingHandoffDto {
   const base = toDto(row);
+  // Named for the client it went to, which may not be the one set up now.
+  const client = base.client;
   const item = (
     stage: ProcessingHandoffDto['stage'],
     detail: string | null,

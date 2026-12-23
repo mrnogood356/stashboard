@@ -1108,6 +1108,28 @@ describe('SettingsIntegrationsPageComponent', () => {
     expect(textContent(panel)).toContain('Save & Test SABnzbd above first.');
   });
 
+  it('keeps Finished downloads under NZBGet when it’s the only client saved, even after a failed test', async () => {
+    const { fixture } = await renderPage(
+      [
+        ...buildSettingsIntegrations(),
+        buildIntegration({
+          type: 'NZBGET',
+          status: 'ERROR',
+          username: 'nzbget',
+          baseUrl: 'http://nzbget:6789',
+        }),
+      ],
+      buildSettingsSetupStatus(),
+    );
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const panel = panelByTitle(fixture, 'NZBGet');
+    expect(panel?.querySelector('app-finished-downloads')).not.toBeNull();
+    expect(textContent(panel)).toContain('Save & Test NZBGet above first.');
+    expect(panelByTitle(fixture, 'SABnzbd')?.querySelector('app-finished-downloads')).toBeNull();
+  });
+
   it('sets up NZBGet with a username and password, and moves Finished downloads under it once it’s the ready client', async () => {
     const { fixture, component, integrationsService } = await renderPage(
       [

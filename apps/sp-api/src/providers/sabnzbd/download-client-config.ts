@@ -24,17 +24,24 @@ interface DownloadClientSource {
  * whichever is turned on and passed its test (SABnzbd when both are).
  * With `tested: false`, one that's saved counts even if its last test
  * failed (for the setup check, which says what's wrong). Null when there's
- * none; a failed read counts as none.
+ * none, or when a read fails (never the next client instead).
  */
 export async function readDownloadClientConfig(
   prisma: DownloadClientSource,
   options: { tested?: boolean } = {},
 ): Promise<SabnzbdAdapterBaseConfig | null> {
-  // One at a time, SABnzbd first: NZBGet is only read when SABnzbd isn't ready.
+  // One at a time, SABnzbd first: NZBGet is only read when SABnzbd isn't
+  // ready. A failed read stops here: taking the next client on a passing
+  // error would check SABnzbd's downloads against NZBGet.
   for (const client of DOWNLOAD_CLIENT_TYPES) {
-    const row = await prisma.integrationConfig
-      .findUnique({ where: { type: client } })
-      .catch(() => null);
+    let row: IntegrationConfig | null;
+    try {
+      row = await prisma.integrationConfig.findUnique({
+        where: { type: client },
+      });
+    } catch {
+      return null;
+    }
     const config = downloadClientConfigOf(client, row, options);
     if (config) {
       return config;

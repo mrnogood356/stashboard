@@ -325,6 +325,8 @@ export interface DownloadHandoffDto {
   sceneId: string | null;
   provider: CatalogProviderKey | null;
   releaseTitle: string;
+  /** The download client it went to: "SABnzbd" or "NZBGet". */
+  client: string;
   status: HandoffStatus;
   /** Why it failed, or what it's waiting for. */
   error: string | null;

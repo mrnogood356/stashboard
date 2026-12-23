@@ -633,7 +633,7 @@ export class FindMissingService {
       outcome: 'grabbed',
       detail:
         sent.sentTo === 'sabnzbd'
-          ? `Sent to ${this.handoff.clientName}. It’s checked against the catalog before it’s linked.`
+          ? `Sent to ${sent.client ?? 'the download client'}. It’s checked against the catalog before it’s linked.`
           : 'Sent to the download client.',
       releaseTitle: release.title,
       releaseGuid: release.guid,

@@ -306,13 +306,20 @@ export class SettingsIntegrationsPageComponent implements OnInit {
   /**
    * The download client Finished downloads uses, and shows its settings
    * under: SABnzbd when it's ready (it wins when both are), else NZBGet
-   * when that is, else SABnzbd's card.
+   * when that is; with neither ready, the one that's saved (SABnzbd when
+   * both are, or neither).
    */
-  protected readonly activeDownloadClient = computed<DownloadClientType>(() =>
-    this.readinessState('SABNZBD') !== 'READY' && this.readinessState('NZBGET') === 'READY'
-      ? 'NZBGET'
-      : 'SABNZBD',
-  );
+  protected readonly activeDownloadClient = computed<DownloadClientType>(() => {
+    const sabnzbd = this.readinessState('SABNZBD');
+    const nzbget = this.readinessState('NZBGET');
+    if (sabnzbd === 'READY') {
+      return 'SABNZBD';
+    }
+    if (nzbget === 'READY') {
+      return 'NZBGET';
+    }
+    return sabnzbd === 'NOT_SAVED' && nzbget !== 'NOT_SAVED' ? 'NZBGET' : 'SABNZBD';
+  });
 
   protected integrationHealthLead(): string {
     return this.nextRepairSummary() ?? 'Every required service has passed readiness checks.';
@@ -420,7 +427,7 @@ export class SettingsIntegrationsPageComponent implements OnInit {
             : `${label} is not added. Enter its URL and API key, then Save & Test.`;
         case 'SAVED':
           return integration && !integration.enabled
-            ? `${label} is saved but turned off, so downloads go through Prowlarr as before.`
+            ? `${label} is saved but turned off, so Stashboard doesn't send downloads to it.`
             : `${label} is saved but needs a successful Save & Test.`;
         case 'TEST_FAILED':
           return `${label} failed its last test. Fix the details and Save & Test again.`;

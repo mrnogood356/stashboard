@@ -34,8 +34,13 @@ const LIST_LIMIT = 200;
 export class NzbgetAdapter {
   private readonly logger = new Logger(NzbgetAdapter.name);
 
+  /** Throws unless it answers like NZBGet: with its version. */
   async testConnection(config: SabnzbdAdapterBaseConfig): Promise<void> {
-    await this.getVersion(config);
+    if (!(await this.getVersion(config))) {
+      throw new Error(
+        'That address answered, but not like NZBGet (it gave no version). Check the address.',
+      );
+    }
   }
 
   async getVersion(config: SabnzbdAdapterBaseConfig): Promise<string | null> {

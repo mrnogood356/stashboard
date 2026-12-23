@@ -66,13 +66,7 @@
       }
       @if (hasStoredApiKey) {
         <label class="switch-row">
-          <input
-            type="checkbox"
-            class="app-switch"
-            role="switch"
-            formControlName="clearApiKey"
-            aria-label="Remove the saved key"
-          />
+          <input type="checkbox" class="app-switch" role="switch" formControlName="clearApiKey" />
           <span
             >Remove the saved {{ usesPassword ? 'password' : 'key' }}
             <small>(for a server without one)</small></span

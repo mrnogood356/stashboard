@@ -201,7 +201,7 @@ export class DownloadHandoffService {
       update.category !== undefined ? update.category.trim() : current.category;
     if (!category || category === '*') {
       throw new BadRequestException(
-        `Pick a ${this.clientName} category of its own for Stashboard, like “stashboard”.`,
+        'Pick a download client category of its own for Stashboard, like “stashboard”.',
       );
     }
     let destination = current.destination;
@@ -335,6 +335,9 @@ export class DownloadHandoffService {
       );
     }
     const releaseTitle = input.releaseTitle.trim() || 'Download';
+    // This send's own client, kept with the download and named in its
+    // messages (a check meanwhile may read the other one).
+    const client = downloadClientName(config);
     const nzoId = await this.sabnzbd.addNzb(config, {
       content: input.nzb.content,
       fileName: nzbFileName(input.nzb.fileName, releaseTitle),
@@ -346,6 +349,7 @@ export class DownloadHandoffService {
     // database blip is waited out a few times before giving up.
     const data = {
       nzoId,
+      client: config.client ?? 'SABNZBD',
       sceneId: input.scene.id,
       provider: input.scene.provider,
       releaseTitle,
@@ -361,7 +365,7 @@ export class DownloadHandoffService {
       } catch (error) {
         if (attempt >= SAVE_TRIES) {
           this.logger.error(
-            `${this.clientName} took “${releaseTitle}” (job ${nzoId}), but Stashboard couldn’t remember it: ${messageOf(error)}. Remove it from ${this.clientName}, or it may be brought in as one added there by hand.`,
+            `${client} took “${releaseTitle}” (job ${nzoId}), but Stashboard couldn’t remember it: ${messageOf(error)}. Remove it from ${client}, or it may be brought in as one added there by hand.`,
           );
           throw error;
         }
@@ -370,7 +374,7 @@ export class DownloadHandoffService {
     }
     const label = getCatalogProviderLabel(input.scene.provider);
     this.logger.log(
-      `Sent “${releaseTitle}” to ${this.clientName} (job ${nzoId}, category “${settings.category}”) for ${label} scene ${input.scene.id}.`,
+      `Sent “${releaseTitle}” to ${client} (job ${nzoId}, category “${settings.category}”) for ${label} scene ${input.scene.id}.`,
     );
     await this.activity?.record({
       kind: 'download',
@@ -1027,7 +1031,8 @@ export class DownloadHandoffService {
       this.sabConfig(),
       this.getSettings(),
     ]);
-    if (!config) {
+    // Only the client that has it can say it's gone.
+    if (!config || !ownedBy(row, config)) {
       return true;
     }
     try {
@@ -1115,7 +1120,17 @@ export class DownloadHandoffService {
     if (waiting.length > 0) {
       const config = await this.sabConfig();
       if (config) {
-        await this.checkWithSabnzbd(config, settings, waiting);
+        // Each is checked only with the client it was sent to: one switched
+        // away from waits, untouched, for that client to be set up again.
+        const mine = waiting.filter((row) => ownedBy(row, config));
+        if (mine.length < waiting.length) {
+          this.logger.debug(
+            `${waiting.length - mine.length} download(s) waiting for a download client that isn't the one set up now.`,
+          );
+        }
+        if (mine.length > 0) {
+          await this.checkWithSabnzbd(config, settings, mine);
+        }
       } else {
         this.logger.warn(
           `${waiting.length} download(s) waiting, but no download client is set up.`,
@@ -1213,6 +1228,7 @@ export class DownloadHandoffService {
         await this.prisma.downloadHandoff.create({
           data: {
             nzoId: entry.nzoId,
+            client: config.client ?? 'SABNZBD',
             source: MANUAL_HANDOFF_SOURCE,
             sceneId: null,
             provider: null,
@@ -3183,6 +3199,21 @@ export function releaseKeyOf(title: string | null | undefined): string {
   return (title ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
+/** Whether a download was sent to (or picked up from) this client. */
+export function ownedBy(
+  row: Pick<DownloadHandoff, 'client'>,
+  config: Pick<SabnzbdAdapterBaseConfig, 'client'>,
+): boolean {
+  return (row.client || 'SABNZBD') === (config.client ?? 'SABNZBD');
+}
+
+/** The name of the client a download went to: "SABnzbd" or "NZBGet". */
+export function handoffClientName(row: { client?: string | null }): string {
+  return downloadClientName({
+    client: row.client === 'NZBGET' ? 'NZBGET' : 'SABNZBD',
+  });
+}
+
 export function toDto(row: DownloadHandoff): DownloadHandoffDto {
   return {
     id: row.id,
@@ -3190,6 +3221,7 @@ export function toDto(row: DownloadHandoff): DownloadHandoffDto {
     sceneId: row.sceneId,
     provider: row.provider ? providerOf(row.provider) : null,
     releaseTitle: row.releaseTitle,
+    client: handoffClientName(row),
     status: row.status as HandoffStatus,
     error: row.error,
     finalPath: row.finalPath,

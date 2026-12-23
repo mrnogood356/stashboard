@@ -49,6 +49,7 @@ describe('DownloadHandoffService', () => {
   ): DownloadHandoff => ({
     id: `h${rows.length + 1}`,
     nzoId: 'SABnzbd_nzo_ours',
+    client: 'SABNZBD',
     source: 'stashboard',
     sceneId: 'fdb-scene-1',
     provider: 'FANSDB',
@@ -1487,6 +1488,48 @@ describe('DownloadHandoffService', () => {
       await service.checkOpen();
 
       expect(row().status).toBe('ignored');
+    });
+
+    it('leaves a SABnzbd download alone while NZBGet is the client set up', async () => {
+      integrations.SABNZBD = { ...integrations.SABNZBD, enabled: false };
+      integrations.NZBGET = {
+        enabled: true,
+        status: 'CONFIGURED',
+        baseUrl: 'http://nzbget:6789',
+        apiKey: 'secret',
+        config: { username: 'nzbget' },
+      };
+      rows.push(
+        handoff({
+          id: 'h1',
+          createdAt: new Date(Date.now() - 4 * 24 * 3600_000),
+        }),
+      );
+
+      await service.checkOpen();
+
+      // NZBGet doesn't list it, but it isn't NZBGet's: still watched.
+      expect(row().status).toBe('sent');
+      expect(sabnzbd.history).not.toHaveBeenCalled();
+    });
+
+    it('remembers which client a download was sent to', async () => {
+      integrations.SABNZBD = { ...integrations.SABNZBD, enabled: false };
+      integrations.NZBGET = {
+        enabled: true,
+        status: 'CONFIGURED',
+        baseUrl: 'http://nzbget:6789',
+        apiKey: 'secret',
+        config: { username: 'nzbget' },
+      };
+      sabnzbd.addNzb.mockResolvedValue('42');
+      const sent = await service.send({
+        scene: { id: 'scene-1', provider: 'STASHDB', title: 'Scene' },
+        releaseTitle: 'Some.Release.1080p',
+        nzb: { content: Buffer.from('<nzb/>'), fileName: 'x.nzb' },
+      } as never);
+      expect(sent.client).toBe('NZBGet');
+      expect(rows.at(-1)).toMatchObject({ nzoId: '42', client: 'NZBGET' });
     });
 
     it('finds a download past the first page of SABnzbd’s history, not taking it for forgotten', async () => {

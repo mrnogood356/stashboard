@@ -2,6 +2,7 @@ import { SceneLifecycle } from '@prisma/client';
 import type { DownloadHandoff, SceneIndex } from '@prisma/client';
 import type { ActivityEntryDto } from '../activity/activity.model';
 import type { WaitingScene } from '../organizer/organizer.model';
+import { handoffClientName } from '../download-handoff/download-handoff.service';
 import type { SabnzbdQueueEntry } from '../providers/sabnzbd/sabnzbd.adapter';
 import type { StashOrganizerScene } from '../providers/stash/stash.adapter';
 import type {
@@ -50,7 +51,7 @@ export interface TimelineFacts {
         whisparrLastSyncedAt?: Date | null;
       })
     | null;
-  /** Downloads sent to SABnzbd for it, newest first. */
+  /** Downloads sent to the download client for it, newest first. */
   handoffs: Array<
     Pick<
       DownloadHandoff,
@@ -61,7 +62,7 @@ export interface TimelineFacts {
       | 'stashSceneId'
       | 'error'
       | 'createdAt'
-    >
+    > & { client?: string }
   >;
   /** Whisparr's queue for this scene; null when Whisparr wasn't asked. */
   queue: Known<WhisparrQueueDetail[]> | null;
@@ -462,7 +463,8 @@ function handoffSteps(facts: TimelineFacts): Drafts {
     (entry) => entry.nzoId === handoff.nzoId,
   );
   const moved = !!handoff.finalPath;
-  const client = facts.downloadClient ?? 'SABnzbd';
+  // The client this download went to, which may not be the one set up now.
+  const client = handoffClientName(handoff);
   const drafts: Drafts = {
     requested: {
       status: 'done',

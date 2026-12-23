@@ -586,6 +586,32 @@ describe('SetupCheckService', () => {
       );
     });
 
+    it('checks NZBGet, the client in use, over a saved SABnzbd that failed its test', async () => {
+      prisma.integrationConfig.findUnique.mockImplementation(
+        (args: { where: { type: string } }) =>
+          Promise.resolve(
+            args.where.type === 'SABNZBD'
+              ? { ...SAB, status: 'ERROR' }
+              : args.where.type === 'NZBGET'
+                ? {
+                    ...SAB,
+                    type: 'NZBGET',
+                    baseUrl: 'http://nzbget:6789',
+                    config: { username: 'nzbget' },
+                  }
+                : null,
+          ),
+      );
+      sabnzbd.getVersion.mockRejectedValue(new Error('Connection refused.'));
+
+      const check = byId((await service.run()).checks, 'sabnzbd');
+
+      expect(check.title).toBe('NZBGet');
+      expect(sabnzbd.getVersion).toHaveBeenCalledWith(
+        expect.objectContaining({ client: 'NZBGET' }),
+      );
+    });
+
     it('fails when SABnzbd can’t be reached', async () => {
       withSabnzbd(SAB);
       sabnzbd.getVersion.mockRejectedValue(

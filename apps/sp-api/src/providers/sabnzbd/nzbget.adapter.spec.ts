@@ -61,6 +61,14 @@ describe('NzbgetAdapter', () => {
     expect(sent()).toMatchObject({ method: 'version', params: [] });
   });
 
+  it('fails the connection test when the answer has no version', async () => {
+    answer({});
+
+    await expect(adapter.testConnection(config)).rejects.toThrow(
+      'not like NZBGet',
+    );
+  });
+
   it('says plainly when the username or password is wrong', async () => {
     fetchMock.mockResolvedValue(new Response('Unauthorized', { status: 401 }));
 

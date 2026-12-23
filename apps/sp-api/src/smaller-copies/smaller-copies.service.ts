@@ -557,7 +557,7 @@ export class SmallerCopiesService {
         handoff?.status === 'failed'
           ? `The download failed: ${handoff.error ?? 'no reason given'}`
           : handoff?.status === 'ignored'
-            ? `Stashboard stopped watching the download (${this.handoff.clientName} no longer listed it, or it was stopped).`
+            ? 'Stashboard stopped watching the download (its download client no longer listed it, or it was stopped).'
             : 'Stashboard lost track of the download.';
       const detail =
         `${/[.!?]$/.test(why) ? why : `${why}.`} This release won’t be grabbed again; another is looked for next.`.slice(
@@ -753,7 +753,7 @@ export class SmallerCopiesService {
         problems: [
           ...(release.failedBefore
             ? [
-                `${this.handoff.clientName} couldn’t download it before: ${release.failedBefore}`,
+                `The download client couldn’t download it before: ${release.failedBefore}`,
               ]
             : []),
           ...(grabbed.has(release.guid) ||
@@ -845,7 +845,7 @@ export class SmallerCopiesService {
     );
     if (failed) {
       throw new BadRequestException(
-        `${this.handoff.clientName} couldn’t download that release before (${failed}), so it wasn’t sent again. Pick another.`,
+        `The download client couldn’t download that release before (${failed}), so it wasn’t sent again. Pick another.`,
       );
     }
     if (await this.replacementOnTheWay(stashSceneId)) {
@@ -865,6 +865,7 @@ export class SmallerCopiesService {
       newSize: release.size ?? null,
       oldSize: file.size ?? null,
       handoffId: sent.handoffId ?? null,
+      client: sent.client ?? null,
     });
     this.logger.log(
       `Better copies: you chose “${title}” to replace Stash scene ${stashSceneId}.`,
@@ -953,11 +954,11 @@ export class SmallerCopiesService {
         title: row.title,
         oldSize: row.oldSize,
         outcome: 'none-found',
-        detail: `The match ${this.handoff.clientName} couldn’t download before: ${failedBefore}`,
+        detail: `The match the download client couldn’t download before: ${failedBefore}`,
         retryAfter: new Date(this.now()),
       });
       throw new BadRequestException(
-        `${this.handoff.clientName} couldn’t download that release before (${failedBefore}), so it wasn’t sent again. It’ll look for another.`,
+        `The download client couldn’t download that release before (${failedBefore}), so it wasn’t sent again. It’ll look for another.`,
       );
     }
     if (await this.replacementOnTheWay(stashSceneId)) {
@@ -980,6 +981,7 @@ export class SmallerCopiesService {
       newSize: row.newSize,
       oldSize: row.oldSize,
       handoffId: sent.handoffId ?? null,
+      client: sent.client ?? null,
     });
     return this.status();
   }
@@ -1219,6 +1221,7 @@ export class SmallerCopiesService {
         newSize: release.size,
         oldSize: base.oldSize,
         handoffId: sent.handoffId ?? null,
+        client: sent.client ?? null,
       });
       this.logger.log(
         `Smaller copies: grabbed “${release.title}” to replace Stash scene ${file.sceneId}.`,
@@ -1245,6 +1248,8 @@ export class SmallerCopiesService {
       oldSize: number | null;
       /** The Finished downloads entry the grab made. */
       handoffId: string | null;
+      /** The download client it went to, by name. */
+      client?: string | null;
     },
   ): Promise<void> {
     const settings = await this.getSettings();
@@ -1291,8 +1296,8 @@ export class SmallerCopiesService {
       outcome: 'grabbed',
       detail:
         settings.oldCopy === 'delete'
-          ? `Sent to ${this.handoff.clientName}. The old file is deleted once the new one is in Stash.`
-          : `Sent to ${this.handoff.clientName}. Both files stay on the scene once the new one is in Stash.`,
+          ? `Sent to ${grab.client ?? 'the download client'}. The old file is deleted once the new one is in Stash.`
+          : `Sent to ${grab.client ?? 'the download client'}. Both files stay on the scene once the new one is in Stash.`,
       retryAfter: new Date(this.now() + LONG_WAIT),
     });
   }

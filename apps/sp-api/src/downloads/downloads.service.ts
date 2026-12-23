@@ -282,13 +282,13 @@ export class DownloadsService {
           releaseSize: found.size,
         });
         this.logger.log(
-          `Sent “${found.title}”${found.indexer ? ` from ${found.indexer}` : ''} to ${this.handoff?.clientName ?? 'SABnzbd'} for “${scene.title ?? scene.id}”.`,
+          `Sent “${found.title}”${found.indexer ? ` from ${found.indexer}` : ''} to ${sent.client} for “${scene.title ?? scene.id}”.`,
         );
         return {
           accepted: true,
           sentTo: 'sabnzbd',
           handoffId: sent.id,
-          client: this.handoff.clientName,
+          client: sent.client,
         };
       }
       if (replacing) {
