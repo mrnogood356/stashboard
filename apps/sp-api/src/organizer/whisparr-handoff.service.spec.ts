@@ -120,6 +120,8 @@ describe('WhisparrHandoffService', () => {
       requestImmediateRefresh: jest.fn().mockResolvedValue(undefined),
     };
     prisma = {
+      requestSettings: { findUnique: jest.fn().mockResolvedValue(null) },
+      organizerSettings: { findUnique: jest.fn().mockResolvedValue(null) },
       sceneIndex: {
         count: jest.fn().mockResolvedValue(5001),
         findMany: jest
@@ -876,6 +878,9 @@ describe('WhisparrHandoffService', () => {
     );
     expect(mapPath('/database/x.mp4', '/data', '/m')).toBe('/database/x.mp4');
     expect(mapPath('/data/a.mp4', '', '')).toBe('/data/a.mp4');
+    // A mapping whose source is the root: every absolute path is under it.
+    expect(mapPath('/movies/a.mp4', '/', '/data')).toBe('/data/movies/a.mp4');
+    expect(mapPath('relative/a.mp4', '/', '/data')).toBe('relative/a.mp4');
     expect(mapPath('/data/a/b.mp4', '/data', 'D:\\media')).toBe(
       'D:\\media\\a\\b.mp4',
     );

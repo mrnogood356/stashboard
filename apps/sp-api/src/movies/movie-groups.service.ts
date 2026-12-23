@@ -19,6 +19,9 @@ import { isInMovieFolder, readMovieFolder } from './movie-folder';
 
 /** Movies looked at per run, so one run never takes long. */
 const PER_RUN = 25;
+/** Ungrouped scenes read per page, and pages read at most per run. */
+const PAGE_SIZE = 50;
+const MAX_PAGES = 20;
 /** A movie Whisparr doesn't know (yet) is looked at again after this long. */
 const RETRY_AFTER_MS = 6 * 60 * 60 * 1000;
 
@@ -64,36 +67,31 @@ export class MovieGroupsService {
     config: StashAdapterBaseConfig,
   ): Promise<MovieGroupsResult> {
     const result: MovieGroupsResult = { grouped: [], problem: null };
-    const folder = await readMovieFolder(this.prisma);
-    if (!folder) {
-      return result;
-    }
     try {
-      const now = this.now();
-      const scenes = (
-        await this.stash.findUngroupedScenesIn(config, folder, PER_RUN * 2)
-      )
-        .filter((scene) =>
-          scene.files.some((file) => isInMovieFolder(file.path, folder)),
-        )
-        .filter((scene) => (this.retryAt.get(scene.id) ?? 0) <= now)
-        .slice(0, PER_RUN);
+      const folder = await readMovieFolder(this.prisma);
+      if (!folder) {
+        return result;
+      }
+      const scenes = await this.candidates(config, folder);
       if (scenes.length === 0) {
         return result;
       }
-      const [movies, organizer, catalog] = await Promise.all([
+      // Movies come from ThePornDB: without it there's nothing to fill a
+      // group with, and nothing to say on every run. Checked before asking
+      // Whisparr for its whole list.
+      const catalog = await this.catalogProvider
+        .getProvider('THEPORNDB')
+        .catch(() => null);
+      if (!catalog) {
+        this.logger.debug('ThePornDB isn’t set up: movies aren’t grouped.');
+        return result;
+      }
+      const [movies, organizer] = await Promise.all([
         this.requests
           .getWhisparrConfig()
           .then((whisparr) => this.whisparr.listFullMovies(whisparr)),
         this.prisma.organizerSettings.findUnique({ where: { key: 'GLOBAL' } }),
-        this.catalogProvider.getProvider('THEPORNDB').catch(() => null),
       ]);
-      if (!catalog) {
-        // Movies come from ThePornDB: without it there's nothing to fill a
-        // group with, and nothing to say on every run.
-        this.logger.debug('ThePornDB isn’t set up: movies aren’t grouped.');
-        return result;
-      }
       const toStash = (path: string) =>
         mapPath(path, organizer?.whisparrPathTo, organizer?.whisparrPathFrom);
       const details = new Map<string, Promise<ThePornDbMovieDetails>>();
@@ -146,6 +144,37 @@ export class MovieGroupsService {
     return result;
   }
 
+  /**
+   * Up to PER_RUN ungrouped scenes in the movie folder that are due a try,
+   * paging past ones waiting for a retry so older movies are reached too.
+   */
+  private async candidates(
+    config: StashAdapterBaseConfig,
+    folder: string,
+  ): Promise<StashOrganizerScene[]> {
+    const now = this.now();
+    const picked: StashOrganizerScene[] = [];
+    for (let page = 1; page <= MAX_PAGES && picked.length < PER_RUN; page++) {
+      const { total, scenes } = await this.stash.findUngroupedScenesIn(
+        config,
+        folder,
+        page,
+        PAGE_SIZE,
+      );
+      picked.push(
+        ...scenes.filter(
+          (scene) =>
+            scene.files.some((file) => isInMovieFolder(file.path, folder)) &&
+            (this.retryAt.get(scene.id) ?? 0) <= now,
+        ),
+      );
+      if (scenes.length === 0 || page * PAGE_SIZE >= total) {
+        break;
+      }
+    }
+    return picked.slice(0, PER_RUN);
+  }
+
   /** Finds or makes the movie's group, and puts the scene in it. */
   private async group(
     config: StashAdapterBaseConfig,
@@ -156,8 +185,11 @@ export class MovieGroupsService {
       ? await this.stash.findStudioByName(config, info.studioName)
       : null;
     const urls = info.url ? [info.url] : [];
+    // The same title on another date is another movie: it gets its own group.
+    const sameName = await this.stash.findGroupsByName(config, info.title);
     const groupId =
-      (await this.stash.findGroupByName(config, info.title)) ??
+      sameName.find((group) => (group.date ?? null) === (info.date ?? null))
+        ?.id ??
       (await this.stash.createGroup(config, {
         name: info.title,
         date: info.date,

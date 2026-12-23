@@ -178,6 +178,7 @@ describe('OrganizerService', () => {
       lastRunMessage: null,
     };
     prisma = {
+      requestSettings: { findUnique: jest.fn().mockResolvedValue(null) },
       organizerSettings: {
         findUnique: jest.fn(() => Promise.resolve(settings)),
         create: jest.fn(),
@@ -2117,11 +2118,9 @@ describe('OrganizerService', () => {
 
   it('never renames a movie in the movie folder, even with “Leave Whisparr’s files alone” off', async () => {
     settings.skipWhisparrFiles = false;
-    (prisma as Record<string, unknown>).requestSettings = {
-      findUnique: jest
-        .fn()
-        .mockResolvedValue({ movieRootFolderPath: '/data/movies' }),
-    };
+    prisma.requestSettings.findUnique.mockResolvedValue({
+      movieRootFolderPath: '/data/movies',
+    });
     stash.findOrganizerScenes.mockResolvedValue({
       total: 1,
       items: [
@@ -2138,6 +2137,28 @@ describe('OrganizerService', () => {
     const preview = await service.renamePreview();
     expect(preview.counts.whisparr).toBe(1);
     expect(preview.counts.ready).toBe(0);
+  });
+
+  it('renames a file in a folder whose name only differs in case from the movie folder', async () => {
+    settings.skipWhisparrFiles = false;
+    prisma.requestSettings.findUnique.mockResolvedValue({
+      movieRootFolderPath: '/data/movies',
+    });
+    stash.findOrganizerScenes.mockResolvedValue({
+      total: 1,
+      items: [
+        localScene({
+          title: 'T',
+          studio: { id: 's', name: 'S' },
+          stashIds: [{ endpoint: 'e', stashId: 'x' }],
+          files: [
+            { ...localScene().files[0], path: '/data/Movies/Film/film.mp4' },
+          ],
+        }),
+      ],
+    });
+    const preview = await service.renamePreview();
+    expect(preview.counts.whisparr).toBe(0);
   });
 
   it('trusts Whisparr’s own answer over an index that’s a sync behind, and the index when Whisparr isn’t set up', async () => {
@@ -3371,11 +3392,9 @@ describe('OrganizerService', () => {
   });
 
   it('leaves a movie in the movie folder unmatched, even when Whisparr or a fingerprint points at a scene', async () => {
-    (prisma as Record<string, unknown>).requestSettings = {
-      findUnique: jest
-        .fn()
-        .mockResolvedValue({ movieRootFolderPath: '/data/movies/' }),
-    };
+    prisma.requestSettings.findUnique.mockResolvedValue({
+      movieRootFolderPath: '/data/movies/',
+    });
     const movie = localScene({
       files: [
         {
@@ -3744,6 +3763,47 @@ describe('OrganizerService', () => {
       .mockResolvedValue(new Map([['sdb-a', { ...remote, id: 'sdb-a' }]]));
 
     await expect(service.linkWaitingScenes(['sdb-a'])).resolves.toEqual(['22']);
+  });
+
+  it('never links a movie found by name for a waiting scene', async () => {
+    prisma.requestSettings.findUnique.mockResolvedValue({
+      movieRootFolderPath: '/data/movies',
+    });
+    const movie = localScene({
+      id: '23',
+      files: [
+        {
+          ...localScene().files[0],
+          id: 'f23',
+          path: '/data/movies/Film/a.mp4',
+        },
+      ],
+    });
+    handoff.filesAsStashSees = jest
+      .fn()
+      .mockResolvedValue([
+        { stashId: 'sdb-a', filePath: '/data/scenes/A/a.mp4', folder: null },
+      ]);
+    stash.findOrganizerScenes.mockImplementation(
+      (
+        _config,
+        options: {
+          sceneFilter: { path?: { value: string; modifier: string } };
+        },
+      ) =>
+        Promise.resolve(
+          options.sceneFilter.path?.modifier === 'INCLUDES' &&
+            options.sceneFilter.path.value === 'a.mp4'
+            ? { total: 1, items: [movie] }
+            : { total: 0, items: [] },
+        ),
+    );
+    stashdb.getMatchScenesById = jest
+      .fn()
+      .mockResolvedValue(new Map([['sdb-a', { ...remote, id: 'sdb-a' }]]));
+
+    await expect(service.linkWaitingScenes(['sdb-a'])).resolves.toEqual([]);
+    expect(stash.applySceneMatch).not.toHaveBeenCalled();
   });
 
   it('says why each scene is still waiting for import', async () => {

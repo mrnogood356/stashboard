@@ -785,10 +785,12 @@ export class AutomationService
     }
     const kept: string[] = [];
     for (const id of sceneIds) {
+      // One that can't be looked at now is left for the next run, rather
+      // than sent to Identify unchecked.
       const scene = await this.stash
         .getOrganizerScene(config, id)
         .catch(() => null);
-      if (!scene || !hasMovieFile(scene, folder)) {
+      if (scene && !hasMovieFile(scene, folder)) {
         kept.push(id);
       }
     }
@@ -801,11 +803,14 @@ export class AutomationService
       return [];
     }
     const result = await this.movieGroups.groupNewMovies(config);
-    return result.grouped.length > 0
-      ? [
-          `put ${result.grouped.length} ${result.grouped.length === 1 ? 'movie' : 'movies'} in a Stash group`,
-        ]
-      : [];
+    return [
+      ...(result.grouped.length > 0
+        ? [
+            `put ${result.grouped.length} ${result.grouped.length === 1 ? 'movie' : 'movies'} in a Stash group`,
+          ]
+        : []),
+      ...(result.problem ? [`movie groups: ${result.problem}`] : []),
+    ];
   }
 
   /** The latest scenes in Stash without a hover preview, less these and those asked about enough. */

@@ -27,10 +27,21 @@ describe('movie folder', () => {
     await expect(readMovieFolder(source('  '))).resolves.toBeNull();
   });
 
-  it('still reads the folder when the mapping can’t be read', async () => {
+  it('throws when the settings can’t be read, rather than turning protection off', async () => {
     const prisma = source('/data/movies');
     prisma.organizerSettings.findUnique.mockRejectedValue(new Error('down'));
-    await expect(readMovieFolder(prisma)).resolves.toBe('/data/movies');
+    await expect(readMovieFolder(prisma)).rejects.toThrow('down');
+    const other = source('/data/movies');
+    other.requestSettings.findUnique.mockRejectedValue(new Error('down'));
+    await expect(readMovieFolder(other)).rejects.toThrow('down');
+  });
+
+  it('maps through a mapping whose Whisparr side is the root', async () => {
+    await expect(
+      readMovieFolder(
+        source('/movies', { whisparrPathFrom: '/data', whisparrPathTo: '/' }),
+      ),
+    ).resolves.toBe('/data/movies');
   });
 
   it('tells files inside the folder from ones next to it', () => {

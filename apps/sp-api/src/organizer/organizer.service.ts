@@ -2108,13 +2108,19 @@ export class OrganizerService
    */
   protected async linkFromWhisparr(
     context: Context,
-    scenes: StashOrganizerScene[],
+    candidates: StashOrganizerScene[],
     files: Array<{ stashId: string; filePath: string }>,
   ): Promise<string[]> {
     const primary = context.sources.find((source) => source.primary);
-    if (!primary || scenes.length === 0 || files.length === 0) {
+    if (!primary || candidates.length === 0 || files.length === 0) {
       return [];
     }
+    // Never a movie, whichever pass found it (a waiting scene's file found
+    // by name, say): it would get the scene's details.
+    const movieFolder = await readMovieFolder(this.prisma);
+    const scenes = candidates.filter(
+      (scene) => !hasMovieFile(scene, movieFolder),
+    );
     const linkTo = new Map<string, string>();
     for (const scene of scenes) {
       const owner = files.find((file) =>

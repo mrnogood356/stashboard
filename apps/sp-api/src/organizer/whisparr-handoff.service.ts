@@ -1376,9 +1376,16 @@ export function mapPath(
   from: string | null | undefined,
   to: string | null | undefined,
 ): string {
-  const source = trimTrailingSeparators((from ?? '').trim());
+  const rawSource = (from ?? '').trim();
+  const source = trimTrailingSeparators(rawSource);
   const target = trimTrailingSeparators((to ?? '').trim());
-  if (
+  // "/" as the source: every absolute path is under it.
+  const fromRoot = !source && /^[\\/]+$/.test(rawSource);
+  if (fromRoot) {
+    if (!/^[\\/]/.test(path)) {
+      return path;
+    }
+  } else if (
     !source ||
     !(
       path === source ||
@@ -1388,7 +1395,7 @@ export function mapPath(
   ) {
     return path;
   }
-  const rest = path.slice(source.length);
+  const rest = fromRoot ? path : path.slice(source.length);
   const separator = target.includes('\\') && !target.includes('/') ? '\\' : '/';
   return `${target}${rest.replace(/[\\/]/g, separator)}`;
 }

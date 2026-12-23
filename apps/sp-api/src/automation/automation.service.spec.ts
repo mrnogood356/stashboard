@@ -15,6 +15,8 @@ describe('AutomationService', () => {
       update: jest.Mock;
     };
     sceneIndex: { findMany: jest.Mock };
+    requestSettings: { findUnique: jest.Mock };
+    organizerSettings: { findUnique: jest.Mock };
     integrationConfig: { findUnique: jest.Mock };
   };
   let stash: {
@@ -53,6 +55,9 @@ describe('AutomationService', () => {
         }),
       },
       sceneIndex: { findMany: jest.fn().mockResolvedValue([]) },
+      // No movie folder chosen, unless a test says otherwise.
+      requestSettings: { findUnique: jest.fn().mockResolvedValue(null) },
+      organizerSettings: { findUnique: jest.fn().mockResolvedValue(null) },
       integrationConfig: {
         findUnique: jest.fn().mockResolvedValue({
           type: 'STASH',
@@ -130,11 +135,9 @@ describe('AutomationService', () => {
   });
 
   it('keeps movies out of Stash’s Identify and puts them in their Stash group', async () => {
-    (prisma as Record<string, unknown>).requestSettings = {
-      findUnique: jest
-        .fn()
-        .mockResolvedValue({ movieRootFolderPath: '/data/movies' }),
-    };
+    prisma.requestSettings.findUnique.mockResolvedValue({
+      movieRootFolderPath: '/data/movies',
+    });
     Object.assign(stash, {
       getOrganizerScene: jest.fn((_config, id: string) =>
         Promise.resolve({
@@ -170,6 +173,40 @@ describe('AutomationService', () => {
       expect.objectContaining({ baseUrl: 'http://stash.local' }),
     );
     expect(settings.lastRunMessage).toContain('put 1 movie in a Stash group');
+  });
+
+  it('leaves a new scene it can’t check out of Identify when there’s a movie folder', async () => {
+    prisma.requestSettings.findUnique.mockResolvedValue({
+      movieRootFolderPath: '/data/movies',
+    });
+    Object.assign(stash, {
+      getOrganizerScene: jest.fn((_config, id: string) =>
+        id === '41'
+          ? Promise.reject(new Error('Stash is busy'))
+          : Promise.resolve({ id, files: [{ path: '/data/scenes/b.mp4' }] }),
+      ),
+    });
+
+    await service.run('manual');
+
+    expect(stash.startLibraryTask).toHaveBeenCalledWith(
+      expect.anything(),
+      'identify',
+      ['42'],
+    );
+  });
+
+  it('puts a grouping problem in the run’s summary', async () => {
+    (service as unknown as { movieGroups: unknown }).movieGroups = {
+      groupNewMovies: jest.fn().mockResolvedValue({
+        grouped: [],
+        problem: 'Couldn’t put “Film” in a group: Stash said no',
+      }),
+    };
+    await service.run('manual');
+    expect(settings.lastRunMessage).toContain(
+      'movie groups: Couldn’t put “Film” in a group: Stash said no',
+    );
   });
 
   it('removes sample clips that came with an import before doing anything else with them', async () => {

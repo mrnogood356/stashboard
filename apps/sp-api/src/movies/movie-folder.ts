@@ -19,23 +19,16 @@ interface MovieFolderSource {
  * The movie folder chosen in Settings → Integrations → Whisparr → Requests,
  * as Stash sees it: Whisparr's path turned into Stash's with the folder
  * mapping in Settings → Automation (as renames and scans do). Null when no
- * movie folder is chosen, or the settings can't be read.
+ * movie folder is chosen; throws when the settings can't be read.
  */
 export async function readMovieFolder(
   prisma: MovieFolderSource,
 ): Promise<string | null> {
+  // A failed read throws: the callers stop rather than treat movies as
+  // scenes because the settings couldn't be read.
   const [requests, organizer] = await Promise.all([
-    Promise.resolve()
-      .then(() =>
-        prisma.requestSettings.findUnique({ where: { key: 'GLOBAL' } }),
-      )
-      .catch(() => null),
-    // No folder mapping read: Whisparr's path is taken as Stash's.
-    Promise.resolve()
-      .then(() =>
-        prisma.organizerSettings.findUnique({ where: { key: 'GLOBAL' } }),
-      )
-      .catch(() => null),
+    prisma.requestSettings.findUnique({ where: { key: 'GLOBAL' } }),
+    prisma.organizerSettings.findUnique({ where: { key: 'GLOBAL' } }),
   ]);
   const folder = requests?.movieRootFolderPath?.trim();
   if (!folder) {

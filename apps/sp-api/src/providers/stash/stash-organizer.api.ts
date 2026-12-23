@@ -875,19 +875,21 @@ export abstract class StashOrganizerApi extends StashChecksApi {
   async findUngroupedScenesIn(
     config: StashAdapterBaseConfig,
     folder: string,
-    limit: number,
-  ): Promise<StashOrganizerScene[]> {
+    page: number,
+    perPage: number,
+  ): Promise<{ total: number; scenes: StashOrganizerScene[] }> {
     const payload = (await this.executeQuery(
       config,
       `query UngroupedIn($filter: FindFilterType, $scene_filter: SceneFilterType) {
         findScenes(filter: $filter, scene_filter: $scene_filter) {
+          count
           scenes { ${STASH_ORGANIZER_SCENE_FIELDS} }
         }
       }`,
       {
         filter: {
-          page: 1,
-          per_page: Math.min(100, Math.max(1, Math.floor(limit))),
+          page: Math.max(1, Math.floor(page)),
+          per_page: Math.min(100, Math.max(1, Math.floor(perPage))),
           sort: 'created_at',
           direction: 'DESC',
         },
@@ -896,33 +898,41 @@ export abstract class StashOrganizerApi extends StashChecksApi {
           groups: { modifier: 'IS_NULL' },
         },
       },
-    )) as unknown as { data?: { findScenes?: { scenes?: unknown[] } } };
-    return (payload.data?.findScenes?.scenes ?? []).flatMap((scene) => {
-      const parsed = this.toOrganizerScene(scene);
-      return parsed ? [parsed] : [];
-    });
+    )) as unknown as {
+      data?: { findScenes?: { count?: unknown; scenes?: unknown[] } };
+    };
+    const found = payload.data?.findScenes;
+    return {
+      total: typeof found?.count === 'number' ? found.count : 0,
+      scenes: (found?.scenes ?? []).flatMap((scene) => {
+        const parsed = this.toOrganizerScene(scene);
+        return parsed ? [parsed] : [];
+      }),
+    };
   }
 
-  /** The group with this exact name (letter case aside), or null. */
-  async findGroupByName(
+  /** Groups with this exact name (letter case aside), with their dates. */
+  async findGroupsByName(
     config: StashAdapterBaseConfig,
     name: string,
-  ): Promise<string | null> {
+  ): Promise<Array<{ id: string; date: string | null }>> {
     const payload = (await this.executeQuery(
       config,
       `query GroupByName($filter: GroupFilterType) {
-        findGroups(group_filter: $filter, filter: { per_page: 10 }) { groups { id name } }
+        findGroups(group_filter: $filter, filter: { per_page: 25 }) { groups { id name date } }
       }`,
       { filter: { name: { value: name, modifier: 'EQUALS' } } },
     )) as unknown as {
       data?: { findGroups?: { groups?: Array<Record<string, unknown>> } };
     };
-    const match = (payload.data?.findGroups?.groups ?? []).find(
-      (row) =>
+    return (payload.data?.findGroups?.groups ?? []).flatMap((row) => {
+      const id = this.idOf(row.id);
+      return id &&
         (this.normalizeOptionalString(row.name) ?? '').toLowerCase() ===
-        name.toLowerCase(),
-    );
-    return match ? this.idOf(match.id) : null;
+          name.toLowerCase()
+        ? [{ id, date: this.normalizeOptionalString(row.date) }]
+        : [];
+    });
   }
 
   /** A studio already in Stash with this name, or null (none is created). */
@@ -974,7 +984,7 @@ export abstract class StashOrganizerApi extends StashChecksApi {
   ): Promise<void> {
     const id = this.normalizeEntityId(sceneId);
     if (!id) {
-      return;
+      throw new BadGatewayException(`“${sceneId}” isn’t a Stash scene id.`);
     }
     const current = (await this.executeQuery(
       config,
@@ -990,7 +1000,9 @@ export abstract class StashOrganizerApi extends StashChecksApi {
     };
     const scene = current.data?.findScene;
     if (!scene) {
-      return;
+      throw new BadGatewayException(
+        `Stash no longer has scene ${id}, so it wasn’t put in the group.`,
+      );
     }
     const groups = (scene.groups ?? []).flatMap((entry) => {
       const groupIdOf = this.idOf(entry.group?.id);
