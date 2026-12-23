@@ -68,8 +68,11 @@ export class HomeController {
   }
 
   @Get('rails/:id/items')
-  getRailContent(@Param('id') id: string): Promise<HomeRailContentDto> {
-    return this.homeService.getRailContent(id);
+  getRailContent(
+    @Param('id') id: string,
+    @Query('today') today?: string,
+  ): Promise<HomeRailContentDto> {
+    return this.homeService.getRailContent(id, today);
   }
 
   /** The ready-made rows "Add a row" offers. */
