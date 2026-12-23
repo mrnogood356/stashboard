@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { Observable } from 'rxjs';
+import { Observable, Subject, tap } from 'rxjs';
 import type { CatalogProviderKey } from '../catalog/catalog-browse.service';
 
 /** Where a scene wanted from another catalog is. */
@@ -30,9 +30,19 @@ export interface CatalogWantStatus {
   blockedBy: string | null;
 }
 
+/** A scene put on Wanted, or taken off it. */
+export interface CatalogWantChange {
+  provider: string;
+  sceneId: string;
+  wanted: boolean;
+}
+
 @Injectable({ providedIn: 'root' })
 export class CatalogWantsApiService {
   private readonly http = inject(HttpClient);
+  private readonly changed = new Subject<CatalogWantChange>();
+  /** Every add or removal that worked, from any page. */
+  readonly changes: Observable<CatalogWantChange> = this.changed.asObservable();
 
   list(): Observable<CatalogWant[]> {
     return this.http.get<CatalogWant[]>('/api/catalog-wants');
@@ -43,11 +53,15 @@ export class CatalogWantsApiService {
   }
 
   add(provider: string, sceneId: string): Observable<CatalogWant> {
-    return this.http.put<CatalogWant>(this.url(provider, sceneId), {});
+    return this.http
+      .put<CatalogWant>(this.url(provider, sceneId), {})
+      .pipe(tap(() => this.changed.next({ provider, sceneId, wanted: true })));
   }
 
   remove(provider: string, sceneId: string): Observable<void> {
-    return this.http.delete<void>(this.url(provider, sceneId));
+    return this.http
+      .delete<void>(this.url(provider, sceneId))
+      .pipe(tap(() => this.changed.next({ provider, sceneId, wanted: false })));
   }
 
   private url(provider: string, sceneId: string): string {

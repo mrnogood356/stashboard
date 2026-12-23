@@ -3,8 +3,13 @@ import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { Router, provideRouter } from '@angular/router';
 import { SceneRequestContext } from '../../core/api/discover.types';
-import { of } from 'rxjs';
+import { Observable, Subject, of, tap, throwError } from 'rxjs';
 import { ReleasesApiService } from '../../core/api/releases.service';
+import {
+  CatalogWantsApiService,
+  type CatalogWantChange,
+} from '../../core/api/catalog-wants.service';
+import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
 import { PlaybackSettingsService } from '../../core/playback/playback-settings.service';
 import { ReleaseSearchService } from '../../core/releases/release-search.service';
@@ -52,6 +57,10 @@ describe('SceneCardComponent', () => {
           provide: ReleasesApiService,
           useValue: { prowlarrStatus: () => of({ prowlarr: { configured: true } }) },
         },
+        {
+          provide: CatalogWantsApiService,
+          useValue: { list: () => of([]), changes: new Subject() },
+        },
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(SceneCardComponent);
@@ -70,6 +79,116 @@ describe('SceneCardComponent', () => {
       title: 'Scene Title',
       source: 'prowlarr',
       provider: 'FANSDB',
+    });
+  });
+
+  describe('Add to Wanted beside Find', () => {
+    async function renderFansdbCard(api: Partial<CatalogWantsApiService>) {
+      const notifications = { success: vi.fn(), error: vi.fn() };
+      // Like the real service: a change that worked is announced to the store.
+      const changes = new Subject<CatalogWantChange>();
+      const announcing =
+        (
+          call: ((provider: string, sceneId: string) => Observable<unknown>) | undefined,
+          wanted: boolean,
+        ) =>
+        (provider: string, sceneId: string) =>
+          call!(provider, sceneId).pipe(tap(() => changes.next({ provider, sceneId, wanted })));
+      await TestBed.configureTestingModule({
+        imports: [SceneCardComponent],
+        providers: [
+          provideRouter([]),
+          { provide: CatalogBrowseService, useValue: { providerForRequest: () => 'FANSDB' } },
+          {
+            provide: ReleasesApiService,
+            useValue: { prowlarrStatus: () => of({ prowlarr: { configured: true } }) },
+          },
+          {
+            provide: CatalogWantsApiService,
+            useValue: {
+              list: () => of([]),
+              ...api,
+              add: announcing(api.add, true),
+              remove: announcing(api.remove, false),
+              changes,
+            },
+          },
+          { provide: AppNotificationsService, useValue: notifications },
+        ],
+      }).compileComponents();
+      const fixture = TestBed.createComponent(SceneCardComponent);
+      fixture.componentInstance.item = buildSceneCardItem();
+      fixture.detectChanges();
+      fixture.detectChanges();
+      const button = () =>
+        fixture.nativeElement.querySelector(
+          '[data-testid="card-catalog-want"]',
+        ) as HTMLButtonElement | null;
+      return { fixture, button, notifications };
+    }
+
+    it('adds a FansDB scene to Wanted from the card', async () => {
+      const add = vi.fn(() => of({}));
+      const { fixture, button, notifications } = await renderFansdbCard({
+        add: add as unknown as CatalogWantsApiService['add'],
+      });
+
+      expect(button()?.getAttribute('aria-label')).toBe('Add to Wanted: Scene Title');
+      button()!.click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(add).toHaveBeenCalledWith('FANSDB', 'scene-1');
+      expect(button()?.getAttribute('aria-pressed')).toBe('true');
+      expect(button()?.getAttribute('aria-label')).toBe('Remove from Wanted: Scene Title');
+      expect(notifications.success).toHaveBeenCalledWith('Added to Wanted', expect.any(String));
+    });
+
+    it('shows a scene already on Wanted, and takes it off', async () => {
+      const remove = vi.fn(() => of(undefined));
+      const { fixture, button } = await renderFansdbCard({
+        list: (() =>
+          of([
+            { provider: 'FANSDB', sceneId: 'scene-1' },
+          ])) as unknown as CatalogWantsApiService['list'],
+        remove: remove as unknown as CatalogWantsApiService['remove'],
+      });
+
+      expect(button()?.getAttribute('aria-pressed')).toBe('true');
+      button()!.click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(remove).toHaveBeenCalledWith('FANSDB', 'scene-1');
+      expect(button()?.getAttribute('aria-pressed')).toBe('false');
+    });
+
+    it('says why a scene can’t be added', async () => {
+      const { fixture, button, notifications } = await renderFansdbCard({
+        add: (() =>
+          throwError(() => ({
+            error: { message: 'Set up Prowlarr first.' },
+          }))) as unknown as CatalogWantsApiService['add'],
+      });
+
+      button()!.click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(notifications.error).toHaveBeenCalledWith(
+        'Couldn’t change Wanted',
+        'Set up Prowlarr first.',
+      );
+      expect(button()?.getAttribute('aria-pressed')).toBe('false');
+    });
+
+    it('isn’t offered on a card Whisparr can request', async () => {
+      const { fixture, component } = await renderCard();
+      component.item = buildSceneCardItem();
+      component.requestable = true;
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.querySelector('[data-testid="card-catalog-want"]')).toBeNull();
     });
   });
 
