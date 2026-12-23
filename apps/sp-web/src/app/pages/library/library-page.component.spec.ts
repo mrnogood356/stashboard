@@ -1,5 +1,6 @@
-import { signal } from '@angular/core';
+import { DebugElement, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { BehaviorSubject, of } from 'rxjs';
 import { LibraryService } from '../../core/api/library.service';
@@ -11,6 +12,7 @@ import { SetupStatusResponse } from '../../core/api/setup.types';
 import { WatchLaterService } from '../../core/api/watch-later.service';
 import { LocalLibraryService } from '../../core/api/local-library.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
+import { SceneCardComponent } from '../../shared/scene-card/scene-card.component';
 import { LibraryPageComponent } from './library-page.component';
 
 function buildScene(overrides: Partial<LibrarySceneItem> = {}): LibrarySceneItem {
@@ -262,6 +264,8 @@ describe('LibraryPageComponent', () => {
     );
 
     expect(root.querySelector('.grid')?.classList).toContain('posters');
+    // No hover preview on either card: the page turns previews off for movies.
+    expect(cardPreviews(fixture)).toEqual([false, false]);
     expect(images).toEqual([
       '/api/media/stash/groups/5/front?v=1700&w=480',
       '/api/media/stash/scenes/411/screenshot',
@@ -277,6 +281,7 @@ describe('LibraryPageComponent', () => {
     const root = fixture.nativeElement as HTMLElement;
 
     expect(root.querySelector('.grid')?.classList).not.toContain('posters');
+    expect(cardPreviews(fixture)).toEqual([true]);
     expect(root.querySelector('img.thumbnail')?.getAttribute('src')).toBe(
       '/api/media/stash/scenes/411/screenshot',
     );
@@ -649,3 +654,10 @@ describe('LibraryPageComponent', () => {
     expect(articles[1]?.querySelector('.footer-pill')).toBeNull();
   });
 });
+
+/** Whether each scene card on the page may play its hover preview. */
+function cardPreviews(fixture: { debugElement: DebugElement }): boolean[] {
+  return fixture.debugElement
+    .queryAll(By.directive(SceneCardComponent))
+    .map((card) => (card.componentInstance as SceneCardComponent).previews);
+}
