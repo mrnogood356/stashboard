@@ -916,20 +916,39 @@ export abstract class StashOrganizerApi extends StashChecksApi {
     config: StashAdapterBaseConfig,
     url: string,
   ): Promise<string | null> {
-    const payload = (await this.executeQuery(
-      config,
-      `query GroupByUrl($filter: GroupFilterType) {
-        findGroups(group_filter: $filter, filter: { per_page: 25 }) { groups { id urls } }
-      }`,
-      { filter: { url: { value: url, modifier: 'INCLUDES' } } },
-    )) as unknown as {
-      data?: { findGroups?: { groups?: Array<Record<string, unknown>> } };
-    };
-    // Stash's filter is a loose match: the address itself must be there.
-    const match = (payload.data?.findGroups?.groups ?? []).find(
-      (row) => Array.isArray(row.urls) && row.urls.includes(url),
-    );
-    return match ? this.idOf(match.id) : null;
+    const perPage = 25;
+    // Stash's filter is a loose match (other movies' pages that start the
+    // same way come back too), so every page of it is read until the
+    // address itself turns up.
+    for (let page = 1; ; page++) {
+      const payload = (await this.executeQuery(
+        config,
+        `query GroupByUrl($filter: GroupFilterType, $find: FindFilterType) {
+          findGroups(group_filter: $filter, filter: $find) { groups { id urls } }
+        }`,
+        {
+          filter: { url: { value: url, modifier: 'INCLUDES' } },
+          find: {
+            page,
+            per_page: perPage,
+            sort: 'created_at',
+            direction: 'ASC',
+          },
+        },
+      )) as unknown as {
+        data?: { findGroups?: { groups?: Array<Record<string, unknown>> } };
+      };
+      const rows = payload.data?.findGroups?.groups ?? [];
+      const match = rows.find(
+        (row) => Array.isArray(row.urls) && row.urls.includes(url),
+      );
+      if (match) {
+        return this.idOf(match.id);
+      }
+      if (rows.length < perPage) {
+        return null;
+      }
+    }
   }
 
   /** A studio already in Stash with this name, or null (none is created). */

@@ -194,6 +194,21 @@ describe('AutomationService', () => {
       'identify',
       ['42'],
     );
+
+    // The next run, with nothing new, tries it again, and now it's a scene.
+    stash.startLibraryTask.mockClear();
+    stash.findLocalScenes.mockResolvedValue({ total: 0, items: [] });
+    (
+      stash as unknown as { getOrganizerScene: jest.Mock }
+    ).getOrganizerScene.mockImplementation((_config, id: string) =>
+      Promise.resolve({ id, files: [{ path: '/data/scenes/a.mp4' }] }),
+    );
+    await service.run('manual');
+    expect(stash.startLibraryTask).toHaveBeenCalledWith(
+      expect.anything(),
+      'identify',
+      ['41'],
+    );
   });
 
   it('puts a grouping problem in the run’s summary', async () => {

@@ -277,6 +277,29 @@ describe('MovieGroupsService', () => {
     ]);
   });
 
+  it('uses the group it made on a try that couldn’t put the scene in it', async () => {
+    stashdb.getMovieById.mockResolvedValue({ ...details, pageUrl: null });
+    stash.addSceneToGroup
+      .mockRejectedValueOnce(new Error('Stash is busy'))
+      .mockResolvedValue(undefined);
+    let now = 1_000;
+    service.now = () => now;
+
+    const first = await service.groupNewMovies(config);
+    expect(first.grouped).toEqual([]);
+    now += 7 * 60 * 60 * 1000;
+    const second = await service.groupNewMovies(config);
+
+    expect(second.grouped).toEqual(['Deep Desires']);
+    expect(stash.createGroup).toHaveBeenCalledTimes(1);
+    expect(stash.addSceneToGroup).toHaveBeenLastCalledWith(
+      config,
+      '41',
+      '5',
+      expect.anything(),
+    );
+  });
+
   it('doesn’t count a movie as grouped when Stash lost its scene', async () => {
     stash.addSceneToGroup.mockRejectedValue(
       new Error('Stash no longer has scene 41'),
@@ -292,7 +315,8 @@ describe('MovieGroupsService', () => {
       grouped: [],
       problem: null,
     });
-    expect(stash.findUngroupedScenesIn).toHaveBeenCalled();
+    // Nothing is read: not the movie folder, not Whisparr's list.
+    expect(stash.findUngroupedScenesIn).not.toHaveBeenCalled();
     expect(whisparr.listFullMovies).not.toHaveBeenCalled();
   });
 

@@ -40,6 +40,8 @@ export interface MovieGroupsResult {
 @Injectable()
 export class MovieGroupsService {
   private readonly logger = new Logger(MovieGroupsService.name);
+  /** The group found or made for a scene that couldn't yet be put in it. */
+  private readonly madeFor = new Map<string, string>();
   /** When each scene that couldn't be grouped was last tried. */
   private readonly triedAt = new Map<string, number>();
   /** Scenes that couldn't be grouped, with when to look at them again. */
@@ -73,18 +75,18 @@ export class MovieGroupsService {
       if (!folder) {
         return result;
       }
-      const scenes = await this.ungroupedIn(config, folder);
-      if (scenes.length === 0) {
-        return result;
-      }
       // Movies come from ThePornDB: without it there's nothing to fill a
-      // group with, and nothing to say on every run. Checked before asking
-      // Whisparr for its whole list.
+      // group with, and nothing to say on every run. Checked before reading
+      // the movie folder or asking Whisparr for its whole list.
       const catalog = await this.catalogProvider
         .getProvider('THEPORNDB')
         .catch(() => null);
       if (!catalog) {
         this.logger.debug('ThePornDB isn’t set up: movies aren’t grouped.');
+        return result;
+      }
+      const scenes = await this.ungroupedIn(config, folder);
+      if (scenes.length === 0) {
         return result;
       }
       const [movies, organizer] = await Promise.all([
@@ -129,6 +131,7 @@ export class MovieGroupsService {
           await this.group(config, scene, info);
           this.retryAt.delete(scene.id);
           this.triedAt.delete(scene.id);
+          this.madeFor.delete(scene.id);
           result.grouped.push(info.title);
         } catch (error) {
           this.later(scene.id);
@@ -199,7 +202,10 @@ export class MovieGroupsService {
     // A group is this movie's only when it links to the movie's own page
     // on ThePornDB (put there when the group was made): a title, date or
     // studio can be shared by another movie.
+    // A group made for this scene on an earlier try that couldn't put the
+    // scene in it is used again, not made a second time.
     const groupId =
+      this.madeFor.get(scene.id) ??
       (info.pageUrl
         ? await this.stash.findGroupByUrl(config, info.pageUrl)
         : null) ??
@@ -213,6 +219,7 @@ export class MovieGroupsService {
         frontImageUrl: info.coverUrl,
         backImageUrl: info.backCoverUrl,
       }));
+    this.madeFor.set(scene.id, groupId);
     await this.stash.addSceneToGroup(config, scene.id, groupId, {
       title: info.title,
       date: info.date,

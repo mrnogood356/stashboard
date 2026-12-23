@@ -116,6 +116,8 @@ export class AutomationService
   private foldersVisible: boolean | null = null;
   /** An import came in without a folder: only a full scan will find it. */
   private pendingFullScan = false;
+  /** New scenes Stash couldn't show to tell movie from scene; tried again next run. */
+  private readonly unclassified = new Set<string>();
   private lastWaitingSignature: string | null = null;
   /** How often previews were asked for each scene, so a broken file isn't asked about forever. */
   private readonly previewTries = new Map<string, number>();
@@ -574,7 +576,10 @@ export class AutomationService
         }
       }
 
-      if (newIds.length > 0 && settings.identifyNew) {
+      if (
+        (newIds.length > 0 || this.unclassified.size > 0) &&
+        settings.identifyNew
+      ) {
         await this.record(
           reason,
           'RUNNING',
@@ -670,6 +675,8 @@ export class AutomationService
     sceneIds: string[],
   ): Promise<string[]> {
     const steps: string[] = [];
+    // Scenes an earlier run couldn't look at come along again.
+    sceneIds = [...new Set([...sceneIds, ...this.unclassified])];
     let left = sceneIds;
     if (this.organizer) {
       try {
@@ -785,12 +792,18 @@ export class AutomationService
     }
     const kept: string[] = [];
     for (const id of sceneIds) {
-      // One that can't be looked at now is left for the next run, rather
-      // than sent to Identify unchecked.
-      const scene = await this.stash
-        .getOrganizerScene(config, id)
-        .catch(() => null);
-      if (scene && !hasMovieFile(scene, folder)) {
+      // One that can't be looked at now waits for the next run (Run now
+      // included), rather than being sent to Identify unchecked or lost.
+      const scene = await this.stash.getOrganizerScene(config, id).then(
+        (found) => ({ found, failed: false }),
+        () => ({ found: null, failed: true }),
+      );
+      if (scene.failed) {
+        this.unclassified.add(id);
+        continue;
+      }
+      this.unclassified.delete(id);
+      if (scene.found && !hasMovieFile(scene.found, folder)) {
         kept.push(id);
       }
     }
