@@ -1,3 +1,4 @@
+import { hasMovieFile, readMovieFolder } from '../movies/movie-folder';
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { OrganizerSettings } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
@@ -203,7 +204,11 @@ export abstract class OrganizerFiles extends OrganizerCore {
       : new Set<string>();
     // A scraper-filled scene is the rename's: moving it here would only
     // have the rename move it straight back out, and this move it in again.
-    const unnamed = scenes.filter(isUnmatched);
+    // Movies stay in the movie folder: they're never matched to a scene.
+    const movieFolder = await readMovieFolder(this.prisma);
+    const unnamed = scenes.filter(
+      (scene) => isUnmatched(scene) && !hasMovieFile(scene, movieFolder),
+    );
     return dedupeTargets(
       unnamed.map((scene) => planUnmatchedMove(scene, roots, target)),
     ).filter(
@@ -1286,6 +1291,20 @@ export abstract class OrganizerFiles extends OrganizerCore {
     return result;
   }
 
+  /**
+   * Whisparr's files plus the movie folder, which renames always leave
+   * alone: a movie named like a scene would end up in the scenes' folders.
+   */
+  protected async withMovieFolder(managed: {
+    ids: Set<string>;
+    folders: string[];
+  }): Promise<{ ids: Set<string>; folders: string[] }> {
+    const movieFolder = await readMovieFolder(this.prisma);
+    return movieFolder
+      ? { ...managed, folders: [...managed.folders, movieFolder] }
+      : managed;
+  }
+
   /** Rename plans for just these scenes, checked against the disk. */
   protected async planScenes(
     config: StashAdapterBaseConfig,
@@ -1295,9 +1314,11 @@ export abstract class OrganizerFiles extends OrganizerCore {
     rescan = true,
   ): Promise<RenamePlanDto[]> {
     const roots = await this.stash.getLibraryRoots(config);
-    const managed = settings.skipWhisparrFiles
-      ? await this.whisparrManaged()
-      : { ids: new Set<string>(), folders: [] };
+    const managed = await this.withMovieFolder(
+      settings.skipWhisparrFiles
+        ? await this.whisparrManaged()
+        : { ids: new Set<string>(), folders: [] },
+    );
     const scenes = (
       await Promise.all(
         sceneIds.map((id) => this.stash.getOrganizerScene(config, id)),
@@ -1865,9 +1886,11 @@ export abstract class OrganizerFiles extends OrganizerCore {
   ): Promise<RenamePlanDto[]> {
     const roots = await this.stash.getLibraryRoots(config);
     const target = pickTargetRoot(renameRoot, roots);
-    const managed = skipWhisparr
-      ? await this.whisparrManaged()
-      : { ids: new Set<string>(), folders: [] };
+    const managed = await this.withMovieFolder(
+      skipWhisparr
+        ? await this.whisparrManaged()
+        : { ids: new Set<string>(), folders: [] },
+    );
     const naming = await this.whisparrNamingOptions();
     const plans: RenamePlanDto[] = [];
     for (let page = 1; page <= MAX_BACKLOG / 100; page += 1) {

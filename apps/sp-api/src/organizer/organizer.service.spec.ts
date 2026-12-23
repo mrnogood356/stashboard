@@ -2115,6 +2115,31 @@ describe('OrganizerService', () => {
     expect(preview.counts.ready).toBe(0);
   });
 
+  it('never renames a movie in the movie folder, even with “Leave Whisparr’s files alone” off', async () => {
+    settings.skipWhisparrFiles = false;
+    (prisma as Record<string, unknown>).requestSettings = {
+      findUnique: jest
+        .fn()
+        .mockResolvedValue({ movieRootFolderPath: '/data/movies' }),
+    };
+    stash.findOrganizerScenes.mockResolvedValue({
+      total: 1,
+      items: [
+        localScene({
+          title: 'T',
+          studio: { id: 's', name: 'S' },
+          stashIds: [{ endpoint: 'e', stashId: 'x' }],
+          files: [
+            { ...localScene().files[0], path: '/data/movies/Film/film.mp4' },
+          ],
+        }),
+      ],
+    });
+    const preview = await service.renamePreview();
+    expect(preview.counts.whisparr).toBe(1);
+    expect(preview.counts.ready).toBe(0);
+  });
+
   it('trusts Whisparr’s own answer over an index that’s a sync behind, and the index when Whisparr isn’t set up', async () => {
     stash.findOrganizerScenes.mockResolvedValue({
       total: 1,
@@ -3343,6 +3368,47 @@ describe('OrganizerService', () => {
 
     expect(() => service.renameSelected(['7'])).toThrow(/already busy/);
     expect(() => service.cleanEmptyFoldersNow()).toThrow(/already busy/);
+  });
+
+  it('leaves a movie in the movie folder unmatched, even when Whisparr or a fingerprint points at a scene', async () => {
+    (prisma as Record<string, unknown>).requestSettings = {
+      findUnique: jest
+        .fn()
+        .mockResolvedValue({ movieRootFolderPath: '/data/movies/' }),
+    };
+    const movie = localScene({
+      files: [
+        {
+          ...localScene().files[0],
+          path: '/data/movies/Deep Desires (2026)/Deep Desires (2026).mp4',
+        },
+      ],
+    });
+    stash.getOrganizerScene.mockResolvedValue(movie);
+    handoff.filesAsStashSees = jest.fn().mockResolvedValue([
+      {
+        stashId: 'some-scene',
+        filePath: movie.files[0].path,
+        folder: '/data/movies/Deep Desires (2026)',
+      },
+    ]);
+    stashdb.getMatchScenesById = jest
+      .fn()
+      .mockResolvedValue(
+        new Map([['some-scene', { ...remote, id: 'some-scene' }]]),
+      );
+
+    const result = await service.identifyNewScenes(['7'], { trustNames: true });
+
+    expect(result).toEqual({
+      linked: [],
+      matched: [],
+      proposed: [],
+      byName: [],
+      left: ['7'],
+    });
+    expect(stash.applySceneMatch).not.toHaveBeenCalled();
+    expect(stashdb.getMatchScenesById).not.toHaveBeenCalled();
   });
 
   it('links a scene Whisparr imported straight to the StashDB scene it was downloaded for', async () => {

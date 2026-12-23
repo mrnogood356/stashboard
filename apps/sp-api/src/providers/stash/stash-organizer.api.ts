@@ -2,6 +2,8 @@ import { BadGatewayException } from '@nestjs/common';
 import { stashImageVersion } from './stash-image-version.util';
 import {
   type StashAdapterBaseConfig,
+  type StashGroupInput,
+  type StashGroupSceneDetails,
   type StashOrganizerScene,
   type StashSceneMatchInput,
 } from './stash.types';
@@ -861,6 +863,181 @@ export abstract class StashOrganizerApi extends StashChecksApi {
         },
       ),
     };
+  }
+
+  // ---------- movie groups ----------
+
+  /**
+   * Scenes with a file under this folder that belong to no group yet: the
+   * movies still to be put in one. Stash's path filter is a loose match, so
+   * the caller still checks each path.
+   */
+  async findUngroupedScenesIn(
+    config: StashAdapterBaseConfig,
+    folder: string,
+    limit: number,
+  ): Promise<StashOrganizerScene[]> {
+    const payload = (await this.executeQuery(
+      config,
+      `query UngroupedIn($filter: FindFilterType, $scene_filter: SceneFilterType) {
+        findScenes(filter: $filter, scene_filter: $scene_filter) {
+          scenes { ${STASH_ORGANIZER_SCENE_FIELDS} }
+        }
+      }`,
+      {
+        filter: {
+          page: 1,
+          per_page: Math.min(100, Math.max(1, Math.floor(limit))),
+          sort: 'created_at',
+          direction: 'DESC',
+        },
+        scene_filter: {
+          path: { value: folder, modifier: 'INCLUDES' },
+          groups: { modifier: 'IS_NULL' },
+        },
+      },
+    )) as unknown as { data?: { findScenes?: { scenes?: unknown[] } } };
+    return (payload.data?.findScenes?.scenes ?? []).flatMap((scene) => {
+      const parsed = this.toOrganizerScene(scene);
+      return parsed ? [parsed] : [];
+    });
+  }
+
+  /** The group with this exact name (letter case aside), or null. */
+  async findGroupByName(
+    config: StashAdapterBaseConfig,
+    name: string,
+  ): Promise<string | null> {
+    const payload = (await this.executeQuery(
+      config,
+      `query GroupByName($filter: GroupFilterType) {
+        findGroups(group_filter: $filter, filter: { per_page: 10 }) { groups { id name } }
+      }`,
+      { filter: { name: { value: name, modifier: 'EQUALS' } } },
+    )) as unknown as {
+      data?: { findGroups?: { groups?: Array<Record<string, unknown>> } };
+    };
+    const match = (payload.data?.findGroups?.groups ?? []).find(
+      (row) =>
+        (this.normalizeOptionalString(row.name) ?? '').toLowerCase() ===
+        name.toLowerCase(),
+    );
+    return match ? this.idOf(match.id) : null;
+  }
+
+  /** A studio already in Stash with this name, or null (none is created). */
+  async findStudioByName(
+    config: StashAdapterBaseConfig,
+    name: string,
+  ): Promise<string | null> {
+    return this.findEntityByName(config, 'studio', name).catch(() => null);
+  }
+
+  /** Makes a group (a movie, in Stash); covers are picture addresses Stash downloads. */
+  async createGroup(
+    config: StashAdapterBaseConfig,
+    input: StashGroupInput,
+  ): Promise<string> {
+    const payload = (await this.executeQuery(
+      config,
+      `mutation CreateGroup($input: GroupCreateInput!) { groupCreate(input: $input) { id } }`,
+      {
+        input: {
+          name: input.name,
+          ...(input.date ? { date: input.date } : {}),
+          ...(input.duration ? { duration: Math.round(input.duration) } : {}),
+          ...(input.studioId ? { studio_id: input.studioId } : {}),
+          ...(input.synopsis ? { synopsis: input.synopsis } : {}),
+          ...(input.urls.length ? { urls: input.urls } : {}),
+          ...(input.frontImageUrl ? { front_image: input.frontImageUrl } : {}),
+          ...(input.backImageUrl ? { back_image: input.backImageUrl } : {}),
+        },
+      },
+    )) as unknown as { data?: { groupCreate?: { id?: unknown } } };
+    const id = this.idOf(payload.data?.groupCreate?.id);
+    if (!id) {
+      throw new BadGatewayException('Stash didn’t make the group.');
+    }
+    return id;
+  }
+
+  /**
+   * Puts the scene in the group, keeping any groups it's already in, and
+   * fills in the scene's own details from the movie when it has no title
+   * yet (so it isn't listed by its file name).
+   */
+  async addSceneToGroup(
+    config: StashAdapterBaseConfig,
+    sceneId: string,
+    groupId: string,
+    details: StashGroupSceneDetails | null,
+  ): Promise<void> {
+    const id = this.normalizeEntityId(sceneId);
+    if (!id) {
+      return;
+    }
+    const current = (await this.executeQuery(
+      config,
+      `query SceneGroups($id: ID!) { findScene(id: $id) { title groups { group { id } scene_index } } }`,
+      { id },
+    )) as unknown as {
+      data?: {
+        findScene?: {
+          title?: unknown;
+          groups?: Array<{ group?: { id?: unknown }; scene_index?: unknown }>;
+        } | null;
+      };
+    };
+    const scene = current.data?.findScene;
+    if (!scene) {
+      return;
+    }
+    const groups = (scene.groups ?? []).flatMap((entry) => {
+      const groupIdOf = this.idOf(entry.group?.id);
+      return groupIdOf
+        ? [
+            {
+              group_id: groupIdOf,
+              ...(typeof entry.scene_index === 'number'
+                ? { scene_index: entry.scene_index }
+                : {}),
+            },
+          ]
+        : [];
+    });
+    if (groups.some((entry) => entry.group_id === groupId)) {
+      return;
+    }
+    const untitled = !this.normalizeOptionalString(scene.title);
+    await this.executeQuery(
+      config,
+      `mutation AddToGroup($input: SceneUpdateInput!) { sceneUpdate(input: $input) { id } }`,
+      {
+        input: {
+          id,
+          groups: [...groups, { group_id: groupId }],
+          ...(untitled && details
+            ? {
+                title: details.title,
+                ...(details.date ? { date: details.date } : {}),
+                ...(details.studioId ? { studio_id: details.studioId } : {}),
+                ...(details.details ? { details: details.details } : {}),
+                ...(details.urls.length ? { urls: details.urls } : {}),
+                ...(details.coverImageUrl
+                  ? { cover_image: details.coverImageUrl }
+                  : {}),
+              }
+            : {}),
+        },
+      },
+    );
+  }
+
+  /** A Stash id from a GraphQL answer (a string, or now and then a number). */
+  private idOf(value: unknown): string | null {
+    return typeof value === 'string' || typeof value === 'number'
+      ? this.normalizeEntityId(String(value))
+      : null;
   }
 
   // ---------- tag cleanup ----------

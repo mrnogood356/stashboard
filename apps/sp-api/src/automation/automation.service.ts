@@ -1,3 +1,5 @@
+import { MovieGroupsService } from '../movies/movie-groups.service';
+import { hasMovieFile, readMovieFolder } from '../movies/movie-folder';
 import {
   Inject,
   Injectable,
@@ -135,6 +137,10 @@ export class AutomationService
   @Optional()
   @Inject(ActivityService)
   private readonly activity?: ActivityService;
+
+  @Optional()
+  @Inject(MovieGroupsService)
+  private readonly movieGroups?: MovieGroupsService;
 
   async onApplicationBootstrap(): Promise<void> {
     await this.getSettings().catch((error: unknown) =>
@@ -607,6 +613,8 @@ export class AutomationService
         }
       }
 
+      steps.push(...(await this.groupMovies(config)));
+
       // Whisparr's imports can leave copies behind: tidy up after them.
       if (
         settings.tidyAfterImport &&
@@ -683,6 +691,9 @@ export class AutomationService
         steps.push(`matching skipped (${messageOf(error)})`);
       }
     }
+    // Movies are left to their group (see MovieGroupsService): Stash's
+    // Identify would file a movie as whatever scene it resembles.
+    left = await this.withoutMovies(config, left);
     if (left.length === 0) {
       return steps.length ? steps : ['already identified'];
     }
@@ -761,6 +772,40 @@ export class AutomationService
     } finally {
       this.sweepingPreviews = false;
     }
+  }
+
+  /** The scenes without a file in the movie folder. */
+  private async withoutMovies(
+    config: StashAdapterBaseConfig,
+    sceneIds: string[],
+  ): Promise<string[]> {
+    const folder = await readMovieFolder(this.prisma);
+    if (!folder || sceneIds.length === 0) {
+      return sceneIds;
+    }
+    const kept: string[] = [];
+    for (const id of sceneIds) {
+      const scene = await this.stash
+        .getOrganizerScene(config, id)
+        .catch(() => null);
+      if (!scene || !hasMovieFile(scene, folder)) {
+        kept.push(id);
+      }
+    }
+    return kept;
+  }
+
+  /** Movies downloaded since the last run, each put in its Stash group. */
+  private async groupMovies(config: StashAdapterBaseConfig): Promise<string[]> {
+    if (!this.movieGroups) {
+      return [];
+    }
+    const result = await this.movieGroups.groupNewMovies(config);
+    return result.grouped.length > 0
+      ? [
+          `put ${result.grouped.length} ${result.grouped.length === 1 ? 'movie' : 'movies'} in a Stash group`,
+        ]
+      : [];
   }
 
   /** The latest scenes in Stash without a hover preview, less these and those asked about enough. */

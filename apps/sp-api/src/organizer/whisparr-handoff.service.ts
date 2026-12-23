@@ -1,3 +1,4 @@
+import { hasMovieFile, readMovieFolder } from '../movies/movie-folder';
 import { Injectable, Logger } from '@nestjs/common';
 import { OrganizerSettings, Prisma } from '@prisma/client';
 import { IndexingService } from '../indexing/indexing.service';
@@ -22,7 +23,9 @@ export type HandoffSkip =
   | 'not-in-whisparr'
   | 'already-has-file'
   | 'no-file'
-  | 'missing-info';
+  | 'missing-info'
+  /** In the movie folder: a movie, not a scene to hand to Whisparr. */
+  | 'movie';
 
 /** Scenes Whisparr tracks without a file that Stash has. */
 const MISSING_IN_WHISPARR = {
@@ -249,6 +252,7 @@ export class WhisparrHandoffService {
       return result;
     }
     const catalogHost = await this.catalogHost();
+    const movieFolder = await readMovieFolder(this.prisma);
     const files: Array<{
       item: WhisparrManualImportItem;
       movieId: number;
@@ -279,6 +283,12 @@ export class WhisparrHandoffService {
       }
       if (!file) {
         skip('no-file');
+        continue;
+      }
+      // A movie that Stash (or a guess) linked to a scene: importing it as
+      // that scene would have Whisparr move it out of the movie folder.
+      if (hasMovieFile(scene, movieFolder)) {
+        skip('movie');
         continue;
       }
       try {

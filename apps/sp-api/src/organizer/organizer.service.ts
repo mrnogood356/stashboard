@@ -1,3 +1,4 @@
+import { hasMovieFile, readMovieFolder } from '../movies/movie-folder';
 import {
   BadRequestException,
   ConflictException,
@@ -801,6 +802,8 @@ export class OrganizerService
       // for first: that's known, not guessed. The rest are looked up by
       // fingerprint and name and wait for you to check them.
       const whisparrFiles = ids.length > 0 ? await this.whisparrFiles() : [];
+      // Movies are left out: see identifyNewScenes.
+      const movieFolder = await readMovieFolder(this.prisma);
       for (let index = 0; index < ids.length; index += LOOKUP_LIMIT) {
         const chunk = ids.slice(index, index + LOOKUP_LIMIT);
         const scenes = (
@@ -811,7 +814,10 @@ export class OrganizerService
                 .catch(() => null),
             ),
           )
-        ).filter((scene): scene is StashOrganizerScene => scene !== null);
+        ).filter(
+          (scene): scene is StashOrganizerScene =>
+            scene !== null && !hasMovieFile(scene, movieFolder),
+        );
         const linked = await this.linkFromWhisparr(
           context,
           scenes,
@@ -1342,7 +1348,13 @@ export class OrganizerService
     }
     const context = await this.context();
     const primary = context.sources.find((source) => source.primary);
-    const loaded = await this.loadToIdentify(context.config, sceneIds);
+    // Movies aren't scenes: StashDB doesn't know them, and a guess would
+    // file the movie as some scene it resembles. They're left as they are
+    // (still unmatched), and get a Stash group instead (see MovieGroupsService).
+    const movieFolder = await readMovieFolder(this.prisma);
+    const loaded = (await this.loadToIdentify(context.config, sceneIds)).filter(
+      (scene) => !hasMovieFile(scene, movieFolder),
+    );
     const alreadyLinked = new Set(
       loaded
         .filter(

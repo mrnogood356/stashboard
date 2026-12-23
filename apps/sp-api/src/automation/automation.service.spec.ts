@@ -129,6 +129,49 @@ describe('AutomationService', () => {
     );
   });
 
+  it('keeps movies out of Stash’s Identify and puts them in their Stash group', async () => {
+    (prisma as Record<string, unknown>).requestSettings = {
+      findUnique: jest
+        .fn()
+        .mockResolvedValue({ movieRootFolderPath: '/data/movies' }),
+    };
+    Object.assign(stash, {
+      getOrganizerScene: jest.fn((_config, id: string) =>
+        Promise.resolve({
+          id,
+          files: [
+            {
+              path:
+                id === '41'
+                  ? '/data/movies/Film (2026)/film.mp4'
+                  : '/data/scenes/b.mp4',
+            },
+          ],
+        }),
+      ),
+    });
+    const groupNewMovies = jest
+      .fn()
+      .mockResolvedValue({ grouped: ['Film'], problem: null });
+    (service as unknown as { movieGroups: unknown }).movieGroups = {
+      groupNewMovies,
+    };
+
+    await service.run('manual');
+
+    expect(
+      stash.startLibraryTask.mock.calls.map((call) => [call[1], call[2]]),
+    ).toEqual([
+      ['scan', undefined],
+      ['generate', ['41', '42']],
+      ['identify', ['42']],
+    ]);
+    expect(groupNewMovies).toHaveBeenCalledWith(
+      expect.objectContaining({ baseUrl: 'http://stash.local' }),
+    );
+    expect(settings.lastRunMessage).toContain('put 1 movie in a Stash group');
+  });
+
   it('removes sample clips that came with an import before doing anything else with them', async () => {
     settings = { ...settings, removeSamples: true };
     const deleteScene = jest.fn().mockResolvedValue(undefined);
