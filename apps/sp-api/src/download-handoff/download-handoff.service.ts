@@ -241,12 +241,14 @@ export class DownloadHandoffService {
         ...(manualTurnedOn ? { sabManualSince: new Date() } : {}),
       },
     });
+    // Named for the client set up now, read here rather than remembered.
+    const client = downloadClientName(await this.sabConfig());
     this.logger.log(
-      `Finished downloads settings saved: ${saved.enabled ? 'on' : 'off'}, category “${saved.category}”, destination ${saved.destination ?? 'not set'}, ${importModeOf(saved.importMode)} mode, drop-ins ${saved.dropIns ? 'on' : 'off'}, downloads added in ${this.clientName} ${saved.sabManualJobs ? 'on' : 'off'}.`,
+      `Finished downloads settings saved: ${saved.enabled ? 'on' : 'off'}, category “${saved.category}”, destination ${saved.destination ?? 'not set'}, ${importModeOf(saved.importMode)} mode, drop-ins ${saved.dropIns ? 'on' : 'off'}, downloads added in ${client} ${saved.sabManualJobs ? 'on' : 'off'}.`,
     );
     if (manualTurnedOn) {
       this.logger.log(
-        `Downloads added to ${this.clientName}’s “${saved.category}” category by hand are brought in once ${this.clientName} finishes them, from now on.`,
+        `Downloads added to ${client}’s “${saved.category}” category by hand are brought in once ${client} finishes them, from now on.`,
       );
     }
     return this.toSettingsDto(saved);
@@ -379,11 +381,11 @@ export class DownloadHandoffService {
     await this.activity?.record({
       kind: 'download',
       title: input.scene.title
-        ? `Sent “${input.scene.title}” to ${this.clientName}`
-        : `Sent a release to ${this.clientName}`,
+        ? `Sent “${input.scene.title}” to ${client}`
+        : `Sent a release to ${client}`,
       detail: [
         releaseTitle,
-        `For ${label} scene ${input.scene.id}, in ${this.clientName}’s “${settings.category}” category.`,
+        `For ${label} scene ${input.scene.id}, in ${client}’s “${settings.category}” category.`,
         `Once it’s done it goes to ${settings.destination ?? 'your library'}.`,
       ].join('\n'),
     });
@@ -1002,7 +1004,7 @@ export class DownloadHandoffService {
     if (!row.finalPath && !(await this.sabnzbdStillHas(row))) {
       // Failed in SABnzbd, so removed there: watching again finds nothing.
       throw new ConflictException(
-        `${this.clientName} doesn’t have this download any more (a failed download is removed there). Find a download for the scene again to grab another release.`,
+        `${handoffClientName(row)} doesn’t have this download any more (a failed download is removed there). Find a download for the scene again to grab another release.`,
       );
     }
     this.logger.log(`Trying download “${row.releaseTitle}” again.`);
@@ -2451,7 +2453,7 @@ export class DownloadHandoffService {
       },
     });
     this.logger.log(
-      `Imported “${row.releaseTitle}” (added in ${this.clientName}) into the library as Stash scene ${sceneId}${placed.to !== finalPath ? `, placed in ${placed.to}` : ''}: ${result.outcome}`,
+      `Imported “${row.releaseTitle}” (added in ${handoffClientName(row)}) into the library as Stash scene ${sceneId}${placed.to !== finalPath ? `, placed in ${placed.to}` : ''}: ${result.outcome}`,
     );
     if (placed.reason) {
       this.logger.warn(placed.reason);
@@ -2463,7 +2465,7 @@ export class DownloadHandoffService {
         `${row.sabPath ?? row.releaseTitle} → ${finalPath}`,
         ...placedLines(finalPath, placed),
         result.outcome,
-        `Added in ${this.clientName}, not sent by Stashboard.`,
+        `Added in ${handoffClientName(row)}, not sent by Stashboard.`,
       ].join('\n'),
       ...(placed.reason ? { status: 'partial' as const } : {}),
     });
