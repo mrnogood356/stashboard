@@ -36,6 +36,8 @@ export class CatalogBrowseService {
   private readonly pageProvider = signal<CatalogProviderKey | null>(null);
   private readonly providers = signal<CatalogBrowseProviders | null>(null);
   private readonly stored = signal<CatalogProviderKey | null>(readStored());
+  /** A browse page's linked catalog, waiting to be checked against the ready ones. */
+  private pendingLink: CatalogProviderKey | null = null;
   /** A request for the ready catalogs is on its way. */
   private loading = false;
   private providersRequest: Observable<CatalogBrowseProviders | null> | null = null;
@@ -115,12 +117,28 @@ export class CatalogBrowseService {
    * catalog browsed last.
    */
   private adoptLinkedCatalog(url: string): void {
-    const [path, query = ''] = url.split('?', 2);
+    // A link waiting for the ready catalogs is dropped by the next page.
+    this.pendingLink = null;
+    const [path, query] = pathAndQuery(url);
     if (!LIST_ROUTE.test(path)) {
       return;
     }
     const explicit = new URLSearchParams(query).get('provider')?.toUpperCase();
-    if (isCatalogProviderType(explicit) && this.stored() !== explicit) {
+    if (!isCatalogProviderType(explicit)) {
+      return;
+    }
+    const providers = this.providers();
+    if (!providers) {
+      // Not known yet whether it's ready: decided once the answer comes.
+      this.pendingLink = explicit;
+      return;
+    }
+    // Only a catalog that's ready replaces the one you chose: an unknown or
+    // broken one would leave Browse on the main catalog from then on.
+    if (
+      providers.available.some((option) => option.key === explicit) &&
+      this.stored() !== explicit
+    ) {
       this.select(explicit);
     }
   }
@@ -129,7 +147,7 @@ export class CatalogBrowseService {
     url: string,
     previous: CatalogProviderKey | null,
   ): CatalogProviderKey | null {
-    const [path, query = ''] = url.split('?', 2);
+    const [path, query] = pathAndQuery(url);
     if (HOME_ROUTE.test(path)) {
       // Home rows pick their own catalog; the rest of Home uses the instance's.
       return null;
@@ -194,6 +212,15 @@ export class CatalogBrowseService {
    */
   private useProviders(providers: CatalogBrowseProviders): void {
     this.providers.set(providers);
+    const linked = this.pendingLink;
+    this.pendingLink = null;
+    if (
+      linked &&
+      providers.available.some((option) => option.key === linked) &&
+      this.stored() !== linked
+    ) {
+      this.select(linked);
+    }
     if (!this.router.getCurrentNavigation()) {
       this.pageProvider.set(this.providerForUrl(this.router.url, this.pageProvider()));
     }
@@ -207,6 +234,13 @@ export class CatalogBrowseService {
       // Storage unavailable (private mode); the choice lasts for this visit.
     }
   }
+}
+
+/** A URL's path and query, without the fragment (#…) that may end it. */
+function pathAndQuery(url: string): [string, string] {
+  const hash = url.indexOf('#');
+  const [path, query = ''] = (hash < 0 ? url : url.slice(0, hash)).split('?', 2);
+  return [path, query];
 }
 
 function readStored(): CatalogProviderKey | null {

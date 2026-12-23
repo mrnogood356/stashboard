@@ -144,6 +144,87 @@ describe('CatalogBrowseService', () => {
     }
   });
 
+  it('reads a linked catalog past a #fragment, and keeps your choice for a catalog that isn’t ready', async () => {
+    localStorage.setItem('stashboard.browseProvider', 'THEPORNDB');
+    @Component({ template: '' })
+    class Blank {}
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([{ path: 'scenes', component: Blank }]),
+      ],
+    });
+    const browse = TestBed.inject(CatalogBrowseService);
+    const router = TestBed.inject(Router);
+    try {
+      browse.ensureLoaded();
+      TestBed.inject(HttpTestingController)
+        .expectOne('/api/catalog/providers')
+        .flush(withThePornDb);
+
+      // FansDB isn't set up: the link doesn't replace ThePornDB.
+      await router.navigateByUrl('/scenes?provider=FANSDB');
+      expect(browse.selected()).toBe('THEPORNDB');
+      expect(localStorage.getItem('stashboard.browseProvider')).toBe('THEPORNDB');
+
+      await router.navigateByUrl('/scenes?provider=STASHDB#top');
+      expect(browse.selected()).toBe('STASHDB');
+    } finally {
+      localStorage.clear();
+    }
+  });
+
+  it('decides a linked catalog once it knows which are ready, opened before it knew', async () => {
+    localStorage.setItem('stashboard.browseProvider', 'THEPORNDB');
+    @Component({ template: '' })
+    class Blank {}
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([
+          { path: 'scenes', component: Blank },
+          { path: 'home', component: Blank },
+        ]),
+      ],
+    });
+    const browse = TestBed.inject(CatalogBrowseService);
+    const router = TestBed.inject(Router);
+    const http = TestBed.inject(HttpTestingController);
+    try {
+      await router.navigateByUrl('/scenes?provider=STASHDB');
+      browse.ensureLoaded();
+      http.expectOne('/api/catalog/providers').flush(withThePornDb);
+      expect(browse.selected()).toBe('STASHDB');
+
+      // A link left behind before the answer came doesn't count.
+      localStorage.setItem('stashboard.browseProvider', 'THEPORNDB');
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({
+        providers: [
+          provideHttpClient(),
+          provideHttpClientTesting(),
+          provideRouter([
+            { path: 'scenes', component: Blank },
+            { path: 'home', component: Blank },
+          ]),
+        ],
+      });
+      const fresh = TestBed.inject(CatalogBrowseService);
+      const freshRouter = TestBed.inject(Router);
+      await freshRouter.navigateByUrl('/scenes?provider=STASHDB');
+      await freshRouter.navigateByUrl('/home');
+      fresh.ensureLoaded();
+      TestBed.inject(HttpTestingController)
+        .expectOne('/api/catalog/providers')
+        .flush(withThePornDb);
+      expect(fresh.selected()).toBe('THEPORNDB');
+    } finally {
+      localStorage.clear();
+    }
+  });
+
   it('asks once while an answer is on its way, keeping what it knows', () => {
     const { browse, http } = setup();
 
