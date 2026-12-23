@@ -1,3 +1,4 @@
+import type { CatalogProviderKey } from '../providers/catalog/catalog-provider.util';
 import type { DownloadHandoff } from '@prisma/client';
 import {
   type HandoffStatus,
@@ -11,6 +12,8 @@ export interface FindMissingPictureDto {
   imageUrl: string | null;
   studio: string | null;
   releaseDate: string | null;
+  /** The catalog it's from, when not the instance's (wanted from FansDB, say). */
+  provider?: CatalogProviderKey;
 }
 
 /**

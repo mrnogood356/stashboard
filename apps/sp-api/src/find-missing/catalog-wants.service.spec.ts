@@ -1,0 +1,294 @@
+import { Logger } from '@nestjs/common';
+import { CatalogWantsService } from './catalog-wants.service';
+
+const NOW = new Date('2026-12-23T12:00:00Z');
+
+function want(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'w1',
+    provider: 'FANSDB',
+    sceneId: 'f1',
+    title: 'Fans Scene',
+    imageUrl: 'http://img/f1.jpg',
+    studioName: 'Fan Studio',
+    releaseDate: '2026-01-02',
+    createdAt: NOW,
+    updatedAt: NOW,
+    ...overrides,
+  };
+}
+
+function setup(
+  options: {
+    rows?: Array<ReturnType<typeof want>>;
+    library?: string[][];
+    attempts?: Array<Record<string, unknown>>;
+    open?: string[];
+    prowlarr?: boolean;
+    finished?: boolean;
+    findMissing?: boolean;
+    /** The catalog the scene was found in. */
+    foundIn?: string;
+  } = {},
+) {
+  let rows = [...(options.rows ?? [])];
+  const prisma = {
+    catalogWant: {
+      findMany: jest.fn(() => Promise.resolve(rows)),
+      findUnique: jest.fn(
+        ({
+          where,
+        }: {
+          where: { provider_sceneId: { provider: string; sceneId: string } };
+        }) =>
+          Promise.resolve(
+            rows.find(
+              (row) =>
+                row.provider === where.provider_sceneId.provider &&
+                row.sceneId === where.provider_sceneId.sceneId,
+            ) ?? null,
+          ),
+      ),
+      findFirst: jest.fn(({ where }: { where: { sceneId: string } }) =>
+        Promise.resolve(
+          rows.find((row) => row.sceneId === where.sceneId) ?? null,
+        ),
+      ),
+      upsert: jest.fn(
+        ({ create }: { create: { provider: string; sceneId: string } }) => {
+          const row = want(create);
+          rows = [...rows.filter((r) => r.sceneId !== row.sceneId), row];
+          return Promise.resolve(row);
+        },
+      ),
+      deleteMany: jest.fn(
+        ({ where }: { where: { id?: { in: string[] }; sceneId?: string } }) => {
+          rows = rows.filter((row) =>
+            where.id
+              ? !where.id.in.includes(row.id)
+              : row.sceneId !== where.sceneId,
+          );
+          return Promise.resolve({ count: 1 });
+        },
+      ),
+    },
+    librarySceneIndex: {
+      findMany: jest
+        .fn()
+        .mockResolvedValue(
+          (options.library ?? []).map((refs) => ({ linkedCatalogRefs: refs })),
+        ),
+    },
+    findMissingAttempt: {
+      findMany: jest.fn().mockResolvedValue(options.attempts ?? []),
+    },
+    downloadHandoff: {
+      findMany: jest
+        .fn()
+        .mockResolvedValue(
+          (options.open ?? []).map((sceneId) => ({ sceneId })),
+        ),
+    },
+  };
+  const downloads = {
+    getStatus: jest.fn().mockResolvedValue({
+      prowlarr: { configured: options.prowlarr ?? true },
+    }),
+  };
+  const handoff = {
+    isActive: jest.fn().mockResolvedValue(options.finished ?? true),
+  };
+  const catalog = {
+    getInstanceCatalogProvider: jest
+      .fn()
+      .mockResolvedValue({ providerKey: 'STASHDB' }),
+    withDetailFallback: jest.fn((load: (config: unknown) => Promise<unknown>) =>
+      load({}).then((value) => ({
+        value,
+        provider: { providerKey: options.foundIn ?? 'FANSDB' },
+      })),
+    ),
+  };
+  const stashdb = {
+    getSceneById: jest.fn((id: string) =>
+      Promise.resolve({
+        id,
+        title: ' Fans Scene ',
+        imageUrl: 'http://img/f1.jpg',
+        studioName: 'Fan Studio',
+        releaseDate: '2026-01-02',
+      }),
+    ),
+  };
+  const service = new CatalogWantsService(
+    prisma as never,
+    downloads as never,
+    handoff as never,
+    catalog as never,
+    stashdb as never,
+  );
+  service.findMissing = {
+    getSettings: () =>
+      Promise.resolve({ enabled: options.findMissing ?? true }),
+  };
+  return { service, prisma, stashdb, rows: () => rows };
+}
+
+describe('CatalogWantsService', () => {
+  beforeEach(() => {
+    jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+  });
+
+  it('adds a FansDB scene to Wanted, with its details from FansDB', async () => {
+    const { service, rows } = setup();
+
+    const added = await service.add('fansdb', 'f1');
+
+    expect(added).toMatchObject({
+      provider: 'FANSDB',
+      providerLabel: 'FansDB',
+      sceneId: 'f1',
+      title: 'Fans Scene',
+      state: 'searching',
+    });
+    expect(rows()).toEqual([
+      expect.objectContaining({
+        provider: 'FANSDB',
+        sceneId: 'f1',
+        title: 'Fans Scene',
+        studioName: 'Fan Studio',
+      }),
+    ]);
+  });
+
+  it('says what to set up first, and adds nothing until then', async () => {
+    await expect(
+      setup({ prowlarr: false }).service.add('FANSDB', 'f1'),
+    ).rejects.toThrow('Set up Prowlarr');
+    await expect(
+      setup({ finished: false }).service.add('FANSDB', 'f1'),
+    ).rejects.toThrow('Turn on Finished downloads');
+    const off = setup({ findMissing: false });
+    await expect(off.service.add('FANSDB', 'f1')).rejects.toThrow(
+      'Turn on Find missing',
+    );
+    expect(off.rows()).toEqual([]);
+    await expect(off.service.status('FANSDB', 'f1')).resolves.toEqual({
+      wanted: false,
+      blockedBy: expect.stringContaining('Find missing'),
+    });
+  });
+
+  it('sends the instance’s own catalog to Whisparr instead, and refuses an unknown one', async () => {
+    const { service } = setup();
+    await expect(service.add('STASHDB', 's1')).rejects.toThrow('Whisparr');
+    await expect(service.add('NOPE', 's1')).rejects.toThrow('isn’t a catalog');
+  });
+
+  it('won’t add a scene the catalog doesn’t have, found in another instead', async () => {
+    const { service, rows } = setup({ foundIn: 'STASHDB' });
+    await expect(service.add('FANSDB', 'f1')).rejects.toThrow(
+      'FansDB doesn’t have that scene',
+    );
+    expect(rows()).toEqual([]);
+  });
+
+  it('drops one once a Stash scene carries its id', async () => {
+    const { service, rows } = setup({
+      rows: [want(), want({ id: 'w2', provider: 'THEPORNDB', sceneId: 't1' })],
+      library: [['STASHDB|s9', 'FANSDB|f1']],
+    });
+
+    const left = await service.wanted();
+
+    expect(left.map((row) => row.sceneId)).toEqual(['t1']);
+    expect(rows().map((row) => row.sceneId)).toEqual(['t1']);
+  });
+
+  it('says where each one is: searching, not found yet, a match waiting, or downloading', async () => {
+    const retry = new Date('2026-12-24T12:00:00Z');
+    const { service } = setup({
+      rows: [
+        want({ id: 'a', sceneId: 'a' }),
+        want({ id: 'b', sceneId: 'b' }),
+        want({ id: 'c', sceneId: 'c' }),
+        want({ id: 'd', sceneId: 'd' }),
+      ],
+      attempts: [
+        {
+          sceneId: 'b',
+          outcome: 'none-found',
+          detail: 'Nothing found.',
+          retryAfter: retry,
+        },
+        { sceneId: 'c', outcome: 'found', detail: null, retryAfter: retry },
+      ],
+      open: ['d'],
+    });
+
+    const list = await service.list();
+
+    expect(list.map((row) => [row.sceneId, row.state])).toEqual([
+      ['a', 'searching'],
+      ['b', 'not-found'],
+      ['c', 'found'],
+      ['d', 'downloading'],
+    ]);
+    expect(list[1]).toMatchObject({
+      detail: 'Nothing found.',
+      nextSearchAt: retry.toISOString(),
+    });
+  });
+
+  it('takes one off Wanted', async () => {
+    const { service, rows } = setup({ rows: [want()] });
+    await service.remove('FANSDB', 'f1');
+    expect(rows()).toEqual([]);
+  });
+
+  it('backs up the list, and restores it as the backup has it', async () => {
+    const { service, prisma } = setup({ rows: [want()] });
+    await expect(service.exportForBackup()).resolves.toEqual({
+      catalogWants: [
+        {
+          provider: 'FANSDB',
+          sceneId: 'f1',
+          title: 'Fans Scene',
+          imageUrl: 'http://img/f1.jpg',
+          studioName: 'Fan Studio',
+          releaseDate: '2026-01-02',
+        },
+      ],
+    });
+
+    await service.restoreFromBackup({
+      catalogWants: [
+        { provider: 'THEPORNDB', sceneId: 't1', title: 'Porn DB Scene' },
+        { provider: 'NOPE', sceneId: 'x1' },
+      ],
+    });
+
+    expect(prisma.catalogWant.upsert).toHaveBeenCalledTimes(1);
+    expect(prisma.catalogWant.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          provider: 'THEPORNDB',
+          sceneId: 't1',
+          title: 'Porn DB Scene',
+        }),
+      }),
+    );
+    // Everything else goes: only the backup's are kept.
+    expect(prisma.catalogWant.deleteMany).toHaveBeenCalledWith({
+      where: {
+        NOT: { OR: [{ provider: 'THEPORNDB', sceneId: 't1' }] },
+      },
+    });
+  });
+
+  it('names the catalog a wanted scene is from', async () => {
+    const { service } = setup({ rows: [want()] });
+    await expect(service.providerOf('f1')).resolves.toBe('FANSDB');
+    await expect(service.providerOf('other')).resolves.toBeNull();
+  });
+});

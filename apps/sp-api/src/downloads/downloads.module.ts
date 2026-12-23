@@ -10,6 +10,8 @@ import { SmallerCopiesController } from '../smaller-copies/smaller-copies.contro
 import { SmallerCopiesService } from '../smaller-copies/smaller-copies.service';
 import { FindMissingController } from '../find-missing/find-missing.controller';
 import { FindMissingService } from '../find-missing/find-missing.service';
+import { CatalogWantsController } from '../find-missing/catalog-wants.controller';
+import { CatalogWantsService } from '../find-missing/catalog-wants.service';
 
 @Module({
   imports: [
@@ -23,8 +25,14 @@ import { FindMissingService } from '../find-missing/find-missing.service';
     DownloadsController,
     SmallerCopiesController,
     FindMissingController,
+    CatalogWantsController,
   ],
-  providers: [DownloadsService, SmallerCopiesService, FindMissingService],
-  exports: [SmallerCopiesService],
+  providers: [
+    DownloadsService,
+    SmallerCopiesService,
+    FindMissingService,
+    CatalogWantsService,
+  ],
+  exports: [SmallerCopiesService, CatalogWantsService],
 })
 export class DownloadsModule {}

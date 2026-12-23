@@ -46,6 +46,8 @@ function setup(
     releases?: MatchedProwlarrRelease[];
     failed?: Map<string, string>;
     openHandoffs?: number;
+    /** Wanted from another catalog (CatalogWant rows). */
+    wants?: Array<Record<string, unknown>>;
   } = {},
 ) {
   const attempts = new Map<string, Record<string, unknown>>(
@@ -164,14 +166,25 @@ function setup(
       .fn()
       .mockResolvedValue({ providerKey: 'STASHDB' }),
   };
+  const wants = {
+    findMissing: null as unknown,
+    wanted: jest.fn().mockResolvedValue(options.wants ?? []),
+    providerOf: jest.fn((sceneId: string) =>
+      Promise.resolve(
+        ((options.wants ?? []).find((want) => want.sceneId === sceneId)
+          ?.provider as string | undefined) ?? null,
+      ),
+    ),
+  };
   const service = new FindMissingService(
     prisma as never,
     downloads as never,
     handoff as never,
     catalog as never,
+    wants as never,
   );
   service.now = () => NOW;
-  return { service, prisma, downloads, handoff, attempts };
+  return { service, prisma, downloads, handoff, attempts, wants };
 }
 
 describe('FindMissingService', () => {
@@ -218,6 +231,66 @@ describe('FindMissingService', () => {
       outcome: 'grabbed',
       handoffId: 'h1',
     });
+  });
+
+  it('searches a scene wanted from FansDB in FansDB, and grabs it for that catalog', async () => {
+    const { service, prisma, downloads } = setup({
+      settings: { autoGrab: true },
+      wants: [
+        {
+          provider: 'FANSDB',
+          sceneId: 'f1',
+          title: 'Fans Scene',
+          imageUrl: null,
+          studioName: null,
+          releaseDate: null,
+        },
+      ],
+    });
+    prisma.sceneIndex.findMany.mockResolvedValue([]);
+
+    await service.tick(false);
+
+    expect(downloads.searchReleases).toHaveBeenCalledWith('f1', 'FANSDB');
+    expect(downloads.grabRelease).toHaveBeenCalledWith(
+      'f1',
+      expect.anything(),
+      'FANSDB',
+      expect.objectContaining({ requestedBy: 'find-missing' }),
+    );
+    const status = await service.status();
+    expect(status.queue[0]).toMatchObject({
+      sceneId: 'f1',
+      provider: 'FANSDB',
+    });
+  });
+
+  it('grabs a listed match for a FansDB scene from FansDB', async () => {
+    const { service, prisma, downloads } = setup({
+      wants: [{ provider: 'FANSDB', sceneId: 'f1', title: 'Fans Scene' }],
+      attempts: [
+        {
+          sceneId: 'f1',
+          title: 'Fans Scene',
+          outcome: 'found',
+          releaseTitle: 'Studio.Beach.House.1080p',
+          skippedTitles: [],
+          misses: 0,
+          retryAfter: new Date(NOW + 1_000),
+        },
+      ],
+    });
+    prisma.sceneIndex.findMany.mockResolvedValue([]);
+
+    await service.grab('f1');
+
+    expect(downloads.searchReleases).toHaveBeenCalledWith('f1', 'FANSDB');
+    expect(downloads.grabRelease).toHaveBeenCalledWith(
+      'f1',
+      expect.anything(),
+      'FANSDB',
+      expect.anything(),
+    );
   });
 
   it('adds up the space its grabs that came in added, not wrong scenes', async () => {
@@ -463,6 +536,7 @@ describe('FindMissingService', () => {
           .fn()
           .mockResolvedValue({ providerKey: 'STASHDB' }),
       } as never,
+      { wanted: jest.fn().mockResolvedValue([]) } as never,
     );
     restarted.now = () => NOW + 2 * 60 * 60_000;
     prisma.sceneIndex.findMany.mockResolvedValue([
