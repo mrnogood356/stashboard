@@ -15,25 +15,59 @@ export class CatalogWantsStore {
   private readonly wanted = signal<ReadonlySet<string>>(new Set());
   private readonly busy = signal<ReadonlySet<string>>(new Set());
   private loadedAt = 0;
-  private loading = false;
+  private loading: Promise<void> | null = null;
+  /** Changes made while a list read was on its way: the list may predate them. */
+  private changedWhileLoading = new Map<string, boolean>();
+
+  constructor() {
+    // Adds and removals from any page (the scene page, Wanted) show on the cards.
+    this.api.changes.subscribe(({ provider, sceneId, wanted }) => {
+      const id = key(provider, sceneId);
+      if (this.loading) {
+        this.changedWhileLoading.set(id, wanted);
+      }
+      this.wanted.update((current) => withOrWithout(current, id, wanted));
+    });
+  }
 
   /** Reads the list, unless it was read in the last minute or is on its way. */
-  ensureLoaded(now = Date.now()): void {
-    if (this.loading || now - this.loadedAt < STALE_MS) {
-      return;
+  ensureLoaded(now = Date.now()): Promise<void> {
+    if (this.loading) {
+      return this.loading;
     }
-    this.loading = true;
-    this.api.list().subscribe({
-      next: (wants) => {
-        this.loading = false;
-        this.loadedAt = Date.now();
-        this.wanted.set(new Set(wants.map((want) => key(want.provider, want.sceneId))));
-      },
-      error: () => {
-        // Cards show "Add to Wanted" meanwhile; the next card to ask tries again.
-        this.loading = false;
-      },
+    if (now - this.loadedAt < STALE_MS) {
+      return Promise.resolve();
+    }
+    this.changedWhileLoading = new Map();
+    let settled = false;
+    const loading = new Promise<void>((resolve) => {
+      this.api.list().subscribe({
+        next: (wants) => {
+          const next = new Set(wants.map((want) => key(want.provider, want.sceneId)));
+          for (const [id, wanted] of this.changedWhileLoading) {
+            if (wanted) {
+              next.add(id);
+            } else {
+              next.delete(id);
+            }
+          }
+          settled = true;
+          this.loading = null;
+          this.loadedAt = Date.now();
+          this.wanted.set(next);
+          resolve();
+        },
+        error: () => {
+          // Cards show "Add to Wanted" meanwhile; the next card to ask tries again.
+          settled = true;
+          this.loading = null;
+          resolve();
+        },
+      });
     });
+    // A list that came back at once has already finished loading.
+    this.loading = settled ? null : loading;
+    return loading;
   }
 
   isWanted(provider: string, sceneId: string): boolean {
@@ -48,33 +82,32 @@ export class CatalogWantsStore {
    * Adds the scene to Wanted, or takes it off. Resolves with what happened,
    * or rejects with the server's reason (say, Prowlarr isn't set up).
    */
-  toggle(provider: string, sceneId: string): Promise<'added' | 'removed'> {
+  async toggle(provider: string, sceneId: string): Promise<'added' | 'removed'> {
     const id = key(provider, sceneId);
     if (this.busy().has(id)) {
-      return Promise.reject(new Error('Still working on the last change.'));
+      throw new Error('Still working on the last change.');
     }
-    const wasWanted = this.wanted().has(id);
     this.setBusy(id, true);
-    return new Promise((resolve, reject) => {
+    try {
+      // Before the list is in, the card can't tell whether it's on Wanted yet.
+      if (this.loadedAt === 0 || this.loading) {
+        await this.ensureLoaded();
+      }
+      const wasWanted = this.wanted().has(id);
       const request: Observable<unknown> = wasWanted
         ? this.api.remove(provider, sceneId)
         : this.api.add(provider, sceneId);
-      request.subscribe({
-        next: () => {
-          this.setBusy(id, false);
-          this.setWanted(id, !wasWanted);
-          resolve(wasWanted ? 'removed' : 'added');
-        },
-        error: (error: { error?: { message?: string } }) => {
-          this.setBusy(id, false);
-          reject(new Error(error.error?.message ?? ''));
-        },
-      });
-    });
-  }
-
-  private setWanted(id: string, wanted: boolean): void {
-    this.wanted.update((current) => withOrWithout(current, id, wanted));
+      await new Promise<void>((resolve, reject) =>
+        request.subscribe({
+          next: () => resolve(),
+          error: (error: { error?: { message?: string } }) =>
+            reject(new Error(error.error?.message ?? '')),
+        }),
+      );
+      return wasWanted ? 'removed' : 'added';
+    } finally {
+      this.setBusy(id, false);
+    }
   }
 
   private setBusy(id: string, busy: boolean): void {

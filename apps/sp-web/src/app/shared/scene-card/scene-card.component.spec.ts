@@ -3,9 +3,12 @@ import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { Router, provideRouter } from '@angular/router';
 import { SceneRequestContext } from '../../core/api/discover.types';
-import { of, throwError } from 'rxjs';
+import { Observable, Subject, of, tap, throwError } from 'rxjs';
 import { ReleasesApiService } from '../../core/api/releases.service';
-import { CatalogWantsApiService } from '../../core/api/catalog-wants.service';
+import {
+  CatalogWantsApiService,
+  type CatalogWantChange,
+} from '../../core/api/catalog-wants.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
 import { PlaybackSettingsService } from '../../core/playback/playback-settings.service';
@@ -54,7 +57,10 @@ describe('SceneCardComponent', () => {
           provide: ReleasesApiService,
           useValue: { prowlarrStatus: () => of({ prowlarr: { configured: true } }) },
         },
-        { provide: CatalogWantsApiService, useValue: { list: () => of([]) } },
+        {
+          provide: CatalogWantsApiService,
+          useValue: { list: () => of([]), changes: new Subject() },
+        },
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(SceneCardComponent);
@@ -79,6 +85,15 @@ describe('SceneCardComponent', () => {
   describe('Add to Wanted beside Find', () => {
     async function renderFansdbCard(api: Partial<CatalogWantsApiService>) {
       const notifications = { success: vi.fn(), error: vi.fn() };
+      // Like the real service: a change that worked is announced to the store.
+      const changes = new Subject<CatalogWantChange>();
+      const announcing =
+        (
+          call: ((provider: string, sceneId: string) => Observable<unknown>) | undefined,
+          wanted: boolean,
+        ) =>
+        (provider: string, sceneId: string) =>
+          call!(provider, sceneId).pipe(tap(() => changes.next({ provider, sceneId, wanted })));
       await TestBed.configureTestingModule({
         imports: [SceneCardComponent],
         providers: [
@@ -88,7 +103,16 @@ describe('SceneCardComponent', () => {
             provide: ReleasesApiService,
             useValue: { prowlarrStatus: () => of({ prowlarr: { configured: true } }) },
           },
-          { provide: CatalogWantsApiService, useValue: { list: () => of([]), ...api } },
+          {
+            provide: CatalogWantsApiService,
+            useValue: {
+              list: () => of([]),
+              ...api,
+              add: announcing(api.add, true),
+              remove: announcing(api.remove, false),
+              changes,
+            },
+          },
           { provide: AppNotificationsService, useValue: notifications },
         ],
       }).compileComponents();
