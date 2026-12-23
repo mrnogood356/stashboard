@@ -245,6 +245,33 @@ describe('MovieGroupsService', () => {
     );
   });
 
+  it('still moves on when the newest page’s scenes come due again on every run', async () => {
+    // Runs more than six hours apart: page 1's unknown files are due each time.
+    stash.findUngroupedScenesIn.mockImplementation(
+      (_config: unknown, _folder: string, page: number) =>
+        Promise.resolve({
+          total: 5 * 50 + 1,
+          scenes:
+            page <= 5
+              ? Array.from({ length: 50 }, (_, index) =>
+                  movieScene(
+                    `/data/stash/movies/Mine ${page}-${index}/home.mp4`,
+                    `w${page}-${index}`,
+                  ),
+                )
+              : [movieScene()],
+        }),
+    );
+    let now = 1_000;
+    service.now = () => now;
+    const grouped: string[] = [];
+    for (let run = 0; run < 20 && grouped.length === 0; run++) {
+      grouped.push(...(await service.groupNewMovies(config)).grouped);
+      now += 7 * 60 * 60 * 1000;
+    }
+    expect(grouped).toEqual(['Deep Desires']);
+  });
+
   it('pages past movies waiting for a retry to reach older ones', async () => {
     const waiting = Array.from({ length: 50 }, (_, index) =>
       movieScene(`/data/stash/movies/Mine ${index}/home.mp4`, `w${index}`),

@@ -22,6 +22,8 @@ const PER_RUN = 25;
 /** Ungrouped scenes read per page, and pages read at most per run. */
 const PAGE_SIZE = 50;
 const MAX_PAGES = 20;
+/** At most this many of a run's tries go to the newest page. */
+const NEWEST_SHARE = 10;
 /** A movie Whisparr doesn't know (yet) is looked at again after this long. */
 const RETRY_AFTER_MS = 6 * 60 * 60 * 1000;
 
@@ -155,9 +157,11 @@ export class MovieGroupsService {
     folder: string,
   ): Promise<StashOrganizerScene[]> {
     const now = this.now();
-    const picked: StashOrganizerScene[] = [];
     const seen = new Set<string>();
-    const read = async (page: number): Promise<boolean> => {
+    const read = async (
+      page: number,
+      into: StashOrganizerScene[],
+    ): Promise<boolean> => {
       const { total, scenes } = await this.stash.findUngroupedScenesIn(
         config,
         folder,
@@ -171,24 +175,30 @@ export class MovieGroupsService {
           (this.retryAt.get(scene.id) ?? 0) <= now
         ) {
           seen.add(scene.id);
-          picked.push(scene);
+          into.push(scene);
         }
       }
       return scenes.length === 0 || page * PAGE_SIZE >= total;
     };
     // The newest page every run, so a new download is grouped straight
-    // away; then on from where the last run stopped, so a long run of
-    // scenes waiting for a retry doesn't hide the ones after it for good.
-    let reachedEnd = await read(1);
+    // away; but it gets only part of the run, so the rest goes on from where
+    // the last run stopped. Scenes that keep coming due on the newest page
+    // can't hold the cursor back, and every movie is reached in time.
+    const newest: StashOrganizerScene[] = [];
+    let reachedEnd = await read(1, newest);
+    const fromCursor: StashOrganizerScene[] = [];
+    const budget = PER_RUN - Math.min(newest.length, NEWEST_SHARE);
     let page = Math.max(2, this.nextPage);
     for (
       let pages = 1;
-      !reachedEnd && pages < MAX_PAGES && picked.length < PER_RUN;
+      !reachedEnd && pages < MAX_PAGES && fromCursor.length < budget;
       pages++, page++
     ) {
-      reachedEnd = await read(page);
+      reachedEnd = await read(page, fromCursor);
     }
     this.nextPage = reachedEnd ? 1 : page;
+    const kept = fromCursor.slice(0, budget);
+    const picked = [...newest.slice(0, PER_RUN - kept.length), ...kept];
     return picked.slice(0, PER_RUN);
   }
 
