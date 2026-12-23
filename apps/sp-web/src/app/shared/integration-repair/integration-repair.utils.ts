@@ -18,6 +18,8 @@ export type IntegrationForm = FormGroup<{
   name: FormControl<string>;
   baseUrl: FormControl<string>;
   apiKey: FormControl<string>;
+  /** NZBGet's username (its password is the apiKey). */
+  username: FormControl<string>;
   /** Remove the saved key (when no new one is typed). */
   clearApiKey: FormControl<boolean>;
   enabled: FormControl<boolean>;
@@ -28,6 +30,7 @@ export function createIntegrationForm(): IntegrationForm {
     name: new FormControl('', { nonNullable: true }),
     baseUrl: new FormControl('', { nonNullable: true }),
     apiKey: new FormControl('', { nonNullable: true }),
+    username: new FormControl('', { nonNullable: true }),
     clearApiKey: new FormControl(false, { nonNullable: true }),
     enabled: new FormControl(true, { nonNullable: true }),
   });
@@ -42,6 +45,7 @@ export function createEmptyIntegrationsRecord(): Record<
     WHISPARR: null,
     PROWLARR: null,
     SABNZBD: null,
+    NZBGET: null,
     STASHDB: null,
     FANSDB: null,
     JAVSTASH: null,
@@ -75,6 +79,7 @@ export function createActionStateRecord(): Record<IntegrationType, IntegrationAc
     WHISPARR: createActionState(),
     PROWLARR: createActionState(),
     SABNZBD: createActionState(),
+    NZBGET: createActionState(),
     STASHDB: createActionState(),
     FANSDB: createActionState(),
     JAVSTASH: createActionState(),
@@ -112,6 +117,11 @@ export function buildIntegrationPayload(
     name: normalizeInput(formValue.name),
     baseUrl: normalizeInput(formValue.baseUrl),
   };
+
+  // NZBGet signs in with a username; a blank one clears it.
+  if (type === 'NZBGET') {
+    payload.username = formValue.username.trim();
+  }
 
   const apiKey = normalizeInput(formValue.apiKey);
   if (apiKey) {

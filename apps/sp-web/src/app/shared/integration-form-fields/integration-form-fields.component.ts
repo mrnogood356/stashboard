@@ -16,4 +16,6 @@ export class IntegrationFormFieldsComponent {
   @Input() hasStoredApiKey = false;
   @Input() enabledInputId = 'integration-enabled';
   @Input() showEnabledToggle = true;
+  /** Signs in with a username and password (NZBGet), not an API key. */
+  @Input() usesPassword = false;
 }

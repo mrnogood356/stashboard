@@ -88,6 +88,7 @@ export class SetupPageComponent implements OnInit {
     WHISPARR: createIntegrationForm(),
     PROWLARR: createIntegrationForm(),
     SABNZBD: createIntegrationForm(),
+    NZBGET: createIntegrationForm(),
     STASHDB: createIntegrationForm(),
     FANSDB: createIntegrationForm(),
     JAVSTASH: createIntegrationForm(),
@@ -565,6 +566,7 @@ export class SetupPageComponent implements OnInit {
         name: integration?.name ?? '',
         baseUrl: defaultBaseUrl(type, integration),
         apiKey: '',
+        username: integration?.username ?? '',
         clearApiKey: false,
         enabled: defaultEnabledValue(type, integration),
       });

@@ -17,14 +17,34 @@
       />
     </label>
 
+    @if (usesPassword) {
+      <label>
+        <span class="field-label">Username</span>
+        <input
+          pInputText
+          type="text"
+          formControlName="username"
+          autocomplete="off"
+          spellcheck="false"
+          autocapitalize="off"
+        />
+      </label>
+    }
+
     <label>
-      <span class="field-label">API key</span>
+      <span class="field-label">{{ usesPassword ? 'Password' : 'API key' }}</span>
       <input
         pInputText
         type="password"
         formControlName="apiKey"
         autocomplete="off"
-        [placeholder]="hasStoredApiKey ? 'Saved · leave blank to keep it' : 'Paste the API key'"
+        [placeholder]="
+          hasStoredApiKey
+            ? 'Saved · leave blank to keep it'
+            : usesPassword
+              ? 'Its password'
+              : 'Paste the API key'
+        "
       />
     </label>
   </div>
@@ -53,7 +73,10 @@
             formControlName="clearApiKey"
             aria-label="Remove the saved key"
           />
-          <span>Remove the saved key <small>(for a server without one)</small></span>
+          <span
+            >Remove the saved {{ usesPassword ? 'password' : 'key' }}
+            <small>(for a server without one)</small></span
+          >
         </label>
       }
     </div>

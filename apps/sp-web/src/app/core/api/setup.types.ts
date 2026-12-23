@@ -82,7 +82,7 @@ function getDegradedRequiredServices(status: SetupStatusResponse): DegradedRequi
   return services;
 }
 
-export type DiscoverableService = 'STASH' | 'WHISPARR' | 'PROWLARR' | 'SABNZBD';
+export type DiscoverableService = 'STASH' | 'WHISPARR' | 'PROWLARR' | 'SABNZBD' | 'NZBGET';
 
 /** One app "Find my services" reached, at the address to save. */
 export interface DiscoveredService {
