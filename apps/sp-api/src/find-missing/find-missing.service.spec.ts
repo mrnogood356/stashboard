@@ -842,6 +842,58 @@ describe('FindMissingService', () => {
     expect(new Set(ids).size).toBe(150);
   });
 
+  it('names a grab for a scene from another catalog by its search’s title', async () => {
+    const { service, prisma: db } = setup({
+      attempts: [
+        {
+          sceneId: 'f1',
+          title: 'Fans Scene',
+          outcome: 'grabbed',
+          skippedTitles: [],
+          misses: 0,
+          searchedAt: new Date(NOW),
+          retryAfter: new Date(NOW + 1_000),
+        },
+      ],
+    });
+    db.downloadHandoff.findMany.mockImplementation(
+      ({ where }: { where: { status?: unknown } }) =>
+        Promise.resolve(
+          where.status
+            ? []
+            : [
+                {
+                  id: 'h1',
+                  sceneId: 'f1',
+                  provider: 'FANSDB',
+                  releaseTitle: 'Fans.Scene.1080p',
+                  status: 'downloading',
+                  verdict: null,
+                  verdictDetail: null,
+                  actualSceneId: null,
+                  actualTitle: null,
+                  reviewAnswer: null,
+                  reviewedAt: null,
+                  stashSceneId: null,
+                  error: null,
+                  createdAt: new Date(NOW - DAY),
+                  finishedAt: null,
+                },
+              ],
+        ),
+    );
+    // Not in the index: FansDB isn't the instance's catalog.
+    db.sceneIndex.findMany.mockResolvedValue([]);
+
+    const status = await service.status();
+
+    expect(status.grabs[0].wanted).toMatchObject({
+      sceneId: 'f1',
+      title: 'Fans Scene',
+      provider: 'FANSDB',
+    });
+  });
+
   it('lists its grabs with the scene each really was', async () => {
     const { service, prisma: db } = setup();
     const grab = (overrides: Record<string, unknown>) => ({

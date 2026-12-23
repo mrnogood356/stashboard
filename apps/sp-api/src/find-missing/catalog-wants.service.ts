@@ -214,6 +214,16 @@ export class CatalogWantsService {
         where: { provider_sceneId: { provider: key, sceneId: scene.id } },
         select: { id: true },
       });
+      // One id, one catalog: Find missing knows a scene by its id alone.
+      const elsewhere = await this.prisma.catalogWant.findFirst({
+        where: { sceneId: scene.id, provider: { not: key } },
+        select: { provider: true },
+      });
+      if (elsewhere) {
+        throw new ConflictException(
+          `A ${getCatalogProviderLabel(elsewhere.provider as CatalogProviderKey)} scene with that id is on Wanted already.`,
+        );
+      }
       // Kept within what a backup can hold, so every backup restores.
       if (!already && (await this.prisma.catalogWant.count()) >= MAX_WANTS) {
         throw new ConflictException(
@@ -325,12 +335,22 @@ export class CatalogWantsService {
         'Choose this instance’s catalog first: its own scenes go to Whisparr, so they’re left out of Wanted.',
       );
     }
-    const seen = new Set<string>();
+    // Once each by id: Find missing knows a scene by its id alone, so the
+    // same id from a second catalog is left out.
+    const seen = new Map<string, string>();
     const items: CatalogWantBackupItem[] = [];
     for (const item of values.catalogWants) {
       const sceneId = item.sceneId.trim();
-      const key = `${item.provider}|${sceneId}`;
-      if (!known.includes(item.provider) || !sceneId || seen.has(key)) {
+      if (!known.includes(item.provider) || !sceneId) {
+        continue;
+      }
+      const first = seen.get(sceneId);
+      if (first !== undefined) {
+        if (first !== item.provider) {
+          this.logger.warn(
+            `Left out ${getCatalogProviderLabel(item.provider as CatalogProviderKey)} scene ${sceneId} from the backup: a ${getCatalogProviderLabel(first as CatalogProviderKey)} scene has that id.`,
+          );
+        }
         continue;
       }
       if (item.provider === instance) {
@@ -339,7 +359,7 @@ export class CatalogWantsService {
         );
         continue;
       }
-      seen.add(key);
+      seen.set(sceneId, item.provider);
       items.push({ ...item, sceneId });
     }
     // One transaction, the old ones out before the backup's go in: the list

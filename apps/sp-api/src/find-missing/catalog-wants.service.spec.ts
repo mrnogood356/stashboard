@@ -25,7 +25,7 @@ function want(overrides: Record<string, unknown> = {}) {
 /** The parts of a CatalogWant where clause these tests use. */
 interface WantWhere {
   id?: { in: string[] };
-  provider?: string;
+  provider?: string | { not: string };
   sceneId?: string;
   otherIds?: { has: string };
   OR?: WantWhere[];
@@ -39,7 +39,10 @@ function matches(
 ): boolean {
   return (
     (!where.id || where.id.in.includes(row.id)) &&
-    (where.provider === undefined || row.provider === where.provider) &&
+    (where.provider === undefined ||
+      (typeof where.provider === 'string'
+        ? row.provider === where.provider
+        : row.provider !== where.provider.not)) &&
     (where.sceneId === undefined || row.sceneId === where.sceneId) &&
     (!where.otherIds || (row.otherIds ?? []).includes(where.otherIds.has)) &&
     (!where.OR || where.OR.some((part) => matches(row, part))) &&
@@ -342,6 +345,39 @@ describe('CatalogWantsService', () => {
     });
     expect(validateSync(bad)).toHaveLength(1);
     expect(validateSync(bad)[0].children).toHaveLength(4);
+  });
+
+  it('won’t add a scene whose id another catalog’s wanted scene has', async () => {
+    const { service, rows } = setup({
+      rows: [want({ provider: 'JAVSTASH', sceneId: 'f1' })],
+    });
+
+    await expect(service.add('FANSDB', 'f1')).rejects.toThrow(
+      'A JAVStash scene with that id is on Wanted already.',
+    );
+    expect(rows()).toHaveLength(1);
+  });
+
+  it('restores one scene per id, the first a backup has', async () => {
+    const { service, prisma } = setup();
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+
+    await service.restoreFromBackup({
+      catalogWants: [
+        { provider: 'FANSDB', sceneId: 'same' },
+        { provider: 'JAVSTASH', sceneId: 'same' },
+      ],
+    });
+
+    expect(prisma.catalogWant.upsert).toHaveBeenCalledTimes(1);
+    expect(prisma.catalogWant.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          provider: 'FANSDB',
+          sceneId: 'same',
+        }),
+      }),
+    );
   });
 
   it('backs up the list, and restores it as the backup has it', async () => {

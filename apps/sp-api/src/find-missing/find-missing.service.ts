@@ -1038,6 +1038,17 @@ export class FindMissingService {
           })
         : [];
     const scenes = new Map(known.map((scene) => [scene.stashId, scene]));
+    // A scene from another catalog isn't in the index: its title is the
+    // one its search noted.
+    const unknown = sceneIds.filter((id) => !scenes.has(id));
+    const noted =
+      unknown.length > 0
+        ? await this.prisma.findMissingAttempt.findMany({
+            where: { sceneId: { in: unknown } },
+            select: { sceneId: true, title: true },
+          })
+        : [];
+    const notedTitle = new Map(noted.map((row) => [row.sceneId, row.title]));
     // Downloads for a scene from another catalog (FansDB, say) name it,
     // so its links open it there: checked against that catalog, the scene
     // it really is is from there too.
@@ -1056,7 +1067,8 @@ export class FindMissingService {
       const scene = scenes.get(id);
       return {
         sceneId: id,
-        title: scene?.title ?? fallbackTitle ?? `Scene ${id}`,
+        title:
+          scene?.title ?? notedTitle.get(id) ?? fallbackTitle ?? `Scene ${id}`,
         imageUrl: scene?.imageUrl
           ? withStashImageSize(scene.imageUrl, 600)
           : null,
