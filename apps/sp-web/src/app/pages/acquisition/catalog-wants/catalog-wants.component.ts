@@ -63,9 +63,9 @@ export class CatalogWantsComponent implements OnInit {
   }
 
   /**
-   * Reads the list again (the page's live refresh calls this). A scene being
-   * removed stays out, and an answer read before a removal finished is read
-   * again, so it can't bring the removed scene back.
+   * Reads the list again (the page's live refresh calls this). An answer
+   * read before a removal finished is read again, so it can't bring the
+   * removed scene back.
    */
   refresh(): void {
     if (this.loadingList()) {
@@ -81,8 +81,9 @@ export class CatalogWantsComponent implements OnInit {
           return;
         }
         this.loadError.set(null);
-        const removing = this.removing();
-        this.wants.set(wants.filter((want) => !removing.has(this.keyOf(want))));
+        // One being removed stays, its Remove button off, until the removal
+        // succeeds: if it fails, it's still there to try again.
+        this.wants.set(wants);
       },
       error: (error: { error?: { message?: string } }) => {
         this.loadingList.set(false);

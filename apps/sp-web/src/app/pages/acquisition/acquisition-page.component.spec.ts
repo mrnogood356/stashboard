@@ -1243,6 +1243,44 @@ describe('AcquisitionPageComponent', () => {
     expect(titles()).toEqual(['Beach Day']);
   });
 
+  it('keeps a scene whose removal failed, read again while it was being removed', async () => {
+    const want = (sceneId: string, title: string): CatalogWant => ({
+      provider: 'FANSDB',
+      providerLabel: 'FansDB',
+      sceneId,
+      title,
+      imageUrl: null,
+      studio: null,
+      releaseDate: null,
+      addedAt: '2026-12-23T00:00:00.000Z',
+      state: 'searching',
+      detail: null,
+      nextSearchAt: null,
+    });
+    const both = [want('a', 'Beach Day'), want('b', 'Pool Party')];
+    const { fixture, catalogWantsApi } = await renderPage({ catalogWants: both });
+    const root = fixture.nativeElement as HTMLElement;
+    const list = fixture.debugElement.query(By.directive(CatalogWantsComponent))
+      .componentInstance as CatalogWantsComponent;
+    const removing = new Subject<undefined>();
+    catalogWantsApi.remove.mockReturnValue(removing);
+    (
+      root
+        .querySelectorAll('[data-testid="catalog-want-row"]')[1]
+        .querySelector('.remove') as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+
+    // Read again while it's being removed, then the removal fails.
+    list.refresh();
+    removing.error({ error: { message: 'Database busy' } });
+    fixture.detectChanges();
+
+    const rows = root.querySelectorAll('[data-testid="catalog-want-row"]');
+    expect(rows).toHaveLength(2);
+    expect((rows[1].querySelector('.remove') as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it('says when the other-catalog list can’t be read, and tries again', async () => {
     const { fixture, catalogWantsApi } = await renderPage({ catalogWantsError: true });
     const root = fixture.nativeElement as HTMLElement;

@@ -65,6 +65,20 @@ describe('Stashboard API (e2e)', () => {
     await request(server).get('/api/studios').expect(401);
   });
 
+  it('takes a settings backup bigger than other requests may be', async () => {
+    // About 2 MB: over the 100 KB limit of every other request.
+    const big = {
+      catalogWants: Array.from({ length: 1000 }, (_, index) => ({
+        provider: 'FANSDB',
+        sceneId: `scene-${index}`,
+        title: 'x'.repeat(2000),
+      })),
+    };
+    // Read, and only then refused for want of a session.
+    await request(server).post('/api/backup/restore').send(big).expect(401);
+    await request(server).post('/api/auth/login').send(big).expect(413);
+  });
+
   it('validates the bootstrap request body', async () => {
     await request(server)
       .post('/api/auth/bootstrap')

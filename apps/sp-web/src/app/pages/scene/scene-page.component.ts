@@ -225,6 +225,8 @@ export class ScenePageComponent implements OnInit, OnDestroy {
           if (!stillOpen()) {
             return;
           }
+          // A status read from before this answer mustn't undo it.
+          this.catalogWantRequest?.unsubscribe();
           this.catalogWant.set({ ...want, wanted: false });
           this.notifications.success('Off Wanted', 'It won’t be searched for any more.');
         },
@@ -241,6 +243,8 @@ export class ScenePageComponent implements OnInit, OnDestroy {
         if (!stillOpen()) {
           return;
         }
+        // A status read from before this answer mustn't undo it.
+        this.catalogWantRequest?.unsubscribe();
         this.catalogWant.set({ ...want, wanted: true });
         this.notifications.success(
           'Added to Wanted',

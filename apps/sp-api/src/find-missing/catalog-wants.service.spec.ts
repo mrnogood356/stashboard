@@ -1,4 +1,7 @@
 import { Logger } from '@nestjs/common';
+import { plainToInstance } from 'class-transformer';
+import { validateSync } from 'class-validator';
+import { CatalogWantsBackupDto } from './catalog-wants.dto';
 import { CatalogWantsService, MAX_WANTS } from './catalog-wants.service';
 
 const NOW = new Date('2026-12-23T12:00:00Z');
@@ -16,6 +19,31 @@ function want(overrides: Record<string, unknown> = {}) {
     updatedAt: NOW,
     ...overrides,
   };
+}
+
+/** The parts of a CatalogWant where clause these tests use. */
+interface WantWhere {
+  id?: { in: string[] };
+  provider?: string;
+  sceneId?: string;
+  otherIds?: { has: string };
+  OR?: WantWhere[];
+  NOT?: WantWhere;
+}
+
+/** As the database would read one, for the clauses above. */
+function matches(
+  row: { id: string; provider: string; sceneId: string; otherIds?: string[] },
+  where: WantWhere,
+): boolean {
+  return (
+    (!where.id || where.id.in.includes(row.id)) &&
+    (where.provider === undefined || row.provider === where.provider) &&
+    (where.sceneId === undefined || row.sceneId === where.sceneId) &&
+    (!where.otherIds || (row.otherIds ?? []).includes(where.otherIds.has)) &&
+    (!where.OR || where.OR.some((part) => matches(row, part))) &&
+    (!where.NOT || !matches(row, where.NOT))
+  );
 }
 
 function setup(
@@ -54,10 +82,8 @@ function setup(
             ) ?? null,
           ),
       ),
-      findFirst: jest.fn(({ where }: { where: { sceneId: string } }) =>
-        Promise.resolve(
-          rows.find((row) => row.sceneId === where.sceneId) ?? null,
-        ),
+      findFirst: jest.fn(({ where }: { where: WantWhere }) =>
+        Promise.resolve(rows.find((row) => matches(row, where)) ?? null),
       ),
       upsert: jest.fn(
         ({ create }: { create: { provider: string; sceneId: string } }) => {
@@ -66,16 +92,10 @@ function setup(
           return Promise.resolve(row);
         },
       ),
-      deleteMany: jest.fn(
-        ({ where }: { where: { id?: { in: string[] }; sceneId?: string } }) => {
-          rows = rows.filter((row) =>
-            where.id
-              ? !where.id.in.includes(row.id)
-              : row.sceneId !== where.sceneId,
-          );
-          return Promise.resolve({ count: 1 });
-        },
-      ),
+      deleteMany: jest.fn(({ where }: { where: WantWhere }) => {
+        rows = rows.filter((row) => !matches(row, where));
+        return Promise.resolve({ count: 1 });
+      }),
     },
     librarySceneIndex: {
       findMany: jest
@@ -251,6 +271,59 @@ describe('CatalogWantsService', () => {
     expect(rows()).toEqual([]);
   });
 
+  it('finds and removes a ThePornDB scene by its number too', async () => {
+    const { service, rows } = setup({
+      rows: [
+        want({
+          provider: 'THEPORNDB',
+          sceneId: 'uuid-1',
+          otherIds: ['11789276'],
+        }),
+      ],
+    });
+
+    await expect(
+      service.status('THEPORNDB', '11789276'),
+    ).resolves.toMatchObject({
+      wanted: true,
+    });
+    // Another catalog's scene with that id isn't this one.
+    await expect(service.status('FANSDB', '11789276')).resolves.toMatchObject({
+      wanted: false,
+    });
+    await service.remove('THEPORNDB', '11789276');
+    expect(rows()).toEqual([]);
+  });
+
+  it('keeps details only as long as a backup takes them', async () => {
+    const { service, stashdb, rows } = setup();
+    stashdb.getSceneById.mockResolvedValueOnce({
+      id: 'f1',
+      otherIds: ['f1', 'a', 'b', 'c', 'x'.repeat(65)],
+      title: 'T'.repeat(400),
+      imageUrl: `http://img/${'p'.repeat(1000)}`,
+      studioName: 'S'.repeat(300),
+      releaseDate: '2026-01-01',
+    } as never);
+
+    await service.add('FANSDB', 'f1');
+
+    expect(rows()[0]).toMatchObject({
+      otherIds: ['a', 'b'],
+      title: 'T'.repeat(300),
+      // Cut short it wouldn't load.
+      imageUrl: null,
+      studioName: 'S'.repeat(200),
+      releaseDate: '2026-01-01',
+    });
+    // So what's kept backs up and restores.
+    const backup = plainToInstance(
+      CatalogWantsBackupDto,
+      await service.exportForBackup(),
+    );
+    expect(validateSync(backup)).toEqual([]);
+  });
+
   it('backs up the list, and restores it as the backup has it', async () => {
     const { service, prisma } = setup({ rows: [want()] });
     await expect(service.exportForBackup()).resolves.toEqual({
@@ -377,7 +450,7 @@ describe('CatalogWantsService', () => {
     const { service, prisma } = setup();
     prisma.catalogWant.count.mockResolvedValue(20_000);
     await expect(service.add('FANSDB', 'f1')).rejects.toThrow(
-      'Wanted holds up to 20,000 scenes',
+      'Wanted holds up to 5,000 scenes',
     );
   });
 

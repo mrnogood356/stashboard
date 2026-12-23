@@ -71,7 +71,55 @@ export interface FindMissingSwitch {
 }
 
 /** The most kept: what a settings backup accepts (CatalogWantsBackupDto). */
-export const MAX_WANTS = 20_000;
+export const MAX_WANTS = 5_000;
+
+/**
+ * The longest each part of one is kept, as a backup accepts it
+ * (CatalogWantBackupItemDto): what's stored always restores, and the most
+ * a backup holds fits the restore's body limit (BACKUP_BODY_LIMIT).
+ */
+export const WANT_LIMITS = {
+  sceneId: 64,
+  otherIds: 2,
+  title: 300,
+  imageUrl: 1000,
+  studioName: 200,
+  releaseDate: 32,
+} as const;
+
+/** One's catalog details, cut to what a backup accepts. */
+export function wantDetails(scene: {
+  sceneId: string;
+  otherIds?: string[] | null;
+  title?: string | null;
+  imageUrl?: string | null;
+  studioName?: string | null;
+  releaseDate?: string | null;
+}) {
+  const cut = (value: string | null | undefined, max: number) =>
+    value?.trim() ? value.trim().slice(0, max) : null;
+  const imageUrl = scene.imageUrl?.trim() || null;
+  return {
+    otherIds: [
+      ...new Set(
+        (scene.otherIds ?? [])
+          .map((other) => other.trim())
+          .filter(
+            (other) =>
+              other &&
+              other !== scene.sceneId &&
+              other.length <= WANT_LIMITS.sceneId,
+          ),
+      ),
+    ].slice(0, WANT_LIMITS.otherIds),
+    title: cut(scene.title, WANT_LIMITS.title),
+    // Cut short it wouldn't load: left out instead.
+    imageUrl:
+      imageUrl && imageUrl.length <= WANT_LIMITS.imageUrl ? imageUrl : null,
+    studioName: cut(scene.studioName, WANT_LIMITS.studioName),
+    releaseDate: cut(scene.releaseDate, WANT_LIMITS.releaseDate),
+  };
+}
 
 /**
  * Scenes wanted from a catalog Whisparr doesn't know (FansDB, ThePornDB,
@@ -110,8 +158,9 @@ export class CatalogWantsService {
   ): Promise<CatalogWantStatusDto> {
     const key = await this.wantableProvider(provider);
     const id = this.sceneIdOf(sceneId);
-    const row = await this.prisma.catalogWant.findUnique({
-      where: { provider_sceneId: { provider: key, sceneId: id } },
+    // By its own id or another it goes by (ThePornDB's number).
+    const row = await this.prisma.catalogWant.findFirst({
+      where: { provider: key, ...byAnyId(id) },
       select: { id: true },
     });
     return { wanted: row !== null, blockedBy: await this.blockedBy() };
@@ -137,13 +186,10 @@ export class CatalogWantsService {
         `${getCatalogProviderLabel(key)} doesn’t have that scene.`,
       );
     }
-    const data = {
-      otherIds: (scene.otherIds ?? []).filter((other) => other !== scene.id),
-      title: scene.title?.trim() || null,
-      imageUrl: scene.imageUrl ?? null,
-      studioName: scene.studioName ?? null,
-      releaseDate: scene.releaseDate ?? null,
-    };
+    if (scene.id.length > WANT_LIMITS.sceneId) {
+      throw new BadRequestException('That scene id is too long to keep.');
+    }
+    const data = wantDetails({ ...scene, sceneId: scene.id });
     // One add at a time from the count to the write: two at once can't
     // both slip past the limit.
     const row = await this.oneAtATime(async () => {
@@ -173,8 +219,9 @@ export class CatalogWantsService {
   async remove(provider: string, sceneId: string): Promise<void> {
     // Any catalog's: one stays removable whatever the instance's catalog is now.
     const key = knownProvider(provider);
+    // By its own id or another it goes by (ThePornDB's number).
     await this.prisma.catalogWant.deleteMany({
-      where: { provider: key, sceneId: this.sceneIdOf(sceneId) },
+      where: { provider: key, ...byAnyId(this.sceneIdOf(sceneId)) },
     });
   }
 
@@ -294,15 +341,7 @@ export class CatalogWantsService {
           },
         }),
         ...items.map((item) => {
-          const data = {
-            otherIds: (item.otherIds ?? [])
-              .map((other) => other.trim())
-              .filter((other) => other && other !== item.sceneId),
-            title: item.title ?? null,
-            imageUrl: item.imageUrl ?? null,
-            studioName: item.studioName ?? null,
-            releaseDate: item.releaseDate ?? null,
-          };
+          const data = wantDetails(item);
           return this.prisma.catalogWant.upsert({
             where: {
               provider_sceneId: {
@@ -436,4 +475,9 @@ function knownProvider(value: string): CatalogProviderKey {
     throw new BadRequestException(`“${value}” isn’t a catalog.`);
   }
   return key as CatalogProviderKey;
+}
+
+/** A want by its own id or one of the others it goes by. */
+function byAnyId(id: string) {
+  return { OR: [{ sceneId: id }, { otherIds: { has: id } }] };
 }

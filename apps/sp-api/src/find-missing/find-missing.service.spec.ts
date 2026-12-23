@@ -315,6 +315,57 @@ describe('FindMissingService', () => {
     expect(downloads.grabRelease).not.toHaveBeenCalled();
   });
 
+  it('won’t send a listed match for a scene taken off Wanted while it was searched', async () => {
+    const { service, prisma, downloads, wants } = setup({
+      wants: [{ provider: 'FANSDB', sceneId: 'f1', title: 'Fans Scene' }],
+      attempts: [
+        {
+          sceneId: 'f1',
+          title: 'Fans Scene',
+          outcome: 'found',
+          releaseTitle: 'Studio.Beach.House.1080p',
+          skippedTitles: [],
+          misses: 0,
+          retryAfter: new Date(NOW + 1_000),
+        },
+      ],
+    });
+    prisma.sceneIndex.findMany.mockResolvedValue([]);
+    downloads.searchReleases.mockImplementationOnce(() => {
+      // Removed from Wanted while this search runs.
+      wants.wanted.mockResolvedValue([]);
+      return Promise.resolve({
+        releases: [release()],
+        queries: ['beach house'],
+      });
+    });
+
+    await expect(service.grab('f1')).rejects.toThrow('isn’t wanted any more');
+    expect(downloads.grabRelease).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing by itself for a scene taken off Wanted while it was searched', async () => {
+    const { service, prisma, downloads, wants, attempts } = setup({
+      settings: { autoGrab: true },
+      wants: [{ provider: 'FANSDB', sceneId: 'f1', title: 'Fans Scene' }],
+    });
+    prisma.sceneIndex.findMany.mockResolvedValue([]);
+    downloads.searchReleases.mockImplementationOnce(() => {
+      wants.wanted.mockResolvedValue([]);
+      return Promise.resolve({
+        releases: [release()],
+        queries: ['beach house'],
+      });
+    });
+
+    await service.tick(false);
+
+    expect(downloads.searchReleases).toHaveBeenCalledWith('f1', 'FANSDB');
+    expect(downloads.grabRelease).not.toHaveBeenCalled();
+    // Not a failed search either.
+    expect(attempts.get('f1')?.outcome).not.toBe('failed');
+  });
+
   it('names the catalog of a FansDB scene’s listed match, for its link', async () => {
     const { service, prisma } = setup({
       wants: [{ provider: 'FANSDB', sceneId: 'f1', title: 'Fans Scene' }],

@@ -168,6 +168,7 @@
               <a
                 class="thumb"
                 [routerLink]="['/scene', scene.sceneId]"
+                [queryParams]="scene.provider ? { provider: scene.provider } : null"
                 [attr.aria-label]="'Open ' + scene.title"
               >
                 @if (scene.imageUrl) {

@@ -391,6 +391,30 @@ describe('ScenePageComponent', () => {
     expect(button.textContent).toContain('Add to Wanted');
   });
 
+  it('keeps an add’s answer over a Wanted check read before it', async () => {
+    const scene = buildScene({ source: 'FANSDB', requestable: false });
+    const { fixture, catalogWants } = await renderScene(scene, true);
+    const root = fixture.nativeElement as HTMLElement;
+    const adding = new Subject<unknown>();
+    catalogWants.add.mockReturnValue(adding);
+    (root.querySelector('[data-testid="catalog-want"]') as HTMLButtonElement).click();
+
+    // The scene is read again meanwhile: its check goes out before the add lands.
+    const checking = new Subject<CatalogWantStatus>();
+    catalogWants.status.mockReturnValue(checking);
+    (
+      fixture.componentInstance as unknown as { loadCatalogWant(scene: SceneDetails): void }
+    ).loadCatalogWant(scene);
+    adding.next({});
+    adding.complete();
+    checking.next({ wanted: false, blockedBy: null });
+    fixture.detectChanges();
+
+    expect(root.querySelector('[data-testid="catalog-want"]')?.textContent).toContain(
+      'Remove from Wanted',
+    );
+  });
+
   it('says what to set up before a ThePornDB scene can be added to Wanted', async () => {
     const scene = buildScene({ source: 'THEPORNDB', requestable: false });
     const { fixture } = await renderScene(

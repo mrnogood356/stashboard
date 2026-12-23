@@ -80,6 +80,15 @@ const GRAB_BATCH = 200;
 /** Read at most this many for one Show more page before handing back. */
 const GRAB_SCAN_LIMIT = 5000;
 
+/** The scene isn't wanted any more, so nothing was sent. */
+class NoLongerWanted extends ConflictException {
+  constructor() {
+    super(
+      'It isn’t wanted any more (it may be in your library now), so nothing was sent.',
+    );
+  }
+}
+
 /** A grab that was sent, but whose record couldn't be written. */
 class GrabbedButNotNoted extends Error {}
 
@@ -393,11 +402,7 @@ export class FindMissingService {
       }
       // Listed a while ago, maybe: one in the library since (or no longer
       // wanted) isn't sent, whichever catalog it's from.
-      if (!(await this.wantedIds()).includes(sceneId)) {
-        throw new ConflictException(
-          'It isn’t wanted any more (it may be in your library now), so nothing was sent.',
-        );
-      }
+      await this.stillWanted(sceneId);
       const provider =
         (await this.wants.providerOf(sceneId)) ??
         (await this.catalog.getInstanceCatalogProvider()).providerKey;
@@ -594,7 +599,6 @@ export class FindMissingService {
         const wait = waitAfterMisses(misses + 1);
         await this.note(scene.sceneId, {
           ...kept,
-          ...kept,
           title: scene.title,
           outcome: 'none-found',
           detail:
@@ -608,7 +612,6 @@ export class FindMissingService {
       }
       if (!settings.autoGrab) {
         await this.note(scene.sceneId, {
-          ...kept,
           ...kept,
           title: scene.title,
           outcome: 'found',
@@ -626,6 +629,14 @@ export class FindMissingService {
     } catch (error) {
       if (error instanceof GrabbedButNotNoted) {
         throw error;
+      }
+      // Taken off Wanted (or in the library now) while it was searched:
+      // nothing sent, and it's not searched again.
+      if (error instanceof NoLongerWanted) {
+        this.logger.log(
+          `Find missing: ${scene.title} isn’t wanted any more; nothing sent.`,
+        );
+        return;
       }
       await this.note(scene.sceneId, {
         ...kept,
@@ -647,6 +658,9 @@ export class FindMissingService {
     >['providerKey'],
     kept: { provider?: string } = {},
   ): Promise<void> {
+    // Read again right before it's sent: it may have been taken off Wanted
+    // (or come into the library) while its search ran.
+    await this.stillWanted(sceneId);
     const sent = await this.downloads.grabRelease(
       sceneId,
       {
@@ -792,6 +806,13 @@ export class FindMissingService {
   }
 
   /** Wanted scenes not yet downloading or in the library, oldest request first. */
+  /** Throws NoLongerWanted unless the scene is still wanted. */
+  private async stillWanted(sceneId: string): Promise<void> {
+    if (!(await this.wantedIds()).includes(sceneId)) {
+      throw new NoLongerWanted();
+    }
+  }
+
   private async wantedIds(): Promise<string[]> {
     const [rows, others] = await Promise.all([
       this.prisma.sceneIndex.findMany({

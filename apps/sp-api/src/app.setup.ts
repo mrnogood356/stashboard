@@ -1,7 +1,12 @@
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import compression from 'compression';
-import type { RequestHandler, Request, Response } from 'express';
+import {
+  json,
+  type RequestHandler,
+  type Request,
+  type Response,
+} from 'express';
 import helmet from 'helmet';
 import { httpRequestLogger } from './logging/http-request-logger';
 import {
@@ -31,6 +36,18 @@ export function configureApp(app: NestExpressApplication): void {
   app.use(securityHeaders());
   app.use(refuseCrossSiteWrites());
 
+  // A settings backup is one JSON body, bigger than the 100 KB every other
+  // request is held to. Parsed here, after the cross-site check and before
+  // Nest's own parser, which then skips it. Not named jsonParser: Nest
+  // leaves its own out when it finds one by that name.
+  const parseBackup = json({ limit: BACKUP_BODY_LIMIT });
+  app.use(
+    '/api/backup/restore',
+    function backupBodyParser(req: Request, res: Response, next: () => void) {
+      parseBackup(req, res, next);
+    },
+  );
+
   // Lets browse pages pick a secondary catalog provider per request.
   app.use((req: Request, _res: Response, next: () => void) => {
     runWithRequestedCatalogProvider(
@@ -47,6 +64,13 @@ export function configureApp(app: NestExpressApplication): void {
     }),
   );
 }
+
+/**
+ * The most a settings backup can be: the 5,000 scenes wanted from other
+ * catalogs (MAX_WANTS) at their longest are about 10 MB, with room for
+ * the rest of the settings.
+ */
+export const BACKUP_BODY_LIMIT = '32mb';
 
 /** Methods that only read; anything else changes something. */
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
