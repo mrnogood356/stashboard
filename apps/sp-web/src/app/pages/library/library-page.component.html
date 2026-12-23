@@ -266,8 +266,8 @@
       </div>
     </section>
   } @else {
-    <section class="grid" [class.one-column]="oneColumn()">
-      @for (item of items(); track item.id) {
+    <section class="grid" [class.one-column]="oneColumn()" [class.posters]="showsPosters()">
+      @for (item of cards(); track item.id) {
         <div class="pick-cell" [class.picked]="selecting() && isPicked(item.id)">
           <app-scene-card
             [item]="item"
@@ -275,6 +275,7 @@
             [sceneQueryParams]="{ returnTo: currentRouteUrl() }"
             studioBadgeRoute="library"
             [playSceneId]="item.id"
+            [previews]="!showsPosters()"
             [playQueryParams]="{ returnTo: currentRouteUrl() }"
             [menuActions]="selecting() ? [] : cardActions(item.id)"
             (menuAction)="onCardAction(item.id, $event)"

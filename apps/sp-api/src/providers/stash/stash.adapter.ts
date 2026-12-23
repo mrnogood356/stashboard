@@ -69,7 +69,7 @@ export class StashAdapter extends StashLibraryToolsApi {
   /** What each Stash can do, by its version; read again every 10 minutes. */
   private readonly features = new Map<
     string,
-    { at: number; productionDate: boolean }
+    { at: number; productionDate: boolean; groups: boolean }
   >();
 
   /**
@@ -79,9 +79,24 @@ export class StashAdapter extends StashLibraryToolsApi {
   async supportsProductionDate(
     config: StashAdapterBaseConfig,
   ): Promise<boolean> {
+    return (await this.featuresOf(config))?.productionDate ?? false;
+  }
+
+  /**
+   * Whether this Stash has groups on scenes (0.27 and later, where movies
+   * became groups). Asked for only when there, as with Production Date.
+   */
+  async supportsGroups(config: StashAdapterBaseConfig): Promise<boolean> {
+    return (await this.featuresOf(config))?.groups ?? false;
+  }
+
+  /** What this Stash can do, by its version; null when its version isn't known. */
+  private async featuresOf(
+    config: StashAdapterBaseConfig,
+  ): Promise<{ productionDate: boolean; groups: boolean } | null> {
     const cached = this.features.get(config.baseUrl);
     if (cached && Date.now() - cached.at < 10 * 60_000) {
-      return cached.productionDate;
+      return cached;
     }
     let version: string | null;
     try {
@@ -89,11 +104,15 @@ export class StashAdapter extends StashLibraryToolsApi {
     } catch {
       // Not known this time: not asked for, and not remembered, so the next
       // request asks Stash again.
-      return false;
+      return null;
     }
-    const productionDate = stashVersionAtLeast(version, 0, 32);
-    this.features.set(config.baseUrl, { at: Date.now(), productionDate });
-    return productionDate;
+    const known = {
+      at: Date.now(),
+      productionDate: stashVersionAtLeast(version, 0, 32),
+      groups: stashVersionAtLeast(version, 0, 27),
+    };
+    this.features.set(config.baseUrl, known);
+    return known;
   }
 
   async probeConnection(config: StashAdapterBaseConfig): Promise<void> {
@@ -1494,7 +1513,10 @@ export class StashAdapter extends StashLibraryToolsApi {
     const page = this.normalizePositiveInteger(pageConfig.page, 1);
     const perPage = this.normalizePositiveInteger(pageConfig.perPage, 100);
 
-    const productionDate = await this.supportsProductionDate(config);
+    const [productionDate, groups] = await Promise.all([
+      this.supportsProductionDate(config),
+      this.supportsGroups(config),
+    ]);
     const query = `
       query FindScenes($filter: FindFilterType) {
         findScenes(filter: $filter) {
@@ -1505,6 +1527,7 @@ export class StashAdapter extends StashLibraryToolsApi {
             details
             date
             ${productionDate ? 'production_date' : ''}
+            ${groups ? 'groups { group { id front_image_path } }' : ''}
             created_at
             updated_at
             stash_ids {
@@ -1769,6 +1792,32 @@ export class StashAdapter extends StashLibraryToolsApi {
     return this.fetchProtectedAsset(config, screenshotUrl);
   }
 
+  /** A group's (movie's) front cover, for its poster. */
+  async openGroupFrontImage(
+    groupId: string,
+    config: StashAdapterBaseConfig,
+  ): Promise<StashProtectedAssetResponse | null> {
+    const normalizedGroupId = this.normalizeEntityId(groupId);
+    if (!normalizedGroupId) {
+      return null;
+    }
+    const payload = await this.executeQuery(
+      config,
+      `query FindGroup($id: ID!) { findGroup(id: $id) { id front_image_path } }`,
+      { id: normalizedGroupId },
+    );
+    const imageUrl = this.parseAssetUrl(
+      (
+        payload.data as
+          { findGroup?: { front_image_path?: unknown } | null } | undefined
+      )?.findGroup?.front_image_path,
+    );
+    if (!imageUrl) {
+      return null;
+    }
+    return this.fetchProtectedAsset(config, imageUrl);
+  }
+
   async openStudioLogo(
     studioId: string,
     config: StashAdapterBaseConfig,
@@ -1967,6 +2016,9 @@ export class StashAdapter extends StashLibraryToolsApi {
       duration,
       ...this.pickFirstSize(scene.files ?? []),
       filePath: this.normalizeOptionalString(scene.files?.[0]?.path) ?? null,
+      // Not asked (a Stash before groups): left out, so the library index
+      // keeps the poster it has rather than clearing it.
+      ...('groups' in scene ? this.posterOf(scene.groups) : {}),
       viewUrl: this.resolveSceneViewUrl(baseUrl, id),
       createdAt: this.parseOptionalDate(scene.created_at),
       updatedAt: this.parseOptionalDate(scene.updated_at),
@@ -1978,6 +2030,24 @@ export class StashAdapter extends StashLibraryToolsApi {
         ? scene.tags.some((tag) => tag?.favorite === true)
         : false,
     };
+  }
+
+  /**
+   * A movie's poster: the front cover of the first of the scene's groups
+   * that has one (Stash's stand-in picture doesn't count).
+   */
+  private posterOf(groups: StashLocalSceneRecord['groups']): {
+    posterGroupId: string | null;
+    posterUrl: string | null;
+  } {
+    for (const entry of Array.isArray(groups) ? groups : []) {
+      const id = this.normalizeOptionalString(entry?.group?.id);
+      const url = this.parseAssetUrl(entry?.group?.front_image_path);
+      if (id && url && stashImageVersion(url, { realOnly: true })) {
+        return { posterGroupId: id, posterUrl: url };
+      }
+    }
+    return { posterGroupId: null, posterUrl: null };
   }
 
   private toSceneMatch(

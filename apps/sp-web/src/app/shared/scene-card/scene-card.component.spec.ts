@@ -289,7 +289,7 @@ describe('SceneCardComponent', () => {
   });
 
   describe('with Settings → Playback', () => {
-    async function renderLibraryCard(playback: boolean, previews: boolean) {
+    async function renderLibraryCard(playback: boolean, previews: boolean, poster = false) {
       await TestBed.configureTestingModule({
         imports: [SceneCardComponent],
         providers: [
@@ -307,6 +307,7 @@ describe('SceneCardComponent', () => {
       fixture.componentInstance.item = buildSceneCardItem({ id: '42' });
       fixture.componentInstance.playSceneId = '42';
       fixture.componentInstance.primaryLinkMode = 'watch';
+      fixture.componentInstance.previews = !poster;
       fixture.detectChanges();
       const shell = fixture.debugElement.query(By.directive(SceneCardShellComponent))
         .componentInstance as SceneCardShellComponent;
@@ -318,6 +319,12 @@ describe('SceneCardComponent', () => {
       expect(fixture.nativeElement.querySelector('.play-button')).not.toBeNull();
       expect(shell.previewUrl).toBe('/api/playback/scenes/42/preview');
       expect(shell.primaryLink?.ariaLabel).toBe('Play Scene Title');
+    });
+
+    it('plays no preview clip over a movie’s poster, and keeps Play', async () => {
+      const { fixture, shell } = await renderLibraryCard(true, true, true);
+      expect(fixture.nativeElement.querySelector('.play-button')).not.toBeNull();
+      expect(shell.previewUrl).toBeNull();
     });
 
     it('drops only the preview clip when card previews are off', async () => {

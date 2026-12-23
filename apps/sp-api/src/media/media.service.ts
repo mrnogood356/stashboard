@@ -60,6 +60,40 @@ export class MediaService {
     return asset;
   }
 
+  /** A group's (movie's) front cover, resized for a card when `width` is given. */
+  async getStashGroupFront(
+    groupId: string,
+    width: number | null = null,
+    version: string | null = null,
+  ): Promise<StashProtectedAssetResponse> {
+    const config = await this.getStashConfig();
+    const id = versioned(groupId, version);
+    const loadOriginal = () =>
+      this.withCache(config, 'group-front', id, () =>
+        this.stashAdapter.openGroupFrontImage(groupId, config),
+      );
+    const asset = width
+      ? await this.withCache(config, `group-front-w${width}`, id, async () => {
+          const original = await loadOriginal();
+          if (!original) {
+            return null;
+          }
+          const resized = await resizeToWebp(original.body, width);
+          return resized
+            ? {
+                ...original,
+                body: resized.body,
+                contentType: resized.contentType,
+              }
+            : original;
+        })
+      : await loadOriginal();
+    if (!asset) {
+      throw new NotFoundException('Stash media asset not found.');
+    }
+    return asset;
+  }
+
   async getStashStudioLogo(
     studioId: string,
     version: string | null = null,

@@ -54,6 +54,22 @@ export class MediaController {
     this.writeAssetResponse(asset, response);
   }
 
+  @Get('stash/groups/:groupId/front')
+  async getStashGroupFront(
+    @Param('groupId') groupId: string,
+    @Query('w') width: string | undefined,
+    @Query('v') version: string | undefined,
+    @Res() response: Response,
+  ): Promise<void> {
+    const imageVersion = normalizeImageVersion(version);
+    const asset = await this.mediaService.getStashGroupFront(
+      groupId,
+      normalizeThumbnailWidth(width),
+      imageVersion,
+    );
+    this.writeAssetResponse(asset, response, imageVersion);
+  }
+
   @Get('stash/studios/:studioId/logo')
   async getStashStudioLogo(
     @Param('studioId') studioId: string,

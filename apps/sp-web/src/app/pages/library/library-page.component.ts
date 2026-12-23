@@ -700,6 +700,23 @@ export class LibraryPageComponent implements OnInit, AfterViewInit, OnDestroy {
     });
   }
 
+  /** Movies are shown as posters, like a shelf of DVDs, not as scenes. */
+  protected readonly showsPosters = computed(() => this.kind() === 'MOVIES');
+
+  /**
+   * The cards shown: a movie's picture is its poster (the Stash group's
+   * front cover), or its own screenshot until the poster is there.
+   */
+  protected readonly cards = computed(() =>
+    this.showsPosters()
+      ? this.items().map((item) =>
+          item.posterUrl
+            ? { ...item, imageUrl: item.posterUrl, cardImageUrl: item.posterUrl }
+            : item,
+        )
+      : this.items(),
+  );
+
   /** Movies, while Whisparr has none: nothing can be told to be a movie. */
   protected readonly noMovieFolder = computed(
     () => this.kind() === 'MOVIES' && this.movieFolder() === null,

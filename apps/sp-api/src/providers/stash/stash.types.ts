@@ -98,6 +98,12 @@ export interface StashLocalLibrarySceneItem {
   height: number | null;
   /** The main file, as Stash sees it. */
   filePath?: string | null;
+  /**
+   * The group (movie) whose front cover is its poster, and that cover: null
+   * when it has none, undefined when Stash wasn't asked (before groups).
+   */
+  posterGroupId?: string | null;
+  posterUrl?: string | null;
   viewUrl: string;
   createdAt: Date | null;
   updatedAt: Date | null;
@@ -419,6 +425,9 @@ export interface StashLocalSceneRecord {
   paths?: {
     screenshot?: unknown;
   } | null;
+  groups?: Array<{
+    group?: { id?: unknown; front_image_path?: unknown } | null;
+  } | null> | null;
   studio?: {
     id?: unknown;
     name?: unknown;
