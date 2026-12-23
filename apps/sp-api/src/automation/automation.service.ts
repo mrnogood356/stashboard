@@ -693,6 +693,13 @@ export class AutomationService
           );
         }
         left = result.left;
+        // Named by the organizer: Stash showed them, so they're no longer
+        // waiting to be told apart from movies.
+        for (const id of sceneIds) {
+          if (!left.includes(id)) {
+            this.unclassified.delete(id);
+          }
+        }
       } catch (error) {
         this.logger.warn(`Matching new scenes failed: ${messageOf(error)}`);
         steps.push(`matching skipped (${messageOf(error)})`);

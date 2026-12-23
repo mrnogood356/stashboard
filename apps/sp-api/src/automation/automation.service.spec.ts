@@ -672,6 +672,43 @@ describe('AutomationService', () => {
     );
   });
 
+  it('stops retrying a scene it couldn’t check once the organizer has named it', async () => {
+    prisma.requestSettings.findUnique.mockResolvedValue({
+      movieRootFolderPath: '/data/movies',
+    });
+    const getOrganizerScene = jest.fn((_config, id: string) =>
+      id === '41'
+        ? Promise.reject(new Error('Stash is busy'))
+        : Promise.resolve({ id, files: [{ path: '/data/scenes/b.mp4' }] }),
+    );
+    Object.assign(stash, { getOrganizerScene });
+    const organizer = {
+      identifyNewScenes: jest
+        .fn()
+        .mockResolvedValueOnce({ linked: [], matched: [], left: ['41', '42'] })
+        .mockResolvedValue({ linked: ['41'], matched: [], left: [] }),
+      afterImport: jest.fn().mockResolvedValue(0),
+    };
+    const scoped = new AutomationService(
+      prisma as unknown as PrismaService,
+      stash as unknown as StashAdapter,
+      indexing as unknown as IndexingService,
+      organizer as unknown as OrganizerService,
+    );
+    scoped.sleep = () => Promise.resolve();
+
+    // First run: 41 couldn't be looked at, so it's kept for later.
+    await scoped.run('manual');
+    // Second run: the organizer names it.
+    stash.findLocalScenes.mockResolvedValue({ total: 0, items: [] });
+    await scoped.run('manual');
+    expect(organizer.identifyNewScenes).toHaveBeenLastCalledWith(['41']);
+    // Third run: nothing is waiting any more.
+    organizer.identifyNewScenes.mockClear();
+    await scoped.run('manual');
+    expect(organizer.identifyNewScenes).not.toHaveBeenCalled();
+  });
+
   it('skips Stash’s Identify when every new scene is already named', async () => {
     const organizer = {
       identifyNewScenes: jest
