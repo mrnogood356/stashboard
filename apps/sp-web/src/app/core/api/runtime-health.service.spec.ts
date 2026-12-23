@@ -1,4 +1,5 @@
 import { signal } from '@angular/core';
+import { CatalogWantsApiService } from './catalog-wants.service';
 import { SuggestionsApiService } from './suggestions.service';
 import { HttpClient } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
@@ -259,6 +260,8 @@ describe('RuntimeHealthService', () => {
           provide: DownloadHandoffApiService,
           useValue: { processing: vi.fn(() => of({ handoffs: [], recentHandoffs: [] })) },
         },
+        // The Wanted page's list of scenes from other catalogs: none here.
+        { provide: CatalogWantsApiService, useValue: { list: () => of([]) } },
         {
           provide: AuthService,
           useValue: authService,

@@ -203,6 +203,27 @@
                 </button>
               }
 
+              @if (catalogWantButton(scene); as want) {
+                <button
+                  pButton
+                  type="button"
+                  class="hero-action-button scene-primary-request catalog-want-button"
+                  [class.on]="want.wanted"
+                  [disabled]="catalogWantBusy()"
+                  [attr.aria-pressed]="want.wanted"
+                  data-testid="catalog-want"
+                  (click)="toggleCatalogWant(scene)"
+                >
+                  <i
+                    class="pi"
+                    [class.pi-check]="want.wanted"
+                    [class.pi-download]="!want.wanted"
+                    aria-hidden="true"
+                  ></i>
+                  <span>{{ want.wanted ? 'Remove from Wanted' : 'Add to Wanted' }}</span>
+                </button>
+              }
+
               @if (hasStashCopy(scene)) {
                 @if (hasMultipleStashCopies(scene)) {
                   <div class="stash-copy-selector">
@@ -296,6 +317,12 @@
                 >Open it there</a
               >
               to add it to Wanted.
+            </p>
+          }
+
+          @if (catalogWantNote(scene); as note) {
+            <p class="hero-action-helper catalog-want-note" data-testid="catalog-want-note">
+              {{ note }}
             </p>
           }
 

@@ -1,3 +1,4 @@
+import { CatalogWantsComponent } from './catalog-wants/catalog-wants.component';
 import {
   FilterChipComponent,
   FilterPanelDirective,
@@ -118,6 +119,7 @@ interface AcquisitionPageAlert {
 @Component({
   selector: 'app-acquisition-page',
   imports: [
+    CatalogWantsComponent,
     FilterChipComponent,
     FilterPanelDirective,
     FilterOptionsComponent,

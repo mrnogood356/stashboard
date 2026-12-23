@@ -4,6 +4,10 @@ import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angul
 import { BehaviorSubject, Subject, of } from 'rxjs';
 import { DiscoverService } from '../../core/api/discover.service';
 import { ReleasesApiService } from '../../core/api/releases.service';
+import {
+  CatalogWantsApiService,
+  type CatalogWantStatus,
+} from '../../core/api/catalog-wants.service';
 import { DiagnosticsApiService } from '../../core/api/diagnostics.service';
 import { SceneTimeline, TimelineApiService } from '../../core/api/timeline.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
@@ -40,7 +44,13 @@ describe('ScenePageComponent', () => {
     scene: SceneDetails,
     prowlarrConfigured = false,
     query: Record<string, string> = {},
+    wantStatus: CatalogWantStatus = { wanted: false, blockedBy: null },
   ) {
+    const catalogWants = {
+      status: vi.fn().mockReturnValue(of(wantStatus)),
+      add: vi.fn().mockReturnValue(of({})),
+      remove: vi.fn().mockReturnValue(of(undefined)),
+    };
     const discoverService = {
       getSceneDetails: vi.fn().mockReturnValue(of(scene)),
     };
@@ -103,6 +113,7 @@ describe('ScenePageComponent', () => {
           useValue: discoverService,
         },
         { provide: ReleasesApiService, useValue: releasesApi },
+        { provide: CatalogWantsApiService, useValue: catalogWants },
         { provide: DiagnosticsApiService, useValue: diagnosticsApi },
         { provide: TimelineApiService, useValue: timelineApi },
         {
@@ -125,7 +136,7 @@ describe('ScenePageComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
 
-    return { fixture, discoverService, releasesApi, diagnosticsApi, timelineApi };
+    return { fixture, discoverService, releasesApi, diagnosticsApi, timelineApi, catalogWants };
   }
 
   afterEach(() => {
@@ -355,6 +366,63 @@ describe('ScenePageComponent', () => {
 
     expect(releasesApi.searchProwlarr).toHaveBeenCalledWith('scene-1', 'FANSDB', '');
     expect(root.textContent).toContain('Find downloads');
+  });
+
+  it('adds a FansDB scene with no StashDB twin to Stashboard’s own Wanted, and takes it off again', async () => {
+    const scene = buildScene({ source: 'FANSDB', requestable: false });
+    const { fixture, catalogWants } = await renderScene(scene, true);
+    const root = fixture.nativeElement as HTMLElement;
+
+    expect(catalogWants.status).toHaveBeenCalledWith('FANSDB', 'scene-1');
+    const button = root.querySelector('[data-testid="catalog-want"]') as HTMLButtonElement;
+    expect(button.textContent).toContain('Add to Wanted');
+
+    button.click();
+    fixture.detectChanges();
+    expect(catalogWants.add).toHaveBeenCalledWith('FANSDB', 'scene-1');
+    expect(button.textContent).toContain('Remove from Wanted');
+    expect(root.querySelector('[data-testid="catalog-want-note"]')?.textContent).toContain(
+      'Find missing searches Prowlarr for it',
+    );
+
+    button.click();
+    fixture.detectChanges();
+    expect(catalogWants.remove).toHaveBeenCalledWith('FANSDB', 'scene-1');
+    expect(button.textContent).toContain('Add to Wanted');
+  });
+
+  it('says what to set up before a ThePornDB scene can be added to Wanted', async () => {
+    const scene = buildScene({ source: 'THEPORNDB', requestable: false });
+    const { fixture } = await renderScene(
+      scene,
+      true,
+      {},
+      {
+        wanted: false,
+        blockedBy: 'Turn on Find missing in Tools first: it’s what searches for these.',
+      },
+    );
+    const root = fixture.nativeElement as HTMLElement;
+
+    expect(root.querySelector('[data-testid="catalog-want"]')).toBeNull();
+    expect(root.querySelector('[data-testid="catalog-want-note"]')?.textContent).toContain(
+      'Turn on Find missing in Tools first',
+    );
+    // Find downloads is still there for a one-off search.
+    expect(root.querySelector('.find-downloads-button')).not.toBeNull();
+  });
+
+  it('sends a scene with a StashDB twin there, not to Stashboard’s Wanted', async () => {
+    const scene = buildScene({
+      source: 'FANSDB',
+      requestable: false,
+      stashdbSceneId: '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b',
+    });
+    const { fixture, catalogWants } = await renderScene(scene, true);
+    expect(catalogWants.status).not.toHaveBeenCalled();
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelector('[data-testid="catalog-want"]'),
+    ).toBeNull();
   });
 
   it('links a JAVStash scene to the same scene on StashDB, to add it to Wanted', async () => {

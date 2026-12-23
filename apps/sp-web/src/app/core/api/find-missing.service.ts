@@ -82,6 +82,8 @@ export interface FindMissingPicture {
   imageUrl: string | null;
   studio: string | null;
   releaseDate: string | null;
+  /** The catalog it's from, when not the instance's (wanted from FansDB, say). */
+  provider?: string;
 }
 
 /**

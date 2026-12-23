@@ -157,7 +157,12 @@
               <span class="eyebrow"
                 ><i class="pi pi-spin pi-spinner" aria-hidden="true"></i> Searching now</span
               >
-              <a class="scene-title" [routerLink]="['/scene', now.sceneId]">{{ now.title }}</a>
+              <a
+                class="scene-title"
+                [routerLink]="['/scene', now.sceneId]"
+                [queryParams]="sceneQuery(now.sceneId)"
+                >{{ now.title }}</a
+              >
               @if (now.studio) {
                 <span class="muted small">{{ now.studio }}</span>
               }
@@ -221,9 +226,12 @@
                 <ng-container *ngTemplateOutlet="thumb; context: { $implicit: row }" />
                 <div class="scene-copy">
                   <div class="scene-head">
-                    <a class="scene-title" [routerLink]="['/scene', row.sceneId]">{{
-                      row.title
-                    }}</a>
+                    <a
+                      class="scene-title"
+                      [routerLink]="['/scene', row.sceneId]"
+                      [queryParams]="sceneQuery(row.sceneId)"
+                      >{{ row.title }}</a
+                    >
                     <span class="badge" [attr.data-state]="row.state">{{
                       queueLabel(row.state)
                     }}</span>
@@ -271,9 +279,12 @@
                 <ng-container *ngTemplateOutlet="thumb; context: { $implicit: row }" />
                 <div class="scene-copy">
                   <div class="scene-head">
-                    <a class="scene-title" [routerLink]="['/scene', row.sceneId]">{{
-                      row.title
-                    }}</a>
+                    <a
+                      class="scene-title"
+                      [routerLink]="['/scene', row.sceneId]"
+                      [queryParams]="sceneQuery(row.sceneId)"
+                      >{{ row.title }}</a
+                    >
                     <span class="badge" [attr.data-outcome]="row.outcome">{{
                       outcomeLabel(row.outcome)
                     }}</span>
@@ -499,9 +510,12 @@
                 <ng-container *ngTemplateOutlet="thumb; context: { $implicit: row }" />
                 <div class="scene-copy">
                   <div class="scene-head">
-                    <a class="scene-title" [routerLink]="['/scene', row.sceneId]">{{
-                      row.title
-                    }}</a>
+                    <a
+                      class="scene-title"
+                      [routerLink]="['/scene', row.sceneId]"
+                      [queryParams]="sceneQuery(row.sceneId)"
+                      >{{ row.title }}</a
+                    >
                     <span class="badge" [attr.data-outcome]="row.outcome">{{
                       outcomeLabel(row.outcome)
                     }}</span>

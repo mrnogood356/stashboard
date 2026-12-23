@@ -190,6 +190,7 @@ describe('FindMissingPageComponent', () => {
         queue: [
           {
             ...picture({ sceneId: 's3', title: 'Lake' }),
+            provider: 'FANSDB',
             state: 'due',
             lastOutcome: null,
             lastSearchedAt: null,
@@ -211,6 +212,11 @@ describe('FindMissingPageComponent', () => {
     const rows = [...root.querySelectorAll('[data-testid="find-missing-queued"]')];
     expect(rows.map((row) => row.getAttribute('data-state'))).toEqual(['due', 'later']);
     expect(rows[0].textContent).toContain('Not searched yet');
+    // Wanted from FansDB: its link opens it there.
+    expect(rows[0].querySelector('.scene-title')?.getAttribute('href')).toBe(
+      '/scene/s3?provider=FANSDB',
+    );
+    expect(rows[1].querySelector('.scene-title')?.getAttribute('href')).toBe('/scene/s1');
     expect(rows[1].textContent).toContain('Nothing yet');
     expect(rows[1].textContent).toContain('next');
     expect(root.textContent).toContain('Showing the first 2 of 12');

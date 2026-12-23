@@ -118,6 +118,21 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
     () => this.data()?.recent.filter((row) => row.outcome !== 'found' || !row.nextSearchAt) ?? [],
   );
   protected readonly queue = computed(() => this.data()?.queue ?? []);
+  /** Each wanted scene's catalog, when not the instance's: for its links. */
+  private readonly providers = computed(
+    () =>
+      new Map(
+        this.queue()
+          .filter((row) => row.provider)
+          .map((row) => [row.sceneId, row.provider as string]),
+      ),
+  );
+
+  /** The scene link's query: its catalog, for one wanted from FansDB, say. */
+  protected sceneQuery(sceneId: string): { provider: string } | null {
+    const provider = this.providers().get(sceneId);
+    return provider ? { provider } : null;
+  }
   protected readonly grabs = computed(() => this.data()?.grabs ?? []);
   /** Older pages read with Show more, for the filter they were read for. */
   protected readonly older = signal<{
