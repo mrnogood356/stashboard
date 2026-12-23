@@ -201,13 +201,14 @@ export class MovieGroupsService {
     const studioId = info.studioName
       ? await this.stash.findStudioByName(config, info.studioName)
       : null;
-    const urls = info.url ? [info.url] : [];
-    // A group of the same name is this movie's only when something else
-    // agrees too: the same date, or (with no date on either) the same
-    // studio. Otherwise it's another movie, which gets its own group.
-    const sameName = await this.stash.findGroupsByName(config, info.title);
+    const urls = [info.pageUrl, info.url].filter((url): url is string => !!url);
+    // A group is this movie's only when it links to the movie's own page
+    // on ThePornDB (put there when the group was made): a title, date or
+    // studio can be shared by another movie.
     const groupId =
-      sameName.find((group) => sameMovie(group, info))?.id ??
+      (info.pageUrl
+        ? await this.stash.findGroupByUrl(config, info.pageUrl)
+        : null) ??
       (await this.stash.createGroup(config, {
         name: info.title,
         date: info.date,
@@ -261,21 +262,6 @@ export function movieFor(
         movie.path &&
         files.some((path) => isInMovieFolder(path, toStash(movie.path!))),
     ) ?? null
-  );
-}
-
-/** Whether a group of the movie's name is this movie (see group()). */
-export function sameMovie(
-  group: { date: string | null; studio: string | null },
-  info: { date: string | null; studioName: string | null },
-): boolean {
-  if (group.date || info.date) {
-    return group.date === info.date;
-  }
-  return (
-    !!group.studio &&
-    !!info.studioName &&
-    group.studio.toLowerCase() === info.studioName.toLowerCase()
   );
 }
 

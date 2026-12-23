@@ -50,6 +50,7 @@ const details = {
   description: 'A long movie.',
   url: 'https://studio/movie',
   backCoverUrl: 'https://cdn/back.jpg',
+  pageUrl: 'https://theporndb.net/movies/deep-lush-deep-desires',
   trailerUrl: null,
   tagNames: [],
   tags: [],
@@ -71,7 +72,7 @@ describe('MovieGroupsService', () => {
         .fn()
         .mockResolvedValue({ total: 1, scenes: [movieScene()] }),
       findStudioByName: jest.fn().mockResolvedValue('77'),
-      findGroupsByName: jest.fn().mockResolvedValue([]),
+      findGroupByUrl: jest.fn().mockResolvedValue(null),
       createGroup: jest.fn().mockResolvedValue('5'),
       addSceneToGroup: jest.fn().mockResolvedValue(undefined),
     };
@@ -143,7 +144,10 @@ describe('MovieGroupsService', () => {
       duration: 9660,
       studioId: '77',
       synopsis: 'A long movie.',
-      urls: ['https://studio/movie'],
+      urls: [
+        'https://theporndb.net/movies/deep-lush-deep-desires',
+        'https://studio/movie',
+      ],
       frontImageUrl: 'https://cdn/front.jpg',
       backImageUrl: 'https://cdn/back.jpg',
     });
@@ -152,7 +156,10 @@ describe('MovieGroupsService', () => {
       date: '2026-12-03',
       studioId: '77',
       details: 'A long movie.',
-      urls: ['https://studio/movie'],
+      urls: [
+        'https://theporndb.net/movies/deep-lush-deep-desires',
+        'https://studio/movie',
+      ],
       coverImageUrl: 'https://cdn/front.jpg',
     });
     expect(activity.record).toHaveBeenCalledWith(
@@ -163,14 +170,15 @@ describe('MovieGroupsService', () => {
     );
   });
 
-  it('uses the group that’s already there rather than making another', async () => {
-    stash.findGroupsByName.mockResolvedValue([
-      { id: '8', date: '1999-01-01', studio: 'Deep Lush' },
-      { id: '9', date: '2026-12-03', studio: 'Deep Lush' },
-    ]);
+  it('uses the movie’s group, found by its ThePornDB page, rather than making another', async () => {
+    stash.findGroupByUrl.mockResolvedValue('9');
 
     await service.groupNewMovies(config);
 
+    expect(stash.findGroupByUrl).toHaveBeenCalledWith(
+      config,
+      'https://theporndb.net/movies/deep-lush-deep-desires',
+    );
     expect(stash.createGroup).not.toHaveBeenCalled();
     expect(stash.addSceneToGroup).toHaveBeenCalledWith(
       config,
@@ -180,44 +188,27 @@ describe('MovieGroupsService', () => {
     );
   });
 
-  it('reuses an undated group only when the studio agrees', async () => {
-    stashdb.getMovieById.mockResolvedValue({ ...details, date: null });
-    stash.findGroupsByName.mockResolvedValue([
-      { id: '8', date: null, studio: null },
-    ]);
+  it('never joins another movie’s group for sharing a title, date or studio', async () => {
+    // No group links to this movie's page: whatever else has its name, a
+    // group of its own is made.
+    stash.findGroupByUrl.mockResolvedValue(null);
     await service.groupNewMovies(config);
     expect(stash.createGroup).toHaveBeenCalledTimes(1);
-
-    stash.findUngroupedScenesIn.mockResolvedValue({
-      total: 1,
-      scenes: [movieScene(undefined, '42')],
-    });
-    stash.findGroupsByName.mockResolvedValue([
-      { id: '8', date: null, studio: 'deep lush' },
-    ]);
-    await service.groupNewMovies(config);
-    expect(stash.createGroup).toHaveBeenCalledTimes(1);
-    expect(stash.addSceneToGroup).toHaveBeenLastCalledWith(
-      config,
-      '42',
-      '8',
-      expect.anything(),
-    );
-  });
-
-  it('makes a group of its own for another movie with the same title', async () => {
-    stash.findGroupsByName.mockResolvedValue([
-      { id: '8', date: '1999-01-01', studio: 'Deep Lush' },
-    ]);
-
-    await service.groupNewMovies(config);
-
-    expect(stash.createGroup).toHaveBeenCalled();
     expect(stash.addSceneToGroup).toHaveBeenCalledWith(
       config,
       '41',
       '5',
       expect.anything(),
+    );
+  });
+
+  it('makes a new group when ThePornDB gives the movie no page to tell it by', async () => {
+    stashdb.getMovieById.mockResolvedValue({ ...details, pageUrl: null });
+    await service.groupNewMovies(config);
+    expect(stash.findGroupByUrl).not.toHaveBeenCalled();
+    expect(stash.createGroup).toHaveBeenCalledWith(
+      config,
+      expect.objectContaining({ urls: ['https://studio/movie'] }),
     );
   });
 

@@ -911,38 +911,25 @@ export abstract class StashOrganizerApi extends StashChecksApi {
     };
   }
 
-  /** Groups with this exact name (letter case aside), with their date and studio. */
-  async findGroupsByName(
+  /** The group that has this exact address among its links, or null. */
+  async findGroupByUrl(
     config: StashAdapterBaseConfig,
-    name: string,
-  ): Promise<
-    Array<{ id: string; date: string | null; studio: string | null }>
-  > {
+    url: string,
+  ): Promise<string | null> {
     const payload = (await this.executeQuery(
       config,
-      `query GroupByName($filter: GroupFilterType) {
-        findGroups(group_filter: $filter, filter: { per_page: 25 }) { groups { id name date studio { name } } }
+      `query GroupByUrl($filter: GroupFilterType) {
+        findGroups(group_filter: $filter, filter: { per_page: 25 }) { groups { id urls } }
       }`,
-      { filter: { name: { value: name, modifier: 'EQUALS' } } },
+      { filter: { url: { value: url, modifier: 'INCLUDES' } } },
     )) as unknown as {
       data?: { findGroups?: { groups?: Array<Record<string, unknown>> } };
     };
-    return (payload.data?.findGroups?.groups ?? []).flatMap((row) => {
-      const id = this.idOf(row.id);
-      return id &&
-        (this.normalizeOptionalString(row.name) ?? '').toLowerCase() ===
-          name.toLowerCase()
-        ? [
-            {
-              id,
-              date: this.normalizeOptionalString(row.date),
-              studio: this.normalizeOptionalString(
-                (row.studio as { name?: unknown } | null | undefined)?.name,
-              ),
-            },
-          ]
-        : [];
-    });
+    // Stash's filter is a loose match: the address itself must be there.
+    const match = (payload.data?.findGroups?.groups ?? []).find(
+      (row) => Array.isArray(row.urls) && row.urls.includes(url),
+    );
+    return match ? this.idOf(match.id) : null;
   }
 
   /** A studio already in Stash with this name, or null (none is created). */
