@@ -822,7 +822,7 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
       return 'Downloaded · Whisparr brings it in next';
     }
     if (download?.after === 'unpacking') {
-      return 'Downloaded · unpacking in SABnzbd';
+      return 'Downloaded · unpacking';
     }
     if (!download || (download.progress === null && !download.timeLeft)) {
       return null;

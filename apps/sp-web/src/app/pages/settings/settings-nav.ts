@@ -32,7 +32,7 @@ export const SETTINGS_SECTIONS: readonly SettingsNavItem[] = [
     group: 'setup',
     route: '/settings/integrations',
     icon: 'pi-link',
-    detail: 'Stash, Whisparr, SABnzbd and the catalog',
+    detail: 'Stash, Whisparr, your download client and the catalog',
   },
   {
     label: 'Indexing',

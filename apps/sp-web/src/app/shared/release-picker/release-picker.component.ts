@@ -302,9 +302,9 @@ export class ReleasePickerComponent implements OnChanges, OnDestroy {
         this.notifications.success(
           'Downloading',
           this.replacing()
-            ? 'SABnzbd is downloading it. Once it’s in, it’s checked like any better copy before the old file goes.'
+            ? `${clientOf(result)} is downloading it. Once it’s in, it’s checked like any better copy before the old file goes.`
             : result.sentTo === 'sabnzbd'
-              ? 'SABnzbd is downloading it. Stashboard moves it into your library when it’s done.'
+              ? `${clientOf(result)} is downloading it. Stashboard moves it into your library when it’s done.`
               : this.viaProwlarr()
                 ? 'Prowlarr sent it to its download client.'
                 : 'Whisparr sent it to your download client.',
@@ -352,7 +352,7 @@ export class ReleasePickerComponent implements OnChanges, OnDestroy {
   private runGrab(
     stashId: string,
     release: WhisparrRelease,
-  ): Observable<{ accepted: true; sentTo?: 'prowlarr' | 'sabnzbd' }> {
+  ): Observable<{ accepted: true; sentTo?: 'prowlarr' | 'sabnzbd'; client?: string }> {
     if (this.replacing()) {
       return this.smallerCopies
         .grabChosen(stashId, release)
@@ -462,4 +462,9 @@ function withPausedUntil(notice: string | undefined, until: string | undefined):
   }
   const time = at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   return `${notice} They should be back at about ${time}.`;
+}
+
+/** The download client a grab went to, by name when the answer says. */
+function clientOf(result: { client?: string }): string {
+  return result.client ?? 'Your download client';
 }

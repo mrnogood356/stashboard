@@ -486,7 +486,7 @@ describe('ReleasePickerComponent', () => {
         'Failed before',
       );
       expect(root.textContent).toContain(
-        'SABnzbd couldn’t download this before: RAR files failed to verify.',
+        'Your download client couldn’t download this before: RAR files failed to verify.',
       );
     });
 
@@ -523,11 +523,13 @@ describe('ReleasePickerComponent', () => {
       expect(titles).toEqual(['Jane.Doe.24.03.15.720p', 'Jane.Doe.24.03.15.2160p']);
     });
 
-    it('says so when Finished downloads sent it to SABnzbd', async () => {
+    it('says so, by name, when Finished downloads sent it to the download client', async () => {
       const api = {
         search: vi.fn(),
         searchProwlarr: vi.fn().mockReturnValue(of({ releases: [prowlarrRelease('a')] })),
-        grabProwlarr: vi.fn().mockReturnValue(of({ accepted: true, sentTo: 'sabnzbd' })),
+        grabProwlarr: vi
+          .fn()
+          .mockReturnValue(of({ accepted: true, sentTo: 'sabnzbd', client: 'NZBGet' })),
       };
       const { fixture, root, notifications } = await renderProwlarr(api);
 
@@ -536,7 +538,7 @@ describe('ReleasePickerComponent', () => {
 
       expect(notifications.success).toHaveBeenCalledWith(
         'Downloading',
-        'SABnzbd is downloading it. Stashboard moves it into your library when it’s done.',
+        'NZBGet is downloading it. Stashboard moves it into your library when it’s done.',
       );
     });
 

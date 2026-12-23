@@ -227,8 +227,10 @@ export class DownloadsService {
   ): Promise<{
     accepted: true;
     sentTo: 'prowlarr' | 'sabnzbd';
-    /** The Finished downloads entry, when it went to SABnzbd. */
+    /** The Finished downloads entry, when it went to SABnzbd or NZBGet. */
     handoffId?: string;
+    /** Which download client took it ("SABnzbd" or "NZBGet"), when it went to one. */
+    client?: string;
   }> {
     const config = await this.requireConfig();
     const replacing = !!options.replacesStashSceneId;
@@ -282,7 +284,12 @@ export class DownloadsService {
         this.logger.log(
           `Sent “${found.title}”${found.indexer ? ` from ${found.indexer}` : ''} to ${this.handoff?.clientName ?? 'SABnzbd'} for “${scene.title ?? scene.id}”.`,
         );
-        return { accepted: true, sentTo: 'sabnzbd', handoffId: sent.id };
+        return {
+          accepted: true,
+          sentTo: 'sabnzbd',
+          handoffId: sent.id,
+          client: this.handoff.clientName,
+        };
       }
       if (replacing) {
         throw new ConflictException(

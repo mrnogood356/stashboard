@@ -562,6 +562,23 @@ describe('ProcessingPageComponent', () => {
     expect(api.ignore).toHaveBeenCalledWith('h1');
   });
 
+  it('names NZBGet when it is the download client', async () => {
+    const { root } = await render(
+      processing({
+        handoff: {
+          enabled: true,
+          sabnzbdReady: true,
+          downloadClient: 'NZBGet',
+          category: 'stashboard',
+          sabnzbdUnreachable: true,
+        },
+      }),
+    );
+    expect(text(root.querySelector('#processing-downloads'))).toBe('NZBGet');
+    expect(text(root)).toContain('Couldn’t reach NZBGet just now');
+    expect(text(root)).not.toContain('SABnzbd');
+  });
+
   it('links downloads Find missing sent to its page in Tools', async () => {
     const { root } = await render(
       processing({
