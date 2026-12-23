@@ -212,93 +212,67 @@ describe('MovieGroupsService', () => {
     );
   });
 
-  it('reaches a movie past the pages one run reads, on a later run', async () => {
-    // 25 pages of files Whisparr doesn't know, then the movie.
+  it('groups a movie whatever comes before it, page after page', async () => {
+    // 30 pages of files Whisparr doesn't know, with the movie in the middle
+    // of the last one: they take no turns, so the first run reaches it.
+    const unknown = (page: number, index: number) =>
+      movieScene(
+        `/data/stash/movies/Mine ${page}-${index}/home.mp4`,
+        `w${page}-${index}`,
+      );
     stash.findUngroupedScenesIn.mockImplementation(
       (_config: unknown, _folder: string, page: number) =>
         Promise.resolve({
-          total: 25 * 50 + 1,
-          scenes:
-            page <= 25
-              ? Array.from({ length: 50 }, (_, index) =>
-                  movieScene(
-                    `/data/stash/movies/Mine ${page}-${index}/home.mp4`,
-                    `w${page}-${index}`,
-                  ),
-                )
-              : [movieScene()],
+          total: 30 * 100,
+          scenes: Array.from({ length: 100 }, (_, index) =>
+            page === 30 && index === 50 ? movieScene() : unknown(page, index),
+          ),
         }),
     );
-    let now = 1_000;
-    service.now = () => now;
-    const grouped: string[] = [];
-    for (let run = 0; run < 60 && grouped.length === 0; run++) {
-      grouped.push(...(await service.groupNewMovies(config)).grouped);
-      now += 60_000;
-    }
-    expect(grouped).toEqual(['Deep Desires']);
-    expect(stash.findUngroupedScenesIn).toHaveBeenCalledWith(
-      config,
-      '/data/stash/movies',
-      26,
-      expect.any(Number),
-    );
+
+    const result = await service.groupNewMovies(config);
+
+    expect(result).toEqual({ grouped: ['Deep Desires'], problem: null });
+    expect(stash.findUngroupedScenesIn).toHaveBeenCalledTimes(30);
   });
 
-  it('still moves on when the newest page’s scenes come due again on every run', async () => {
-    // Runs more than six hours apart: page 1's unknown files are due each time.
-    stash.findUngroupedScenesIn.mockImplementation(
-      (_config: unknown, _folder: string, page: number) =>
-        Promise.resolve({
-          total: 5 * 50 + 1,
-          scenes:
-            page <= 5
-              ? Array.from({ length: 50 }, (_, index) =>
-                  movieScene(
-                    `/data/stash/movies/Mine ${page}-${index}/home.mp4`,
-                    `w${page}-${index}`,
-                  ),
-                )
-              : [movieScene()],
-        }),
+  it('doesn’t let movies that keep failing hold back the rest', async () => {
+    const titles = Array.from({ length: 30 }, (_, index) => `Movie ${index}`);
+    whisparr.listFullMovies.mockResolvedValue(
+      titles.map((title, index) => ({
+        id: index,
+        tpdbId: `t${index}`,
+        title,
+        path: `/data/movies/${title}`,
+        filePath: `/data/movies/${title}/film.mp4`,
+      })),
+    );
+    stash.findUngroupedScenesIn.mockResolvedValue({
+      total: 30,
+      scenes: titles.map((title, index) =>
+        movieScene(`/data/stash/movies/${title}/film.mp4`, `s${index}`),
+      ),
+    });
+    // The first 25 can't be grouped (ThePornDB answers nothing for them).
+    stashdb.getMovieById.mockImplementation((id: string) =>
+      Number(id.slice(1)) < 25
+        ? Promise.reject(new Error('not found'))
+        : Promise.resolve({ ...details, id, title: `Movie ${id.slice(1)}` }),
     );
     let now = 1_000;
     service.now = () => now;
-    const grouped: string[] = [];
-    for (let run = 0; run < 20 && grouped.length === 0; run++) {
-      grouped.push(...(await service.groupNewMovies(config)).grouped);
-      now += 7 * 60 * 60 * 1000;
-    }
-    expect(grouped).toEqual(['Deep Desires']);
-  });
 
-  it('pages past movies waiting for a retry to reach older ones', async () => {
-    const waiting = Array.from({ length: 50 }, (_, index) =>
-      movieScene(`/data/stash/movies/Mine ${index}/home.mp4`, `w${index}`),
-    );
-    stash.findUngroupedScenesIn.mockImplementation(
-      (_config: unknown, _folder: string, page: number) =>
-        Promise.resolve({
-          total: 51,
-          scenes: page === 1 ? waiting : [movieScene()],
-        }),
-    );
-    let now = 1_000;
-    service.now = () => now;
-    // The first run tries 25 of the 50 Whisparr doesn't know.
-    await service.groupNewMovies(config);
+    const first = await service.groupNewMovies(config);
+    expect(first.grouped).toEqual([]);
     now += 60_000;
-    // The next skips those, tries the other 25, and reaches the movie.
     const second = await service.groupNewMovies(config);
-    now += 60_000;
-    const third = await service.groupNewMovies(config);
-    expect([...second.grouped, ...third.grouped]).toContain('Deep Desires');
-    expect(stash.findUngroupedScenesIn).toHaveBeenCalledWith(
-      config,
-      '/data/stash/movies',
-      2,
-      expect.any(Number),
-    );
+    expect(second.grouped).toEqual([
+      'Movie 25',
+      'Movie 26',
+      'Movie 27',
+      'Movie 28',
+      'Movie 29',
+    ]);
   });
 
   it('doesn’t count a movie as grouped when Stash lost its scene', async () => {
@@ -327,23 +301,17 @@ describe('MovieGroupsService', () => {
     expect(stash.findUngroupedScenesIn).not.toHaveBeenCalled();
   });
 
-  it('leaves a file Whisparr has no movie for, and doesn’t ask again for a while', async () => {
+  it('leaves a file Whisparr has no movie for alone, without calling it a problem', async () => {
     stash.findUngroupedScenesIn.mockResolvedValue({
       total: 1,
       scenes: [movieScene('/data/stash/movies/Mine/home.mp4', '50')],
     });
-    let now = 1_000;
-    service.now = () => now;
 
-    const first = await service.groupNewMovies(config);
-    expect(first.grouped).toEqual([]);
-    expect(first.problem).toMatch(/Whisparr has no movie/);
+    const result = await service.groupNewMovies(config);
+
+    expect(result).toEqual({ grouped: [], problem: null });
+    expect(stashdb.getMovieById).not.toHaveBeenCalled();
     expect(stash.createGroup).not.toHaveBeenCalled();
-
-    whisparr.listFullMovies.mockClear();
-    now += 60_000;
-    await service.groupNewMovies(config);
-    expect(whisparr.listFullMovies).not.toHaveBeenCalled();
   });
 
   it('does nothing without a movie folder, or without ThePornDB', async () => {

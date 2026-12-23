@@ -17,14 +17,12 @@ import {
 import { RequestsService } from '../requests/requests.service';
 import { isInMovieFolder, readMovieFolder } from './movie-folder';
 
-/** Movies looked at per run, so one run never takes long. */
+/** Movies grouped at most per run, so one run never takes long. */
 const PER_RUN = 25;
 /** Ungrouped scenes read per page, and pages read at most per run. */
-const PAGE_SIZE = 50;
-const MAX_PAGES = 20;
-/** At most this many of a run's tries go to the newest page. */
-const NEWEST_SHARE = 10;
-/** A movie Whisparr doesn't know (yet) is looked at again after this long. */
+const PAGE_SIZE = 100;
+const MAX_PAGES = 50;
+/** A movie that couldn't be grouped is tried again after this long. */
 const RETRY_AFTER_MS = 6 * 60 * 60 * 1000;
 
 export interface MovieGroupsResult {
@@ -43,8 +41,6 @@ export interface MovieGroupsResult {
 @Injectable()
 export class MovieGroupsService {
   private readonly logger = new Logger(MovieGroupsService.name);
-  /** The page of ungrouped scenes the next run starts from. */
-  private nextPage = 1;
   /** Scenes that couldn't be grouped, with when to look at them again. */
   private readonly retryAt = new Map<string, number>();
   /** Used by tests to move time along. */
@@ -76,7 +72,7 @@ export class MovieGroupsService {
       if (!folder) {
         return result;
       }
-      const scenes = await this.candidates(config, folder);
+      const scenes = await this.ungroupedIn(config, folder);
       if (scenes.length === 0) {
         return result;
       }
@@ -98,14 +94,19 @@ export class MovieGroupsService {
       ]);
       const toStash = (path: string) =>
         mapPath(path, organizer?.whisparrPathTo, organizer?.whisparrPathFrom);
+      // Only files Whisparr has a movie for are tried: one it doesn't know
+      // (put there by hand, say) is left alone and takes no one's turn. A
+      // movie that couldn't be grouped waits a while, so it doesn't either.
+      const now = this.now();
+      const due = scenes
+        .flatMap((scene) => {
+          const movie = movieFor(scene, folder, movies, toStash);
+          return movie ? [{ scene, movie }] : [];
+        })
+        .filter(({ scene }) => (this.retryAt.get(scene.id) ?? 0) <= now)
+        .slice(0, PER_RUN);
       const details = new Map<string, Promise<ThePornDbMovieDetails>>();
-      for (const scene of scenes) {
-        const movie = movieFor(scene, folder, movies, toStash);
-        if (!movie) {
-          this.later(scene.id);
-          result.problem ??= `Whisparr has no movie for ${scene.files[0]?.path ?? `Stash scene ${scene.id}`}, so it wasn't put in a group.`;
-          continue;
-        }
+      for (const { scene, movie } of due) {
         try {
           if (!details.has(movie.tpdbId)) {
             details.set(
@@ -148,58 +149,30 @@ export class MovieGroupsService {
     return result;
   }
 
-  /**
-   * Up to PER_RUN ungrouped scenes in the movie folder that are due a try,
-   * paging past ones waiting for a retry so older movies are reached too.
-   */
-  private async candidates(
+  /** Every scene in the movie folder that isn't in a group yet. */
+  private async ungroupedIn(
     config: StashAdapterBaseConfig,
     folder: string,
   ): Promise<StashOrganizerScene[]> {
-    const now = this.now();
-    const seen = new Set<string>();
-    const read = async (
-      page: number,
-      into: StashOrganizerScene[],
-    ): Promise<boolean> => {
+    const found: StashOrganizerScene[] = [];
+    for (let page = 1; page <= MAX_PAGES; page++) {
       const { total, scenes } = await this.stash.findUngroupedScenesIn(
         config,
         folder,
         page,
         PAGE_SIZE,
       );
-      for (const scene of scenes) {
-        if (
-          !seen.has(scene.id) &&
-          scene.files.some((file) => isInMovieFolder(file.path, folder)) &&
-          (this.retryAt.get(scene.id) ?? 0) <= now
-        ) {
-          seen.add(scene.id);
-          into.push(scene);
-        }
+      // Stash's path filter is a loose match: next-door folders are left out.
+      found.push(
+        ...scenes.filter((scene) =>
+          scene.files.some((file) => isInMovieFolder(file.path, folder)),
+        ),
+      );
+      if (scenes.length === 0 || page * PAGE_SIZE >= total) {
+        break;
       }
-      return scenes.length === 0 || page * PAGE_SIZE >= total;
-    };
-    // The newest page every run, so a new download is grouped straight
-    // away; but it gets only part of the run, so the rest goes on from where
-    // the last run stopped. Scenes that keep coming due on the newest page
-    // can't hold the cursor back, and every movie is reached in time.
-    const newest: StashOrganizerScene[] = [];
-    let reachedEnd = await read(1, newest);
-    const fromCursor: StashOrganizerScene[] = [];
-    const budget = PER_RUN - Math.min(newest.length, NEWEST_SHARE);
-    let page = Math.max(2, this.nextPage);
-    for (
-      let pages = 1;
-      !reachedEnd && pages < MAX_PAGES && fromCursor.length < budget;
-      pages++, page++
-    ) {
-      reachedEnd = await read(page, fromCursor);
     }
-    this.nextPage = reachedEnd ? 1 : page;
-    const kept = fromCursor.slice(0, budget);
-    const picked = [...newest.slice(0, PER_RUN - kept.length), ...kept];
-    return picked.slice(0, PER_RUN);
+    return found;
   }
 
   /** Finds or makes the movie's group, and puts the scene in it. */
