@@ -4,6 +4,7 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
+import { largestCatalogWantsBackup } from '../src/find-missing/largest-catalog-wants-backup';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { assertDisposableDatabase } from './disposable-database';
 
@@ -77,6 +78,15 @@ describe('Stashboard API (e2e)', () => {
     // Read, and only then refused for want of a session.
     await request(server).post('/api/backup/restore').send(big).expect(401);
     await request(server).post('/api/auth/login').send(big).expect(413);
+  });
+
+  it('takes the biggest backup the settings can make', async () => {
+    const largest = largestCatalogWantsBackup();
+    // Under the limit with room to spare for the other settings.
+    expect(Buffer.byteLength(JSON.stringify(largest))).toBeLessThan(
+      20 * 1024 * 1024,
+    );
+    await request(server).post('/api/backup/restore').send(largest).expect(401);
   });
 
   it('validates the bootstrap request body', async () => {

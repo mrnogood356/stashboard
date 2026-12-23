@@ -3,6 +3,7 @@ import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { CatalogWantsBackupDto } from './catalog-wants.dto';
 import { CatalogWantsService, MAX_WANTS } from './catalog-wants.service';
+import { largestCatalogWantsBackup } from './largest-catalog-wants-backup';
 
 const NOW = new Date('2026-12-23T12:00:00Z');
 
@@ -300,7 +301,7 @@ describe('CatalogWantsService', () => {
     stashdb.getSceneById.mockResolvedValueOnce({
       id: 'f1',
       otherIds: ['f1', 'a', 'b', 'c', 'x'.repeat(65)],
-      title: 'T'.repeat(400),
+      title: `${'T'.repeat(200)}\u0001${'T'.repeat(200)}`,
       imageUrl: `http://img/${'p'.repeat(1000)}`,
       studioName: 'S'.repeat(300),
       releaseDate: '2026-01-01',
@@ -310,7 +311,7 @@ describe('CatalogWantsService', () => {
 
     expect(rows()[0]).toMatchObject({
       otherIds: ['a', 'b'],
-      title: 'T'.repeat(300),
+      title: `${'T'.repeat(200)} ${'T'.repeat(99)}`,
       // Cut short it wouldn't load.
       imageUrl: null,
       studioName: 'S'.repeat(200),
@@ -322,6 +323,25 @@ describe('CatalogWantsService', () => {
       await service.exportForBackup(),
     );
     expect(validateSync(backup)).toEqual([]);
+  });
+
+  it('accepts the biggest list a backup may hold, and no control characters', () => {
+    const largest = plainToInstance(
+      CatalogWantsBackupDto,
+      largestCatalogWantsBackup(),
+    );
+    expect(validateSync(largest)).toEqual([]);
+
+    const bad = plainToInstance(CatalogWantsBackupDto, {
+      catalogWants: [
+        { provider: 'FANSDB', sceneId: 'f1', title: 'Bad\u0001Title' },
+        { provider: 'FANSDB', sceneId: 'f2', title: 'Lone\ud800' },
+        { provider: 'FANSDB', sceneId: 'f 3' },
+        { provider: 'FANSDB', sceneId: 'f4', imageUrl: 'http://img/é.jpg' },
+      ],
+    });
+    expect(validateSync(bad)).toHaveLength(1);
+    expect(validateSync(bad)[0].children).toHaveLength(4);
   });
 
   it('backs up the list, and restores it as the backup has it', async () => {

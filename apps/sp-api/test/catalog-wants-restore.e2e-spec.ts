@@ -96,16 +96,47 @@ describe('Catalog wants: restoring a backup (Postgres)', () => {
   });
 
   it('leaves the list as it was when a restore fails part way', async () => {
+    // The second scene's write fails in Postgres (a row without its
+    // catalog), after the delete and the first write ran.
+    let upserts = 0;
+    const failing = new Proxy(prisma, {
+      get(target, prop) {
+        if (prop === 'catalogWant') {
+          return new Proxy(target.catalogWant, {
+            get(table, tableProp) {
+              if (tableProp === 'upsert') {
+                return (args: Parameters<typeof table.upsert>[0]) =>
+                  (upserts += 1) === 2
+                    ? target.$executeRaw`INSERT INTO "CatalogWant" ("id", "sceneId", "updatedAt") VALUES ('bad', 'f3', now())`
+                    : table.upsert(args);
+              }
+              return Reflect.get(table, tableProp) as unknown;
+            },
+          });
+        }
+        const value = Reflect.get(target, prop) as unknown;
+        return typeof value === 'function'
+          ? (value as (...args: unknown[]) => unknown).bind(target)
+          : value;
+      },
+    });
+    const failingService = new CatalogWantsService(
+      failing as unknown as PrismaService,
+      {} as never,
+      {} as never,
+      catalog as never,
+      {} as never,
+    );
+
     await expect(
-      service.restoreFromBackup({
+      failingService.restoreFromBackup({
         catalogWants: [
           { provider: 'THEPORNDB', sceneId: 't1', title: 'New' },
-          // Postgres refuses a NUL in text: this upsert fails, after the
-          // delete and the first upsert.
-          { provider: 'FANSDB', sceneId: 'f3', title: 'Bad\u0000Title' },
+          { provider: 'FANSDB', sceneId: 'f3', title: 'Third' },
         ],
       }),
     ).rejects.toThrow();
+    expect(upserts).toBe(2);
 
     await expect(listed()).resolves.toEqual([
       'FANSDB|f1|Old One',

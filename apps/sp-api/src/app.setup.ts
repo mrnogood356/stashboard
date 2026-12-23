@@ -66,9 +66,10 @@ export function configureApp(app: NestExpressApplication): void {
 }
 
 /**
- * The most a settings backup can be: the 5,000 scenes wanted from other
- * catalogs (MAX_WANTS) at their longest are about 10 MB, with room for
- * the rest of the settings.
+ * The most a settings backup can be. The 5,000 scenes wanted from other
+ * catalogs (MAX_WANTS) at their longest, every character as many bytes as
+ * it can take in JSON (WANT_LIMITS), are about 16 MB; the rest is room for
+ * the other settings, which are small. Checked by the e2e tests.
  */
 export const BACKUP_BODY_LIMIT = '32mb';
 

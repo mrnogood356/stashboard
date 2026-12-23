@@ -87,6 +87,15 @@ export const WANT_LIMITS = {
   releaseDate: 32,
 } as const;
 
+/**
+ * What an id or image link may hold: printable ASCII, a byte or two each
+ * in a backup. Text may hold anything but control characters and lone
+ * surrogates, which JSON writes as six bytes each: so no character (as
+ * MaxLength counts them) takes more than four.
+ */
+export const PLAIN_ASCII = /^[\x21-\x7e]*$/;
+export const NO_CONTROL_CHARACTERS = /^[^\p{Cc}\p{Cs}]*$/u;
+
 /** One's catalog details, cut to what a backup accepts. */
 export function wantDetails(scene: {
   sceneId: string;
@@ -96,8 +105,11 @@ export function wantDetails(scene: {
   studioName?: string | null;
   releaseDate?: string | null;
 }) {
-  const cut = (value: string | null | undefined, max: number) =>
-    value?.trim() ? value.trim().slice(0, max) : null;
+  const cut = (value: string | null | undefined, max: number) => {
+    const text = (value ?? '').replace(/[\p{Cc}\p{Cs}]+/gu, ' ').trim();
+    // Counted as MaxLength does, and never cut through a character.
+    return text ? Array.from(text).slice(0, max).join('') : null;
+  };
   const imageUrl = scene.imageUrl?.trim() || null;
   return {
     otherIds: [
@@ -108,14 +120,19 @@ export function wantDetails(scene: {
             (other) =>
               other &&
               other !== scene.sceneId &&
-              other.length <= WANT_LIMITS.sceneId,
+              other.length <= WANT_LIMITS.sceneId &&
+              PLAIN_ASCII.test(other),
           ),
       ),
     ].slice(0, WANT_LIMITS.otherIds),
     title: cut(scene.title, WANT_LIMITS.title),
     // Cut short it wouldn't load: left out instead.
     imageUrl:
-      imageUrl && imageUrl.length <= WANT_LIMITS.imageUrl ? imageUrl : null,
+      imageUrl &&
+      imageUrl.length <= WANT_LIMITS.imageUrl &&
+      PLAIN_ASCII.test(imageUrl)
+        ? imageUrl
+        : null,
     studioName: cut(scene.studioName, WANT_LIMITS.studioName),
     releaseDate: cut(scene.releaseDate, WANT_LIMITS.releaseDate),
   };
@@ -186,8 +203,8 @@ export class CatalogWantsService {
         `${getCatalogProviderLabel(key)} doesn’t have that scene.`,
       );
     }
-    if (scene.id.length > WANT_LIMITS.sceneId) {
-      throw new BadRequestException('That scene id is too long to keep.');
+    if (scene.id.length > WANT_LIMITS.sceneId || !PLAIN_ASCII.test(scene.id)) {
+      throw new BadRequestException('That scene id can’t be kept.');
     }
     const data = wantDetails({ ...scene, sceneId: scene.id });
     // One add at a time from the count to the write: two at once can't
