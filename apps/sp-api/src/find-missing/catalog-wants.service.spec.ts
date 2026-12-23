@@ -365,6 +365,21 @@ describe('CatalogWantsService', () => {
     });
   });
 
+  it('changes nothing on restore when the instance’s catalog can’t be told', async () => {
+    const { service, catalog, prisma } = setup({ rows: [want()] });
+    catalog.getInstanceCatalogProvider.mockRejectedValue(
+      new Error('No catalog provider'),
+    );
+
+    await expect(
+      service.restoreFromBackup({
+        catalogWants: [{ provider: 'STASHDB', sceneId: 's1' }],
+      }),
+    ).rejects.toThrow('Choose this instance’s catalog first');
+    expect(prisma.catalogWant.upsert).not.toHaveBeenCalled();
+    expect(prisma.catalogWant.deleteMany).not.toHaveBeenCalled();
+  });
+
   it('names the catalog a wanted scene is from', async () => {
     const { service } = setup({ rows: [want()] });
     await expect(service.providerOf('f1')).resolves.toBe('FANSDB');

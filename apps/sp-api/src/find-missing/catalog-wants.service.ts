@@ -238,10 +238,15 @@ export class CatalogWantsService {
   }): Promise<void> {
     const known = CATALOG_PROVIDER_KEYS as readonly string[];
     // The instance's own catalog's go to Whisparr, as Add refuses them.
-    const instance = await this.catalog
-      .getInstanceCatalogProvider()
-      .then((provider) => provider.providerKey as string)
-      .catch(() => null);
+    // Not known: nothing is changed, rather than let its scenes past.
+    let instance: string;
+    try {
+      instance = (await this.catalog.getInstanceCatalogProvider()).providerKey;
+    } catch {
+      throw new ConflictException(
+        'Choose this instance’s catalog first: its own scenes go to Whisparr, so they’re left out of Wanted.',
+      );
+    }
     const seen = new Set<string>();
     const items: CatalogWantBackupItem[] = [];
     for (const item of values.catalogWants) {
