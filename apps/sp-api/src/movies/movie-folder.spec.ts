@@ -221,6 +221,24 @@ describe('movie folders', () => {
     ).toEqual(['C:\\Movies/B']);
   });
 
+  it('never counts a folder the mapping turns into a network share', () => {
+    expect(
+      movieFoldersFrom(
+        {
+          movieFolders: ['/remote/A', '/remote/B', '/remote/C'],
+          sceneFolders: [],
+          rootFolders: ['/remote'],
+        },
+        (path) =>
+          ({
+            '/remote/A': '\\\\nas\\media',
+            '/remote/B': '//nas/media/',
+            '/remote/C': '\\\\nas\\media\\C',
+          })[path] ?? path,
+      ),
+    ).toEqual(['\\\\nas\\media\\C']);
+  });
+
   it('checks roots and scenes again once mapped', () => {
     // Whisparr's /remote/A maps to Stash's /stash, the root its scenes are in.
     const toStash = (path: string) =>
@@ -271,6 +289,30 @@ describe('movie folders', () => {
     await early;
     await expect(service.folders()).resolves.toEqual(fresh);
     expect(whisparr.listItemFolders).toHaveBeenCalledTimes(2);
+  });
+
+  it('falls back to an answer another read brought in while a fresh one failed', async () => {
+    const { service, whisparr } = setup();
+    let answerFirst: (value: unknown) => void = () => undefined;
+    let failFresh: (error: Error) => void = () => undefined;
+    whisparr.listItemFolders
+      .mockImplementationOnce(
+        () => new Promise((resolve) => (answerFirst = resolve)),
+      )
+      .mockImplementationOnce(
+        () => new Promise((_resolve, reject) => (failFresh = reject)),
+      );
+    const first = service.folders();
+    await new Promise((resolve) => setImmediate(resolve));
+    const fresh = service.folders({ fresh: true });
+    await new Promise((resolve) => setImmediate(resolve));
+    answerFirst({
+      movieFolders: ['/data/stash content/movies/Deep Anal Desires (2026)'],
+      sceneFolders: [],
+    });
+    await first;
+    failFresh(new Error('down'));
+    await expect(fresh).resolves.toHaveLength(1);
   });
 
   it('throws when the settings can’t be read, rather than taking movies for scenes', async () => {

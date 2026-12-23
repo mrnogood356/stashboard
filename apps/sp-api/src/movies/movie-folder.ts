@@ -146,11 +146,14 @@ export class MovieFolderService {
       }
       return folders;
     } catch (error) {
-      if (known) {
+      // What Whisparr said last, as it is now: another read may have
+      // brought an answer in while this one was failing.
+      const last = this.known?.baseUrl === config.baseUrl ? this.known : null;
+      if (last) {
         this.logger.warn(
           `Couldn't ask Whisparr where its movies are; using what it said last: ${messageOf(error)}`,
         );
-        return known.folders;
+        return last.folders;
       }
       throw error;
     }
@@ -228,11 +231,16 @@ export function movieFoldersFrom(
 }
 
 /**
- * True for a folder that holds every file: nothing, "/" or a drive ("C:",
- * "C:\\"). A mapping can turn a movie's folder into one.
+ * True for a folder that holds every file: nothing, "/", a drive ("C:",
+ * "C:\\") or a network share ("\\\\nas\\media", "//nas/media"). A mapping
+ * can turn a movie's folder into one.
  */
 function isWholeDisk(folder: string): boolean {
-  return /^([A-Za-z]:)?[\\/]*$/.test(folder.trim());
+  const path = folder.trim();
+  return (
+    /^([A-Za-z]:)?[\\/]*$/.test(path) ||
+    /^[\\/]{2}[^\\/]+([\\/]+[^\\/]+)?[\\/]*$/.test(path)
+  );
 }
 
 /**

@@ -30,8 +30,10 @@ export class LibraryScenesFeedDto {
   latestSyncAt!: Date | null;
   items!: LibrarySceneFeedItemDto[];
   /**
-   * The folder Whisparr's movies are in, as Stash sees it, when Movies or
-   * Scenes was asked for; null when Whisparr has no movie folders (then
+   * Where Whisparr's movies are, as Stash sees it, when Movies or Scenes was
+   * asked for: a label to show, the folder they're all in, or the first
+   * one's parent when they're spread over more than one root (filtering
+   * uses every movie folder). Null when Whisparr has no movie folders (then
    * Movies is empty).
    */
   movieFolder?: string | null;
