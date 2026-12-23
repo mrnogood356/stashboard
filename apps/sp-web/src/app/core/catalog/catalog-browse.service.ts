@@ -185,16 +185,17 @@ export class CatalogBrowseService {
     if (isCatalogProviderType(explicit)) {
       const providers = this.providers();
       // A list page linked to a catalog that isn't ready gets its lists from
-      // the one Browse shows, as the server would answer: say so, not the link.
-      // A link still waiting for a fresh answer keeps its catalog: it may
-      // have been set up since the last answer.
+      // the main catalog, as the server answers for it: say so, not the link,
+      // and keep to it, so its lists never mix two catalogs. A link still
+      // waiting for a fresh answer keeps its catalog: it may have been set
+      // up since the last answer.
       if (
         list &&
         providers &&
         this.pendingLink?.key !== explicit &&
         !providers.available.some((option) => option.key === explicit)
       ) {
-        return this.selected();
+        return providers.instance;
       }
       return explicit;
     }
