@@ -93,6 +93,16 @@ export class CatalogWantsService {
     private readonly stashdb: StashdbAdapter,
   ) {}
 
+  /** The adds waiting their turn, one after another. */
+  private adding: Promise<unknown> = Promise.resolve();
+
+  /** Runs one add's check and write after any before it has finished. */
+  private oneAtATime<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.adding.then(work, work);
+    this.adding = run.catch(() => undefined);
+    return run;
+  }
+
   /** Whether one is wanted, and whether it could be added now. */
   async status(
     provider: string,
@@ -115,16 +125,6 @@ export class CatalogWantsService {
     if (blocked) {
       throw new ConflictException(blocked);
     }
-    const already = await this.prisma.catalogWant.findUnique({
-      where: { provider_sceneId: { provider: key, sceneId: id } },
-      select: { id: true },
-    });
-    // Kept within what a backup can hold, so every backup restores.
-    if (!already && (await this.prisma.catalogWant.count()) >= MAX_WANTS) {
-      throw new ConflictException(
-        `Wanted holds up to ${MAX_WANTS.toLocaleString('en-US')} scenes from other catalogs. Remove some first.`,
-      );
-    }
     const { value: scene, provider: used } =
       await runWithRequestedCatalogProvider(key, () =>
         this.catalog.withDetailFallback((config) =>
@@ -144,10 +144,24 @@ export class CatalogWantsService {
       studioName: scene.studioName ?? null,
       releaseDate: scene.releaseDate ?? null,
     };
-    const row = await this.prisma.catalogWant.upsert({
-      where: { provider_sceneId: { provider: key, sceneId: scene.id } },
-      create: { provider: key, sceneId: scene.id, ...data },
-      update: data,
+    // One add at a time from the count to the write: two at once can't
+    // both slip past the limit.
+    const row = await this.oneAtATime(async () => {
+      const already = await this.prisma.catalogWant.findUnique({
+        where: { provider_sceneId: { provider: key, sceneId: scene.id } },
+        select: { id: true },
+      });
+      // Kept within what a backup can hold, so every backup restores.
+      if (!already && (await this.prisma.catalogWant.count()) >= MAX_WANTS) {
+        throw new ConflictException(
+          `Wanted holds up to ${MAX_WANTS.toLocaleString('en-US')} scenes from other catalogs. Remove some first.`,
+        );
+      }
+      return this.prisma.catalogWant.upsert({
+        where: { provider_sceneId: { provider: key, sceneId: scene.id } },
+        create: { provider: key, sceneId: scene.id, ...data },
+        update: data,
+      });
     });
     this.logger.log(
       `Added ${getCatalogProviderLabel(key)} scene ${scene.id} (“${data.title ?? scene.id}”) to Wanted; Find missing searches for it.`,

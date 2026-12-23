@@ -288,8 +288,12 @@ export class FindMissingService {
     const picture = new Map(plan.map((scene) => [scene.sceneId, scene]));
     const toDto = (row: FindMissingAttempt): FindMissingSceneDto => ({
       sceneId: row.sceneId,
-      ...(picture.get(row.sceneId)?.provider
-        ? { provider: picture.get(row.sceneId)?.provider }
+      // Kept with the search; else the wanted scene's (searched before that).
+      ...((row.provider ?? picture.get(row.sceneId)?.provider)
+        ? {
+            provider: (row.provider ??
+              picture.get(row.sceneId)?.provider) as CatalogProviderKey,
+          }
         : {}),
       title: row.title,
       imageUrl: picture.get(row.sceneId)?.imageUrl ?? null,
@@ -557,6 +561,9 @@ export class FindMissingService {
     const before = await this.prisma.findMissingAttempt.findUnique({
       where: { sceneId: scene.sceneId },
     });
+    // Kept with each search of a scene from another catalog, so its link
+    // opens it there even once it's no longer wanted.
+    const kept = scene.provider ? { provider: scene.provider } : {};
     const misses = before?.misses ?? 0;
     try {
       // Its own catalog for one added from FansDB, say; else the instance's.
@@ -586,6 +593,8 @@ export class FindMissingService {
       if (!release) {
         const wait = waitAfterMisses(misses + 1);
         await this.note(scene.sceneId, {
+          ...kept,
+          ...kept,
           title: scene.title,
           outcome: 'none-found',
           detail:
@@ -599,6 +608,8 @@ export class FindMissingService {
       }
       if (!settings.autoGrab) {
         await this.note(scene.sceneId, {
+          ...kept,
+          ...kept,
           title: scene.title,
           outcome: 'found',
           detail: 'A sure match. Grab it, or skip it if it isn’t the scene.',
@@ -611,12 +622,13 @@ export class FindMissingService {
         });
         return;
       }
-      await this.send(scene.sceneId, scene.title, release, provider);
+      await this.send(scene.sceneId, scene.title, release, provider, kept);
     } catch (error) {
       if (error instanceof GrabbedButNotNoted) {
         throw error;
       }
       await this.note(scene.sceneId, {
+        ...kept,
         title: scene.title,
         outcome: 'failed',
         detail: messageOf(error).slice(0, 300),
@@ -633,6 +645,7 @@ export class FindMissingService {
     provider: Awaited<
       ReturnType<CatalogProviderService['getInstanceCatalogProvider']>
     >['providerKey'],
+    kept: { provider?: string } = {},
   ): Promise<void> {
     const sent = await this.downloads.grabRelease(
       sceneId,
@@ -653,6 +666,7 @@ export class FindMissingService {
     // search (that would lose the download). The open download keeps the
     // scene from being searched again and counts towards the cap.
     const record = this.note(sceneId, {
+      ...kept,
       title,
       outcome: 'grabbed',
       detail:
@@ -692,6 +706,7 @@ export class FindMissingService {
       | 'indexerId'
       | 'releaseSize'
       | 'handoffId'
+      | 'provider'
     > &
       Partial<
         Pick<
@@ -702,6 +717,7 @@ export class FindMissingService {
           | 'indexerId'
           | 'releaseSize'
           | 'handoffId'
+          | 'provider'
         >
       >,
   ): Promise<void> {

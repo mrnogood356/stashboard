@@ -16,3 +16,6 @@ CREATE TABLE "CatalogWant" (
 
 CREATE UNIQUE INDEX "CatalogWant_provider_sceneId_key" ON "CatalogWant"("provider", "sceneId");
 CREATE INDEX "CatalogWant_createdAt_idx" ON "CatalogWant"("createdAt");
+
+-- Which catalog a Find missing search was for, when not the instance's.
+ALTER TABLE "FindMissingAttempt" ADD COLUMN "provider" TEXT;

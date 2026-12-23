@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import { CatalogWantsService } from './catalog-wants.service';
+import { CatalogWantsService, MAX_WANTS } from './catalog-wants.service';
 
 const NOW = new Date('2026-12-23T12:00:00Z');
 
@@ -331,6 +331,29 @@ describe('CatalogWantsService', () => {
     await expect(service.add('FANSDB', 'f1')).rejects.toThrow(
       'Wanted holds up to 20,000 scenes',
     );
+  });
+
+  it('lets only one of two adds at once take the last place', async () => {
+    const { service, prisma, rows } = setup({
+      rows: Array.from({ length: 3 }, (_, index) =>
+        want({ id: `w${index}`, sceneId: `x${index}` }),
+      ),
+    });
+    // Three here, counted as if one short of the limit.
+    prisma.catalogWant.count.mockImplementation(() =>
+      Promise.resolve(MAX_WANTS - 4 + rows().length),
+    );
+
+    const results = await Promise.allSettled([
+      service.add('FANSDB', 'f1'),
+      service.add('FANSDB', 'f2'),
+    ]);
+
+    expect(results.map((result) => result.status).sort()).toEqual([
+      'fulfilled',
+      'rejected',
+    ]);
+    expect(rows()).toHaveLength(4);
   });
 
   it('removes one even with no catalog chosen for the instance', async () => {

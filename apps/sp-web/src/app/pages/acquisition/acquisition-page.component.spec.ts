@@ -1201,6 +1201,48 @@ describe('AcquisitionPageComponent', () => {
     expect(root.querySelectorAll('[data-testid="catalog-want-row"]')).toHaveLength(1);
   });
 
+  it('won’t bring back a removed scene from a list read before the removal', async () => {
+    const want = (sceneId: string, title: string): CatalogWant => ({
+      provider: 'FANSDB',
+      providerLabel: 'FansDB',
+      sceneId,
+      title,
+      imageUrl: null,
+      studio: null,
+      releaseDate: null,
+      addedAt: '2026-12-23T00:00:00.000Z',
+      state: 'searching',
+      detail: null,
+      nextSearchAt: null,
+    });
+    const { fixture, catalogWantsApi } = await renderPage({
+      catalogWants: [want('a', 'Beach Day'), want('b', 'Pool Party')],
+    });
+    const root = fixture.nativeElement as HTMLElement;
+    const titles = () =>
+      [...root.querySelectorAll('[data-testid="catalog-want-row"] .title')].map((node) =>
+        node.textContent?.trim(),
+      );
+    const list = fixture.debugElement.query(By.directive(CatalogWantsComponent))
+      .componentInstance as CatalogWantsComponent;
+
+    // A live refresh starts, then the removal finishes before its answer.
+    const answer = new Subject<CatalogWant[]>();
+    catalogWantsApi.list.mockReturnValueOnce(answer).mockReturnValue(of([want('a', 'Beach Day')]));
+    list.refresh();
+    (
+      root
+        .querySelectorAll('[data-testid="catalog-want-row"]')[1]
+        .querySelector('.remove') as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    answer.next([want('a', 'Beach Day'), want('b', 'Pool Party')]);
+    answer.complete();
+    fixture.detectChanges();
+
+    expect(titles()).toEqual(['Beach Day']);
+  });
+
   it('says when the other-catalog list can’t be read, and tries again', async () => {
     const { fixture, catalogWantsApi } = await renderPage({ catalogWantsError: true });
     const root = fixture.nativeElement as HTMLElement;

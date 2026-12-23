@@ -37,6 +37,8 @@ export class CatalogWantsComponent implements OnInit {
   protected readonly loadError = signal<string | null>(null);
   protected readonly loadingList = signal(false);
   protected readonly removing = signal<ReadonlySet<string>>(new Set());
+  /** Removals done so far: an answer read before one finished is out of date. */
+  private removals = 0;
 
   /** The ones the page's search and tab show. */
   protected readonly shown = computed(() => {
@@ -62,16 +64,22 @@ export class CatalogWantsComponent implements OnInit {
 
   /**
    * Reads the list again (the page's live refresh calls this). A scene being
-   * removed stays out, whatever an answer read before the removal says.
+   * removed stays out, and an answer read before a removal finished is read
+   * again, so it can't bring the removed scene back.
    */
   refresh(): void {
     if (this.loadingList()) {
       return;
     }
     this.loadingList.set(true);
+    const removalsBefore = this.removals;
     this.api.list().subscribe({
       next: (wants) => {
         this.loadingList.set(false);
+        if (this.removals !== removalsBefore) {
+          this.refresh();
+          return;
+        }
         this.loadError.set(null);
         const removing = this.removing();
         this.wants.set(wants.filter((want) => !removing.has(this.keyOf(want))));
@@ -112,6 +120,7 @@ export class CatalogWantsComponent implements OnInit {
       this.removing.update((keys) => new Set([...keys].filter((item) => item !== key)));
     this.api.remove(want.provider, want.sceneId).subscribe({
       next: () => {
+        this.removals += 1;
         this.wants.update((wants) => wants.filter((item) => this.keyOf(item) !== key));
         done();
       },

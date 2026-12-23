@@ -1010,6 +1010,9 @@ model FindMissingAttempt {
   /// The catalog scene (SceneIndex.stashId).
   sceneId      String   @id
   title        String
+  /// The catalog the scene is from, when not the instance's (wanted from
+  /// FansDB, say): kept so its link opens it there after it leaves Wanted.
+  provider     String?
   /// found | grabbed | none-found | failed | skipped
   outcome      String
   detail       String?

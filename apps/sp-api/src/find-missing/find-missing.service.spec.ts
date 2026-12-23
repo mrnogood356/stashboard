@@ -340,6 +340,25 @@ describe('FindMissingService', () => {
     ]);
   });
 
+  it('keeps the catalog of a FansDB scene’s search after it stops being wanted', async () => {
+    const { service, prisma, attempts, wants } = setup({
+      wants: [{ provider: 'FANSDB', sceneId: 'f1', title: 'Fans Scene' }],
+    });
+    prisma.sceneIndex.findMany.mockResolvedValue([]);
+
+    await service.tick(false);
+    expect(attempts.get('f1')).toMatchObject({ provider: 'FANSDB' });
+
+    // Removed from Wanted: its search in the history still links to FansDB.
+    wants.wanted.mockResolvedValue([]);
+    wants.providerOf.mockResolvedValue(null);
+    const status = await service.status();
+
+    expect(status.recent).toEqual([
+      expect.objectContaining({ sceneId: 'f1', provider: 'FANSDB' }),
+    ]);
+  });
+
   it('adds up the space its grabs that came in added, not wrong scenes', async () => {
     const { service, prisma } = setup();
     expect((await service.status()).spaceAdded).toBe(0);
