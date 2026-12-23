@@ -35,6 +35,7 @@ import {
 import {
   DownloadHandoffService,
   insideLibrary,
+  ownedBy,
   placedLines,
   type SabFolders,
   StashBusyError,
@@ -583,7 +584,7 @@ export class DownloadDropInService {
       where: { sabPath: { not: null } },
       orderBy: { createdAt: 'desc' },
       take: TRACKED_LIMIT,
-      select: { sabPath: true, status: true },
+      select: { sabPath: true, status: true, client: true },
     });
     const mapped = (value: string) =>
       mapPath(value, settings.sabPathFrom, settings.sabPathTo);
@@ -594,7 +595,8 @@ export class DownloadDropInService {
       settings.importMode === 'copy'
         ? []
         : tracked.flatMap((row) =>
-            row.status === 'imported' && row.sabPath
+            // Only this client's: another's path can't vouch for a folder here.
+            row.status === 'imported' && row.sabPath && ownedBy(row, config)
               ? [clean(mapped(row.sabPath))]
               : [],
           ),

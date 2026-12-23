@@ -321,6 +321,25 @@ describe('NzbgetAdapter', () => {
     ]);
   });
 
+  it('returns the whole queue for a category, past 200', async () => {
+    answer({
+      listgroups: Array.from({ length: 201 }, (_, index) => ({
+        NZBID: index + 1,
+        NZBName: `Job ${index + 1}`,
+        Category: 'stashboard',
+        Status: 'QUEUED',
+        FileSizeMB: 10,
+        RemainingSizeMB: 10,
+      })),
+      status: { DownloadRate: 0 },
+    });
+
+    const queue = await adapter.queue(config, 'stashboard');
+
+    expect(queue).toHaveLength(201);
+    expect(queue.at(-1)?.nzoId).toBe('201');
+  });
+
   it('finds downloads by id, whatever their category', async () => {
     answer({
       listgroups: [

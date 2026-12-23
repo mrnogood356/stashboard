@@ -201,11 +201,10 @@ export class NzbgetAdapter {
     config: SabnzbdAdapterBaseConfig,
     category: string,
   ): Promise<SabnzbdQueueEntry[]> {
-    return (await this.allQueue(config))
-      .filter(
-        (entry) => entry.category?.toLowerCase() === category.toLowerCase(),
-      )
-      .slice(0, LIST_LIMIT);
+    // All of them: one left out would look gone to the watcher.
+    return (await this.allQueue(config)).filter(
+      (entry) => entry.category?.toLowerCase() === category.toLowerCase(),
+    );
   }
 
   private async allQueue(

@@ -21,7 +21,9 @@ describe('DownloadDropInService', () => {
   let library: string;
   let destination: string;
   let dropIns: DownloadDropIn[];
-  let handoffs: Array<Pick<DownloadHandoff, 'sabPath'> & { status?: string }>;
+  let handoffs: Array<
+    Pick<DownloadHandoff, 'sabPath'> & { status?: string; client?: string }
+  >;
   let settings: Record<string, unknown>;
   let prisma: Record<string, Record<string, jest.Mock>>;
   let sabnzbd: Record<string, jest.Mock>;
@@ -835,6 +837,23 @@ describe('DownloadDropInService', () => {
       ]);
       // Nothing but the release notes left: gone.
       expect(await exists(job())).toBe(false);
+    });
+
+    it('leaves them alone when it was another client’s download that finished', async () => {
+      settings.dropIns = false;
+      handoffs.push({
+        sabPath: '/downloads/complete/stashboard-downloads/Release',
+        status: 'imported',
+        client: 'NZBGET',
+      });
+      sabnzbd.history.mockResolvedValue([historyEntry()]);
+      await write(path.join(job(), 'Second.Scene.mp4'));
+
+      await twoChecks();
+
+      // SABnzbd is set up: NZBGet's path can't vouch for this folder.
+      expect(await exists(path.join(job(), 'Second.Scene.mp4'))).toBe(true);
+      expect(dropIns).toHaveLength(0);
     });
 
     it('says why one’s original is still there, drop-ins off too', async () => {
