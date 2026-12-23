@@ -1102,6 +1102,128 @@ describe('OrganizerService', () => {
     );
   });
 
+  it('asks every source for the fingerprint at once, and saves StashDB’s when it has the scene too', async () => {
+    settings.tpdbApiKey = 'tpdb-key';
+    stash.listStashBoxes.mockResolvedValue([
+      { name: 'StashDB', endpoint: 'https://stashdb.org/graphql', apiKey: 'k' },
+      { name: 'FansDB', endpoint: 'https://fansdb.cc/graphql', apiKey: 'f' },
+    ]);
+    stashdb.findScenesByFingerprints.mockImplementation(
+      (api: { baseUrl: string }) =>
+        Promise.resolve(
+          api.baseUrl.includes('theporndb')
+            ? [[{ ...remote, id: 'tp-9' }]]
+            : api.baseUrl.includes('fansdb')
+              ? [[]]
+              : [[remote]],
+        ),
+    );
+
+    const [result] = await service.lookup(['7']);
+    expect(stashdb.findScenesByFingerprints).toHaveBeenCalledTimes(3);
+    expect(result.candidates.map((candidate) => candidate.source)).toEqual([
+      'StashDB',
+      'ThePornDB',
+    ]);
+    // A fingerprint match: names aren't looked up.
+    expect(stashdb.searchScenesByText).not.toHaveBeenCalled();
+
+    // On its own, the StashDB match is the one saved.
+    const identified = await service.identifyNewScenes(['7']);
+    expect(identified.matched).toEqual(['7']);
+    expect(stash.applySceneMatch).toHaveBeenCalledWith(
+      expect.anything(),
+      '7',
+      expect.objectContaining({
+        stashIds: [
+          { endpoint: 'https://stashdb.org/graphql', stashId: 'remote-1' },
+        ],
+      }),
+    );
+  });
+
+  it('looks names up on every source, StashDB first among equally sure matches', async () => {
+    settings.tpdbApiKey = 'tpdb-key';
+    stashdb.findScenesByFingerprints.mockResolvedValue([[]]);
+    stashdb.searchScenesByText.mockImplementation((api: { baseUrl: string }) =>
+      Promise.resolve(
+        api.baseUrl.includes('theporndb')
+          ? [{ ...remote, id: 'tp-9' }]
+          : // A little off on length: still a strong match, scored lower.
+            [{ ...remote, duration: 1830 }],
+      ),
+    );
+
+    const [result] = await service.lookup(['7']);
+    const searched = stashdb.searchScenesByText.mock.calls.map(
+      ([api]) => (api as { baseUrl: string }).baseUrl,
+    );
+    expect(searched).toEqual(
+      expect.arrayContaining([
+        'https://stashdb.org',
+        'https://theporndb.net/graphql',
+      ]),
+    );
+    expect(result.candidates[0].confidence).toBe(
+      result.candidates[1].confidence,
+    );
+    expect(result.candidates[0].score).toBeLessThan(result.candidates[1].score);
+    expect(result.candidates.map((candidate) => candidate.source)).toEqual([
+      'StashDB',
+      'ThePornDB',
+    ]);
+  });
+
+  it('lists a scene found by both its fingerprint and its name once', async () => {
+    // A little off on length: a likely fingerprint match, so names are looked up too.
+    const longer = { ...remote, duration: 1830 };
+    stashdb.findScenesByFingerprints.mockResolvedValue([[longer]]);
+    stashdb.searchScenesByText.mockResolvedValue([longer]);
+
+    const [result] = await service.lookup(['7']);
+
+    const ids = result.candidates.map((candidate) => candidate.id);
+    expect(ids).toEqual([...new Set(ids)]);
+    const [only] = result.candidates;
+    expect(only.reasons).toEqual(
+      expect.arrayContaining(['Same video fingerprint']),
+    );
+  });
+
+  it('saves the details it showed when the name result is the one kept', async () => {
+    // The fingerprint finds it a little off on length (likely); the name
+    // search, answering a moment later, has a newer title (strong).
+    const byPrint = { ...remote, duration: 1830, title: 'Old Title' };
+    stashdb.findScenesByFingerprints.mockResolvedValue([[byPrint]]);
+    stashdb.searchScenesByText.mockResolvedValue([remote]);
+
+    const [result] = await service.lookup(['7']);
+    const [shown] = result.candidates;
+    expect(shown.confidence).toBe('strong');
+    expect(shown.title).toBe('Summer Afternoon');
+
+    await service.apply('7', shown.id);
+    expect(stash.applySceneMatch).toHaveBeenCalledWith(
+      expect.anything(),
+      '7',
+      expect.objectContaining({ title: 'Summer Afternoon' }),
+    );
+  });
+
+  it('matches against ThePornDB set up in Integrations, without a key in Match scenes', async () => {
+    catalog.getProvider = jest.fn().mockResolvedValue({
+      baseUrl: 'https://api.theporndb.net',
+      apiKey: 'from-integrations',
+    });
+    stashdb.findScenesByFingerprints.mockResolvedValue([[]]);
+    await service.lookup(['7']);
+    expect(stashdb.findScenesByFingerprints).toHaveBeenCalledWith(
+      { baseUrl: 'https://theporndb.net/graphql', apiKey: 'from-integrations' },
+      expect.anything(),
+      false,
+    );
+  });
+
   it('finds matches for you to check and saves only the ones you pick', async () => {
     settings.useStashScrapers = true;
     stash.listFragmentSceneScrapers.mockResolvedValue([
@@ -4330,7 +4452,7 @@ describe('planRename', () => {
 
 describe('pickSure', () => {
   const base: MatchCandidateDto = {
-    id: 'a',
+    id: 's0-a',
     title: null,
     date: null,
     studio: null,
@@ -4351,11 +4473,17 @@ describe('pickSure', () => {
   };
 
   it('takes a single fingerprint match', () => {
-    expect(pickSure([base])?.id).toBe('a');
+    expect(pickSure([base])?.id).toBe('s0-a');
   });
 
   it('won’t guess between two fingerprint matches', () => {
-    expect(pickSure([base, { ...base, id: 'b' }])).toBeNull();
+    expect(pickSure([base, { ...base, id: 's0-b' }])).toBeNull();
+  });
+
+  it('takes the first source’s fingerprint match when another source has the scene too', () => {
+    expect(
+      pickSure([base, { ...base, id: 's2-b', source: 'ThePornDB' }])?.id,
+    ).toBe('s0-a');
   });
 
   it('takes a strong name match only when it is well ahead', () => {
@@ -4363,15 +4491,25 @@ describe('pickSure', () => {
     expect(
       pickSure([
         strong,
-        { ...base, id: 'b', confidence: 'likely' as const, score: 0.5 },
+        { ...base, id: 's0-b', confidence: 'likely' as const, score: 0.5 },
       ])?.id,
-    ).toBe('a');
+    ).toBe('s0-a');
     expect(
       pickSure([
         strong,
-        { ...base, id: 'b', confidence: 'strong' as const, score: 0.8 },
+        { ...base, id: 's0-b', confidence: 'strong' as const, score: 0.8 },
       ]),
     ).toBeNull();
+  });
+
+  it('tells sources apart by their key, not their name', () => {
+    // Two stash-boxes both called "Catalog": the first one's match wins.
+    expect(
+      pickSure([
+        { ...base, source: 'Catalog' },
+        { ...base, id: 's1-b', source: 'Catalog' },
+      ])?.id,
+    ).toBe('s0-a');
   });
 
   it('ignores the same scene found on another site', () => {
@@ -4379,8 +4517,8 @@ describe('pickSure', () => {
     expect(
       pickSure([
         strong,
-        { ...strong, id: 'b', source: 'ThePornDB', score: 0.84 },
+        { ...strong, id: 's2-b', source: 'ThePornDB', score: 0.84 },
       ])?.id,
-    ).toBe('a');
+    ).toBe('s0-a');
   });
 });

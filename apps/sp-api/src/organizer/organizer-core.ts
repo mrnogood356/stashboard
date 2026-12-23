@@ -590,8 +590,8 @@ export abstract class OrganizerCore {
 
   /**
    * Your main catalog first, then every other stash-box set up in Stash
-   * (FansDB, ThePornDB…), then ThePornDB from its key here if Stash doesn't
-   * already have it.
+   * (FansDB, ThePornDB…), then ThePornDB (from its key here, or the one in
+   * Settings → Integrations) if Stash doesn't already have it.
    */
   protected async buildSources(
     config: StashAdapterBaseConfig,
@@ -641,15 +641,20 @@ export abstract class OrganizerCore {
         primary: false,
       });
     }
-    if (
-      settings.tpdbApiKey &&
-      ![...seenHosts].some((host) => host.includes('theporndb'))
-    ) {
+    // ThePornDB from its key here, or else from ThePornDB set up in
+    // Settings → Integrations, when Stash doesn't already have it.
+    const tpdbKey =
+      settings.tpdbApiKey ||
+      (await Promise.resolve()
+        .then(() => this.catalogProvider.getProvider('THEPORNDB'))
+        .then((tpdb) => tpdb.apiKey)
+        .catch(() => null));
+    if (tpdbKey && ![...seenHosts].some((host) => host.includes('theporndb'))) {
       sources.push({
         key: `s${sources.length}`,
         name: 'ThePornDB',
         kind: 'tpdb',
-        api: { baseUrl: TPDB_ENDPOINT, apiKey: settings.tpdbApiKey },
+        api: { baseUrl: TPDB_ENDPOINT, apiKey: tpdbKey },
         endpoint: TPDB_ENDPOINT,
         primary: false,
       });
