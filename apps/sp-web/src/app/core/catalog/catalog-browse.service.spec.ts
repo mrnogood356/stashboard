@@ -165,7 +165,7 @@ describe('CatalogBrowseService', () => {
 
       // FansDB isn't set up: the link doesn't replace ThePornDB, and the
       // page says it shows ThePornDB, as its lists do.
-      await router.navigateByUrl('/scenes?provider=FANSDB');
+      await router.navigateByUrl('/scenes?provider=FANSDB#top');
       expect(browse.currentCatalog()).toBe('THEPORNDB');
       expect(browse.providerForRequest()).toBe('THEPORNDB');
       http.expectOne('/api/catalog/providers').flush(withThePornDb);
