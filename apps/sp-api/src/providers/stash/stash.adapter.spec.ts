@@ -257,6 +257,43 @@ describe('StashAdapter', () => {
     expect(sent).toEqual([{ method: 'HEAD' }, { method: 'GET' }]);
   });
 
+  it('pages through loose URL matches until it finds a movie group’s own page', async () => {
+    const url = 'https://theporndb.net/movies/film';
+    fetchMock.mockImplementation((_url, init) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        variables: { find: { page: number } };
+      };
+      const page = body.variables.find.page;
+      // Two full pages of other movies whose pages start the same way.
+      const groups =
+        page <= 2
+          ? Array.from({ length: 25 }, (_, index) => ({
+              id: `${page}${index}`,
+              urls: [`${url}-part-${page}-${index}`],
+            }))
+          : [{ id: '99', urls: ['https://studio/film', url] }];
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ data: { findGroups: { groups } } }),
+      } as Response);
+    });
+
+    await expect(
+      adapter.findGroupByUrl({ baseUrl: 'http://stash.local' }, url),
+    ).resolves.toBe('99');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    // Not there at all: a page short of full ends the search.
+    fetchMock.mockClear();
+    await expect(
+      adapter.findGroupByUrl(
+        { baseUrl: 'http://stash.local' },
+        'https://theporndb.net/movies/other',
+      ),
+    ).resolves.toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it('rescans a scene’s files with previews, and nothing else generated', async () => {
     fetchMock.mockImplementation((_url, init) => {
       const body = String(init?.body ?? '');

@@ -15,6 +15,8 @@ describe('AutomationService', () => {
       update: jest.Mock;
     };
     sceneIndex: { findMany: jest.Mock };
+    requestSettings: { findUnique: jest.Mock };
+    organizerSettings: { findUnique: jest.Mock };
     integrationConfig: { findUnique: jest.Mock };
   };
   let stash: {
@@ -53,6 +55,9 @@ describe('AutomationService', () => {
         }),
       },
       sceneIndex: { findMany: jest.fn().mockResolvedValue([]) },
+      // No movie folder chosen, unless a test says otherwise.
+      requestSettings: { findUnique: jest.fn().mockResolvedValue(null) },
+      organizerSettings: { findUnique: jest.fn().mockResolvedValue(null) },
       integrationConfig: {
         findUnique: jest.fn().mockResolvedValue({
           type: 'STASH',
@@ -126,6 +131,179 @@ describe('AutomationService', () => {
     expect(settings.lastRunStatus).toBe('DONE');
     expect(settings.lastRunMessage).toBe(
       'Found 2 new scenes, previews generated, identified.',
+    );
+  });
+
+  it('keeps movies out of Stash’s Identify and puts them in their Stash group', async () => {
+    prisma.requestSettings.findUnique.mockResolvedValue({
+      movieRootFolderPath: '/data/movies',
+    });
+    Object.assign(stash, {
+      getOrganizerScene: jest.fn((_config, id: string) =>
+        Promise.resolve({
+          id,
+          files: [
+            {
+              path:
+                id === '41'
+                  ? '/data/movies/Film (2026)/film.mp4'
+                  : '/data/scenes/b.mp4',
+            },
+          ],
+        }),
+      ),
+    });
+    const groupNewMovies = jest
+      .fn()
+      .mockResolvedValue({ grouped: ['Film'], problem: null });
+    (service as unknown as { movieGroups: unknown }).movieGroups = {
+      groupNewMovies,
+    };
+
+    await service.run('manual');
+
+    expect(
+      stash.startLibraryTask.mock.calls.map((call) => [call[1], call[2]]),
+    ).toEqual([
+      ['scan', undefined],
+      ['generate', ['41', '42']],
+      ['identify', ['42']],
+    ]);
+    expect(groupNewMovies).toHaveBeenCalledWith(
+      expect.objectContaining({ baseUrl: 'http://stash.local' }),
+    );
+    expect(settings.lastRunMessage).toContain('put 1 movie in a Stash group');
+  });
+
+  it('leaves a new scene it can’t check out of Identify when there’s a movie folder', async () => {
+    prisma.requestSettings.findUnique.mockResolvedValue({
+      movieRootFolderPath: '/data/movies',
+    });
+    Object.assign(stash, {
+      getOrganizerScene: jest.fn((_config, id: string) =>
+        id === '41'
+          ? Promise.reject(new Error('Stash is busy'))
+          : Promise.resolve({ id, files: [{ path: '/data/scenes/b.mp4' }] }),
+      ),
+    });
+
+    await service.run('manual');
+
+    expect(stash.startLibraryTask).toHaveBeenCalledWith(
+      expect.anything(),
+      'identify',
+      ['42'],
+    );
+
+    // The next run, with nothing new, tries it again, and now it's a scene.
+    stash.startLibraryTask.mockClear();
+    stash.findLocalScenes.mockResolvedValue({ total: 0, items: [] });
+    (
+      stash as unknown as { getOrganizerScene: jest.Mock }
+    ).getOrganizerScene.mockImplementation((_config, id: string) =>
+      Promise.resolve({ id, files: [{ path: '/data/scenes/a.mp4' }] }),
+    );
+    await service.run('manual');
+    expect(stash.startLibraryTask).toHaveBeenCalledWith(
+      expect.anything(),
+      'identify',
+      ['41'],
+    );
+  });
+
+  it('keeps new scenes for the next run when the movie folder can’t be read', async () => {
+    prisma.requestSettings.findUnique.mockRejectedValueOnce(
+      new Error('database is busy'),
+    );
+    Object.assign(stash, {
+      getOrganizerScene: jest.fn((_config, id: string) =>
+        Promise.resolve({ id, files: [{ path: '/data/scenes/a.mp4' }] }),
+      ),
+    });
+
+    await service.run('manual');
+    expect(stash.startLibraryTask).not.toHaveBeenCalledWith(
+      expect.anything(),
+      'identify',
+      expect.anything(),
+    );
+    // The run still finished; the scenes come back next time.
+    expect(settings.lastRunStatus).toBe('DONE');
+
+    stash.startLibraryTask.mockClear();
+    stash.findLocalScenes.mockResolvedValue({ total: 0, items: [] });
+    await service.run('manual');
+    expect(stash.startLibraryTask).toHaveBeenCalledWith(
+      expect.anything(),
+      'identify',
+      ['41', '42'],
+    );
+  });
+
+  it('forgets waiting scenes when no movie folder is set any more, and keeps them to their Stash', async () => {
+    prisma.requestSettings.findUnique.mockResolvedValue({
+      movieRootFolderPath: '/data/movies',
+    });
+    const getOrganizerScene = jest.fn((_config, id: string) =>
+      id === '41'
+        ? Promise.reject(new Error('Stash is busy'))
+        : Promise.resolve({ id, files: [{ path: '/data/scenes/b.mp4' }] }),
+    );
+    Object.assign(stash, { getOrganizerScene });
+    await service.run('manual');
+
+    // Another Stash: scene 41 there is some other scene, not the one waiting.
+    prisma.integrationConfig.findUnique.mockResolvedValue({
+      type: 'STASH',
+      enabled: true,
+      status: 'CONFIGURED',
+      baseUrl: 'http://other-stash.local',
+      apiKey: 'k',
+    });
+    stash.findLocalScenes.mockResolvedValue({ total: 0, items: [] });
+    stash.startLibraryTask.mockClear();
+    await service.run('manual');
+    expect(stash.startLibraryTask).not.toHaveBeenCalledWith(
+      expect.anything(),
+      'identify',
+      expect.anything(),
+    );
+
+    // Back on the first Stash, with the movie folder setting removed: it's
+    // a scene now, identified once, then no longer waiting.
+    prisma.integrationConfig.findUnique.mockResolvedValue({
+      type: 'STASH',
+      enabled: true,
+      status: 'CONFIGURED',
+      baseUrl: 'http://stash.local',
+      apiKey: 'k',
+    });
+    prisma.requestSettings.findUnique.mockResolvedValue(null);
+    await service.run('manual');
+    expect(stash.startLibraryTask).toHaveBeenCalledWith(
+      expect.anything(),
+      'identify',
+      ['41'],
+    );
+    stash.startLibraryTask.mockClear();
+    await service.run('manual');
+    expect(stash.startLibraryTask).not.toHaveBeenCalledWith(
+      expect.anything(),
+      'identify',
+      expect.anything(),
+    );
+  });
+
+  it('puts a grouping problem in the run’s summary', async () => {
+    (service as unknown as { movieGroups: unknown }).movieGroups = {
+      groupNewMovies: jest.fn().mockResolvedValue({
+        grouped: [],
+        problem: 'Couldn’t put “Film” in a group: Stash said no',
+      }),
+    };
+    await service.run('manual');
+    expect(settings.lastRunMessage).toContain(
+      'movie groups: Couldn’t put “Film” in a group: Stash said no',
     );
   });
 
@@ -575,6 +753,43 @@ describe('AutomationService', () => {
     expect(settings.lastRunMessage).toBe(
       'Found 2 new scenes, previews generated, linked 1 from Whisparr, asked Stash to identify 1 more.',
     );
+  });
+
+  it('stops retrying a scene it couldn’t check once the organizer has named it', async () => {
+    prisma.requestSettings.findUnique.mockResolvedValue({
+      movieRootFolderPath: '/data/movies',
+    });
+    const getOrganizerScene = jest.fn((_config, id: string) =>
+      id === '41'
+        ? Promise.reject(new Error('Stash is busy'))
+        : Promise.resolve({ id, files: [{ path: '/data/scenes/b.mp4' }] }),
+    );
+    Object.assign(stash, { getOrganizerScene });
+    const organizer = {
+      identifyNewScenes: jest
+        .fn()
+        .mockResolvedValueOnce({ linked: [], matched: [], left: ['41', '42'] })
+        .mockResolvedValue({ linked: ['41'], matched: [], left: [] }),
+      afterImport: jest.fn().mockResolvedValue(0),
+    };
+    const scoped = new AutomationService(
+      prisma as unknown as PrismaService,
+      stash as unknown as StashAdapter,
+      indexing as unknown as IndexingService,
+      organizer as unknown as OrganizerService,
+    );
+    scoped.sleep = () => Promise.resolve();
+
+    // First run: 41 couldn't be looked at, so it's kept for later.
+    await scoped.run('manual');
+    // Second run: the organizer names it.
+    stash.findLocalScenes.mockResolvedValue({ total: 0, items: [] });
+    await scoped.run('manual');
+    expect(organizer.identifyNewScenes).toHaveBeenLastCalledWith(['41']);
+    // Third run: nothing is waiting any more.
+    organizer.identifyNewScenes.mockClear();
+    await scoped.run('manual');
+    expect(organizer.identifyNewScenes).not.toHaveBeenCalled();
   });
 
   it('skips Stash’s Identify when every new scene is already named', async () => {
