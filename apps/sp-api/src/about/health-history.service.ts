@@ -25,6 +25,8 @@ const LABELS: Record<string, string> = {
   PROWLARR: 'Prowlarr',
   SABNZBD: 'SABnzbd',
   NZBGET: 'NZBGet',
+  NZBPORN: 'nzbporn',
+  PRDB: 'PRDB',
 };
 const ORDER = Object.keys(LABELS);
 

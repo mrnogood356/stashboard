@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { ProwlarrModule } from '../providers/prowlarr/prowlarr.module';
 import { SabnzbdModule } from '../providers/sabnzbd/sabnzbd.module';
+import { NzbpornModule } from '../providers/nzbporn/nzbporn.module';
+import { PrdbModule } from '../providers/prdb/prdb.module';
 import { StashModule } from '../providers/stash/stash.module';
 import { StashdbModule } from '../providers/stashdb/stashdb.module';
 import { WhisparrModule } from '../providers/whisparr/whisparr.module';
@@ -22,6 +24,8 @@ import { UpdateCheckService } from './update-check.service';
     WhisparrModule,
     ProwlarrModule,
     SabnzbdModule,
+    NzbpornModule,
+    PrdbModule,
     RuntimeHealthModule,
   ],
   controllers: [AboutController],

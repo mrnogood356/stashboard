@@ -19,6 +19,7 @@ import { AuthModule } from './auth/auth.module';
 import { ClientLogModule } from './client-log/client-log.module';
 import { DiagnosticsModule } from './diagnostics/diagnostics.module';
 import { DownloadsModule } from './downloads/downloads.module';
+import { NzbpornBrowseModule } from './nzbporn/nzbporn.module';
 import { HealthModule } from './health/health.module';
 import { HiddenContentModule } from './hidden-content/hidden-content.module';
 import { HomeModule } from './home/home.module';
@@ -66,6 +67,7 @@ import { StudiosModule } from './studios/studios.module';
     RequestsModule,
     MoviesModule,
     DownloadsModule,
+    NzbpornBrowseModule,
     PerformersModule,
     StudiosModule,
     NotificationsModule,

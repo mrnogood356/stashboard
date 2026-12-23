@@ -403,6 +403,45 @@ describe('DownloadHandoffService', () => {
       );
     });
 
+    it('sends a release that’s no scene’s to the category, to be brought in like one added by hand', async () => {
+      settings.sabManualJobs = true;
+
+      const sent = await service.sendUnlinked({
+        nzb: { content: new Uint8Array([1, 2]), fileName: null },
+        releaseTitle: 'AVErotica.Becca.Dress.XXX.720p',
+        from: 'nzbporn',
+      });
+
+      expect(sabnzbd.addNzb).toHaveBeenCalledWith(
+        expect.objectContaining({ baseUrl: 'http://sab:8080' }),
+        expect.objectContaining({
+          category: 'stashboard',
+          name: 'AVErotica.Becca.Dress.XXX.720p',
+        }),
+      );
+      expect(sent).toEqual({
+        client: 'SABnzbd',
+        category: 'stashboard',
+        broughtIn: true,
+      });
+      // Not followed as a scene's download: picked up as one added by hand.
+      expect(rows).toHaveLength(0);
+      expect(activity.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'Sent a release from nzbporn to SABnzbd',
+        }),
+      );
+
+      settings.sabManualJobs = false;
+      await expect(
+        service.sendUnlinked({
+          nzb: { content: new Uint8Array([1]), fileName: null },
+          releaseTitle: 'Other',
+          from: 'nzbporn',
+        }),
+      ).resolves.toMatchObject({ broughtIn: false });
+    });
+
     it('is only active when turned on, with a destination and SABnzbd ready', async () => {
       await expect(service.isActive()).resolves.toBe(true);
       settings.enabled = false;

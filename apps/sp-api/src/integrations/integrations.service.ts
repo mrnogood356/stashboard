@@ -30,6 +30,8 @@ import {
   SabnzbdAdapter,
   type SabnzbdAdapterBaseConfig,
 } from '../providers/sabnzbd/sabnzbd.adapter';
+import { NzbpornAdapter } from '../providers/nzbporn/nzbporn.adapter';
+import { PrdbAdapter } from '../providers/prdb/prdb.adapter';
 import {
   CATALOG_PROVIDER_KEYS,
   type CatalogProviderIntegrationType,
@@ -82,6 +84,8 @@ export class IntegrationsService {
     private readonly runtimeHealthService: RuntimeHealthService,
     private readonly prowlarrAdapter: ProwlarrAdapter,
     private readonly sabnzbdAdapter: SabnzbdAdapter,
+    private readonly nzbpornAdapter: NzbpornAdapter,
+    private readonly prdbAdapter: PrdbAdapter,
   ) {}
 
   findAll(): Promise<IntegrationConfig[]> {
@@ -301,6 +305,12 @@ export class IntegrationsService {
         case IntegrationType.SABNZBD:
         case IntegrationType.NZBGET:
           await this.testDownloadClient(config);
+          break;
+        case IntegrationType.NZBPORN:
+          await this.nzbpornAdapter.testConnection(config);
+          break;
+        case IntegrationType.PRDB:
+          await this.prdbAdapter.testConnection(config);
           break;
       }
 
@@ -729,6 +739,8 @@ export class IntegrationsService {
       case IntegrationType.PROWLARR:
       case IntegrationType.SABNZBD:
       case IntegrationType.NZBGET:
+      case IntegrationType.NZBPORN:
+      case IntegrationType.PRDB:
         return;
     }
   }
@@ -815,6 +827,8 @@ const INTEGRATION_LABELS: Record<IntegrationType, string> = {
   PROWLARR: 'Prowlarr',
   SABNZBD: 'SABnzbd',
   NZBGET: 'NZBGet',
+  NZBPORN: 'nzbporn',
+  PRDB: 'PRDB',
 };
 
 /** "Whisparr", not "WHISPARR", for log lines. */

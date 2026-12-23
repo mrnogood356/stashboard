@@ -6,6 +6,8 @@ import { StashdbModule } from '../providers/stashdb/stashdb.module';
 import { WhisparrModule } from '../providers/whisparr/whisparr.module';
 import { ProwlarrModule } from '../providers/prowlarr/prowlarr.module';
 import { SabnzbdModule } from '../providers/sabnzbd/sabnzbd.module';
+import { NzbpornModule } from '../providers/nzbporn/nzbporn.module';
+import { PrdbModule } from '../providers/prdb/prdb.module';
 import { RuntimeHealthModule } from '../runtime-health/runtime-health.module';
 import { IntegrationsController } from './integrations.controller';
 import { IntegrationsService } from './integrations.service';
@@ -18,6 +20,8 @@ import { RuntimeHealthRefreshController } from './runtime-health-refresh.control
     WhisparrModule,
     ProwlarrModule,
     SabnzbdModule,
+    NzbpornModule,
+    PrdbModule,
     RuntimeHealthModule,
   ],
   controllers: [

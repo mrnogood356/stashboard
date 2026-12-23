@@ -8,7 +8,9 @@ export class IntegrationResponseDto {
     | 'WHISPARR'
     | 'PROWLARR'
     | 'SABNZBD'
-    | 'NZBGET';
+    | 'NZBGET'
+    | 'NZBPORN'
+    | 'PRDB';
   enabled!: boolean;
   status!: 'NOT_CONFIGURED' | 'CONFIGURED' | 'ERROR';
   name!: string | null;

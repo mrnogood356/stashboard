@@ -82,6 +82,9 @@ describe('IntegrationsService', () => {
     getSummary: getRuntimeHealthSummary,
   } as unknown as RuntimeHealthService;
 
+  const nzbpornAdapter = { testConnection: jest.fn() };
+  const prdbAdapter = { testConnection: jest.fn() };
+
   let service: IntegrationsService;
 
   beforeEach(() => {
@@ -94,6 +97,8 @@ describe('IntegrationsService', () => {
       runtimeHealthService,
       prowlarrAdapter,
       sabnzbdAdapter as unknown as SabnzbdAdapter,
+      nzbpornAdapter as never,
+      prdbAdapter as never,
     );
   });
 
@@ -764,6 +769,30 @@ describe('IntegrationsService', () => {
     };
     expect(args.where.type).toBe(IntegrationType.PROWLARR);
     expect(args.update.status).toBe(IntegrationStatus.CONFIGURED);
+    expect(recordManualRecovery).not.toHaveBeenCalled();
+  });
+
+  it('tests nzbporn and PRDB with their own adapters, outside runtime health', async () => {
+    findUnique.mockResolvedValue(null);
+    upsert.mockResolvedValue({ status: IntegrationStatus.CONFIGURED });
+
+    await service.testIntegration(IntegrationType.NZBPORN, {
+      baseUrl: 'https://api.nzbporn.org',
+      apiKey: 'n-key',
+    });
+    await service.testIntegration(IntegrationType.PRDB, {
+      baseUrl: 'https://api.prdb.net',
+      apiKey: 'p-key',
+    });
+
+    expect(nzbpornAdapter.testConnection).toHaveBeenCalledWith({
+      baseUrl: 'https://api.nzbporn.org',
+      apiKey: 'n-key',
+    });
+    expect(prdbAdapter.testConnection).toHaveBeenCalledWith({
+      baseUrl: 'https://api.prdb.net',
+      apiKey: 'p-key',
+    });
     expect(recordManualRecovery).not.toHaveBeenCalled();
   });
 

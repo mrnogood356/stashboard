@@ -392,6 +392,53 @@ export class DownloadHandoffService {
     return toDto(row);
   }
 
+  /**
+   * Hands an NZB that's no scene's to the download client, under
+   * Stashboard's category: brought in like one added there by hand (when
+   * Finished downloads does that), not linked to a scene by it.
+   */
+  async sendUnlinked(input: {
+    nzb: { content: Uint8Array; fileName: string | null };
+    releaseTitle: string;
+    /** Where it was picked, for the activity entry ("nzbporn"). */
+    from: string;
+  }): Promise<{ client: string; category: string; broughtIn: boolean }> {
+    const [settings, config] = await Promise.all([
+      this.getSettings(),
+      this.sabConfig(),
+    ]);
+    if (!config) {
+      throw new ConflictException(
+        'Set up SABnzbd or NZBGet in Settings → Integrations to send downloads to it.',
+      );
+    }
+    const releaseTitle = input.releaseTitle.trim() || 'Download';
+    const client = downloadClientName(config);
+    const nzoId = await this.sabnzbd.addNzb(config, {
+      content: input.nzb.content,
+      fileName: nzbFileName(input.nzb.fileName, releaseTitle),
+      category: settings.category,
+      name: releaseTitle,
+    });
+    const broughtIn =
+      settings.enabled && !!settings.destination && settings.sabManualJobs;
+    this.logger.log(
+      `Sent “${releaseTitle}” from ${input.from} to ${client} (job ${nzoId}, category “${settings.category}”).`,
+    );
+    await this.activity?.record({
+      kind: 'download',
+      title: `Sent a release from ${input.from} to ${client}`,
+      detail: [
+        releaseTitle,
+        `In ${client}’s “${settings.category}” category.`,
+        broughtIn
+          ? `Once it’s done it goes to ${settings.destination ?? 'your library'}, like one added there by hand.`
+          : 'Finished downloads doesn’t bring it in, so it stays in that category’s folder.',
+      ].join('\n'),
+    });
+    return { client, category: settings.category, broughtIn };
+  }
+
   // ---------- what's happening ----------
 
   /** The latest downloads sent to SABnzbd, newest first. */

@@ -17,6 +17,8 @@ import { canSee } from '../organizer/folder-cleanup.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProwlarrAdapter } from '../providers/prowlarr/prowlarr.adapter';
 import { SabnzbdAdapter } from '../providers/sabnzbd/sabnzbd.adapter';
+import { NzbpornAdapter } from '../providers/nzbporn/nzbporn.adapter';
+import { PrdbAdapter } from '../providers/prdb/prdb.adapter';
 import { StashAdapter } from '../providers/stash/stash.adapter';
 import { StashdbAdapter } from '../providers/stashdb/stashdb.adapter';
 import { WhisparrAdapter } from '../providers/whisparr/whisparr.adapter';
@@ -45,6 +47,8 @@ const LABELS: Record<IntegrationType, string> = {
   PROWLARR: 'Prowlarr',
   SABNZBD: 'SABnzbd',
   NZBGET: 'NZBGet',
+  NZBPORN: 'nzbporn',
+  PRDB: 'PRDB',
 };
 const ORDER: IntegrationType[] = [
   'STASH',
@@ -56,6 +60,8 @@ const ORDER: IntegrationType[] = [
   'PROWLARR',
   'SABNZBD',
   'NZBGET',
+  'NZBPORN',
+  'PRDB',
 ];
 
 type StashConfig = {
@@ -95,6 +101,8 @@ export class AboutService {
     private readonly whisparr: WhisparrAdapter,
     private readonly prowlarr: ProwlarrAdapter,
     private readonly sabnzbd: SabnzbdAdapter,
+    private readonly nzbporn: NzbpornAdapter,
+    private readonly prdb: PrdbAdapter,
   ) {}
 
   about(): AboutResponse {
@@ -267,6 +275,10 @@ export class AboutService {
       case 'SABNZBD':
       case 'NZBGET':
         return this.sabnzbd.testConnection(config);
+      case 'NZBPORN':
+        return this.nzbporn.testConnection(config);
+      case 'PRDB':
+        return this.prdb.testConnection(config);
     }
   }
 

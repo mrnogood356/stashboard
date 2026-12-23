@@ -323,14 +323,14 @@ function sameOrigin(url: URL, baseUrl: string): boolean {
 }
 
 /** An NZB is XML with an <nzb> element near the top. */
-function looksLikeNzb(content: Uint8Array): boolean {
+export function looksLikeNzb(content: Uint8Array): boolean {
   const head = new TextDecoder('utf-8', { fatal: false })
     .decode(content.subarray(0, 4096))
     .toLowerCase();
   return head.includes('<nzb');
 }
 
-function fileNameFrom(disposition: string | null): string | null {
+export function fileNameFrom(disposition: string | null): string | null {
   const match = disposition?.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
   if (!match) {
     return null;

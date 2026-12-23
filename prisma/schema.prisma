@@ -284,6 +284,8 @@ enum IntegrationType {
   PROWLARR
   SABNZBD
   NZBGET
+  NZBPORN
+  PRDB
 }
 
 enum IntegrationStatus {

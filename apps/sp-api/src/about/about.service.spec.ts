@@ -105,6 +105,8 @@ describe('AboutService', () => {
       whisparr as unknown as WhisparrAdapter,
       prowlarr as unknown as ProwlarrAdapter,
       sabnzbd as unknown as SabnzbdAdapter,
+      { testConnection: jest.fn() } as never,
+      { testConnection: jest.fn() } as never,
     );
     service.env = { APP_DATA_DIR: '/appdata' };
     service.heartbeats = new JobHeartbeats();

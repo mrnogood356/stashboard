@@ -15,6 +15,8 @@ const INTEGRATION_RUNTIME_HEALTH_SERVICE_MAP: Record<
   [IntegrationType.PROWLARR]: null,
   [IntegrationType.SABNZBD]: null,
   [IntegrationType.NZBGET]: null,
+  [IntegrationType.NZBPORN]: null,
+  [IntegrationType.PRDB]: null,
 };
 
 export function runtimeHealthServiceForIntegration(
