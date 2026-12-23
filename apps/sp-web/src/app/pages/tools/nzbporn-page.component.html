@@ -1,0 +1,150 @@
+<main class="app-page-shell">
+  <a class="back-link app-back-link app-back-link--media" routerLink="/tools">Library tools</a>
+  <header class="page-head-compact">
+    <div class="page-head-compact__title">
+      <h1>Browse nzbporn</h1>
+      <p>
+        nzbporn’s newest releases, with the scene each one is. Send one to your download client.
+      </p>
+    </div>
+  </header>
+
+  @if (statusError()) {
+    <div class="notice error" role="alert">
+      <i class="pi pi-exclamation-circle" aria-hidden="true"></i>
+      <span>Couldn’t load Browse nzbporn. Refresh to try again.</span>
+    </div>
+  }
+
+  @if (status(); as info) {
+    @if (!info.nzbporn) {
+      <div class="notice" data-testid="nzbporn-not-set-up">
+        <i class="pi pi-info-circle" aria-hidden="true"></i>
+        <span>
+          Set up nzbporn in
+          <a routerLink="/settings/integrations">Settings → Integrations</a>
+          first, with the API key from your prdb.net account.
+        </span>
+      </div>
+    } @else {
+      @if (!info.client) {
+        <div class="notice" data-testid="nzbporn-no-client">
+          <i class="pi pi-info-circle" aria-hidden="true"></i>
+          <span>
+            To send releases, set up SABnzbd or NZBGet in
+            <a routerLink="/settings/integrations">Settings → Integrations</a>.
+          </span>
+        </div>
+      }
+
+      <form class="search" (ngSubmit)="search()">
+        <input
+          type="search"
+          name="query"
+          placeholder="Search releases"
+          aria-label="Search releases"
+          [(ngModel)]="query"
+          data-testid="nzbporn-query"
+        />
+        <select
+          name="category"
+          aria-label="Category"
+          [(ngModel)]="category"
+          data-testid="nzbporn-category"
+        >
+          @for (entry of info.categories; track entry.id) {
+            <option [ngValue]="entry.id">{{ entry.name }}</option>
+          }
+        </select>
+        <button type="submit" class="btn primary" data-testid="nzbporn-search">Search</button>
+      </form>
+
+      @if (lastPage()?.previews === 'not-set-up') {
+        <p class="hint" data-testid="nzbporn-previews-off">
+          Set up PRDB in <a routerLink="/settings/integrations">Settings → Integrations</a> to see
+          the scene and pictures for each release.
+        </p>
+      } @else if (lastPage()?.previews === 'failed') {
+        <p class="hint error" data-testid="nzbporn-previews-failed">
+          No previews right now: {{ lastPage()?.previewsError }}
+        </p>
+      }
+
+      @if (loadError()) {
+        <div class="notice error" role="alert" data-testid="nzbporn-error">
+          <i class="pi pi-exclamation-circle" aria-hidden="true"></i>
+          <span>{{ loadError() }}</span>
+        </div>
+      }
+
+      <ul class="releases">
+        @for (release of releases(); track release.id) {
+          <li class="release" data-testid="nzbporn-release">
+            <div class="picture">
+              @if (release.scene?.images?.[0]; as image) {
+                <img [src]="image" alt="" loading="lazy" referrerpolicy="no-referrer" />
+              } @else {
+                <i class="pi pi-image" aria-hidden="true"></i>
+              }
+            </div>
+            <div class="body">
+              <p class="name">{{ nameOf(release) }}</p>
+              @if (release.scene; as scene) {
+                <p class="meta">
+                  @if (scene.studio) {
+                    <span>{{ scene.studio }}</span>
+                  }
+                  @if (scene.releaseDate) {
+                    <span>{{ scene.releaseDate }}</span>
+                  }
+                </p>
+                @if (scene.performers.length > 0) {
+                  <p class="meta">{{ scene.performers.join(', ') }}</p>
+                }
+                <p class="release-name">{{ release.title }}</p>
+              }
+              <p class="meta small">
+                @if (release.size) {
+                  <span>{{ size(release.size) }}</span>
+                }
+                @if (release.postedAt) {
+                  <span>Posted {{ posted(release.postedAt) }}</span>
+                }
+                @if (release.category) {
+                  <span>{{ release.category }}</span>
+                }
+              </p>
+              <button
+                type="button"
+                class="btn small primary send"
+                [disabled]="!info.client || sending().has(release.id)"
+                (click)="send(release)"
+                data-testid="nzbporn-send"
+              >
+                @if (sending().has(release.id)) {
+                  Sending…
+                } @else if (sent().has(release.id)) {
+                  Sent · send again
+                } @else {
+                  Send to {{ info.client ?? 'download client' }}
+                }
+              </button>
+            </div>
+          </li>
+        } @empty {
+          @if (!loading() && !loadError() && lastPage()) {
+            <li class="empty" data-testid="nzbporn-empty">Nothing found.</li>
+          }
+        }
+      </ul>
+
+      @if (loading()) {
+        <p class="hint" data-testid="nzbporn-loading">Loading…</p>
+      } @else if (lastPage()?.hasMore) {
+        <button type="button" class="btn more" (click)="loadMore()" data-testid="nzbporn-more">
+          Load more
+        </button>
+      }
+    }
+  }
+</main>

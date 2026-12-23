@@ -3,6 +3,8 @@ import { FormControl, FormGroup } from '@angular/forms';
 import {
   IntegrationResponse,
   IntegrationType,
+  NZBPORN_API_URL,
+  PRDB_API_URL,
   THEPORNDB_API_URL,
   UpdateIntegrationPayload,
   isCatalogProviderType,
@@ -46,6 +48,8 @@ export function createEmptyIntegrationsRecord(): Record<
     PROWLARR: null,
     SABNZBD: null,
     NZBGET: null,
+    NZBPORN: null,
+    PRDB: null,
     STASHDB: null,
     FANSDB: null,
     JAVSTASH: null,
@@ -80,6 +84,8 @@ export function createActionStateRecord(): Record<IntegrationType, IntegrationAc
     PROWLARR: createActionState(),
     SABNZBD: createActionState(),
     NZBGET: createActionState(),
+    NZBPORN: createActionState(),
+    PRDB: createActionState(),
     STASHDB: createActionState(),
     FANSDB: createActionState(),
     JAVSTASH: createActionState(),
@@ -138,7 +144,16 @@ export function defaultBaseUrl(
   type: IntegrationType,
   integration: IntegrationResponse | null,
 ): string {
-  return integration?.baseUrl ?? (type === 'THEPORNDB' ? THEPORNDB_API_URL : '');
+  return (
+    integration?.baseUrl ??
+    (type === 'THEPORNDB'
+      ? THEPORNDB_API_URL
+      : type === 'NZBPORN'
+        ? NZBPORN_API_URL
+        : type === 'PRDB'
+          ? PRDB_API_URL
+          : '')
+  );
 }
 
 /** Where a catalog's key comes from, when it's not obvious. */

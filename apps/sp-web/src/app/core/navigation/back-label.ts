@@ -26,6 +26,7 @@ const BACK_LABELS: ReadonlyArray<readonly [prefix: string, label: string]> = [
   ['/studios', 'Back to Studios'],
   ['/studio/', 'Back to Studio'],
   ['/tools/find-missing', 'Back to Find missing'],
+  ['/tools/nzbporn', 'Back to Browse nzbporn'],
   ['/tools', 'Back to Tools'],
 ];
 

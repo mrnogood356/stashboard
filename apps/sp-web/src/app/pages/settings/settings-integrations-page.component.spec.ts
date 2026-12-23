@@ -306,6 +306,8 @@ describe('SettingsIntegrationsPageComponent', () => {
       'PROWLARR',
       'SABNZBD',
       'NZBGET',
+      'NZBPORN',
+      'PRDB',
     ]);
     expect(textContent(overview(fixture))).toContain('3 of 3 required services ready');
     // With everything ready the per-service checks are left to the rows below.
@@ -420,6 +422,8 @@ describe('SettingsIntegrationsPageComponent', () => {
       'PROWLARR',
       'SABNZBD',
       'NZBGET',
+      'NZBPORN',
+      'PRDB',
     ]);
     expect(textContent(overview(fixture))).toContain('FansDB needs repair.');
     expect(textContent(overview(fixture))).toContain('FansDB chosen');
@@ -461,7 +465,15 @@ describe('SettingsIntegrationsPageComponent', () => {
       },
     );
 
-    expect(component.serviceTabs()).toEqual(['STASH', 'WHISPARR', 'PROWLARR', 'SABNZBD', 'NZBGET']);
+    expect(component.serviceTabs()).toEqual([
+      'STASH',
+      'WHISPARR',
+      'PROWLARR',
+      'SABNZBD',
+      'NZBGET',
+      'NZBPORN',
+      'PRDB',
+    ]);
     expect(component.configuredCatalogProviderLabel()).toBeNull();
     expect(textContent(overview(fixture))).toContain('No catalog provider is locked');
     expect(textContent(checklistItemByTitle(fixture, 'Catalog provider'))).toContain('Not saved');
@@ -1220,6 +1232,20 @@ describe('SettingsIntegrationsPageComponent', () => {
 
     expect(component.canUseStashSettings('JAVSTASH')).toBe(false);
     expect(component.canUseStashSettings('WHISPARR')).toBe(false);
+  });
+
+  it('offers nzbporn and PRDB as optional, with their addresses filled in', async () => {
+    const { component } = await renderPage(buildSettingsIntegrations(), buildSettingsSetupStatus());
+
+    expect(component.formFor('NZBPORN').controls.baseUrl.value).toBe('https://api.nzbporn.org');
+    expect(component.formFor('PRDB').controls.baseUrl.value).toBe('https://api.prdb.net');
+    expect(component.sectionLabel('NZBPORN')).toBe('Optional service');
+    expect(component.sectionLabel('PRDB')).toBe('Optional service');
+    expect(component.catalogProviderHelp('NZBPORN')).toContain('Browse nzbporn');
+    expect(component.catalogProviderHelp('NZBPORN')).toContain('prdb.net');
+    expect(component.catalogProviderHelp('PRDB')).toContain('two of its requests');
+    // Neither is needed for the rest, so neither holds up readiness.
+    expect(component.progressSummary()).toContain('of 3 required services ready');
   });
 
   it('fills in ThePornDB’s address and says where its token comes from', async () => {

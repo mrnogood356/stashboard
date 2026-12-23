@@ -176,6 +176,12 @@ export const routes: Routes = [
           ),
       },
       {
+        // nzbporn's releases, with PRDB previews, sent to the download client.
+        path: 'tools/nzbporn',
+        loadComponent: () =>
+          import('./pages/tools/nzbporn-page.component').then((m) => m.NzbpornPageComponent),
+      },
+      {
         path: 'tools/schedules',
         loadComponent: () =>
           import('./pages/tools/schedules-page.component').then((m) => m.SchedulesPageComponent),

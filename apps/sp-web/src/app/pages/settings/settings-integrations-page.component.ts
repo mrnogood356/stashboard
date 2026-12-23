@@ -104,12 +104,14 @@ export class SettingsIntegrationsPageComponent implements OnInit {
     'PROWLARR',
     'SABNZBD',
     'NZBGET',
+    'NZBPORN',
+    'PRDB',
   ];
 
   protected readonly serviceTypes = computed<IntegrationType[]>(() => {
     const catalogProvider = this.catalogProvider();
     if (!catalogProvider) {
-      return ['STASH', 'WHISPARR', 'PROWLARR', 'SABNZBD', 'NZBGET'];
+      return ['STASH', 'WHISPARR', 'PROWLARR', 'SABNZBD', 'NZBGET', 'NZBPORN', 'PRDB'];
     }
     // Once a provider is chosen, the others can be added for browsing next to it.
     const browseProviders = CATALOG_PROVIDER_TYPES.filter((type) => type !== catalogProvider);
@@ -121,6 +123,8 @@ export class SettingsIntegrationsPageComponent implements OnInit {
       'PROWLARR',
       'SABNZBD',
       'NZBGET',
+      'NZBPORN',
+      'PRDB',
     ];
   });
   protected readonly serviceTabs = this.serviceTypes;
@@ -149,6 +153,8 @@ export class SettingsIntegrationsPageComponent implements OnInit {
     PROWLARR: createIntegrationForm(),
     SABNZBD: createIntegrationForm(),
     NZBGET: createIntegrationForm(),
+    NZBPORN: createIntegrationForm(),
+    PRDB: createIntegrationForm(),
     STASHDB: createIntegrationForm(),
     FANSDB: createIntegrationForm(),
     JAVSTASH: createIntegrationForm(),
@@ -300,7 +306,9 @@ export class SettingsIntegrationsPageComponent implements OnInit {
 
   /** Prowlarr and the download clients: nothing else depends on them, so they never block readiness. */
   protected isOptionalService(type: IntegrationType): boolean {
-    return type === 'PROWLARR' || isDownloadClientType(type);
+    return (
+      type === 'PROWLARR' || type === 'NZBPORN' || type === 'PRDB' || isDownloadClientType(type)
+    );
   }
 
   /**
@@ -346,6 +354,14 @@ export class SettingsIntegrationsPageComponent implements OnInit {
   private catalogProviderHelpText(type: IntegrationType): string | null {
     if (type === 'NZBGET') {
       return 'Optional, instead of SABnzbd. With NZBGet and Finished downloads turned on below, Find downloads sends usenet releases to NZBGet in a category of their own, and Stashboard moves each finished video into your library and links it to its scene. First add a “stashboard” category in NZBGet (Settings → Categories), with a folder of its own. Use the address you open NZBGet at (like http://192.168.1.10:6789) and the username and password from its Settings → Security (ControlUsername and ControlPassword). With both set up, SABnzbd is used.';
+    }
+
+    if (type === 'NZBPORN') {
+      return 'Optional. Adds Tools → Browse nzbporn: nzbporn’s newest releases, with a search, and a Send button that hands one to SABnzbd or NZBGet (set up above). Its key is the API key from your prdb.net account (nzbporn is free, but needs a prdb.net plan with API access). Set up PRDB below too, with the same key, to see a preview of each release.';
+    }
+
+    if (type === 'PRDB') {
+      return 'Optional. Shows the scene each release in Browse nzbporn is (its title, studio, cast and pictures), looked up on prdb.net. Use the API key from your prdb.net account settings; it needs a plan with API access. Each page of releases uses two of its requests, and what it found is kept for a day.';
     }
 
     if (type === 'SABNZBD') {

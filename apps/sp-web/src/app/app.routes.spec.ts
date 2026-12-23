@@ -49,6 +49,7 @@ describe('app routes', () => {
       'tools/smaller-copies',
       'tools/better-copies',
       'tools/find-missing',
+      'tools/nzbporn',
       'tools/schedules',
       'tools/duplicates',
       'search',

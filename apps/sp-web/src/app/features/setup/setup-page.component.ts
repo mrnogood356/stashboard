@@ -89,6 +89,8 @@ export class SetupPageComponent implements OnInit {
     PROWLARR: createIntegrationForm(),
     SABNZBD: createIntegrationForm(),
     NZBGET: createIntegrationForm(),
+    NZBPORN: createIntegrationForm(),
+    PRDB: createIntegrationForm(),
     STASHDB: createIntegrationForm(),
     FANSDB: createIntegrationForm(),
     JAVSTASH: createIntegrationForm(),

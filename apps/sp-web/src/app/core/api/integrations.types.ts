@@ -3,9 +3,19 @@ export const CATALOG_PROVIDER_TYPES = ['STASHDB', 'FANSDB', 'JAVSTASH', 'THEPORN
 
 /** ThePornDB's API: its only address, filled in for you. */
 export const THEPORNDB_API_URL = 'https://api.theporndb.net';
+/** nzbporn's Newznab API and PRDB's API: their addresses, filled in for you. */
+export const NZBPORN_API_URL = 'https://api.nzbporn.org';
+export const PRDB_API_URL = 'https://api.prdb.net';
 export type CatalogProviderType = (typeof CATALOG_PROVIDER_TYPES)[number];
 export type IntegrationType =
-  'STASH' | 'WHISPARR' | 'PROWLARR' | 'SABNZBD' | 'NZBGET' | CatalogProviderType;
+  | 'STASH'
+  | 'WHISPARR'
+  | 'PROWLARR'
+  | 'SABNZBD'
+  | 'NZBGET'
+  | 'NZBPORN'
+  | 'PRDB'
+  | CatalogProviderType;
 
 /** The download clients Find downloads and Finished downloads can use. */
 export const DOWNLOAD_CLIENT_TYPES = ['SABNZBD', 'NZBGET'] as const;
@@ -44,6 +54,10 @@ export function integrationLabel(type: IntegrationType): string {
       return 'SABnzbd';
     case 'NZBGET':
       return 'NZBGet';
+    case 'NZBPORN':
+      return 'nzbporn';
+    case 'PRDB':
+      return 'PRDB';
   }
 }
 
