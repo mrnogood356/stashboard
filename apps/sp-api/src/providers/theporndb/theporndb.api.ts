@@ -1704,9 +1704,14 @@ function sceneOrder(
       return newest ? 'recently_created' : 'former_created';
     case 'UPDATED_AT':
       return newest ? 'recently_updated' : 'former_updated';
-    // ThePornDB sorts neither by title nor by popularity: by date instead.
+    // Longest first, or shortest.
+    case 'DURATION':
+      return newest ? 'duration_desc' : 'duration_asc';
+    // ThePornDB sorts neither by title nor by popularity: by date instead
+    // (Stashboard doesn't offer these for it).
     case 'TITLE':
     case 'TRENDING':
+    case 'POPULARITY':
     case 'DATE':
     default:
       return newest ? 'recently_released' : 'former_released';
@@ -1715,6 +1720,25 @@ function sceneOrder(
 
 /** Sorts rows as ThePornDB's `orderBy` does, for merging lists. */
 function rowOrder(orderBy: string): (a: Row, b: Row) => number {
+  if (orderBy.startsWith('duration_')) {
+    // Longest first (duration_desc) or shortest; one without a length last.
+    const longest = orderBy === 'duration_desc';
+    const length = (row: Row) =>
+      typeof row.duration === 'number' && Number.isFinite(row.duration)
+        ? row.duration
+        : null;
+    return (a, b) => {
+      const left = length(a);
+      const right = length(b);
+      const byLength =
+        left === null || right === null
+          ? (left === null ? 1 : 0) - (right === null ? 1 : 0)
+          : longest
+            ? right - left
+            : left - right;
+      return byLength || (text_(a.id) ?? '').localeCompare(text_(b.id) ?? '');
+    };
+  }
   const field = orderBy.endsWith('_created')
     ? 'created'
     : orderBy.endsWith('_updated')

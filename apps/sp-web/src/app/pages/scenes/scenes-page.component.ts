@@ -1,4 +1,9 @@
 import { PageTabsComponent, BROWSE_TABS } from '../../shared/page-tabs/page-tabs.component';
+import {
+  MORE_SCENE_SORT_CHOICES,
+  sceneSortChoicesFor,
+  shownSceneSort,
+} from '../../core/catalog/catalog-sorts';
 import { SkeletonComponent } from '../../shared/skeleton/skeleton.component';
 import {
   FilterChipComponent,
@@ -16,6 +21,7 @@ import {
   sortChoiceOptions,
 } from '../../shared/filter-bar/filter-values';
 import { CatalogRecentPicksService } from '../../core/catalog/catalog-recent-picks.service';
+import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
   AfterViewInit,
@@ -273,17 +279,31 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
     { label: 'Title A to Z', sort: 'TITLE', direction: 'ASC' },
     { label: 'Recently added', sort: 'CREATED_AT', direction: 'DESC' },
     { label: 'Recently updated', sort: 'UPDATED_AT', direction: 'DESC' },
+    ...MORE_SCENE_SORT_CHOICES,
   ];
-  protected readonly sortChoices = sortChoiceOptions(ScenesPageComponent.SORT_CHOICES);
-  protected readonly sortValue = computed(() =>
-    sortChoiceLabel(
-      ScenesPageComponent.SORT_CHOICES,
+  /** The orders this catalog can list by. */
+  protected readonly sortChoices = computed(() =>
+    sortChoiceOptions(
+      sceneSortChoicesFor(ScenesPageComponent.SORT_CHOICES, this.catalogBrowse.currentCatalog()),
+    ),
+  );
+  /** The order the list is really in (ThePornDB lists one it can't do newest first). */
+  private readonly shownSort = computed(() =>
+    shownSceneSort(
+      this.catalogBrowse.currentCatalog(),
       this.selectedSort(),
       this.selectedDirection(),
     ),
   );
+  protected readonly sortValue = computed(() =>
+    sortChoiceLabel(
+      ScenesPageComponent.SORT_CHOICES,
+      this.shownSort().sort,
+      this.shownSort().direction,
+    ),
+  );
   protected readonly sortPicked = computed(() => [
-    sortChoiceId(this.selectedSort(), this.selectedDirection()),
+    sortChoiceId(this.shownSort().sort, this.shownSort().direction),
   ]);
   protected readonly favoriteChoices: FilterOption[] = [
     { id: 'ALL', label: 'Any favorite' },
@@ -301,6 +321,7 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
   );
 
   private readonly recentPicks = inject(CatalogRecentPicksService);
+  private readonly catalogBrowse = inject(CatalogBrowseService);
   /**
    * Picked lately in this catalog, in this browser: the lists open on them
    * before anything is typed. Each catalog keeps its own.
@@ -515,7 +536,9 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
       nextValue === 'TITLE' ||
       nextValue === 'TRENDING' ||
       nextValue === 'CREATED_AT' ||
-      nextValue === 'UPDATED_AT'
+      nextValue === 'UPDATED_AT' ||
+      nextValue === 'POPULARITY' ||
+      nextValue === 'DURATION'
     ) {
       if (this.selectedSort() === nextValue) {
         return;
@@ -967,7 +990,9 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
       sortParam === 'TITLE' ||
       sortParam === 'TRENDING' ||
       sortParam === 'CREATED_AT' ||
-      sortParam === 'UPDATED_AT'
+      sortParam === 'UPDATED_AT' ||
+      sortParam === 'POPULARITY' ||
+      sortParam === 'DURATION'
         ? sortParam
         : ScenesPageComponent.defaultSortFor(query);
 

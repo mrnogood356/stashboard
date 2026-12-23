@@ -222,6 +222,45 @@ describe('ScenesPageComponent', () => {
     return { fixture, discoverService, navigateSpy, runtimeHealthService, router };
   }
 
+  it('offers ThePornDB only the orders it has, and shows its default as newest first', async () => {
+    TestBed.overrideProvider(CatalogBrowseService, {
+      useValue: {
+        ensureLoaded: () => undefined,
+        currentCatalog: signal('THEPORNDB'),
+        hasChoice: signal(false),
+        options: signal([]),
+        selected: signal('THEPORNDB'),
+      },
+    });
+    const { fixture } = await renderPage();
+    const page = fixture.componentInstance as unknown as {
+      sortChoices: () => Array<{ label: string }>;
+      sortValue: () => string;
+    };
+
+    expect(page.sortChoices().map((choice) => choice.label)).toEqual([
+      'Newest first',
+      'Oldest first',
+      'Recently added',
+      'Recently updated',
+      'Longest',
+      'Shortest',
+    ]);
+    // Trending is the page's default; ThePornDB lists it newest first.
+    expect(page.sortValue()).toBe('Newest first');
+  });
+
+  it('offers the stash-box catalogs Most popular and the length orders too', async () => {
+    const { fixture } = await renderPage();
+    const page = fixture.componentInstance as unknown as {
+      sortChoices: () => Array<{ label: string }>;
+    };
+
+    expect(page.sortChoices().map((choice) => choice.label)).toEqual(
+      expect.arrayContaining(['Trending', 'Title A to Z', 'Most popular', 'Longest', 'Shortest']),
+    );
+  });
+
   it('opens the category and studio lists on this catalog’s recent picks only', async () => {
     localStorage.setItem(
       'stashboard.recent.catalog-tags.STASHDB',

@@ -61,6 +61,11 @@ import { HideOwnedService, isOwned } from '../../core/preferences/hide-owned.ser
 import { CollectionSwitchComponent } from '../../shared/collection-switch/collection-switch.component';
 import { LocalLibraryService, LocalMatch } from '../../core/api/local-library.service';
 import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
+import {
+  MORE_SCENE_SORT_CHOICES,
+  sceneSortChoicesFor,
+  shownSceneSort,
+} from '../../core/catalog/catalog-sorts';
 import { OwnedNoteComponent } from '../../shared/owned-note/owned-note.component';
 import { HiddenCountComponent } from '../../shared/hidden-count/hidden-count.component';
 import { HideToggleComponent } from '../../shared/hide-toggle/hide-toggle.component';
@@ -271,13 +276,31 @@ export class StudioPageComponent implements OnInit, AfterViewInit, OnDestroy {
     { label: 'Title A to Z', sort: 'TITLE', direction: 'ASC' },
     { label: 'Recently added', sort: 'CREATED_AT', direction: 'DESC' },
     { label: 'Recently updated', sort: 'UPDATED_AT', direction: 'DESC' },
+    ...MORE_SCENE_SORT_CHOICES,
   ];
-  protected readonly sortOptions = sortChoiceOptions(StudioPageComponent.SORT_CHOICES);
+  /** The orders this catalog can list by. */
+  protected readonly sortOptions = computed(() =>
+    sortChoiceOptions(
+      sceneSortChoicesFor(StudioPageComponent.SORT_CHOICES, this.catalogBrowse.currentCatalog()),
+    ),
+  );
+  /** The order the list is really in (ThePornDB lists one it can't do newest first). */
+  private readonly shownSort = computed(() =>
+    shownSceneSort(
+      this.catalogBrowse.currentCatalog(),
+      this.sceneSort(),
+      this.sceneSortDirection(),
+    ),
+  );
   protected readonly sortValue = computed(() =>
-    sortChoiceLabel(StudioPageComponent.SORT_CHOICES, this.sceneSort(), this.sceneSortDirection()),
+    sortChoiceLabel(
+      StudioPageComponent.SORT_CHOICES,
+      this.shownSort().sort,
+      this.shownSort().direction,
+    ),
   );
   protected readonly sortPicked = computed(() => [
-    sortChoiceId(this.sceneSort(), this.sceneSortDirection()),
+    sortChoiceId(this.shownSort().sort, this.shownSort().direction),
   ]);
   protected readonly favoriteOptions = [
     { id: 'ALL', label: 'Any favorite' },
@@ -491,7 +514,9 @@ export class StudioPageComponent implements OnInit, AfterViewInit, OnDestroy {
       nextValue === 'TITLE' ||
       nextValue === 'TRENDING' ||
       nextValue === 'CREATED_AT' ||
-      nextValue === 'UPDATED_AT'
+      nextValue === 'UPDATED_AT' ||
+      nextValue === 'POPULARITY' ||
+      nextValue === 'DURATION'
     ) {
       if (this.sceneSort() === nextValue) {
         return;
@@ -956,7 +981,9 @@ export class StudioPageComponent implements OnInit, AfterViewInit, OnDestroy {
       sortParam === 'TITLE' ||
       sortParam === 'TRENDING' ||
       sortParam === 'CREATED_AT' ||
-      sortParam === 'UPDATED_AT'
+      sortParam === 'UPDATED_AT' ||
+      sortParam === 'POPULARITY' ||
+      sortParam === 'DURATION'
         ? sortParam
         : StudioPageComponent.DEFAULT_SCENE_SORT;
 

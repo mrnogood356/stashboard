@@ -14,7 +14,13 @@ export interface StashdbAdapterTrendingConfig extends StashdbAdapterBaseConfig {
 }
 
 export type StashdbSceneFeedSort =
-  'DATE' | 'TRENDING' | 'TITLE' | 'CREATED_AT' | 'UPDATED_AT';
+  | 'DATE'
+  | 'TRENDING'
+  | 'TITLE'
+  | 'CREATED_AT'
+  | 'UPDATED_AT'
+  | 'POPULARITY'
+  | 'DURATION';
 export type StashdbSortDirection = 'ASC' | 'DESC';
 
 export interface StashdbAdapterSceneFeedConfig extends StashdbAdapterTrendingConfig {
@@ -53,7 +59,8 @@ export type StashdbPerformerSort =
   | 'DEBUT'
   | 'LAST_SCENE'
   | 'CREATED_AT'
-  | 'UPDATED_AT';
+  | 'UPDATED_AT'
+  | 'POPULARITY';
 
 export type StashdbPerformerGender =
   | 'MALE'

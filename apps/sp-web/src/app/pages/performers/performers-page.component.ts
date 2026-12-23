@@ -35,6 +35,8 @@ import { DiscoverService } from '../../core/api/discover.service';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { LibraryPerformer, LibraryService } from '../../core/api/library.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
+import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
+import { performerSortChoicesFor } from '../../core/catalog/catalog-sorts';
 import {
   PerformerFeedItem,
   PerformerGender,
@@ -85,6 +87,7 @@ export class PerformersPageComponent implements OnInit, AfterViewInit, OnDestroy
   ];
 
   private readonly discoverService = inject(DiscoverService);
+  private readonly catalogBrowse = inject(CatalogBrowseService);
   private readonly notifications = inject(AppNotificationsService);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
@@ -152,6 +155,7 @@ export class PerformersPageComponent implements OnInit, AfterViewInit, OnDestroy
   private static readonly SORT_CHOICES: SortChoice<PerformerSort>[] = [
     { label: 'Name A–Z', sort: 'NAME', direction: 'ASC' },
     { label: 'Name Z–A', sort: 'NAME', direction: 'DESC' },
+    { label: 'Most popular', sort: 'POPULARITY', direction: 'DESC' },
     { label: 'Most scenes', sort: 'SCENE_COUNT', direction: 'DESC' },
     { label: 'Latest scene', sort: 'LAST_SCENE', direction: 'DESC' },
     { label: 'Newest debut', sort: 'DEBUT', direction: 'DESC' },
@@ -161,7 +165,15 @@ export class PerformersPageComponent implements OnInit, AfterViewInit, OnDestroy
     { label: 'Recently added', sort: 'CREATED_AT', direction: 'DESC' },
     { label: 'Recently updated', sort: 'UPDATED_AT', direction: 'DESC' },
   ];
-  protected readonly sortChoices = sortChoiceOptions(PerformersPageComponent.SORT_CHOICES);
+  /** The orders this catalog can list by (ThePornDB has fewer). */
+  protected readonly sortChoices = computed(() =>
+    sortChoiceOptions(
+      performerSortChoicesFor(
+        PerformersPageComponent.SORT_CHOICES,
+        this.catalogBrowse.currentCatalog(),
+      ),
+    ),
+  );
   protected readonly sortValue = computed(() =>
     sortChoiceLabel(
       PerformersPageComponent.SORT_CHOICES,
@@ -558,7 +570,8 @@ export class PerformersPageComponent implements OnInit, AfterViewInit, OnDestroy
       sortParam === 'DEBUT' ||
       sortParam === 'LAST_SCENE' ||
       sortParam === 'CREATED_AT' ||
-      sortParam === 'UPDATED_AT'
+      sortParam === 'UPDATED_AT' ||
+      sortParam === 'POPULARITY'
         ? sortParam
         : PerformersPageComponent.DEFAULT_SORT;
 

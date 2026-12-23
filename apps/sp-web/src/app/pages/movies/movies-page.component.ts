@@ -38,6 +38,8 @@ const SORT_CHOICES: SortChoice<MovieSort>[] = [
   { label: 'Newest first', sort: 'DATE', direction: 'DESC' },
   { label: 'Oldest first', sort: 'DATE', direction: 'ASC' },
   { label: 'Recently added', sort: 'CREATED_AT', direction: 'DESC' },
+  { label: 'Longest', sort: 'DURATION', direction: 'DESC' },
+  { label: 'Shortest', sort: 'DURATION', direction: 'ASC' },
 ];
 
 /**
