@@ -134,6 +134,9 @@ describe('SceneCardComponent', () => {
       });
 
       expect(button()?.getAttribute('aria-label')).toBe('Add to Wanted: Scene Title');
+      // On the picture, so the footer keeps room for the studio, date and Find.
+      expect(button()?.closest('.media-top-right')).not.toBeNull();
+      expect(button()?.closest('.media-action')).toBeNull();
       button()!.click();
       await fixture.whenStable();
       fixture.detectChanges();
