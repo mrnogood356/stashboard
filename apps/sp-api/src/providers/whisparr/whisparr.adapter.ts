@@ -1054,7 +1054,12 @@ export class WhisparrAdapter {
     const payload = await this.fetchJsonPayload(parsed.toString(), config, {
       timeoutMs: 180_000,
     });
-    return (Array.isArray(payload) ? payload : []).filter(
+    // Anything but a list is an answer that can't be trusted: an empty one
+    // would say Whisparr has no movies at all.
+    if (!Array.isArray(payload)) {
+      throw new Error('Whisparr’s list of movies and scenes wasn’t a list.');
+    }
+    return payload.filter(
       (row): row is Record<string, unknown> => !!row && typeof row === 'object',
     );
   }

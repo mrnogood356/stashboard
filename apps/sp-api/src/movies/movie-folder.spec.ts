@@ -152,6 +152,61 @@ describe('movie folders', () => {
     await expect(service.folders({ fresh: true })).resolves.toHaveLength(1);
   });
 
+  it('uses a changed folder mapping at once, without asking Whisparr again', async () => {
+    const { service, prisma, whisparr } = setup();
+    await service.folders();
+    prisma.organizerSettings.findUnique.mockResolvedValue({
+      whisparrPathFrom: '/mnt/user/data/stash content',
+      whisparrPathTo: '/data/stash content',
+    });
+    await expect(service.folders()).resolves.toEqual([
+      '/mnt/user/data/stash content/movies/Deep Anal Desires (2026)',
+    ]);
+    expect(whisparr.listItemFolders).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps what Whisparr said last as the fallback after a movie is requested', async () => {
+    const { service, whisparr } = setup();
+    await service.folders();
+    service.forget();
+    whisparr.listItemFolders.mockRejectedValueOnce(new Error('down'));
+    await expect(service.folders()).resolves.toHaveLength(1);
+  });
+
+  it('doesn’t keep an answer asked for before a movie was requested', async () => {
+    const { service, whisparr } = setup();
+    let answer: (value: unknown) => void = () => undefined;
+    whisparr.listItemFolders.mockImplementationOnce(
+      () => new Promise((resolve) => (answer = resolve)),
+    );
+    const early = service.folders();
+    await new Promise((resolve) => setImmediate(resolve));
+    service.forget();
+    answer({ movieFolders: [], sceneFolders: [] });
+    await expect(early).resolves.toEqual([]);
+    // The next look asks again, and sees the requested movie.
+    await expect(service.folders()).resolves.toHaveLength(1);
+    expect(whisparr.listItemFolders).toHaveBeenCalledTimes(2);
+  });
+
+  it('never counts a folder the mapping turns into nothing or the whole disk', () => {
+    expect(
+      movieFoldersFrom(
+        {
+          movieFolders: ['/media/movies/A', '/media/movies/B'],
+          sceneFolders: [],
+          rootFolders: ['/media/movies'],
+        },
+        (path) =>
+          path === '/media/movies/A'
+            ? ''
+            : path === '/media/movies/B'
+              ? '/'
+              : path,
+      ),
+    ).toEqual([]);
+  });
+
   it('throws when the settings can’t be read, rather than taking movies for scenes', async () => {
     const { service, prisma } = setup();
     prisma.integrationConfig.findUnique.mockRejectedValue(new Error('db down'));

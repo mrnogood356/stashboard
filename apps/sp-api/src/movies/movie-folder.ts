@@ -6,6 +6,13 @@ import {
   type WhisparrAdapterBaseConfig,
 } from '../providers/whisparr/whisparr.adapter';
 
+/** Where Whisparr keeps its full movies, its scenes and its root folders. */
+interface WhisparrFolders {
+  movieFolders: string[];
+  sceneFolders: string[];
+  rootFolders: string[];
+}
+
 /** How long the movie folders are kept before Whisparr is asked again. */
 const KEEP_FOR_MS = 5 * 60 * 1000;
 
@@ -22,10 +29,24 @@ const KEEP_FOR_MS = 5 * 60 * 1000;
 @Injectable()
 export class MovieFolderService {
   private readonly logger = new Logger(MovieFolderService.name);
-  /** The last folders read, for the Whisparr they came from. */
-  private known: { baseUrl: string; at: number; folders: string[] } | null =
-    null;
-  private reading: { baseUrl: string; result: Promise<string[]> } | null = null;
+  /**
+   * The last folders Whisparr gave, as it sees them, for the Whisparr they
+   * came from: kept as an outage's fallback even once out of date. Mapped
+   * to Stash's paths on each look, so a changed mapping counts at once.
+   */
+  private known: {
+    baseUrl: string;
+    at: number;
+    generation: number;
+    folders: WhisparrFolders;
+  } | null = null;
+  private reading: {
+    baseUrl: string;
+    generation: number;
+    result: Promise<WhisparrFolders>;
+  } | null = null;
+  /** Moved on by forget(): an answer asked for before then is out of date. */
+  private generation = 0;
   /** Used by tests to move time along. */
   now: () => number = () => Date.now();
 
@@ -46,21 +67,64 @@ export class MovieFolderService {
       this.known = null;
       return [];
     }
+    const whisparr = await this.whisparrFolders(config, options.fresh ?? false);
+    const organizer = await this.prisma.organizerSettings.findUnique({
+      where: { key: 'GLOBAL' },
+    });
+    return movieFoldersFrom(whisparr, (path) =>
+      mapPath(path, organizer?.whisparrPathTo, organizer?.whisparrPathFrom),
+    );
+  }
+
+  /**
+   * Marks the folders read as out of date, so the next look asks Whisparr
+   * (a movie was added). They stay the fallback for when it can't be asked.
+   */
+  forget(): void {
+    this.generation += 1;
+  }
+
+  private async whisparrFolders(
+    config: WhisparrAdapterBaseConfig,
+    fresh: boolean,
+  ): Promise<WhisparrFolders> {
     const known = this.known?.baseUrl === config.baseUrl ? this.known : null;
-    if (known && !options.fresh && this.now() - known.at < KEEP_FOR_MS) {
+    if (
+      known &&
+      !fresh &&
+      known.generation === this.generation &&
+      this.now() - known.at < KEEP_FOR_MS
+    ) {
       return known.folders;
     }
-    if (this.reading?.baseUrl !== config.baseUrl) {
+    if (
+      this.reading?.baseUrl !== config.baseUrl ||
+      this.reading.generation !== this.generation
+    ) {
       const result = this.read(config).finally(() => {
         if (this.reading?.result === result) {
           this.reading = null;
         }
       });
-      this.reading = { baseUrl: config.baseUrl, result };
+      this.reading = {
+        baseUrl: config.baseUrl,
+        generation: this.generation,
+        result,
+      };
     }
+    const reading = this.reading;
     try {
-      const folders = await this.reading.result;
-      this.known = { baseUrl: config.baseUrl, at: this.now(), folders };
+      const folders = await reading.result;
+      // An answer asked for before forget() is used, but not kept: the next
+      // look asks again.
+      if (reading.generation === this.generation) {
+        this.known = {
+          baseUrl: config.baseUrl,
+          at: this.now(),
+          generation: reading.generation,
+          folders,
+        };
+      }
       return folders;
     } catch (error) {
       if (known) {
@@ -73,26 +137,18 @@ export class MovieFolderService {
     }
   }
 
-  /** Forgets the folders read, so the next look asks Whisparr (a movie was added). */
-  forget(): void {
-    this.known = null;
-  }
-
-  private async read(config: WhisparrAdapterBaseConfig): Promise<string[]> {
-    const [items, roots, organizer] = await Promise.all([
+  private async read(
+    config: WhisparrAdapterBaseConfig,
+  ): Promise<WhisparrFolders> {
+    const [items, roots] = await Promise.all([
       this.whisparr.listItemFolders(config),
       this.whisparr.getRootFolders(config),
-      this.prisma.organizerSettings.findUnique({ where: { key: 'GLOBAL' } }),
     ]);
-    return movieFoldersFrom(
-      {
-        movieFolders: items.movieFolders,
-        sceneFolders: items.sceneFolders,
-        rootFolders: roots.map((root) => root.path),
-      },
-      (path) =>
-        mapPath(path, organizer?.whisparrPathTo, organizer?.whisparrPathFrom),
-    );
+    return {
+      movieFolders: items.movieFolders,
+      sceneFolders: items.sceneFolders,
+      rootFolders: roots.map((root) => root.path),
+    };
   }
 
   private async whisparrConfig(): Promise<WhisparrAdapterBaseConfig | null> {
@@ -119,11 +175,7 @@ export class MovieFolderService {
  * holds no scene's folder.
  */
 export function movieFoldersFrom(
-  whisparr: {
-    movieFolders: string[];
-    sceneFolders: string[];
-    rootFolders: string[];
-  },
+  whisparr: WhisparrFolders,
   toStash: (path: string) => string,
 ): string[] {
   const roots = whisparr.rootFolders.filter((root) => root.trim());
@@ -135,10 +187,16 @@ export function movieFoldersFrom(
   );
   return [
     ...new Set(
-      folders.map((folder) =>
-        // Kept as a folder, without the separator it may end with.
-        toStash(folder).replace(/(.)[\\/]+$/, '$1'),
-      ),
+      folders
+        .map((folder) =>
+          // Kept as a folder, without the separator it may end with.
+          toStash(folder)
+            .trim()
+            .replace(/(.)[\\/]+$/, '$1'),
+        )
+        // A mapping can turn a folder into nothing, or the whole disk: such
+        // a folder would hold every file, so it never counts.
+        .filter((folder) => !/^[\\/]*$/.test(folder)),
     ),
   ];
 }

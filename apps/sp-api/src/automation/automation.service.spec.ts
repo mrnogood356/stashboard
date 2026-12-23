@@ -218,7 +218,7 @@ describe('AutomationService', () => {
   });
 
   it('keeps new scenes for the next run when where movies are can’t be told', async () => {
-    movieFolders.mockRejectedValueOnce(new Error('Whisparr is down'));
+    movieFolders.mockRejectedValue(new Error('Whisparr is down'));
     Object.assign(stash, {
       getOrganizerScene: jest.fn((_config, id: string) =>
         Promise.resolve({ id, files: [{ path: '/data/scenes/a.mp4' }] }),
@@ -234,6 +234,7 @@ describe('AutomationService', () => {
     // The run still finished; the scenes come back next time.
     expect(settings.lastRunStatus).toBe('DONE');
 
+    movieFolders.mockResolvedValue([]);
     stash.startLibraryTask.mockClear();
     stash.findLocalScenes.mockResolvedValue({ total: 0, items: [] });
     await service.run('manual');
@@ -783,6 +784,12 @@ describe('AutomationService', () => {
 
     // First run: 41 couldn't be looked at, so it's kept for later.
     await scoped.run('manual');
+    // Whisparr was asked afresh where its movies are before the organizer
+    // matched anything: a new import can be a movie added since.
+    expect(movieFolders).toHaveBeenCalledWith({ fresh: true });
+    expect(movieFolders.mock.invocationCallOrder[0]).toBeLessThan(
+      organizer.identifyNewScenes.mock.invocationCallOrder[0],
+    );
     // Second run: the organizer names it.
     stash.findLocalScenes.mockResolvedValue({ total: 0, items: [] });
     await scoped.run('manual');

@@ -1121,6 +1121,30 @@ describe('WhisparrAdapter', () => {
         ),
       ).toEqual([7]);
     });
+
+    it('tells where its movies and scenes are, and fails on an answer that isn’t a list', async () => {
+      fetchMock.mockResolvedValue({
+        ok: true,
+        json: () =>
+          Promise.resolve([
+            { id: 41, itemType: 'movie', path: '/data/movies/A (2026)' },
+            { id: 7, itemType: 'scene', path: '/data/scenes/B' },
+            { id: 8, itemType: 'scene' },
+          ]),
+      });
+      await expect(adapter.listItemFolders(config)).resolves.toEqual({
+        movieFolders: ['/data/movies/A (2026)'],
+        sceneFolders: ['/data/scenes/B'],
+      });
+
+      fetchMock.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({}),
+      });
+      await expect(adapter.listItemFolders(config)).rejects.toThrow(
+        /wasn’t a list/,
+      );
+    });
   });
 
   describe('setup check', () => {

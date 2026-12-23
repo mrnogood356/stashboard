@@ -253,7 +253,7 @@ describe('LibraryPageComponent', () => {
     const root = fixture.nativeElement as HTMLElement;
 
     expect(root.querySelector('[data-testid="library-no-movie-folder"]')?.textContent).toContain(
-      'No movies in Whisparr yet',
+      'No movie folders in Whisparr yet',
     );
     expect(root.querySelector('[data-testid="library-empty-state"]')).toBeNull();
   });

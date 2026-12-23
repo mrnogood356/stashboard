@@ -686,6 +686,11 @@ export class AutomationService
     const pending = this.pendingFor(config);
     sceneIds = [...new Set([...sceneIds, ...pending])];
     let left = sceneIds;
+    // Asked afresh before anything is matched: a new import can be a movie
+    // added to Whisparr since the last look. The organizer's matching and
+    // the check before Identify below both use this answer. If Whisparr
+    // can't be asked, each falls back to the last answer, or stops.
+    await this.movieFolder?.folders({ fresh: true }).catch(() => undefined);
     if (this.organizer) {
       try {
         const result = await this.organizer.identifyNewScenes(sceneIds);
@@ -804,8 +809,8 @@ export class AutomationService
     const pending = this.pendingFor(config);
     let folders: string[];
     try {
-      // Asked afresh: a new import can be a movie added to Whisparr since.
-      folders = (await this.movieFolder?.folders({ fresh: true })) ?? [];
+      // Read afresh at the start of identify().
+      folders = (await this.movieFolder?.folders()) ?? [];
     } catch (error) {
       // Where movies are couldn't be told: nothing can be told apart, so
       // these wait for the next run, and the rest of this one goes on.

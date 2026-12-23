@@ -717,7 +717,7 @@ export class LibraryPageComponent implements OnInit, AfterViewInit, OnDestroy {
 
   protected emptyStateMessage(): string {
     if (this.kind() === 'MOVIES' && !this.hasNarrowingFilters()) {
-      return `Stash has nothing in ${this.movieFolder() ?? 'your movie folder'} yet. Once Whisparr downloads a movie and Stash scans it, it shows here.`;
+      return 'Stash has none of Whisparr’s movies yet. Once Whisparr downloads a movie and Stash scans it, it shows here.';
     }
     if (this.hasNarrowingFilters()) {
       return 'Clear or adjust the current filters to bring local scenes back into view. If you just imported something, Stash or indexing may still be catching up.';
