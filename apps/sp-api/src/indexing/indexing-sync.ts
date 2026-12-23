@@ -1199,6 +1199,9 @@ export abstract class IndexingSync extends IndexingCore {
       width: wholeNumber(item.width),
       height: wholeNumber(item.height),
       filePath: item.filePath ?? null,
+      // Undefined when Stash wasn't asked (before groups): left as it is.
+      posterGroupId: item.posterGroupId,
+      posterUrl: item.posterUrl,
       viewUrl: item.viewUrl,
       localCreatedAt: item.createdAt,
       localUpdatedAt: item.updatedAt,
@@ -1208,6 +1211,10 @@ export abstract class IndexingSync extends IndexingCore {
     });
     type Fields = ReturnType<typeof fieldsOf>;
     const keys = Object.keys(fieldsOf(items[0])) as Array<keyof Fields>;
+    const UNASKED_FIELDS = new Set<keyof Fields>([
+      'posterGroupId',
+      'posterUrl',
+    ]);
 
     // Only scenes that changed are written. The rest are left alone: the
     // sync deletes the scenes it didn't see by id, so they need no mark that
@@ -1229,7 +1236,15 @@ export abstract class IndexingSync extends IndexingCore {
     const changed = items.filter((item) => {
       const row = byId.get(item.id);
       const fields = fieldsOf(item);
-      return !(row && keys.every((key) => sameValue(row[key], fields[key])));
+      return !(
+        row &&
+        keys.every(
+          (key) =>
+            // A poster Stash wasn't asked for stays as stored, so it's no change.
+            (fields[key] === undefined && UNASKED_FIELDS.has(key)) ||
+            sameValue(row[key], fields[key]),
+        )
+      );
     });
 
     if (changed.length === 0) {

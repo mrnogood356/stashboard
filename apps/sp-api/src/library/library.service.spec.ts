@@ -9,6 +9,8 @@ const librarySceneListSelect = {
   title: true,
   description: true,
   imageUrl: true,
+  posterGroupId: true,
+  posterUrl: true,
   studioId: true,
   studioName: true,
   studioImageUrl: true,
@@ -97,6 +99,21 @@ describe('LibraryService', () => {
     queryRawMock.mockResolvedValue([]);
   });
 
+  it('gives a movie its poster, from its Stash group’s front cover', async () => {
+    librarySceneIndexFindManyMock.mockResolvedValue([
+      buildLibraryRow({
+        posterGroupId: '5',
+        posterUrl: 'http://stash.local/group/5/frontimage?t=1700',
+      }),
+    ]);
+
+    const result = await service.getScenesFeed(1, 24);
+
+    expect(result.items[0].posterUrl).toBe(
+      '/api/media/stash/groups/5/front?v=1700&w=480',
+    );
+  });
+
   it('builds the library feed from the local-library projection', async () => {
     const result = await service.getScenesFeed(1, 2);
 
@@ -112,6 +129,7 @@ describe('LibraryService', () => {
         imageUrl: '/api/media/stash/scenes/411/screenshot?v=1711000411',
         cardImageUrl:
           '/api/media/stash/scenes/411/screenshot?v=1711000411&w=480',
+        posterUrl: null,
         studioId: 'studio-1',
         studio: 'Archive',
         studioImageUrl: '/api/media/stash/studios/studio-1/logo?v=1711000001',
@@ -166,6 +184,7 @@ describe('LibraryService', () => {
         imageUrl: '/api/media/stash/scenes/411/screenshot?v=1711000411',
         cardImageUrl:
           '/api/media/stash/scenes/411/screenshot?v=1711000411&w=480',
+        posterUrl: null,
         studioId: 'studio-1',
         studio: 'Archive',
         studioImageUrl: '/api/media/stash/studios/studio-1/logo?v=1711000001',

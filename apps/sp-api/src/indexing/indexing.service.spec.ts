@@ -2116,6 +2116,70 @@ describe('IndexingService', () => {
     expectInteractiveTransactionsToUseIndexWriteOptions(prisma);
   });
 
+  it('keeps a stored movie poster, unwritten, when Stash isn’t asked for posters', async () => {
+    const { prisma, librarySceneIndexStore } = createPrismaMock({
+      sceneIndexRows: [],
+    });
+    const scene = {
+      id: 'local-movie',
+      activeCatalogSceneId: null,
+      hasFile: true,
+      linkedCatalogRefs: [],
+      title: 'A Movie',
+      description: null,
+      imageUrl: null,
+      studioId: null,
+      studio: null,
+      studioImageUrl: null,
+      performerIds: [],
+      performerNames: [],
+      tagIds: [],
+      tagNames: [],
+      releaseDate: null,
+      duration: null,
+      viewUrl: 'http://stash.local/scenes/local-movie',
+      createdAt: null,
+      updatedAt: null,
+      hasFavoritePerformer: false,
+      favoriteStudio: false,
+      hasFavoriteTag: false,
+    };
+    const page = (item: object) => ({
+      total: 1,
+      page: 1,
+      perPage: 100,
+      hasMore: false,
+      items: [item],
+    });
+    getLocalLibraryScenePageMock.mockResolvedValueOnce(
+      page({ ...scene, posterGroupId: 'g1', posterUrl: '/groups/g1/front' }),
+    );
+    const service = new IndexingService(
+      prisma,
+      integrationsService,
+      catalogProviderService,
+      whisparrAdapter,
+      stashAdapter,
+      stashdbAdapter,
+      syncStateService,
+    );
+    await service.syncStashAvailability('test');
+    expect(librarySceneIndexStore.get('local-movie')).toMatchObject({
+      posterGroupId: 'g1',
+    });
+
+    // Stash's version couldn't be told this time, so posters weren't asked.
+    const upsert = prisma.librarySceneIndex.upsert as unknown as jest.Mock;
+    upsert.mockClear();
+    getLocalLibraryScenePageMock.mockResolvedValueOnce(page(scene));
+    await service.syncStashAvailability('test');
+    expect(upsert).not.toHaveBeenCalled();
+    expect(librarySceneIndexStore.get('local-movie')).toMatchObject({
+      posterGroupId: 'g1',
+      posterUrl: '/groups/g1/front',
+    });
+  });
+
   it('does not count a Stash scene with no file as in the library', async () => {
     const { prisma, sceneIndexStore } = createPrismaMock({
       sceneIndexRows: [

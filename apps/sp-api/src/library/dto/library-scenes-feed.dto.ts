@@ -5,6 +5,8 @@ export class LibrarySceneFeedItemDto {
   description!: string | null;
   imageUrl!: string | null;
   cardImageUrl!: string | null;
+  /** A movie's poster (its Stash group's front cover); null without one. */
+  posterUrl!: string | null;
   studioId!: string | null;
   studio!: string | null;
   studioImageUrl!: string | null;
