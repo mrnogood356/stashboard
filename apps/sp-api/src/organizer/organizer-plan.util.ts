@@ -426,7 +426,8 @@ export function pickSure(
   const exact = candidates.filter(
     (candidate) =>
       candidate.confidence === 'exact' &&
-      candidate.source === firstExact?.source,
+      !!firstExact &&
+      sourceKeyOf(candidate) === sourceKeyOf(firstExact),
   );
   if (exact.length === 1) {
     return exact[0];
@@ -438,7 +439,9 @@ export function pickSure(
   const best = candidates[0];
   const next = candidates
     .slice(1)
-    .find((candidate) => candidate.source === best?.source);
+    .find(
+      (candidate) => !!best && sourceKeyOf(candidate) === sourceKeyOf(best),
+    );
   if (
     best?.confidence === 'strong' &&
     (!next || best.score - next.score >= 0.15)
@@ -488,6 +491,15 @@ export function isUnmatched(scene: StashOrganizerScene): boolean {
 export function lastFolderName(folder: string): string | null {
   const name = folder.split(/[\\/]/).filter(Boolean).pop();
   return name ?? null;
+}
+
+/**
+ * Which source a candidate came from, by the source's own key (see
+ * candidateId), not its name: two stash-boxes can share a name.
+ */
+export function sourceKeyOf(candidate: { id: string }): string {
+  const dash = candidate.id.indexOf('-');
+  return dash < 0 ? candidate.id : candidate.id.slice(0, dash);
 }
 
 export function candidateId(

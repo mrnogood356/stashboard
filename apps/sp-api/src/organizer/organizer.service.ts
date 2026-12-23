@@ -73,6 +73,7 @@ import {
   listDetail,
   isSureByName,
   pickSure,
+  sourceKeyOf,
   whisparrExtraCopies,
 } from './organizer-plan.util';
 import { copiesFromPlans, OrganizerFiles } from './organizer-files';
@@ -1112,6 +1113,27 @@ export class OrganizerService
           );
           for (const { source, found } of perSource) {
             for (const { match, candidate } of found) {
+              // Found by its fingerprint too: one entry, the surer of the
+              // two, with the reasons of both.
+              const index = candidates.findIndex(
+                (entry) => entry.id === candidate.id,
+              );
+              if (index >= 0) {
+                const kept = candidates[index];
+                const surer =
+                  CONFIDENCE_ORDER[candidate.confidence] <
+                  CONFIDENCE_ORDER[kept.confidence]
+                    ? candidate
+                    : kept;
+                candidates[index] = {
+                  ...surer,
+                  score: Math.max(kept.score, candidate.score),
+                  reasons: [
+                    ...new Set([...kept.reasons, ...candidate.reasons]),
+                  ],
+                };
+                continue;
+              }
               pool.set(candidate.id, { scene: match, source });
               candidates.push(candidate);
             }
@@ -1122,14 +1144,17 @@ export class OrganizerService
       // scored a little higher. Among equally sure ones, your main catalog
       // (StashDB) first, then the other sources in order, then best score:
       // a scene StashDB has is linked to StashDB.
+      // By each source's key, not its name: two stash-boxes can share one.
       const order = new Map(
-        context.sources.map((source, position) => [source.name, position]),
+        context.sources.map((source, position) => [source.key, position]),
       );
+      const rank = (candidate: MatchCandidateDto) =>
+        order.get(sourceKeyOf(candidate)) ?? order.size;
       candidates.sort(
         (left, right) =>
           CONFIDENCE_ORDER[left.confidence] -
             CONFIDENCE_ORDER[right.confidence] ||
-          (order.get(left.source) ?? 0) - (order.get(right.source) ?? 0) ||
+          rank(left) - rank(right) ||
           right.score - left.score,
       );
       const top = candidates.slice(0, 6);

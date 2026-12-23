@@ -1173,6 +1173,22 @@ describe('OrganizerService', () => {
     ]);
   });
 
+  it('lists a scene found by both its fingerprint and its name once', async () => {
+    // A little off on length: a likely fingerprint match, so names are looked up too.
+    const longer = { ...remote, duration: 1830 };
+    stashdb.findScenesByFingerprints.mockResolvedValue([[longer]]);
+    stashdb.searchScenesByText.mockResolvedValue([longer]);
+
+    const [result] = await service.lookup(['7']);
+
+    const ids = result.candidates.map((candidate) => candidate.id);
+    expect(ids).toEqual([...new Set(ids)]);
+    const [only] = result.candidates;
+    expect(only.reasons).toEqual(
+      expect.arrayContaining(['Same video fingerprint']),
+    );
+  });
+
   it('matches against ThePornDB set up in Integrations, without a key in Match scenes', async () => {
     catalog.getProvider = jest.fn().mockResolvedValue({
       baseUrl: 'https://api.theporndb.net',
@@ -4290,7 +4306,7 @@ describe('planRename', () => {
 
 describe('pickSure', () => {
   const base: MatchCandidateDto = {
-    id: 'a',
+    id: 's0-a',
     title: null,
     date: null,
     studio: null,
@@ -4311,17 +4327,17 @@ describe('pickSure', () => {
   };
 
   it('takes a single fingerprint match', () => {
-    expect(pickSure([base])?.id).toBe('a');
+    expect(pickSure([base])?.id).toBe('s0-a');
   });
 
   it('won’t guess between two fingerprint matches', () => {
-    expect(pickSure([base, { ...base, id: 'b' }])).toBeNull();
+    expect(pickSure([base, { ...base, id: 's0-b' }])).toBeNull();
   });
 
   it('takes the first source’s fingerprint match when another source has the scene too', () => {
     expect(
-      pickSure([base, { ...base, id: 'b', source: 'ThePornDB' }])?.id,
-    ).toBe('a');
+      pickSure([base, { ...base, id: 's2-b', source: 'ThePornDB' }])?.id,
+    ).toBe('s0-a');
   });
 
   it('takes a strong name match only when it is well ahead', () => {
@@ -4329,15 +4345,25 @@ describe('pickSure', () => {
     expect(
       pickSure([
         strong,
-        { ...base, id: 'b', confidence: 'likely' as const, score: 0.5 },
+        { ...base, id: 's0-b', confidence: 'likely' as const, score: 0.5 },
       ])?.id,
-    ).toBe('a');
+    ).toBe('s0-a');
     expect(
       pickSure([
         strong,
-        { ...base, id: 'b', confidence: 'strong' as const, score: 0.8 },
+        { ...base, id: 's0-b', confidence: 'strong' as const, score: 0.8 },
       ]),
     ).toBeNull();
+  });
+
+  it('tells sources apart by their key, not their name', () => {
+    // Two stash-boxes both called "Catalog": the first one's match wins.
+    expect(
+      pickSure([
+        { ...base, source: 'Catalog' },
+        { ...base, id: 's1-b', source: 'Catalog' },
+      ])?.id,
+    ).toBe('s0-a');
   });
 
   it('ignores the same scene found on another site', () => {
@@ -4345,8 +4371,8 @@ describe('pickSure', () => {
     expect(
       pickSure([
         strong,
-        { ...strong, id: 'b', source: 'ThePornDB', score: 0.84 },
+        { ...strong, id: 's2-b', source: 'ThePornDB', score: 0.84 },
       ])?.id,
-    ).toBe('a');
+    ).toBe('s0-a');
   });
 });
