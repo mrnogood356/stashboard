@@ -165,8 +165,8 @@ describe('MovieGroupsService', () => {
 
   it('uses the group that’s already there rather than making another', async () => {
     stash.findGroupsByName.mockResolvedValue([
-      { id: '8', date: '1999-01-01' },
-      { id: '9', date: '2026-12-03' },
+      { id: '8', date: '1999-01-01', studio: 'Deep Lush' },
+      { id: '9', date: '2026-12-03', studio: 'Deep Lush' },
     ]);
 
     await service.groupNewMovies(config);
@@ -180,8 +180,35 @@ describe('MovieGroupsService', () => {
     );
   });
 
+  it('reuses an undated group only when the studio agrees', async () => {
+    stashdb.getMovieById.mockResolvedValue({ ...details, date: null });
+    stash.findGroupsByName.mockResolvedValue([
+      { id: '8', date: null, studio: null },
+    ]);
+    await service.groupNewMovies(config);
+    expect(stash.createGroup).toHaveBeenCalledTimes(1);
+
+    stash.findUngroupedScenesIn.mockResolvedValue({
+      total: 1,
+      scenes: [movieScene(undefined, '42')],
+    });
+    stash.findGroupsByName.mockResolvedValue([
+      { id: '8', date: null, studio: 'deep lush' },
+    ]);
+    await service.groupNewMovies(config);
+    expect(stash.createGroup).toHaveBeenCalledTimes(1);
+    expect(stash.addSceneToGroup).toHaveBeenLastCalledWith(
+      config,
+      '42',
+      '8',
+      expect.anything(),
+    );
+  });
+
   it('makes a group of its own for another movie with the same title', async () => {
-    stash.findGroupsByName.mockResolvedValue([{ id: '8', date: '1999-01-01' }]);
+    stash.findGroupsByName.mockResolvedValue([
+      { id: '8', date: '1999-01-01', studio: 'Deep Lush' },
+    ]);
 
     await service.groupNewMovies(config);
 
@@ -191,6 +218,39 @@ describe('MovieGroupsService', () => {
       '41',
       '5',
       expect.anything(),
+    );
+  });
+
+  it('reaches a movie past the pages one run reads, on a later run', async () => {
+    // 25 pages of files Whisparr doesn't know, then the movie.
+    stash.findUngroupedScenesIn.mockImplementation(
+      (_config: unknown, _folder: string, page: number) =>
+        Promise.resolve({
+          total: 25 * 50 + 1,
+          scenes:
+            page <= 25
+              ? Array.from({ length: 50 }, (_, index) =>
+                  movieScene(
+                    `/data/stash/movies/Mine ${page}-${index}/home.mp4`,
+                    `w${page}-${index}`,
+                  ),
+                )
+              : [movieScene()],
+        }),
+    );
+    let now = 1_000;
+    service.now = () => now;
+    const grouped: string[] = [];
+    for (let run = 0; run < 60 && grouped.length === 0; run++) {
+      grouped.push(...(await service.groupNewMovies(config)).grouped);
+      now += 60_000;
+    }
+    expect(grouped).toEqual(['Deep Desires']);
+    expect(stash.findUngroupedScenesIn).toHaveBeenCalledWith(
+      config,
+      '/data/stash/movies',
+      26,
+      expect.any(Number),
     );
   });
 

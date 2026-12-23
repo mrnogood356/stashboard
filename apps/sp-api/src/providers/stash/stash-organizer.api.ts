@@ -911,15 +911,17 @@ export abstract class StashOrganizerApi extends StashChecksApi {
     };
   }
 
-  /** Groups with this exact name (letter case aside), with their dates. */
+  /** Groups with this exact name (letter case aside), with their date and studio. */
   async findGroupsByName(
     config: StashAdapterBaseConfig,
     name: string,
-  ): Promise<Array<{ id: string; date: string | null }>> {
+  ): Promise<
+    Array<{ id: string; date: string | null; studio: string | null }>
+  > {
     const payload = (await this.executeQuery(
       config,
       `query GroupByName($filter: GroupFilterType) {
-        findGroups(group_filter: $filter, filter: { per_page: 25 }) { groups { id name date } }
+        findGroups(group_filter: $filter, filter: { per_page: 25 }) { groups { id name date studio { name } } }
       }`,
       { filter: { name: { value: name, modifier: 'EQUALS' } } },
     )) as unknown as {
@@ -930,7 +932,15 @@ export abstract class StashOrganizerApi extends StashChecksApi {
       return id &&
         (this.normalizeOptionalString(row.name) ?? '').toLowerCase() ===
           name.toLowerCase()
-        ? [{ id, date: this.normalizeOptionalString(row.date) }]
+        ? [
+            {
+              id,
+              date: this.normalizeOptionalString(row.date),
+              studio: this.normalizeOptionalString(
+                (row.studio as { name?: unknown } | null | undefined)?.name,
+              ),
+            },
+          ]
         : [];
     });
   }

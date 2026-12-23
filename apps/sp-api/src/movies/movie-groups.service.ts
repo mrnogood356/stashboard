@@ -41,6 +41,8 @@ export interface MovieGroupsResult {
 @Injectable()
 export class MovieGroupsService {
   private readonly logger = new Logger(MovieGroupsService.name);
+  /** The page of ungrouped scenes the next run starts from. */
+  private nextPage = 1;
   /** Scenes that couldn't be grouped, with when to look at them again. */
   private readonly retryAt = new Map<string, number>();
   /** Used by tests to move time along. */
@@ -154,24 +156,39 @@ export class MovieGroupsService {
   ): Promise<StashOrganizerScene[]> {
     const now = this.now();
     const picked: StashOrganizerScene[] = [];
-    for (let page = 1; page <= MAX_PAGES && picked.length < PER_RUN; page++) {
+    const seen = new Set<string>();
+    const read = async (page: number): Promise<boolean> => {
       const { total, scenes } = await this.stash.findUngroupedScenesIn(
         config,
         folder,
         page,
         PAGE_SIZE,
       );
-      picked.push(
-        ...scenes.filter(
-          (scene) =>
-            scene.files.some((file) => isInMovieFolder(file.path, folder)) &&
-            (this.retryAt.get(scene.id) ?? 0) <= now,
-        ),
-      );
-      if (scenes.length === 0 || page * PAGE_SIZE >= total) {
-        break;
+      for (const scene of scenes) {
+        if (
+          !seen.has(scene.id) &&
+          scene.files.some((file) => isInMovieFolder(file.path, folder)) &&
+          (this.retryAt.get(scene.id) ?? 0) <= now
+        ) {
+          seen.add(scene.id);
+          picked.push(scene);
+        }
       }
+      return scenes.length === 0 || page * PAGE_SIZE >= total;
+    };
+    // The newest page every run, so a new download is grouped straight
+    // away; then on from where the last run stopped, so a long run of
+    // scenes waiting for a retry doesn't hide the ones after it for good.
+    let reachedEnd = await read(1);
+    let page = Math.max(2, this.nextPage);
+    for (
+      let pages = 1;
+      !reachedEnd && pages < MAX_PAGES && picked.length < PER_RUN;
+      pages++, page++
+    ) {
+      reachedEnd = await read(page);
     }
+    this.nextPage = reachedEnd ? 1 : page;
     return picked.slice(0, PER_RUN);
   }
 
@@ -185,11 +202,12 @@ export class MovieGroupsService {
       ? await this.stash.findStudioByName(config, info.studioName)
       : null;
     const urls = info.url ? [info.url] : [];
-    // The same title on another date is another movie: it gets its own group.
+    // A group of the same name is this movie's only when something else
+    // agrees too: the same date, or (with no date on either) the same
+    // studio. Otherwise it's another movie, which gets its own group.
     const sameName = await this.stash.findGroupsByName(config, info.title);
     const groupId =
-      sameName.find((group) => (group.date ?? null) === (info.date ?? null))
-        ?.id ??
+      sameName.find((group) => sameMovie(group, info))?.id ??
       (await this.stash.createGroup(config, {
         name: info.title,
         date: info.date,
@@ -243,6 +261,21 @@ export function movieFor(
         movie.path &&
         files.some((path) => isInMovieFolder(path, toStash(movie.path!))),
     ) ?? null
+  );
+}
+
+/** Whether a group of the movie's name is this movie (see group()). */
+export function sameMovie(
+  group: { date: string | null; studio: string | null },
+  info: { date: string | null; studioName: string | null },
+): boolean {
+  if (group.date || info.date) {
+    return group.date === info.date;
+  }
+  return (
+    !!group.studio &&
+    !!info.studioName &&
+    group.studio.toLowerCase() === info.studioName.toLowerCase()
   );
 }
 
