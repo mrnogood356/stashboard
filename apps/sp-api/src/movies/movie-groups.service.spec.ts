@@ -213,7 +213,7 @@ describe('MovieGroupsService', () => {
   });
 
   it('groups a movie whatever comes before it, page after page', async () => {
-    // 30 pages of files Whisparr doesn't know, with the movie in the middle
+    // 60 pages of files Whisparr doesn't know, with the movie in the middle
     // of the last one: they take no turns, so the first run reaches it.
     const unknown = (page: number, index: number) =>
       movieScene(
@@ -223,9 +223,9 @@ describe('MovieGroupsService', () => {
     stash.findUngroupedScenesIn.mockImplementation(
       (_config: unknown, _folder: string, page: number) =>
         Promise.resolve({
-          total: 30 * 100,
+          total: 60 * 100,
           scenes: Array.from({ length: 100 }, (_, index) =>
-            page === 30 && index === 50 ? movieScene() : unknown(page, index),
+            page === 60 && index === 50 ? movieScene() : unknown(page, index),
           ),
         }),
     );
@@ -233,7 +233,7 @@ describe('MovieGroupsService', () => {
     const result = await service.groupNewMovies(config);
 
     expect(result).toEqual({ grouped: ['Deep Desires'], problem: null });
-    expect(stash.findUngroupedScenesIn).toHaveBeenCalledTimes(30);
+    expect(stash.findUngroupedScenesIn).toHaveBeenCalledTimes(60);
   });
 
   it('doesn’t let movies that keep failing hold back the rest', async () => {
@@ -264,7 +264,9 @@ describe('MovieGroupsService', () => {
 
     const first = await service.groupNewMovies(config);
     expect(first.grouped).toEqual([]);
-    now += 60_000;
+    // Runs more than six hours apart: the failed ones are due again, but the
+    // five not tried yet go first.
+    now += 7 * 60 * 60 * 1000;
     const second = await service.groupNewMovies(config);
     expect(second.grouped).toEqual([
       'Movie 25',

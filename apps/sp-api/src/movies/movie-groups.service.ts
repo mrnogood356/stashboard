@@ -19,9 +19,8 @@ import { isInMovieFolder, readMovieFolder } from './movie-folder';
 
 /** Movies grouped at most per run, so one run never takes long. */
 const PER_RUN = 25;
-/** Ungrouped scenes read per page, and pages read at most per run. */
+/** Ungrouped scenes read per page. */
 const PAGE_SIZE = 100;
-const MAX_PAGES = 50;
 /** A movie that couldn't be grouped is tried again after this long. */
 const RETRY_AFTER_MS = 6 * 60 * 60 * 1000;
 
@@ -41,6 +40,8 @@ export interface MovieGroupsResult {
 @Injectable()
 export class MovieGroupsService {
   private readonly logger = new Logger(MovieGroupsService.name);
+  /** When each scene that couldn't be grouped was last tried. */
+  private readonly triedAt = new Map<string, number>();
   /** Scenes that couldn't be grouped, with when to look at them again. */
   private readonly retryAt = new Map<string, number>();
   /** Used by tests to move time along. */
@@ -104,6 +105,13 @@ export class MovieGroupsService {
           return movie ? [{ scene, movie }] : [];
         })
         .filter(({ scene }) => (this.retryAt.get(scene.id) ?? 0) <= now)
+        // Never tried first, then the ones tried longest ago: movies that
+        // keep failing take their turn after the rest, not before.
+        .sort(
+          (left, right) =>
+            (this.triedAt.get(left.scene.id) ?? 0) -
+            (this.triedAt.get(right.scene.id) ?? 0),
+        )
         .slice(0, PER_RUN);
       const details = new Map<string, Promise<ThePornDbMovieDetails>>();
       for (const { scene, movie } of due) {
@@ -120,6 +128,7 @@ export class MovieGroupsService {
           const info = await details.get(movie.tpdbId)!;
           await this.group(config, scene, info);
           this.retryAt.delete(scene.id);
+          this.triedAt.delete(scene.id);
           result.grouped.push(info.title);
         } catch (error) {
           this.later(scene.id);
@@ -155,7 +164,9 @@ export class MovieGroupsService {
     folder: string,
   ): Promise<StashOrganizerScene[]> {
     const found: StashOrganizerScene[] = [];
-    for (let page = 1; page <= MAX_PAGES; page++) {
+    // Every page: the movie folder holds movies, so this is the size of the
+    // movie collection, read 100 at a time.
+    for (let page = 1; ; page++) {
       const { total, scenes } = await this.stash.findUngroupedScenesIn(
         config,
         folder,
@@ -213,6 +224,7 @@ export class MovieGroupsService {
   }
 
   private later(sceneId: string): void {
+    this.triedAt.set(sceneId, this.now());
     this.retryAt.set(sceneId, this.now() + RETRY_AFTER_MS);
   }
 }
