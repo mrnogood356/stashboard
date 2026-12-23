@@ -199,6 +199,24 @@ a.media-studio:focus-visible {
   font-size: 0.7rem;
 }
 
+.media-action {
+  gap: 0.3rem;
+}
+
+/* Icon only beside Find, so the footer keeps room for the studio and date. */
+.want-cta {
+  padding-inline: 0.45rem;
+}
+
+.want-cta.on {
+  color: var(--accent, var(--text-primary));
+}
+
+.want-cta:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
 .request-cta:hover {
   border-color: transparent;
   color: var(--text-primary);

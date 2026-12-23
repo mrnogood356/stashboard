@@ -1,4 +1,13 @@
-import { Component, ElementRef, EventEmitter, Input, OnInit, Output, inject } from '@angular/core';
+import {
+  Component,
+  ElementRef,
+  EventEmitter,
+  Injector,
+  Input,
+  OnInit,
+  Output,
+  inject,
+} from '@angular/core';
 import { Params, RouterLink } from '@angular/router';
 import { SceneRequestContext, SceneStatus } from '../../core/api/discover.types';
 import {
@@ -12,6 +21,8 @@ import { SceneStatusBadgeComponent } from '../scene-status-badge/scene-status-ba
 import { ReleaseSearchService } from '../../core/releases/release-search.service';
 import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
 import { PlaybackSettingsService } from '../../core/playback/playback-settings.service';
+import { CatalogWantsStore } from '../../core/api/catalog-wants.store';
+import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 
 export interface SceneCardItem extends SceneCardShellItem {
   id: string;
@@ -93,6 +104,16 @@ export class SceneCardComponent implements OnInit {
   private readonly releaseSearch = inject(ReleaseSearchService);
   private readonly catalogBrowse = inject(CatalogBrowseService);
   private readonly playbackSettings = inject(PlaybackSettingsService);
+  private readonly injector = inject(Injector);
+  /**
+   * Only cards that offer Find (other catalogs) use these: asked for then, so
+   * every other card doesn't need them.
+   */
+  private wantsStore: CatalogWantsStore | null = null;
+  private get catalogWants(): CatalogWantsStore {
+    this.wantsStore ??= this.injector.get(CatalogWantsStore);
+    return this.wantsStore;
+  }
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   protected toggleMenu(event: Event): void {
@@ -316,6 +337,8 @@ export class SceneCardComponent implements OnInit {
     // Once for the whole app: whether lists can offer Find downloads.
     if (!this.requestable && this.catalogBrowse.providerForRequest()) {
       this.releaseSearch.checkProwlarr();
+      // Once a minute at most, for every card: which of these are on Wanted.
+      this.catalogWants.ensureLoaded();
     }
   }
 
@@ -346,6 +369,42 @@ export class SceneCardComponent implements OnInit {
       source: 'prowlarr',
       provider: this.catalogBrowse.providerForRequest(),
     });
+  }
+
+  /** On Stashboard's own Wanted, which Find missing searches Prowlarr for. */
+  protected isCatalogWanted(): boolean {
+    const provider = this.catalogBrowse.providerForRequest();
+    return !!provider && this.catalogWants.isWanted(provider, this.sceneRouteIdValue());
+  }
+
+  protected catalogWantBusy(): boolean {
+    const provider = this.catalogBrowse.providerForRequest();
+    return !!provider && this.catalogWants.isBusy(provider, this.sceneRouteIdValue());
+  }
+
+  /** Adds a scene Whisparr can't request to Stashboard's own Wanted, or takes it off. */
+  protected toggleCatalogWant(event: MouseEvent): void {
+    event.preventDefault();
+    event.stopPropagation();
+    const provider = this.catalogBrowse.providerForRequest();
+    if (!provider) {
+      return;
+    }
+    this.catalogWants.toggle(provider, this.sceneRouteIdValue()).then(
+      (done) =>
+        done === 'added'
+          ? this.injector
+              .get(AppNotificationsService)
+              .success(
+                'Added to Wanted',
+                'Find missing searches Prowlarr for it on its next turns.',
+              )
+          : this.injector
+              .get(AppNotificationsService)
+              .success('Off Wanted', 'It won’t be searched for any more.'),
+      (error: Error) =>
+        this.injector.get(AppNotificationsService).error('Couldn’t change Wanted', error.message),
+    );
   }
 
   protected searchReleases(event: MouseEvent): void {
