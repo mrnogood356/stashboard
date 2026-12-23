@@ -127,7 +127,12 @@ export class CatalogBrowseService {
           // Still on the page you were on: its link, if it was waiting, still counts.
           const stayed = this.linkFor(this.router.url, null);
           this.pendingLink = stayed && previousLink?.key === stayed.key ? previousLink : null;
-          this.pageProvider.set(previousPage);
+          if (this.pendingLink) {
+            // An answer that came meanwhile was for the other page: ask again.
+            this.ensureLoaded();
+          }
+          // Worked out again: the ready catalogs may have changed meanwhile.
+          this.pageProvider.set(this.providerForUrl(this.router.url, previousPage));
         }
       });
   }
@@ -181,7 +186,14 @@ export class CatalogBrowseService {
       const providers = this.providers();
       // A list page linked to a catalog that isn't ready gets its lists from
       // the one Browse shows, as the server would answer: say so, not the link.
-      if (list && providers && !providers.available.some((option) => option.key === explicit)) {
+      // A link still waiting for a fresh answer keeps its catalog: it may
+      // have been set up since the last answer.
+      if (
+        list &&
+        providers &&
+        this.pendingLink?.key !== explicit &&
+        !providers.available.some((option) => option.key === explicit)
+      ) {
         return this.selected();
       }
       return explicit;
@@ -259,13 +271,15 @@ export class CatalogBrowseService {
     const linked = this.pendingLink;
     // Only a catalog that's ready replaces the one you chose: an unknown or
     // broken one would leave Browse on the main catalog from then on.
-    if (linked && seq > linked.after) {
+    // Decided once no navigation is running: one still running can be
+    // cancelled, and its link mustn't have changed your choice by then.
+    if (linked && seq > linked.after && !this.router.getCurrentNavigation()) {
       this.pendingLink = null;
       if (
         providers.available.some((option) => option.key === linked.key) &&
         this.stored() !== linked.key
       ) {
-        this.select(linked.key);
+        this.save(linked.key);
       }
     }
     if (!this.router.getCurrentNavigation()) {
@@ -273,7 +287,13 @@ export class CatalogBrowseService {
     }
   }
 
+  /** Your pick in the catalog switch: a link still waiting gives way to it. */
   select(key: CatalogProviderKey): void {
+    this.pendingLink = null;
+    this.save(key);
+  }
+
+  private save(key: CatalogProviderKey): void {
     this.stored.set(key);
     try {
       localStorage.setItem(STORAGE_KEY, key);
