@@ -967,37 +967,41 @@ export class OrganizerService
       match: StashdbMatchScene,
     ) =>
       !!dismissedFor.get(scene.id)?.has(dismissKey(source.endpoint, match.id));
-    // Scene index → the first source that knows its fingerprint, and what it
-    // found that you haven't said no to.
+    // Scene index → every source that knows its fingerprint, and what each
+    // found that you haven't said no to. All sources are asked at once: a
+    // scene StashDB knows may be on FansDB or ThePornDB too, and one StashDB
+    // doesn't know may be on either.
     const byPrint = new Map<
       number,
-      { source: MatchSource; matches: StashdbMatchScene[] }
+      Array<{ source: MatchSource; matches: StashdbMatchScene[] }>
     >();
-    for (const source of context.sources) {
-      const pending = withPrints.filter((entry) => !byPrint.has(entry.index));
-      if (pending.length === 0) {
-        break;
-      }
-      try {
-        const lists = await this.stashdb.findScenesByFingerprints(
-          source.api,
-          pending.map((entry) => entry.group),
-          source.primary,
-        );
-        pending.forEach((entry, position) => {
-          const scene = scenes[entry.index];
-          const matches = (lists[position] ?? []).filter(
-            (match) => !isWrong(scene, source, match),
-          );
-          if (matches.length > 0) {
-            byPrint.set(entry.index, { source, matches });
+    if (withPrints.length > 0) {
+      await Promise.all(
+        context.sources.map(async (source) => {
+          try {
+            const lists = await this.stashdb.findScenesByFingerprints(
+              source.api,
+              withPrints.map((entry) => entry.group),
+              source.primary,
+            );
+            withPrints.forEach((entry, position) => {
+              const scene = scenes[entry.index];
+              const matches = (lists[position] ?? []).filter(
+                (match) => !isWrong(scene, source, match),
+              );
+              if (matches.length > 0) {
+                const found = byPrint.get(entry.index) ?? [];
+                found.push({ source, matches });
+                byPrint.set(entry.index, found);
+              }
+            });
+          } catch (error) {
+            this.logger.warn(
+              `Fingerprint lookup on ${source.name} failed: ${messageOf(error)}`,
+            );
           }
-        });
-      } catch (error) {
-        this.logger.warn(
-          `Fingerprint lookup on ${source.name} failed: ${messageOf(error)}`,
-        );
-      }
+        }),
+      );
     }
 
     const results: Array<SceneMatchesDto & { sure: MatchCandidateDto | null }> =
@@ -1005,7 +1009,7 @@ export class OrganizerService
     for (const [index, scene] of scenes.entries()) {
       const file = scene.files[0] ?? null;
       const duration = file?.duration ?? null;
-      const printed = byPrint.get(index);
+      const printed = byPrint.get(index) ?? [];
       if (leaveOutDismissed && !dismissedFor.get(scene.id)) {
         results.push({
           sceneId: scene.id,
@@ -1017,33 +1021,34 @@ export class OrganizerService
       }
       const wrong = (source: MatchSource, match: StashdbMatchScene) =>
         isWrong(scene, source, match);
-      const prints = printed?.matches ?? [];
       const pool = new Map<
         string,
         { scene: StashdbMatchScene; source: MatchSource }
       >();
-      let candidates: MatchCandidateDto[] = [];
+      const candidates: MatchCandidateDto[] = [];
       let searchedFor: string | null = null;
-      if (printed && prints.length > 0) {
-        candidates = prints.map((match) => {
-          pool.set(candidateId(printed.source, match), {
-            scene: match,
-            source: printed.source,
-          });
+      for (const { source, matches } of printed) {
+        for (const match of matches) {
+          pool.set(candidateId(source, match), { scene: match, source });
           const diff =
             duration && match.duration
               ? Math.abs(duration - match.duration)
               : 0;
-          return this.toCandidate(match, printed.source, {
-            score: diff > 15 ? 0.8 : 1,
-            confidence: diff > 15 ? 'likely' : 'exact',
-            reasons:
-              diff > 15
-                ? ['Same video fingerprint', 'Different length']
-                : ['Same video fingerprint'],
-          });
-        });
-      } else {
+          candidates.push(
+            this.toCandidate(match, source, {
+              score: diff > 15 ? 0.8 : 1,
+              confidence: diff > 15 ? 'likely' : 'exact',
+              reasons:
+                diff > 15
+                  ? ['Same video fingerprint', 'Different length']
+                  : ['Same video fingerprint'],
+            }),
+          );
+        }
+      }
+      // The same video somewhere is the answer; without one, the name is
+      // looked up too, on every source.
+      if (!candidates.some((candidate) => candidate.confidence === 'exact')) {
         const { folder } = file ? splitPath(file.path) : { folder: '' };
         const fromFile = parseFileName(
           file?.basename ?? scene.title ?? '',
@@ -1070,39 +1075,53 @@ export class OrganizerService
             0,
             MAX_NAME_SEARCHES,
           );
-          for (const source of context.sources) {
-            const seen = new Set<string>();
-            for (const words of searches) {
-              const found = await this.stashdb
-                .searchScenesByText(source.api, words, 8, source.primary)
-                .catch(() => [] as StashdbMatchScene[]);
-              await this.pause(250);
-              let strong = false;
-              for (const match of found) {
-                const id = candidateId(source, match);
-                if (seen.has(id) || wrong(source, match)) {
-                  continue;
+          // Every source at once; on each, one search after another.
+          const perSource = await Promise.all(
+            context.sources.map(async (source) => {
+              const seen = new Set<string>();
+              const found: Array<{
+                match: StashdbMatchScene;
+                candidate: MatchCandidateDto;
+              }> = [];
+              for (const words of searches) {
+                const answers = await this.stashdb
+                  .searchScenesByText(source.api, words, 8, source.primary)
+                  .catch(() => [] as StashdbMatchScene[]);
+                await this.pause(250);
+                let strong = false;
+                for (const match of answers) {
+                  const id = candidateId(source, match);
+                  if (seen.has(id) || wrong(source, match)) {
+                    continue;
+                  }
+                  seen.add(id);
+                  const candidate = this.toCandidate(
+                    match,
+                    source,
+                    scoreByName(parsed, duration, match),
+                  );
+                  strong ||= candidate.confidence === 'strong';
+                  found.push({ match, candidate });
                 }
-                seen.add(id);
-                pool.set(id, { scene: match, source });
-                const candidate = this.toCandidate(
-                  match,
-                  source,
-                  scoreByName(parsed, duration, match),
-                );
-                strong ||= candidate.confidence === 'strong';
-                candidates.push(candidate);
+                if (strong) {
+                  break;
+                }
               }
-              if (strong) {
-                break;
-              }
+              return { source, found };
+            }),
+          );
+          for (const { source, found } of perSource) {
+            for (const { match, candidate } of found) {
+              pool.set(candidate.id, { scene: match, source });
+              candidates.push(candidate);
             }
           }
         }
       }
-      // Surest first, then best score: a likely match isn't hidden behind a
-      // weak one that scored a little higher. On a tie, the earlier source
-      // (your main catalog) first.
+      // Surest first: a likely match isn't hidden behind a weak one that
+      // scored a little higher. Among equally sure ones, your main catalog
+      // (StashDB) first, then the other sources in order, then best score:
+      // a scene StashDB has is linked to StashDB.
       const order = new Map(
         context.sources.map((source, position) => [source.name, position]),
       );
@@ -1110,8 +1129,8 @@ export class OrganizerService
         (left, right) =>
           CONFIDENCE_ORDER[left.confidence] -
             CONFIDENCE_ORDER[right.confidence] ||
-          right.score - left.score ||
-          (order.get(left.source) ?? 0) - (order.get(right.source) ?? 0),
+          (order.get(left.source) ?? 0) - (order.get(right.source) ?? 0) ||
+          right.score - left.score,
       );
       const top = candidates.slice(0, 6);
       for (const candidate of top) {

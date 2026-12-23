@@ -1101,6 +1101,92 @@ describe('OrganizerService', () => {
     );
   });
 
+  it('asks every source for the fingerprint at once, and saves StashDB’s when it has the scene too', async () => {
+    settings.tpdbApiKey = 'tpdb-key';
+    stash.listStashBoxes.mockResolvedValue([
+      { name: 'StashDB', endpoint: 'https://stashdb.org/graphql', apiKey: 'k' },
+      { name: 'FansDB', endpoint: 'https://fansdb.cc/graphql', apiKey: 'f' },
+    ]);
+    stashdb.findScenesByFingerprints.mockImplementation(
+      (api: { baseUrl: string }) =>
+        Promise.resolve(
+          api.baseUrl.includes('theporndb')
+            ? [[{ ...remote, id: 'tp-9' }]]
+            : api.baseUrl.includes('fansdb')
+              ? [[]]
+              : [[remote]],
+        ),
+    );
+
+    const [result] = await service.lookup(['7']);
+    expect(stashdb.findScenesByFingerprints).toHaveBeenCalledTimes(3);
+    expect(result.candidates.map((candidate) => candidate.source)).toEqual([
+      'StashDB',
+      'ThePornDB',
+    ]);
+    // A fingerprint match: names aren't looked up.
+    expect(stashdb.searchScenesByText).not.toHaveBeenCalled();
+
+    // On its own, the StashDB match is the one saved.
+    const identified = await service.identifyNewScenes(['7']);
+    expect(identified.matched).toEqual(['7']);
+    expect(stash.applySceneMatch).toHaveBeenCalledWith(
+      expect.anything(),
+      '7',
+      expect.objectContaining({
+        stashIds: [
+          { endpoint: 'https://stashdb.org/graphql', stashId: 'remote-1' },
+        ],
+      }),
+    );
+  });
+
+  it('looks names up on every source, StashDB first among equally sure matches', async () => {
+    settings.tpdbApiKey = 'tpdb-key';
+    stashdb.findScenesByFingerprints.mockResolvedValue([[]]);
+    stashdb.searchScenesByText.mockImplementation((api: { baseUrl: string }) =>
+      Promise.resolve(
+        api.baseUrl.includes('theporndb')
+          ? [{ ...remote, id: 'tp-9' }]
+          : // A little off on length: still a strong match, scored lower.
+            [{ ...remote, duration: 1830 }],
+      ),
+    );
+
+    const [result] = await service.lookup(['7']);
+    const searched = stashdb.searchScenesByText.mock.calls.map(
+      ([api]) => (api as { baseUrl: string }).baseUrl,
+    );
+    expect(searched).toEqual(
+      expect.arrayContaining([
+        'https://stashdb.org',
+        'https://theporndb.net/graphql',
+      ]),
+    );
+    expect(result.candidates[0].confidence).toBe(
+      result.candidates[1].confidence,
+    );
+    expect(result.candidates[0].score).toBeLessThan(result.candidates[1].score);
+    expect(result.candidates.map((candidate) => candidate.source)).toEqual([
+      'StashDB',
+      'ThePornDB',
+    ]);
+  });
+
+  it('matches against ThePornDB set up in Integrations, without a key in Match scenes', async () => {
+    catalog.getProvider = jest.fn().mockResolvedValue({
+      baseUrl: 'https://api.theporndb.net',
+      apiKey: 'from-integrations',
+    });
+    stashdb.findScenesByFingerprints.mockResolvedValue([[]]);
+    await service.lookup(['7']);
+    expect(stashdb.findScenesByFingerprints).toHaveBeenCalledWith(
+      { baseUrl: 'https://theporndb.net/graphql', apiKey: 'from-integrations' },
+      expect.anything(),
+      false,
+    );
+  });
+
   it('finds matches for you to check and saves only the ones you pick', async () => {
     settings.useStashScrapers = true;
     stash.listFragmentSceneScrapers.mockResolvedValue([
@@ -4230,6 +4316,12 @@ describe('pickSure', () => {
 
   it('won’t guess between two fingerprint matches', () => {
     expect(pickSure([base, { ...base, id: 'b' }])).toBeNull();
+  });
+
+  it('takes the first source’s fingerprint match when another source has the scene too', () => {
+    expect(
+      pickSure([base, { ...base, id: 'b', source: 'ThePornDB' }])?.id,
+    ).toBe('a');
   });
 
   it('takes a strong name match only when it is well ahead', () => {

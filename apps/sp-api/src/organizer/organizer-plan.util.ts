@@ -417,9 +417,16 @@ export function isSureByName(candidate: MatchCandidateDto): boolean {
 export function pickSure(
   candidates: MatchCandidateDto[],
 ): MatchCandidateDto | null {
-  // Fingerprint matches all come from one source.
-  const exact = candidates.filter(
+  // The same video on several sources: the first source's (candidates come
+  // in source order, your main catalog first). Two on that one source is
+  // too close to call.
+  const firstExact = candidates.find(
     (candidate) => candidate.confidence === 'exact',
+  );
+  const exact = candidates.filter(
+    (candidate) =>
+      candidate.confidence === 'exact' &&
+      candidate.source === firstExact?.source,
   );
   if (exact.length === 1) {
     return exact[0];
