@@ -88,6 +88,7 @@ export class CatalogBrowseService {
           previousPage = this.pageProvider();
           this.pageProvider.set(this.providerForUrl(event.url, previousPage));
         } else {
+          this.adoptLinkedCatalog(event.urlAfterRedirects);
           this.pageProvider.set(this.providerForUrl(event.urlAfterRedirects, previousPage));
         }
       });
@@ -105,6 +106,23 @@ export class CatalogBrowseService {
       : this.pageProvider();
     const instance = this.providers()?.instance ?? null;
     return provider && provider !== instance ? provider : null;
+  }
+
+  /**
+   * A browse page opened on a named catalog (a Home row's link, say) makes
+   * it the one Browse shows from then on, as picking it in the switch does:
+   * otherwise the switch, and the next visit to Browse, would still show the
+   * catalog browsed last.
+   */
+  private adoptLinkedCatalog(url: string): void {
+    const [path, query = ''] = url.split('?', 2);
+    if (!LIST_ROUTE.test(path)) {
+      return;
+    }
+    const explicit = new URLSearchParams(query).get('provider')?.toUpperCase();
+    if (isCatalogProviderType(explicit) && this.stored() !== explicit) {
+      this.select(explicit);
+    }
   }
 
   private providerForUrl(
