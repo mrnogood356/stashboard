@@ -1513,6 +1513,28 @@ describe('DownloadHandoffService', () => {
       expect(sabnzbd.history).not.toHaveBeenCalled();
     });
 
+    it('reads only the set-up client’s waiting downloads, before the page limit', async () => {
+      integrations.SABNZBD = { ...integrations.SABNZBD, enabled: false };
+      integrations.NZBGET = {
+        enabled: true,
+        status: 'CONFIGURED',
+        baseUrl: 'http://nzbget:6789',
+        apiKey: 'secret',
+        config: { username: 'nzbget' },
+      };
+      rows.push(handoff({ id: 'h1' }));
+
+      await service.checkOpen();
+
+      // Filtered in the query, so 500 old SABnzbd ones can't hide NZBGet's.
+      expect(prisma.downloadHandoff.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ client: 'NZBGET' }),
+          take: 500,
+        }),
+      );
+    });
+
     it('remembers which client a download was sent to', async () => {
       integrations.SABNZBD = { ...integrations.SABNZBD, enabled: false };
       integrations.NZBGET = {

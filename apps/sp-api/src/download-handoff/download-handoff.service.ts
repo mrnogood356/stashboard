@@ -1082,6 +1082,9 @@ export class DownloadHandoffService {
         ),
       );
     }
+    // The client set up now: only its downloads are read as waiting, so
+    // ones sent to another client can't fill the page and hide them.
+    const config = await this.sabConfig();
     const [waiting, moved] = await Promise.all([
       this.prisma.downloadHandoff.findMany({
         where: {
@@ -1090,6 +1093,7 @@ export class DownloadHandoffService {
               (status) => status !== 'completed',
             ),
           },
+          ...(config ? { client: config.client ?? 'SABNZBD' } : {}),
         },
         orderBy: { createdAt: 'asc' },
         take: MAX_WAITING,
@@ -1118,16 +1122,10 @@ export class DownloadHandoffService {
     // Moved on an earlier check (moved): Stash still has to find it, and it
     // has to be linked. (Ones moved now are tried straight away.)
     if (waiting.length > 0) {
-      const config = await this.sabConfig();
       if (config) {
         // Each is checked only with the client it was sent to: one switched
         // away from waits, untouched, for that client to be set up again.
         const mine = waiting.filter((row) => ownedBy(row, config));
-        if (mine.length < waiting.length) {
-          this.logger.debug(
-            `${waiting.length - mine.length} download(s) waiting for a download client that isn't the one set up now.`,
-          );
-        }
         if (mine.length > 0) {
           await this.checkWithSabnzbd(config, settings, mine);
         }
