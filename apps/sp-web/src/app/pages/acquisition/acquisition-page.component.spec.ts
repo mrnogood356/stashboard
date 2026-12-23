@@ -453,7 +453,7 @@ describe('AcquisitionPageComponent', () => {
     expect(done?.textContent).toContain('Downloaded · Whisparr brings it in next');
     expect(done?.textContent).not.toContain('100%');
     expect(root.querySelector('[data-testid="download-scene-unpacking"]')?.textContent).toContain(
-      'Downloaded · unpacking in SABnzbd',
+      'Downloaded · unpacking',
     );
   });
 

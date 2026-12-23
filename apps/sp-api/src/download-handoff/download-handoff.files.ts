@@ -122,6 +122,8 @@ export interface PlaceVideoOptions {
   /** Unique per download, for the temporary name. */
   tag: string;
   within?: string | null;
+  /** The download client's name, for messages; SABnzbd by default. */
+  client?: string;
 }
 
 /**
@@ -142,11 +144,11 @@ export async function placeVideoAndSay(
   if (options.within) {
     const within = await realPath(
       options.within,
-      `Stashboard can’t see SABnzbd’s download folder (${options.within}). Check the folder mapping.`,
+      `Stashboard can’t see ${options.client ?? 'SABnzbd'}’s download folder (${options.within}). Check the folder mapping.`,
     );
     if (!isInside(source, within)) {
       throw new HandoffFileError(
-        `${source} is outside SABnzbd’s download folder; left it alone.`,
+        `${source} is outside ${options.client ?? 'SABnzbd'}’s download folder; left it alone.`,
       );
     }
   }
@@ -274,6 +276,8 @@ export async function removeJobFolder(options: {
   folder: string;
   categoryFolder: string;
   completedFolder?: string | null;
+  /** The download client's name, for messages; SABnzbd by default. */
+  client?: string;
 }): Promise<JobFolderCleanup> {
   const folder = trimTrailingSeparators(options.folder) || options.folder;
   const kept = (reason: string, videos: string[] = []): JobFolderCleanup => ({
@@ -293,7 +297,7 @@ export async function removeJobFolder(options: {
   const category = await fs.realpath(options.categoryFolder).catch(() => null);
   if (!real || !category) {
     return kept(
-      `Stashboard can’t see SABnzbd’s category folder (${options.categoryFolder}).`,
+      `Stashboard can’t see ${options.client ?? 'SABnzbd'}’s category folder (${options.categoryFolder}).`,
     );
   }
   const completed = options.completedFolder
@@ -305,7 +309,7 @@ export async function removeJobFolder(options: {
     (completed && isInside(completed, real))
   ) {
     return kept(
-      `${folder} isn’t a download’s own folder inside SABnzbd’s category folder (${options.categoryFolder}).`,
+      `${folder} isn’t a download’s own folder inside ${options.client ?? 'SABnzbd'}’s category folder (${options.categoryFolder}).`,
     );
   }
 
@@ -579,6 +583,8 @@ export async function removeFailedFolder(options: {
   folder: string;
   categoryFolder: string;
   completedFolder?: string | null;
+  /** The download client's name, for messages; SABnzbd by default. */
+  client?: string;
 }): Promise<
   { result: 'removed' | 'gone' } | { result: 'kept'; reason: string }
 > {
@@ -595,7 +601,7 @@ export async function removeFailedFolder(options: {
   if (!real || !category) {
     return {
       result: 'kept',
-      reason: `Stashboard can’t see SABnzbd’s category folder (${options.categoryFolder}).`,
+      reason: `Stashboard can’t see ${options.client ?? 'SABnzbd'}’s category folder (${options.categoryFolder}).`,
     };
   }
   const completed = options.completedFolder
@@ -609,7 +615,7 @@ export async function removeFailedFolder(options: {
   ) {
     return {
       result: 'kept',
-      reason: `${folder} isn’t a failed download’s own folder inside SABnzbd’s category folder (${options.categoryFolder}).`,
+      reason: `${folder} isn’t a failed download’s own folder inside ${options.client ?? 'SABnzbd'}’s category folder (${options.categoryFolder}).`,
     };
   }
   await fs.rm(real, { recursive: true, force: true });

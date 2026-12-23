@@ -20,6 +20,8 @@ import {
   SabnzbdAdapterBaseConfig,
   SabnzbdHistoryEntry,
   SabnzbdQueueEntry,
+  downloadClientName,
+  downloadClientPlaces,
 } from '../providers/sabnzbd/sabnzbd.adapter';
 import { StashAdapter } from '../providers/stash/stash.adapter';
 import { manualCutoff, manualSkipReason } from './download-handoff.adopt';
@@ -33,6 +35,7 @@ import {
 import {
   DownloadHandoffService,
   insideLibrary,
+  ownedBy,
   placedLines,
   type SabFolders,
   StashBusyError,
@@ -76,35 +79,38 @@ const SWEEP_WINDOW_MS = 3 * 24 * 3600_000;
 const MAX_SWEEP = 20;
 const RECENT_LIMIT = 20;
 
-const MAPPING_HINT =
-  'Make sure that folder is mounted into Stashboard’s container. If Stashboard sees it at a different path than SABnzbd does, set “Path in SABnzbd” and “Same folder in Stashboard” in Settings → Integrations → SABnzbd → Finished downloads.';
+function mappingHint(client: string): string {
+  return `Make sure that folder is mounted into Stashboard’s container. If Stashboard sees it at a different path than ${client} does, set “Path in ${client}” and “Same folder in Stashboard” in Settings → Integrations → ${client} → Finished downloads.`;
+}
 
-const MANUAL_SWITCH =
-  '“Also bring in downloads I add to this category in SABnzbd myself”';
+function manualSwitch(client: string): string {
+  return `“Also bring in downloads I add to this category in ${client} myself”`;
+}
 
-/** Why one of SABnzbd's own jobs in the folder is left alone here. */
-const SAB_JOB_DETAILS = {
-  sent: 'Sent to SABnzbd by Stashboard; Finished downloads takes care of it.',
-  manual: 'SABnzbd download — brought in by Finished downloads.',
-  manualQueued:
-    'SABnzbd download, not finished there yet — brought in by Finished downloads once SABnzbd is done with it.',
-  manualBefore: `SABnzbd download that finished before ${MANUAL_SWITCH} was turned on, so it’s left alone.`,
-  manualOff: `SABnzbd’s own download, left alone. To bring in downloads you add to this category in SABnzbd yourself, turn on ${MANUAL_SWITCH} in Settings → Integrations → SABnzbd → Finished downloads.`,
-  other:
-    'SABnzbd’s own download (in its queue or history), not finished there; left alone.',
-} as const;
+/** Why one of the download client's own jobs in the folder is left alone. */
+function sabJobDetails(client: string) {
+  return {
+    sent: `Sent to ${client} by Stashboard; Finished downloads takes care of it.`,
+    manual: `${client} download — brought in by Finished downloads.`,
+    manualQueued: `${client} download, not finished there yet — brought in by Finished downloads once ${client} is done with it.`,
+    manualBefore: `${client} download that finished before ${manualSwitch(client)} was turned on, so it’s left alone.`,
+    manualOff: `${client}’s own download, left alone. To bring in downloads you add to this category in ${client} yourself, turn on ${manualSwitch(client)} in Settings → Integrations → ${client} → Finished downloads.`,
+    other: `${client}’s own download (in its queue or history), not finished there; left alone.`,
+  } as const;
+}
 
-const SKIP_DETAILS: Record<DropInSkipReason, string> = {
-  'sab-job':
-    'SABnzbd’s own download (in its queue or history); Finished downloads takes care of it.',
-  'sab-working': 'SABnzbd is still unpacking this, or it failed there.',
-  sample: 'Looks like a sample (“sample” in its name or folder).',
-  'not-video': 'Not a video file Stash would scan.',
-  hidden:
-    'A hidden file (its name starts with a dot); a copy still in progress often looks like this.',
-  link: 'A link; links aren’t followed.',
-  'too-deep': 'Nested more than 4 folders deep, so it isn’t looked inside.',
-};
+function skipDetails(client: string): Record<DropInSkipReason, string> {
+  return {
+    'sab-job': `${client}’s own download (in its queue or history); Finished downloads takes care of it.`,
+    'sab-working': `${client} is still unpacking this, or it failed there.`,
+    sample: 'Looks like a sample (“sample” in its name or folder).',
+    'not-video': 'Not a video file Stash would scan.',
+    hidden:
+      'A hidden file (its name starts with a dot); a copy still in progress often looks like this.',
+    link: 'A link; links aren’t followed.',
+    'too-deep': 'Nested more than 4 folders deep, so it isn’t looked inside.',
+  };
+}
 
 /** The watcher's state, kept in memory and shown on the Processing page. */
 interface WatchStatus {
@@ -316,6 +322,8 @@ export class DownloadDropInService {
     this.extrasOnly = extrasOnly;
     if (off) {
       this.skipped = [];
+      // Named for the client set up now, read before it's said.
+      this.client = downloadClientName(await this.handoff.sabConfig());
       this.setOff(off.reason, off.message);
       if (!extrasOnly) {
         this.settling.keepOnly(new Set());
@@ -337,12 +345,14 @@ export class DownloadDropInService {
     }
 
     const config = await this.handoff.sabConfig();
+    // This look's own client, named in everything it says.
+    this.client = downloadClientName(config);
     if (!config) {
       await this.setProblem({
         reason: 'sab-not-set-up',
         message:
-          'SABnzbd isn’t set up, so Stashboard can’t tell which folder to watch.',
-        hint: 'Add SABnzbd in Settings → Integrations and Save & Test it.',
+          'No download client (SABnzbd or NZBGet) is set up, so Stashboard can’t tell which folder to watch.',
+        hint: 'Add SABnzbd or NZBGet in Settings → Integrations and Save & Test it.',
       });
       return;
     }
@@ -440,6 +450,7 @@ export class DownloadDropInService {
         folder: top,
         categoryFolder: found.folder,
         completedFolder: found.completed,
+        client: this.client,
       });
       if (result.result !== 'gone') {
         looked += 1;
@@ -477,21 +488,23 @@ export class DownloadDropInService {
     } catch (error) {
       await this.setProblem({
         reason: 'sab-unreachable',
-        message: `Couldn’t ask SABnzbd where its “${settings.category}” downloads go: ${messageOf(error)}`,
-        hint: 'Check that SABnzbd is running and its address and API key in Settings → Integrations still work.',
+        message: `Couldn’t ask ${this.client} where its “${settings.category}” downloads go: ${messageOf(error)}`,
+        hint: `Check that ${this.client} is running and its address and ${downloadClientPlaces(this.client).signIn} in Settings → Integrations still work.`,
       });
       return null;
     }
     const folder = folders.category
       ? trimTrailingSeparatorsKeepFirst(folders.category)
       : null;
+    const client = this.client;
+    const places = downloadClientPlaces(client);
     const sabFolder = folders.sabCategory;
     const where = { folder, sabFolder };
     if (!folders.found) {
       await this.setProblem({
         reason: 'category-missing',
-        message: `SABnzbd has no “${settings.category}” category.`,
-        hint: `Add a “${settings.category}” category in SABnzbd (Settings → Categories) with a folder of its own, like “stashboard-downloads”, or pick the right category in Settings → Integrations → SABnzbd → Finished downloads.`,
+        message: `${client} has no “${settings.category}” category.`,
+        hint: `Add a “${settings.category}” category in ${client} (${places.categories}) with a folder of its own, like “stashboard-downloads”, or pick the right category in Settings → Integrations → ${client} → Finished downloads.`,
         ...where,
       });
       return null;
@@ -499,18 +512,18 @@ export class DownloadDropInService {
     if (!folder || !sabFolder) {
       await this.setProblem({
         reason: 'folder-unknown',
-        message: `SABnzbd didn’t say where its “${settings.category}” downloads go.`,
-        hint: 'Check the Completed Download Folder in SABnzbd (Settings → Folders) and the category’s folder (Settings → Categories).',
+        message: `${client} didn’t say where its “${settings.category}” downloads go.`,
+        hint: `Check the ${places.completedFolder} in ${client} (${places.folders}) and the category’s folder (${places.categories}).`,
         ...where,
       });
       return null;
     }
     if (!folders.ownFolder) {
-      // Everything SABnzbd finishes, for every category, lands there.
+      // Everything the client finishes, for every category, lands there.
       await this.setProblem({
         reason: 'shared-folder',
-        message: `SABnzbd’s “${settings.category}” category has no folder of its own, so its downloads land in the shared Completed Download Folder (${sabFolder}) with everything else; Stashboard won’t take files from there.`,
-        hint: `Give the category a folder in SABnzbd (Settings → Categories → Folder/Path), like “stashboard-downloads”, and drop files there.`,
+        message: `${client}’s “${settings.category}” category has no folder of its own, so its downloads land in the shared ${places.completedFolder} (${sabFolder}) with everything else; Stashboard won’t take files from there.`,
+        hint: `Give the category a folder in ${client} (${places.categories} → ${places.categoryFolder}), like “stashboard-downloads”, and drop files there.`,
         ...where,
       });
       return null;
@@ -518,8 +531,8 @@ export class DownloadDropInService {
     if (!folders.jobFolders) {
       await this.setProblem({
         reason: 'no-job-folders',
-        message: `SABnzbd’s “${settings.category}” folder ends in “*”, so its downloads don’t get folders of their own and can’t be told apart from files you put there.`,
-        hint: 'Remove the “*” from the category’s Folder/Path in SABnzbd (Settings → Categories).',
+        message: `${client}’s “${settings.category}” folder ends in “*”, so its downloads don’t get folders of their own and can’t be told apart from files you put there.`,
+        hint: `Remove the “*” from the category’s ${places.categoryFolder} in ${client} (${places.categories}).`,
         ...where,
       });
       return null;
@@ -527,8 +540,8 @@ export class DownloadDropInService {
     if (!path.isAbsolute(folder)) {
       await this.setProblem({
         reason: 'relative-folder',
-        message: `SABnzbd gives its folder as ${sabFolder}, which isn’t a full path, so Stashboard can’t tell where it is.`,
-        hint: 'Set the Completed Download Folder in SABnzbd (Settings → Folders) to a full path like /downloads/complete.',
+        message: `${client} gives its folder as ${sabFolder}, which isn’t a full path, so Stashboard can’t tell where it is.`,
+        hint: `Set the ${places.completedFolder} in ${client} (${places.folders}) to a full path like /downloads/complete.`,
         ...where,
       });
       return null;
@@ -542,13 +555,13 @@ export class DownloadDropInService {
     } catch (error) {
       await this.setProblem({
         reason: 'folder-unreadable',
-        message: `Stashboard can’t open the drop-in folder ${folder}${folder !== sabFolder ? ` (SABnzbd calls it ${sabFolder})` : ''}: ${fsProblem(error)}.`,
+        message: `Stashboard can’t open the drop-in folder ${folder}${folder !== sabFolder ? ` (${client} calls it ${sabFolder})` : ''}: ${fsProblem(error)}.`,
         hint:
           folder === sabFolder && !settings.sabPathFrom
-            ? `No folder mapping is set, so Stashboard looks for SABnzbd’s path as is. ${MAPPING_HINT}`
+            ? `No folder mapping is set, so Stashboard looks for ${client}’s path as is. ${mappingHint(client)}`
             : codeOf(error) === 'EACCES' || codeOf(error) === 'EPERM'
               ? 'Give Stashboard’s user (its PUID/PGID) permission to read and write that folder.'
-              : MAPPING_HINT,
+              : mappingHint(client),
         ...where,
       });
       return null;
@@ -561,9 +574,8 @@ export class DownloadDropInService {
     if (!history || !queue) {
       await this.setProblem({
         reason: 'sab-lists-unreadable',
-        message:
-          'Couldn’t read SABnzbd’s queue or history, so its own downloads can’t be told apart from yours; nothing is brought in until it can.',
-        hint: 'Check that SABnzbd is running and reachable.',
+        message: `Couldn’t read ${client}’s queue or history, so its own downloads can’t be told apart from yours; nothing is brought in until it can.`,
+        hint: `Check that ${client} is running and reachable.`,
         ...where,
       });
       return null;
@@ -572,7 +584,7 @@ export class DownloadDropInService {
       where: { sabPath: { not: null } },
       orderBy: { createdAt: 'desc' },
       take: TRACKED_LIMIT,
-      select: { sabPath: true, status: true },
+      select: { sabPath: true, status: true, client: true },
     });
     const mapped = (value: string) =>
       mapPath(value, settings.sabPathFrom, settings.sabPathTo);
@@ -583,7 +595,8 @@ export class DownloadDropInService {
       settings.importMode === 'copy'
         ? []
         : tracked.flatMap((row) =>
-            row.status === 'imported' && row.sabPath
+            // Only this client's: another's path can't vouch for a folder here.
+            row.status === 'imported' && row.sabPath && ownedBy(row, config)
               ? [clean(mapped(row.sabPath))]
               : [],
           ),
@@ -596,14 +609,20 @@ export class DownloadDropInService {
           ? [
               {
                 path: clean(mapped(entry.storage)),
-                detail: kinds.get(entry.nzoId) ?? SAB_JOB_DETAILS.other,
+                detail:
+                  kinds.get(entry.nzoId) ?? sabJobDetails(this.client).other,
               },
             ]
           : [],
       ),
       ...tracked.flatMap((row) =>
         row.sabPath
-          ? [{ path: clean(mapped(row.sabPath)), detail: SAB_JOB_DETAILS.sent }]
+          ? [
+              {
+                path: clean(mapped(row.sabPath)),
+                detail: sabJobDetails(this.client).sent,
+              },
+            ]
           : [],
       ),
       // A job's folder once it's done is named after the job.
@@ -612,7 +631,8 @@ export class DownloadDropInService {
           ? [
               {
                 path: clean(path.join(folder, entry.name)),
-                detail: kinds.get(entry.nzoId) ?? SAB_JOB_DETAILS.other,
+                detail:
+                  kinds.get(entry.nzoId) ?? sabJobDetails(this.client).other,
               },
             ]
           : [],
@@ -631,8 +651,8 @@ export class DownloadDropInService {
         entry.reason,
         entry.reason === 'sab-job'
           ? (jobs.find((job) => job.path && isInside(entry.path, job.path))
-              ?.detail ?? SKIP_DETAILS[entry.reason])
-          : SKIP_DETAILS[entry.reason],
+              ?.detail ?? skipDetails(this.client)[entry.reason])
+          : skipDetails(this.client)[entry.reason],
       ),
     );
     const known = new Map(
@@ -792,8 +812,8 @@ export class DownloadDropInService {
           : `${why} Retry it on Downloads once that’s fixed.`;
       }
       return row.source === MANUAL_HANDOFF_SOURCE
-        ? SAB_JOB_DETAILS.manual
-        : SAB_JOB_DETAILS.sent;
+        ? sabJobDetails(this.client).manual
+        : sabJobDetails(this.client).sent;
     };
     for (const entry of queue) {
       kinds.set(
@@ -801,8 +821,8 @@ export class DownloadDropInService {
         followed.has(entry.nzoId)
           ? followedDetail(entry.nzoId)
           : on
-            ? SAB_JOB_DETAILS.manualQueued
-            : SAB_JOB_DETAILS.manualOff,
+            ? sabJobDetails(this.client).manualQueued
+            : sabJobDetails(this.client).manualOff,
       );
     }
     for (const entry of history) {
@@ -811,7 +831,7 @@ export class DownloadDropInService {
         continue;
       }
       if (!on) {
-        kinds.set(entry.nzoId, SAB_JOB_DETAILS.manualOff);
+        kinds.set(entry.nzoId, sabJobDetails(this.client).manualOff);
         continue;
       }
       const reason = manualSkipReason(entry, {
@@ -822,13 +842,13 @@ export class DownloadDropInService {
       kinds.set(
         entry.nzoId,
         reason === null
-          ? SAB_JOB_DETAILS.manual
+          ? sabJobDetails(this.client).manual
           : reason === 'before-cutoff' || reason === 'no-completed-time'
-            ? SAB_JOB_DETAILS.manualBefore
+            ? sabJobDetails(this.client).manualBefore
             : reason === 'not-completed' &&
                 entry.status.toLowerCase() !== 'failed'
-              ? SAB_JOB_DETAILS.manualQueued
-              : SAB_JOB_DETAILS.other,
+              ? sabJobDetails(this.client).manualQueued
+              : sabJobDetails(this.client).other,
       );
     }
     return kinds;
@@ -853,8 +873,8 @@ export class DownloadDropInService {
       const before = this.watchStatus;
       this.logger.log(
         before.state === 'watching' && before.folder !== folder
-          ? `The drop-in folder changed to ${folder} (SABnzbd: ${sabFolder}); watching that instead of ${before.folder}.`
-          : `Watching ${folder} (SABnzbd: ${sabFolder}) for drop-ins; videos put there are brought in once they stop changing.`,
+          ? `The drop-in folder changed to ${folder} (${this.client}: ${sabFolder}); watching that instead of ${before.folder}.`
+          : `Watching ${folder} (${this.client}: ${sabFolder}) for drop-ins; videos put there are brought in once they stop changing.`,
       );
       this.announcedKey = key;
     }
@@ -867,6 +887,9 @@ export class DownloadDropInService {
       sabFolder,
     };
   }
+
+  /** The download client the current look is about, by name. */
+  private client = 'SABnzbd';
 
   private setOff(reason: DropInWatchReason, message: string): void {
     const key = `off:${reason}`;
@@ -881,7 +904,7 @@ export class DownloadDropInService {
       state: 'off',
       reason,
       message,
-      hint: offHint(reason),
+      hint: offHint(reason, this.client),
       folder: null,
       sabFolder: null,
     };
@@ -980,6 +1003,7 @@ export class DownloadDropInService {
         mode,
         tag: `dropin-${createHash('sha1').update(file).digest('hex').slice(0, 16)}`,
         within: folder,
+        client: this.client,
       }));
     } catch (error) {
       this.logger.error(
@@ -1211,13 +1235,13 @@ function offReason(
   return null;
 }
 
-function offHint(reason: DropInWatchReason): string | null {
+function offHint(reason: DropInWatchReason, client: string): string | null {
   switch (reason) {
     case 'handoff-off':
     case 'drop-ins-off':
-      return 'Turn it on in Settings → Integrations → SABnzbd → Finished downloads.';
+      return `Turn it on in Settings → Integrations → ${client} → Finished downloads.`;
     case 'no-destination':
-      return 'Pick where files go (“Move them to”) in Settings → Integrations → SABnzbd → Finished downloads.';
+      return `Pick where files go (“Move them to”) in Settings → Integrations → ${client} → Finished downloads.`;
     default:
       return null;
   }

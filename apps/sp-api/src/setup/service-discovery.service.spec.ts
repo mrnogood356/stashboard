@@ -55,7 +55,50 @@ describe('ServiceDiscoveryService', () => {
     // A different app on Prowlarr's port isn't taken for Prowlarr.
     expect(result.found.some((entry) => entry.type === 'PROWLARR')).toBe(false);
     // 4 hosts plus the app's usual container name, on each usual port (SABnzbd has two).
-    expect(result.checked).toBe(25);
+    expect(result.checked).toBe(30);
+  });
+
+  it('finds NZBGet by the name it asks for its password in, or by its page', async () => {
+    const asksForPassword = jest.fn((url: string) =>
+      url === 'http://nzbget:6789/'
+        ? Promise.resolve(
+            new Response('Unauthorized', {
+              status: 401,
+              headers: { 'WWW-Authenticate': 'Basic realm="NZBGet"' },
+            }),
+          )
+        : url === 'http://192.168.1.50:6789/'
+          ? Promise.resolve(
+              new Response('Unauthorized', {
+                status: 401,
+                headers: { 'WWW-Authenticate': 'Basic realm="Other"' },
+              }),
+            )
+          : Promise.reject(new Error('ECONNREFUSED')),
+    );
+    const found = await new ServiceDiscoveryService(
+      asksForPassword,
+      routes,
+    ).discover('192.168.1.50:3000');
+    expect(found.found).toEqual([
+      {
+        type: 'NZBGET',
+        url: 'http://nzbget:6789',
+        keyHelpUrl: 'http://nzbget:6789/#Config-Security',
+      },
+    ]);
+
+    const open = jest.fn((url: string) =>
+      url === 'http://172.17.0.1:6789/'
+        ? Promise.resolve(page('NZBGet'))
+        : Promise.reject(new Error('ECONNREFUSED')),
+    );
+    const openFound = await new ServiceDiscoveryService(open, routes).discover(
+      '192.168.1.50:3000',
+    );
+    expect(openFound.found.map((entry) => entry.url)).toEqual([
+      'http://172.17.0.1:6789',
+    ]);
   });
 
   it('never probes a public address taken from the Host header', async () => {

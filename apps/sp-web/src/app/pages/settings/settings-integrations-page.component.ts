@@ -18,6 +18,8 @@ import {
   integrationLabel,
   integrationReadinessState,
   isCatalogProviderType,
+  isDownloadClientType,
+  type DownloadClientType,
   CATALOG_PROVIDER_TYPES,
 } from '../../core/api/integrations.types';
 import { RuntimeHealthService } from '../../core/api/runtime-health.service';
@@ -101,16 +103,25 @@ export class SettingsIntegrationsPageComponent implements OnInit {
     'THEPORNDB',
     'PROWLARR',
     'SABNZBD',
+    'NZBGET',
   ];
 
   protected readonly serviceTypes = computed<IntegrationType[]>(() => {
     const catalogProvider = this.catalogProvider();
     if (!catalogProvider) {
-      return ['STASH', 'WHISPARR', 'PROWLARR', 'SABNZBD'];
+      return ['STASH', 'WHISPARR', 'PROWLARR', 'SABNZBD', 'NZBGET'];
     }
     // Once a provider is chosen, the others can be added for browsing next to it.
     const browseProviders = CATALOG_PROVIDER_TYPES.filter((type) => type !== catalogProvider);
-    return ['STASH', 'WHISPARR', catalogProvider, ...browseProviders, 'PROWLARR', 'SABNZBD'];
+    return [
+      'STASH',
+      'WHISPARR',
+      catalogProvider,
+      ...browseProviders,
+      'PROWLARR',
+      'SABNZBD',
+      'NZBGET',
+    ];
   });
   protected readonly serviceTabs = this.serviceTypes;
 
@@ -137,6 +148,7 @@ export class SettingsIntegrationsPageComponent implements OnInit {
     WHISPARR: createIntegrationForm(),
     PROWLARR: createIntegrationForm(),
     SABNZBD: createIntegrationForm(),
+    NZBGET: createIntegrationForm(),
     STASHDB: createIntegrationForm(),
     FANSDB: createIntegrationForm(),
     JAVSTASH: createIntegrationForm(),
@@ -286,10 +298,28 @@ export class SettingsIntegrationsPageComponent implements OnInit {
     return this.isOptionalService(type) ? 'Optional service' : 'Required service';
   }
 
-  /** Prowlarr and SABnzbd: nothing else depends on them, so they never block readiness. */
+  /** Prowlarr and the download clients: nothing else depends on them, so they never block readiness. */
   protected isOptionalService(type: IntegrationType): boolean {
-    return type === 'PROWLARR' || type === 'SABNZBD';
+    return type === 'PROWLARR' || isDownloadClientType(type);
   }
+
+  /**
+   * The download client Finished downloads uses, and shows its settings
+   * under: SABnzbd when it's ready (it wins when both are), else NZBGet
+   * when that is; with neither ready, the one that's saved (SABnzbd when
+   * both are, or neither).
+   */
+  protected readonly activeDownloadClient = computed<DownloadClientType>(() => {
+    const sabnzbd = this.readinessState('SABNZBD');
+    const nzbget = this.readinessState('NZBGET');
+    if (sabnzbd === 'READY') {
+      return 'SABNZBD';
+    }
+    if (nzbget === 'READY') {
+      return 'NZBGET';
+    }
+    return sabnzbd === 'NOT_SAVED' && nzbget !== 'NOT_SAVED' ? 'NZBGET' : 'SABNZBD';
+  });
 
   protected integrationHealthLead(): string {
     return this.nextRepairSummary() ?? 'Every required service has passed readiness checks.';
@@ -314,6 +344,10 @@ export class SettingsIntegrationsPageComponent implements OnInit {
   }
 
   private catalogProviderHelpText(type: IntegrationType): string | null {
+    if (type === 'NZBGET') {
+      return 'Optional, instead of SABnzbd. With NZBGet and Finished downloads turned on below, Find downloads sends usenet releases to NZBGet in a category of their own, and Stashboard moves each finished video into your library and links it to its scene. First add a “stashboard” category in NZBGet (Settings → Categories), with a folder of its own. Use the address you open NZBGet at (like http://192.168.1.10:6789) and the username and password from its Settings → Security (ControlUsername and ControlPassword). With both set up, SABnzbd is used.';
+    }
+
     if (type === 'SABNZBD') {
       return 'Optional. With SABnzbd and Finished downloads turned on below, Find downloads sends usenet releases to SABnzbd in a category of their own, and Stashboard moves each finished video into your library and links it to its scene. First add a “stashboard” category in SABnzbd (Settings → Categories) with its own folder. Use the address you open SABnzbd at (like http://192.168.1.10:8080) and the API key from its Settings → General.';
     }
@@ -385,13 +419,15 @@ export class SettingsIntegrationsPageComponent implements OnInit {
       }
     }
 
-    if (type === 'SABNZBD') {
+    if (isDownloadClientType(type)) {
       switch (state) {
         case 'NOT_SAVED':
-          return `${label} is not added. Enter its URL and API key, then Save & Test.`;
+          return type === 'NZBGET'
+            ? `${label} is not added. Enter its URL, username and password, then Save & Test.`
+            : `${label} is not added. Enter its URL and API key, then Save & Test.`;
         case 'SAVED':
           return integration && !integration.enabled
-            ? `${label} is saved but turned off, so downloads go through Prowlarr as before.`
+            ? `${label} is saved but turned off, so Stashboard doesn't send downloads to it.`
             : `${label} is saved but needs a successful Save & Test.`;
         case 'TEST_FAILED':
           return `${label} failed its last test. Fix the details and Save & Test again.`;
@@ -496,8 +532,8 @@ export class SettingsIntegrationsPageComponent implements OnInit {
     if (this.isBrowseProvider(type)) {
       return `Stop browsing ${this.labelFor(type)}. Your chosen catalog provider is not affected.`;
     }
-    if (type === 'SABNZBD') {
-      return `Stop sending downloads to ${this.labelFor(type)}. Find downloads goes back to Prowlarr’s download client.`;
+    if (isDownloadClientType(type)) {
+      return `Stop sending downloads to ${this.labelFor(type)}. Find downloads goes back to Prowlarr’s download client, unless the other download client is set up.`;
     }
     if (this.isOptionalService(type)) {
       return `Stop finding downloads with ${this.labelFor(type)}. Nothing else is affected.`;
@@ -929,6 +965,7 @@ export class SettingsIntegrationsPageComponent implements OnInit {
         name: integration?.name ?? '',
         baseUrl: defaultBaseUrl(type, integration),
         apiKey: '',
+        username: integration?.username ?? '',
         clearApiKey: false,
         enabled: defaultEnabledValue(type, integration),
       });

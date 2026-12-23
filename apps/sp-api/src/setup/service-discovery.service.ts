@@ -2,7 +2,8 @@ import { Injectable, Logger } from '@nestjs/common';
 import { readFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
 
-export type DiscoverableService = 'STASH' | 'WHISPARR' | 'PROWLARR' | 'SABNZBD';
+export type DiscoverableService =
+  'STASH' | 'WHISPARR' | 'PROWLARR' | 'SABNZBD' | 'NZBGET';
 
 export interface DiscoveredService {
   type: DiscoverableService;
@@ -24,6 +25,7 @@ const DEFAULT_PORTS: Record<DiscoverableService, number[]> = {
   WHISPARR: [6969],
   PROWLARR: [9696],
   SABNZBD: [8080, 8085],
+  NZBGET: [6789],
 };
 
 /** Container names people usually give them in a compose file. */
@@ -32,6 +34,7 @@ const CONTAINER_NAMES: Record<DiscoverableService, string[]> = {
   WHISPARR: ['whisparr'],
   PROWLARR: ['prowlarr'],
   SABNZBD: ['sabnzbd'],
+  NZBGET: ['nzbget'],
 };
 
 const KEY_PAGES: Record<DiscoverableService, string> = {
@@ -39,6 +42,8 @@ const KEY_PAGES: Record<DiscoverableService, string> = {
   WHISPARR: '/settings/general',
   PROWLARR: '/settings/general',
   SABNZBD: '/config/general/',
+  // Its username and password, under Settings → Security.
+  NZBGET: '/#Config-Security',
 };
 
 const PROBE_TIMEOUT_MS = 1500;
@@ -50,7 +55,7 @@ type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
 
 /**
  * Setup's "Find my services": tries the usual ports on the few places Stash,
- * Whisparr, Prowlarr and SABnzbd tend to live (the address you opened
+ * Whisparr, Prowlarr, SABnzbd and NZBGet tend to live (the address you opened
  * Stashboard on, the Docker host, their usual container names) and keeps what
  * answers as that app. Only those fixed ports, only private addresses.
  */
@@ -156,6 +161,9 @@ export class ServiceDiscoveryService {
         }
         return false;
       }
+      if (type === 'NZBGET') {
+        return await this.isNzbget(base);
+      }
       const body = await this.read(`${base}/`);
       if (!body) {
         return false;
@@ -170,6 +178,31 @@ export class ServiceDiscoveryService {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * NZBGet asks for its username and password on every page, naming itself
+   * as it does ("NZBGet"), or, with that turned off, shows its page titled
+   * NZBGet.
+   */
+  private async isNzbget(base: string): Promise<boolean> {
+    const response = await this.fetcher(`${base}/`, {
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+      redirect: 'manual',
+      headers: { Accept: 'text/html' },
+    });
+    if (response.status === 401) {
+      await response.body?.cancel();
+      return /realm="?nzbget/i.test(
+        response.headers.get('www-authenticate') ?? '',
+      );
+    }
+    if (!response.ok) {
+      await response.body?.cancel();
+      return false;
+    }
+    const body = await readCapped(response, MAX_BODY_BYTES);
+    return /<title>[^<]*\bNZBGet\b/i.test(body);
   }
 
   /**

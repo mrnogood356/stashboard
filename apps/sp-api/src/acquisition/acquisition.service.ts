@@ -1,3 +1,4 @@
+import { readDownloadClientConfig } from '../providers/sabnzbd/download-client-config';
 import { type CatalogProviderKey } from '../providers/catalog/catalog-provider.util';
 import {
   BadRequestException,
@@ -21,6 +22,7 @@ import { CatalogProviderService } from '../providers/catalog/catalog-provider.se
 import { withStashImageSize } from '../providers/stashdb/stashdb-image-url.util';
 import {
   SabnzbdAdapter,
+  downloadClientName,
   type SabnzbdAdapterBaseConfig,
 } from '../providers/sabnzbd/sabnzbd.adapter';
 import { WhisparrAdapter } from '../providers/whisparr/whisparr.adapter';
@@ -430,7 +432,8 @@ export class AcquisitionService {
         this.sabnzbd.jobs(config, [...ids]),
         new Promise<never>((_, reject) => {
           timer = setTimeout(
-            () => reject(new Error('SABnzbd took too long')),
+            () =>
+              reject(new Error(`${downloadClientName(config)} took too long`)),
             AcquisitionService.PROGRESS_TIMEOUT_MS,
           );
         }),
@@ -459,22 +462,15 @@ export class AcquisitionService {
       }
     } catch (error) {
       this.logger.debug(
-        `SABnzbd's own progress left off: ${error instanceof Error ? error.message : String(error)}`,
+        `${downloadClientName(config)}'s own progress left off: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
     return found;
   }
 
-  private async sabConfig(): Promise<SabnzbdAdapterBaseConfig | null> {
-    const integration = await this.prisma.integrationConfig
-      .findUnique({ where: { type: 'SABNZBD' } })
-      .catch(() => null);
-    const baseUrl = integration?.baseUrl?.trim();
-    return integration?.enabled &&
-      integration.status === IntegrationStatus.CONFIGURED &&
-      baseUrl
-      ? { baseUrl, apiKey: integration.apiKey }
-      : null;
+  /** The download client (SABnzbd or NZBGet), when one is ready. */
+  private sabConfig(): Promise<SabnzbdAdapterBaseConfig | null> {
+    return readDownloadClientConfig(this.prisma);
   }
 
   /**

@@ -283,6 +283,7 @@ enum IntegrationType {
   WHISPARR
   PROWLARR
   SABNZBD
+  NZBGET
 }
 
 enum IntegrationStatus {
@@ -550,6 +551,9 @@ model DownloadHandoff {
   /// SABnzbd's id for the download; only these are ever acted on, and each
   /// is brought in once.
   nzoId                String    @unique
+  /// The download client that has it: SABNZBD or NZBGET. Only that client
+  /// is asked about it (every download before NZBGet was SABnzbd's).
+  client               String    @default("SABNZBD")
   /// "stashboard" (sent by Find downloads) or "sabnzbd-manual" (added in
   /// SABnzbd by hand under Stashboard's category, picked up once finished).
   source               String    @default("stashboard")

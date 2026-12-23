@@ -58,8 +58,8 @@ describe('SetupCheckService', () => {
       integrationConfig: {
         findUnique: jest.fn(({ where }: { where: { type: string } }) =>
           Promise.resolve(
-            // Prowlarr and SABnzbd are optional, and not added here.
-            where.type === 'PROWLARR' || where.type === 'SABNZBD'
+            // Prowlarr and the download clients are optional, and not added here.
+            ['PROWLARR', 'SABNZBD', 'NZBGET'].includes(where.type)
               ? null
               : {
                   type: where.type,
@@ -558,6 +558,58 @@ describe('SetupCheckService', () => {
       const { checks } = await service.run();
       expect(checks.some((check) => check.id === 'sabnzbd')).toBe(false);
       expect(sabnzbd.getVersion).not.toHaveBeenCalled();
+    });
+
+    it('checks NZBGet the same way, by its name, when it’s the download client', async () => {
+      const original =
+        prisma.integrationConfig.findUnique.getMockImplementation();
+      prisma.integrationConfig.findUnique.mockImplementation(
+        (args: { where: { type: string } }) =>
+          args.where.type === 'NZBGET'
+            ? Promise.resolve({
+                ...SAB,
+                type: 'NZBGET',
+                baseUrl: 'http://nzbget:6789',
+                config: { username: 'nzbget' },
+              })
+            : original?.(args),
+      );
+      sabnzbd.getVersion.mockRejectedValue(new Error('Connection refused.'));
+
+      const check = byId((await service.run()).checks, 'sabnzbd');
+
+      expect(check.title).toBe('NZBGet');
+      expect(check.summary).toBe('Stashboard can’t reach NZBGet.');
+      expect(check.detail).toContain('username and password');
+      expect(sabnzbd.getVersion).toHaveBeenCalledWith(
+        expect.objectContaining({ client: 'NZBGET', username: 'nzbget' }),
+      );
+    });
+
+    it('checks NZBGet, the client in use, over a saved SABnzbd that failed its test', async () => {
+      prisma.integrationConfig.findUnique.mockImplementation(
+        (args: { where: { type: string } }) =>
+          Promise.resolve(
+            args.where.type === 'SABNZBD'
+              ? { ...SAB, status: 'ERROR' }
+              : args.where.type === 'NZBGET'
+                ? {
+                    ...SAB,
+                    type: 'NZBGET',
+                    baseUrl: 'http://nzbget:6789',
+                    config: { username: 'nzbget' },
+                  }
+                : null,
+          ),
+      );
+      sabnzbd.getVersion.mockRejectedValue(new Error('Connection refused.'));
+
+      const check = byId((await service.run()).checks, 'sabnzbd');
+
+      expect(check.title).toBe('NZBGet');
+      expect(sabnzbd.getVersion).toHaveBeenCalledWith(
+        expect.objectContaining({ client: 'NZBGET' }),
+      );
     });
 
     it('fails when SABnzbd can’t be reached', async () => {

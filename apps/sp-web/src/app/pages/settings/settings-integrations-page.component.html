@@ -82,6 +82,7 @@
           [hasStoredApiKey]="hasStoredApiKey(type)"
           [enabledInputId]="'settings-enabled-' + type"
           [showEnabledToggle]="showEnabledToggle(type)"
+          [usesPassword]="type === 'NZBGET'"
           [lastHealthyAt]="lastHealthyAt(type)"
           [lastErrorAt]="lastErrorAt(type)"
           [errorMessage]="integrations()[type]?.lastErrorMessage ?? null"
@@ -210,10 +211,11 @@
               "
             />
           }
-          @if (type === 'SABNZBD') {
+          @if (type === activeDownloadClient()) {
             <app-finished-downloads
               panel-footer
-              [sabnzbdReady]="readinessState('SABNZBD') === 'READY'"
+              [sabnzbdReady]="readinessState(type) === 'READY'"
+              [clientName]="labelFor(type)"
             />
           }
           <div panel-footer class="danger-card">

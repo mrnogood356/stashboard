@@ -633,7 +633,7 @@ export class FindMissingService {
       outcome: 'grabbed',
       detail:
         sent.sentTo === 'sabnzbd'
-          ? 'Sent to SABnzbd. It’s checked against the catalog before it’s linked.'
+          ? `Sent to ${sent.client ?? 'the download client'}. It’s checked against the catalog before it’s linked.`
           : 'Sent to the download client.',
       releaseTitle: release.title,
       releaseGuid: release.guid,
@@ -746,7 +746,7 @@ export class FindMissingService {
       return 'Off.';
     }
     if (!(await this.handoff.isActive())) {
-      return 'Turn on Finished downloads (with SABnzbd) first: it checks each download is the scene before linking it.';
+      return 'Turn on Finished downloads (with SABnzbd or NZBGet) first: it checks each download is the scene before linking it.';
     }
     return null;
   }

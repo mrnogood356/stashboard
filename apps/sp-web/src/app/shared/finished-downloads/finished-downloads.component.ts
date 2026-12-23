@@ -8,7 +8,8 @@ import { FilingExample, OrganizerApiService } from '../../core/api/organizer.ser
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 
 /**
- * SABnzbd's "Finished downloads" settings, under its integration card: where
+ * The download client's "Finished downloads" settings (SABnzbd's or NZBGet's),
+ * under its integration card: where
  * finished downloads go and how. What’s on its way in is on the Downloads
  * page, linked from here.
  */
@@ -27,8 +28,10 @@ export class FinishedDownloadsComponent implements OnInit {
   protected readonly example = signal<FilingExample | null>(null);
   private readonly destinations = new Subject<string>();
 
-  /** SABnzbd has passed its test. */
+  /** The download client (SABnzbd or NZBGet) has passed its test. */
   @Input() sabnzbdReady = false;
+  /** Its name, for the text: "SABnzbd" or "NZBGet". */
+  @Input() clientName = 'SABnzbd';
 
   protected readonly loaded = signal(false);
   protected readonly loadError = signal(false);

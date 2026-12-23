@@ -73,7 +73,7 @@ const RULES: Array<{ test: RegExp; reason: FailureReason }> = [
     test: /timed? ?out|unreachable|ECONNREFUSED|connection refused|couldn.?t (connect|reach)|download client (is )?unavailable|unable to connect/i,
     reason: {
       reason: 'Whisparr couldn’t reach the download client.',
-      next: 'Check that SABnzbd (or your download client) is running, then pick the release again.',
+      next: 'Check that Whisparr’s download client (like SABnzbd or NZBGet) is running, then pick the release again.',
     },
   },
 ];

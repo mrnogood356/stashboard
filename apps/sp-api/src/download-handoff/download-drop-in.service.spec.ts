@@ -21,7 +21,9 @@ describe('DownloadDropInService', () => {
   let library: string;
   let destination: string;
   let dropIns: DownloadDropIn[];
-  let handoffs: Array<Pick<DownloadHandoff, 'sabPath'> & { status?: string }>;
+  let handoffs: Array<
+    Pick<DownloadHandoff, 'sabPath'> & { status?: string; client?: string }
+  >;
   let settings: Record<string, unknown>;
   let prisma: Record<string, Record<string, jest.Mock>>;
   let sabnzbd: Record<string, jest.Mock>;
@@ -837,6 +839,23 @@ describe('DownloadDropInService', () => {
       expect(await exists(job())).toBe(false);
     });
 
+    it('leaves them alone when it was another client’s download that finished', async () => {
+      settings.dropIns = false;
+      handoffs.push({
+        sabPath: '/downloads/complete/stashboard-downloads/Release',
+        status: 'imported',
+        client: 'NZBGET',
+      });
+      sabnzbd.history.mockResolvedValue([historyEntry()]);
+      await write(path.join(job(), 'Second.Scene.mp4'));
+
+      await twoChecks();
+
+      // SABnzbd is set up: NZBGet's path can't vouch for this folder.
+      expect(await exists(path.join(job(), 'Second.Scene.mp4'))).toBe(true);
+      expect(dropIns).toHaveLength(0);
+    });
+
     it('says why one’s original is still there, drop-ins off too', async () => {
       settings.dropIns = false;
       finished();
@@ -1094,6 +1113,41 @@ describe('DownloadDropInService', () => {
         state: 'problem',
         reason: 'shared-folder',
       });
+    });
+
+    it('names NZBGet, and where its settings are, when NZBGet is the download client', async () => {
+      const others =
+        prisma.integrationConfig.findUnique.getMockImplementation()!;
+      prisma.integrationConfig.findUnique.mockImplementation(
+        (args: { where: { type: string } }) =>
+          args.where.type === 'SABNZBD'
+            ? Promise.resolve(null)
+            : args.where.type === 'NZBGET'
+              ? Promise.resolve({
+                  enabled: true,
+                  status: 'CONFIGURED',
+                  baseUrl: 'http://nzbget:6789',
+                  apiKey: 'secret',
+                  config: { username: 'nzbget' },
+                })
+              : others(args),
+      );
+      sabnzbd.categoryFolders.mockResolvedValue({
+        completed: '/downloads/complete',
+        category: '/downloads/complete',
+        found: true,
+        ownFolder: false,
+        jobFolders: true,
+      });
+      await service.check();
+      expect(service.status()).toMatchObject({
+        reason: 'shared-folder',
+        message: expect.stringContaining('NZBGet’s “stashboard” category'),
+        hint: expect.stringContaining(
+          'in NZBGet (Settings → Categories → DestDir)',
+        ),
+      });
+      expect(service.status().message).not.toContain('SABnzbd');
     });
 
     it('explains a missing category or one without job folders', async () => {

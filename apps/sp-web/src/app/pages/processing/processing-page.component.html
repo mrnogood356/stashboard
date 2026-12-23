@@ -192,7 +192,8 @@
       </section>
     }
 
-    <!-- SABnzbd downloads -->
+    <!-- The download client's downloads (SABnzbd or NZBGet) -->
+    @let client = d.handoff.downloadClient ?? 'SABnzbd';
     <section
       class="block app-section-panel"
       data-tone="active"
@@ -201,29 +202,30 @@
       <div class="app-section-head">
         <div class="app-section-head__copy">
           <div class="title-row">
-            <h2 id="processing-downloads">SABnzbd</h2>
+            <h2 id="processing-downloads">{{ client }}</h2>
             @if (d.handoffs.length) {
               <span class="count">{{ d.handoffs.length }} in progress</span>
             }
           </div>
-          <p>Downloads Stashboard sent to SABnzbd, and jobs you added there yourself.</p>
+          <p>Downloads Stashboard sent to {{ client }}, and jobs you added there yourself.</p>
         </div>
       </div>
 
       @if (!d.handoff.enabled) {
         <p class="line">
-          Finished downloads is off, so downloads aren’t sent to SABnzbd.
+          Finished downloads is off, so downloads aren’t sent to {{ client }}.
           <a routerLink="/settings/integrations">Turn it on in Settings</a>
         </p>
       } @else if (!d.handoff.sabnzbdReady) {
         <p class="line">
-          SABnzbd isn’t set up. <a routerLink="/settings/integrations">Set it up in Settings</a>
+          No download client (SABnzbd or NZBGet) is set up.
+          <a routerLink="/settings/integrations">Set it up in Settings</a>
         </p>
       }
       @if (d.handoff.sabnzbdUnreachable) {
         <div class="notice" role="status">
           <i class="pi pi-info-circle" aria-hidden="true"></i>
-          <span>Couldn’t reach SABnzbd just now, so progress isn’t shown.</span>
+          <span>Couldn’t reach {{ client }} just now, so progress isn’t shown.</span>
         </div>
       }
 
@@ -245,7 +247,9 @@
                       <span>{{ studio }}</span>
                     }
                     @if (entry.source === 'sabnzbd-manual') {
-                      <span class="source-tag" data-testid="added-in-sab">Added in SABnzbd</span>
+                      <span class="source-tag" data-testid="added-in-sab"
+                        >Added in {{ client }}</span
+                      >
                     }
                     @if (entry.requestedBy === 'find-missing') {
                       <a
@@ -262,7 +266,7 @@
                 </div>
                 <h3 class="card-title">{{ entry.scene?.title ?? entry.releaseTitle }}</h3>
                 @if (entry.scene && entry.scene.title !== entry.releaseTitle) {
-                  <!-- The download's own name, for finding it in SABnzbd: one quiet
+                  <!-- The download's own name, for finding it in the client: one quiet
                        line, in full once something went wrong. -->
                   <p
                     class="release"
@@ -346,7 +350,7 @@
                 </p>
                 <p class="row-meta">
                   @if (entry.source === 'sabnzbd-manual') {
-                    <span class="source-tag" data-testid="added-in-sab">Added in SABnzbd</span>
+                    <span class="source-tag" data-testid="added-in-sab">Added in {{ client }}</span>
                   }
                   @if (entry.requestedBy === 'find-missing') {
                     <a
@@ -526,7 +530,7 @@
                 <span class="pill watch-state" [attr.data-watch]="w.state">{{ watchLabel() }}</span>
               }
             </div>
-            <p>Files you put in SABnzbd’s folder are moved into your library and matched.</p>
+            <p>Files you put in {{ client }}’s folder are moved into your library and matched.</p>
           </div>
           <div class="head-actions">
             <button
@@ -572,7 +576,7 @@
           }
           @if (w.sabFolder && w.sabFolder !== w.folder) {
             <div>
-              <dt>In SABnzbd</dt>
+              <dt>In {{ client }}</dt>
               <dd class="path">{{ w.sabFolder }}</dd>
             </div>
           }

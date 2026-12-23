@@ -33,6 +33,7 @@ function handoff(overrides: Partial<DownloadHandoff> = {}): DownloadHandoff {
   return {
     id: 'h1',
     nzoId: 'SABnzbd_nzo_1',
+    client: 'SABNZBD',
     source: 'stashboard',
     sceneId: 'scene-1',
     provider: 'STASHDB',
@@ -178,6 +179,17 @@ describe('handoffItem', () => {
     ]),
   };
 
+  it('names NZBGet for a download sent to NZBGet', () => {
+    const nzbget = { client: 'NZBGET' };
+    expect(
+      handoffItem(handoff({ nzoId: 'q2', ...nzbget }), live),
+    ).toMatchObject({ stage: 'queued', detail: 'Paused in NZBGet.' });
+    expect(
+      handoffItem(handoff({ nzoId: 'h-failed', ...nzbget }), live).detail,
+    ).toMatch(/^NZBGet couldn’t download it/);
+    expect(handoffItem(handoff(nzbget), null).detail).toBe('Sent to NZBGet.');
+  });
+
   it('follows a download from SABnzbd’s queue to the library', () => {
     expect(handoffItem(handoff({ nzoId: 'q1' }), live)).toMatchObject({
       stage: 'downloading',
@@ -321,7 +333,7 @@ describe('DownloadProcessingService', () => {
       dropIns as unknown as DownloadDropInService,
       sabnzbd as unknown as SabnzbdAdapter,
     );
-    return { service, sabnzbd, prisma };
+    return { service, sabnzbd, prisma, handoffService };
   }
 
   it('lists finished ones by when they came in, not when a later look touched them', async () => {
@@ -781,6 +793,23 @@ describe('DownloadProcessingService', () => {
     const idle = setup({ open: [], done: [], placed: [], recent: [] });
     await idle.service.snapshot();
     expect(idle.sabnzbd.queue).not.toHaveBeenCalled();
+  });
+
+  it('reads afresh when the download client changes, not from the last one’s', async () => {
+    const { service, sabnzbd, handoffService } = setup({
+      open: [handoff()],
+      done: [],
+      placed: [],
+      recent: [],
+    });
+    await service.snapshot(at.getTime());
+    handoffService.sabConfig.mockResolvedValue({
+      baseUrl: 'http://nzbget:6789',
+      apiKey: 'secret',
+      client: 'NZBGET',
+    });
+    await service.snapshot(at.getTime() + 1_000);
+    expect(sabnzbd.queue).toHaveBeenCalledTimes(2);
   });
 
   it('says when SABnzbd can’t be reached, and counts a watcher problem', async () => {

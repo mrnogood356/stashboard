@@ -2,6 +2,7 @@ import { SceneLifecycle } from '@prisma/client';
 import type { DownloadHandoff, SceneIndex } from '@prisma/client';
 import type { ActivityEntryDto } from '../activity/activity.model';
 import type { WaitingScene } from '../organizer/organizer.model';
+import { handoffClientName } from '../download-handoff/download-handoff.service';
 import type { SabnzbdQueueEntry } from '../providers/sabnzbd/sabnzbd.adapter';
 import type { StashOrganizerScene } from '../providers/stash/stash.adapter';
 import type {
@@ -50,7 +51,7 @@ export interface TimelineFacts {
         whisparrLastSyncedAt?: Date | null;
       })
     | null;
-  /** Downloads sent to SABnzbd for it, newest first. */
+  /** Downloads sent to the download client for it, newest first. */
   handoffs: Array<
     Pick<
       DownloadHandoff,
@@ -61,7 +62,7 @@ export interface TimelineFacts {
       | 'stashSceneId'
       | 'error'
       | 'createdAt'
-    >
+    > & { client?: string }
   >;
   /** Whisparr's queue for this scene; null when Whisparr wasn't asked. */
   queue: Known<WhisparrQueueDetail[]> | null;
@@ -69,6 +70,8 @@ export interface TimelineFacts {
   history?: Known<WhisparrHistoryEvent[]> | null;
   /** SABnzbd's queue, for a download still in it. */
   sabQueue?: Known<SabnzbdQueueEntry[]> | null;
+  /** The download client's name, for messages; SABnzbd by default. */
+  downloadClient?: string;
   /** The Stash scenes linked to it. */
   stash?: Known<StashOrganizerScene[]>;
   /** Stashboard's renames of those scenes' files, newest first. */
@@ -460,11 +463,13 @@ function handoffSteps(facts: TimelineFacts): Drafts {
     (entry) => entry.nzoId === handoff.nzoId,
   );
   const moved = !!handoff.finalPath;
+  // The client this download went to, which may not be the one set up now.
+  const client = handoffClientName(handoff);
   const drafts: Drafts = {
     requested: {
       status: 'done',
       at: handoff.createdAt.toISOString(),
-      detail: 'Picked in Find downloads (Prowlarr) and sent to SABnzbd.',
+      detail: `Picked in Find downloads (Prowlarr) and sent to ${client}.`,
     },
     grabbed: {
       status: 'done',
@@ -480,7 +485,7 @@ function handoffSteps(facts: TimelineFacts): Drafts {
       progress,
       detail:
         handoff.status === 'sent' && !queued
-          ? 'Waiting in SABnzbd.'
+          ? `Waiting in ${client}.`
           : progressLine(
               progress,
               queued?.timeLeft ? eta(queued.timeLeft, null, new Date()) : null,
@@ -495,7 +500,7 @@ function handoffSteps(facts: TimelineFacts): Drafts {
         handoff.error ??
         (handoff.status === 'ignored'
           ? 'Stashboard stopped watching it.'
-          : 'SABnzbd couldn’t download it.'),
+          : `${client} couldn’t download it.`),
       action: SEARCH_AGAIN,
     };
     return drafts;
@@ -755,7 +760,7 @@ function unknownSources(facts: TimelineFacts): string[] {
   return [
     ...(facts.queue?.error || facts.history?.error ? ['Whisparr'] : []),
     ...(facts.stash?.error ? ['Stash'] : []),
-    ...(facts.sabQueue?.error ? ['SABnzbd'] : []),
+    ...(facts.sabQueue?.error ? [facts.downloadClient ?? 'SABnzbd'] : []),
     ...(facts.activity?.error ? ['the activity log'] : []),
   ];
 }

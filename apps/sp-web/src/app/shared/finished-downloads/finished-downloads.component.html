@@ -1,13 +1,13 @@
 <section class="finished-downloads" aria-labelledby="finished-downloads-title">
   <h3 id="finished-downloads-title">Finished downloads</h3>
   <p class="lead">
-    Find downloads sends usenet releases to SABnzbd under its own category, and each finished video
-    is moved into your library, linked to its scene and filed by your rename pattern. Nothing else
-    in SABnzbd is touched.
+    Find downloads sends usenet releases to {{ clientName }} under its own category, and each
+    finished video is moved into your library, linked to its scene and filed by your rename pattern.
+    Nothing else in {{ clientName }} is touched.
   </p>
 
   @if (!sabnzbdReady) {
-    <p class="note">Save &amp; Test SABnzbd above first.</p>
+    <p class="note">Save &amp; Test {{ clientName }} above first.</p>
   }
 
   @if (loadError()) {
@@ -34,7 +34,7 @@
       </label>
 
       <label>
-        <span class="field-label">SABnzbd category</span>
+        <span class="field-label">{{ clientName }} category</span>
         <input
           type="text"
           name="category"
@@ -98,7 +98,7 @@
       </label>
 
       <label>
-        <span class="field-label">Path in SABnzbd</span>
+        <span class="field-label">Path in {{ clientName }}</span>
         <input
           type="text"
           name="sabPathFrom"
@@ -135,8 +135,8 @@
           [value]="importMode()"
           (change)="setMode($event)"
         >
-          <option value="move">Move (SABnzbd keeps nothing)</option>
-          <option value="copy">Copy (leave SABnzbd’s copy)</option>
+          <option value="move">Move ({{ clientName }} keeps nothing)</option>
+          <option value="copy">Copy (leave {{ clientName }}’s copy)</option>
         </select>
       </label>
 
@@ -155,8 +155,9 @@
         </label>
         <span class="hint">
           Videos you drop into
-          {{ dropInFolder() ?? 'SABnzbd’s “' + category() + '” folder' }}
-          are moved in and identified like new files; SABnzbd’s own downloads are left alone.
+          {{ dropInFolder() ?? clientName + '’s “' + category() + '” folder' }}
+          are moved in and identified like new files; {{ clientName }}’s own downloads are left
+          alone.
         </span>
       </div>
 
@@ -171,11 +172,12 @@
             [checked]="sabManualJobs()"
             (change)="setSabManualJobs($event)"
           />
-          <span>Also bring in downloads I add to this category in SABnzbd myself</span>
+          <span>Also bring in downloads I add to this category in {{ clientName }} myself</span>
         </label>
         <span class="hint">
-          Downloads you add in SABnzbd under “{{ category() }}” are moved in and identified like new
-          files once SABnzbd has finished them: only ones it finishes after this is turned on.
+          Downloads you add in {{ clientName }} under “{{ category() }}” are moved in and identified
+          like new files once {{ clientName }} has finished them: only ones it finishes after this
+          is turned on.
         </span>
       </div>
 

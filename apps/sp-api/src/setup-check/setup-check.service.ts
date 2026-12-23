@@ -18,9 +18,11 @@ import {
   ProwlarrAdapterBaseConfig,
 } from '../providers/prowlarr/prowlarr.adapter';
 import {
+  downloadClientName,
   SabnzbdAdapter,
   SabnzbdAdapterBaseConfig,
 } from '../providers/sabnzbd/sabnzbd.adapter';
+import { readDownloadClientConfig } from '../providers/sabnzbd/download-client-config';
 import {
   StashAdapter,
   StashAdapterBaseConfig,
@@ -82,7 +84,12 @@ export class SetupCheckService {
         this.integration('STASH'),
         this.integration('WHISPARR'),
         this.savedOptional('PROWLARR'),
-        this.savedOptional('SABNZBD'),
+        // The client Stashboard uses; else a saved one that failed its
+        // test, so what's wrong with it can be said.
+        readDownloadClientConfig(this.prisma).then(
+          (active) =>
+            active ?? readDownloadClientConfig(this.prisma, { tested: false }),
+        ),
       ]);
     const [stashCheck, whisparrCheck] = await Promise.all([
       this.guard('stash', 'Stash', () => this.checkStash(stashConfig)),
@@ -127,7 +134,7 @@ export class SetupCheckService {
         : []),
       ...(sabnzbdConfig
         ? [
-            this.guard('sabnzbd', 'SABnzbd', () =>
+            this.guard('sabnzbd', downloadClientName(sabnzbdConfig), () =>
               this.checkSabnzbd(sabnzbdConfig, stash, roots),
             ),
           ]
@@ -300,18 +307,21 @@ export class SetupCheckService {
     stash: StashAdapterBaseConfig | null,
     roots: string[] | null,
   ): Promise<CheckBody> {
+    const client = downloadClientName(config);
+    const signIn =
+      config.client === 'NZBGET' ? 'username and password' : 'API key';
     let version: string | null;
     try {
       version = await this.sabnzbd.getVersion(config);
     } catch (error) {
       return {
         status: 'fail',
-        summary: 'Stashboard can’t reach SABnzbd.',
-        detail: `${messageOf(error)} Check that SABnzbd is running, and its address and API key in Settings → Integrations. Until then, finished downloads stay where SABnzbd puts them.`,
+        summary: `Stashboard can’t reach ${client}.`,
+        detail: `${messageOf(error)} Check that ${client} is running, and its address and ${signIn} in Settings → Integrations. Until then, finished downloads stay where ${client} puts them.`,
         link: INTEGRATIONS,
       };
     }
-    const name = version ? `SABnzbd ${version}` : 'SABnzbd';
+    const name = version ? `${client} ${version}` : client;
     const settings = await this.prisma.downloadHandoffSettings
       .findUnique({ where: { key: 'GLOBAL' } })
       .catch(() => null);
@@ -325,7 +335,7 @@ export class SetupCheckService {
       return {
         status: 'fail',
         summary: `${name} has no “${category}” category.`,
-        detail: `Stashboard sends downloads to that category only, so nothing else in SABnzbd is touched. Add it in SABnzbd under Settings → Categories, with a folder of its own (like stashboard-downloads).`,
+        detail: `Stashboard sends downloads to that category only, so nothing else in ${client} is touched. Add it in ${client} under Settings → Categories, with a folder of its own (like stashboard-downloads).`,
         link: INTEGRATIONS,
       };
     }
@@ -340,8 +350,7 @@ export class SetupCheckService {
       return {
         status: 'fail',
         summary: 'Finished downloads is on, but has no destination folder.',
-        detail:
-          'Pick a folder inside one of Stash’s library folders in Settings → Integrations → SABnzbd.',
+        detail: `Pick a folder inside one of Stash’s library folders in Settings → Integrations → ${client}.`,
         link: INTEGRATIONS,
       };
     }
@@ -352,7 +361,7 @@ export class SetupCheckService {
       return {
         status: 'fail',
         summary: `${destination} isn’t inside one of Stash’s library folders.`,
-        detail: `Stash wouldn’t find what’s downloaded there. Stash’s library folders: ${roots.join(', ') || 'none'}. Pick one of them (or a folder inside one) in Settings → Integrations → SABnzbd.`,
+        detail: `Stash wouldn’t find what’s downloaded there. Stash’s library folders: ${roots.join(', ') || 'none'}. Pick one of them (or a folder inside one) in Settings → Integrations → ${client}.`,
         link: INTEGRATIONS,
       };
     }
@@ -376,8 +385,8 @@ export class SetupCheckService {
       if (!(await this.see(mapped))) {
         return {
           status: 'fail',
-          summary: `Stashboard can’t see SABnzbd’s finished downloads (${mapped}).`,
-          detail: `SABnzbd puts “${category}” downloads in ${sabFolder}. Mount that folder into Stashboard’s container, and set the folder mapping in Settings → Integrations → SABnzbd if Stashboard sees it at a different path.`,
+          summary: `Stashboard can’t see ${client}’s finished downloads (${mapped}).`,
+          detail: `${client} puts “${category}” downloads in ${sabFolder}. Mount that folder into Stashboard’s container, and set the folder mapping in Settings → Integrations → ${client} if Stashboard sees it at a different path.`,
           link: INTEGRATIONS,
         };
       }
@@ -385,9 +394,8 @@ export class SetupCheckService {
       // Drop-ins are looked for in that folder, so it has to be known.
       return {
         status: 'fail',
-        summary: `SABnzbd didn’t say where its “${category}” downloads go, so files you put there can’t be brought in.`,
-        detail:
-          'Check the Completed Download Folder and the category’s folder in SABnzbd (Settings → Folders and Settings → Categories).',
+        summary: `${client} didn’t say where its “${category}” downloads go, so files you put there can’t be brought in.`,
+        detail: `Check the Completed Download Folder and the category’s folder in ${client} (Settings → Folders and Settings → Categories).`,
         link: INTEGRATIONS,
       };
     }
@@ -863,9 +871,9 @@ export class SetupCheckService {
     return { baseUrl, apiKey: integration.apiKey };
   }
 
-  /** Prowlarr or SABnzbd once it's been added (even if its last test failed). */
+  /** Prowlarr once it's been added (even if its last test failed). */
   private async savedOptional(
-    type: 'PROWLARR' | 'SABNZBD',
+    type: 'PROWLARR',
   ): Promise<ProwlarrAdapterBaseConfig | null> {
     const integration = await this.prisma.integrationConfig
       .findUnique({ where: { type } })

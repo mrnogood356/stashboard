@@ -568,7 +568,7 @@ export class SmallerCopiesPageComponent implements OnInit, OnDestroy {
         if (current) {
           this.data.set(data);
         }
-        this.notifications.success('Grabbed', 'Sent to SABnzbd.');
+        this.notifications.success('Grabbed', 'Sent to your download client.');
       },
       error: (error: { error?: { message?: string } }) => {
         this.changes += 1;

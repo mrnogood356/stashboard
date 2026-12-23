@@ -23,6 +23,8 @@ export interface DownloadHandoffSettings {
   dropInFolder: string | null;
   /** SABnzbd is added and passed its test. */
   sabnzbdReady: boolean;
+  /** The download client's name: "SABnzbd" or "NZBGet". */
+  downloadClient?: string;
   /** Stash's library folders; the destination has to be inside one. */
   libraryRoots: string[];
 }
@@ -226,6 +228,8 @@ export interface Processing {
   handoff: {
     enabled: boolean;
     sabnzbdReady: boolean;
+    /** The download client's name: "SABnzbd" or "NZBGet". */
+    downloadClient?: string;
     category: string;
     sabnzbdUnreachable: boolean;
   };

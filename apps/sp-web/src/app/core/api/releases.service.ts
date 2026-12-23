@@ -53,14 +53,19 @@ export interface ProwlarrRelease {
   publishDate: string | null;
   infoUrl: string | null;
   match: ReleaseMatch | null;
-  /** Why SABnzbd couldn't download it before; it would fail again. */
+  /** Why the download client couldn't download it before; it would fail again. */
   failedBefore?: string;
 }
 
-/** Where a Find downloads grab went: Prowlarr's client, or SABnzbd (Finished downloads). */
+/**
+ * Where a Find downloads grab went: Prowlarr's client, or Stashboard's own
+ * download client (Finished downloads; "sabnzbd" for SABnzbd or NZBGet).
+ */
 export interface ProwlarrGrabResult {
   accepted: true;
   sentTo?: 'prowlarr' | 'sabnzbd';
+  /** The download client that took it: "SABnzbd" or "NZBGet". */
+  client?: string;
 }
 
 export interface ReleaseSearchResult {

@@ -36,6 +36,7 @@ function buildIntegration(
     name: 'name' in overrides ? (overrides.name ?? null) : null,
     baseUrl: 'baseUrl' in overrides ? (overrides.baseUrl ?? null) : 'http://service.local',
     hasApiKey: overrides.hasApiKey ?? true,
+    username: overrides.username ?? null,
     lastHealthyAt:
       'lastHealthyAt' in overrides
         ? (overrides.lastHealthyAt ?? null)
@@ -304,6 +305,7 @@ describe('SettingsIntegrationsPageComponent', () => {
       'THEPORNDB',
       'PROWLARR',
       'SABNZBD',
+      'NZBGET',
     ]);
     expect(textContent(overview(fixture))).toContain('3 of 3 required services ready');
     // With everything ready the per-service checks are left to the rows below.
@@ -417,6 +419,7 @@ describe('SettingsIntegrationsPageComponent', () => {
       'THEPORNDB',
       'PROWLARR',
       'SABNZBD',
+      'NZBGET',
     ]);
     expect(textContent(overview(fixture))).toContain('FansDB needs repair.');
     expect(textContent(overview(fixture))).toContain('FansDB chosen');
@@ -458,7 +461,7 @@ describe('SettingsIntegrationsPageComponent', () => {
       },
     );
 
-    expect(component.serviceTabs()).toEqual(['STASH', 'WHISPARR', 'PROWLARR', 'SABNZBD']);
+    expect(component.serviceTabs()).toEqual(['STASH', 'WHISPARR', 'PROWLARR', 'SABNZBD', 'NZBGET']);
     expect(component.configuredCatalogProviderLabel()).toBeNull();
     expect(textContent(overview(fixture))).toContain('No catalog provider is locked');
     expect(textContent(checklistItemByTitle(fixture, 'Catalog provider'))).toContain('Not saved');
@@ -1103,6 +1106,67 @@ describe('SettingsIntegrationsPageComponent', () => {
     expect(textContent(panel)).toContain('Optional service');
     expect(panel?.querySelector('app-finished-downloads')).not.toBeNull();
     expect(textContent(panel)).toContain('Save & Test SABnzbd above first.');
+  });
+
+  it('keeps Finished downloads under NZBGet when it’s the only client saved, even after a failed test', async () => {
+    const { fixture } = await renderPage(
+      [
+        ...buildSettingsIntegrations(),
+        buildIntegration({
+          type: 'NZBGET',
+          status: 'ERROR',
+          username: 'nzbget',
+          baseUrl: 'http://nzbget:6789',
+        }),
+      ],
+      buildSettingsSetupStatus(),
+    );
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const panel = panelByTitle(fixture, 'NZBGet');
+    expect(panel?.querySelector('app-finished-downloads')).not.toBeNull();
+    expect(textContent(panel)).toContain('Save & Test NZBGet above first.');
+    expect(panelByTitle(fixture, 'SABnzbd')?.querySelector('app-finished-downloads')).toBeNull();
+  });
+
+  it('sets up NZBGet with a username and password, and moves Finished downloads under it once it’s the ready client', async () => {
+    const { fixture, component, integrationsService } = await renderPage(
+      [
+        ...buildSettingsIntegrations(),
+        buildIntegration({ type: 'NZBGET', username: 'nzbget', baseUrl: 'http://nzbget:6789' }),
+      ],
+      buildSettingsSetupStatus(),
+    );
+    component.openType.set('NZBGET');
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(component.sectionLabel('NZBGET')).toBe('Optional service');
+    expect(component.catalogProviderHelp('NZBGET')).toContain('ControlUsername');
+    const panel = panelByTitle(fixture, 'NZBGet');
+    expect(textContent(panel)).toContain('Username');
+    expect(textContent(panel)).toContain('Password');
+    expect(component.formFor('NZBGET').getRawValue().username).toBe('nzbget');
+    // SABnzbd isn't set up, NZBGet is ready: Finished downloads is NZBGet's.
+    expect(panel?.querySelector('app-finished-downloads')).not.toBeNull();
+    expect(panelByTitle(fixture, 'SABnzbd')?.querySelector('app-finished-downloads')).toBeNull();
+
+    integrationsService.updateIntegration.mockReturnValue(
+      of(buildIntegration({ type: 'NZBGET', status: 'NOT_CONFIGURED', lastHealthyAt: null })),
+    );
+    integrationsService.testIntegration.mockReturnValue(of(buildIntegration({ type: 'NZBGET' })));
+    component.formFor('NZBGET').patchValue({ username: ' admin ', apiKey: 'secret' });
+    component.saveAndTestIntegration('NZBGET');
+    await fixture.whenStable();
+
+    expect(integrationsService.updateIntegration).toHaveBeenCalledWith('NZBGET', {
+      enabled: true,
+      name: undefined,
+      baseUrl: 'http://nzbget:6789',
+      username: 'admin',
+      apiKey: 'secret',
+    });
   });
 
   it("sets up JAVStash with Stash's address and key", async () => {

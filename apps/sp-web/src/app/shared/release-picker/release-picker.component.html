@@ -228,7 +228,7 @@
       >
         @if (grabbing()) {
           <span class="spinner light" aria-hidden="true"></span>
-          {{ replacing() ? 'Sending to SABnzbd…' : 'Sending to Whisparr…' }}
+          {{ replacing() ? 'Sending to your download client…' : 'Sending to Whisparr…' }}
         } @else if (selectedRelease(); as chosen) {
           <i class="pi pi-download" aria-hidden="true"></i>
           {{ replacing() ? 'Replace with this' : 'Download' }} · {{ size(chosen.size) }}
@@ -289,7 +289,7 @@
       <span class="match-why">{{ matchDetail(release) }}</span>
     }
     @if (release.failedBefore; as why) {
-      <span class="why">SABnzbd couldn’t download this before: {{ why }}</span>
+      <span class="why">Your download client couldn’t download this before: {{ why }}</span>
     }
     @if (release.rejected && release.rejections.length) {
       <span class="why"

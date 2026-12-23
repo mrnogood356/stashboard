@@ -225,7 +225,12 @@ describe('AcquisitionService', () => {
     let result = await service.getScenesFeed(1, 2);
 
     expect(sabJobsMock).toHaveBeenCalledWith(
-      { baseUrl: 'http://sab.local', apiKey: 'sab-key' },
+      {
+        baseUrl: 'http://sab.local',
+        apiKey: 'sab-key',
+        client: 'SABNZBD',
+        username: null,
+      },
       ['SABnzbd_nzo_a'],
     );
     let byId = new Map(result.items.map((item) => [item.id, item]));

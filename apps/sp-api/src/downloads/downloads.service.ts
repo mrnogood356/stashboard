@@ -227,8 +227,10 @@ export class DownloadsService {
   ): Promise<{
     accepted: true;
     sentTo: 'prowlarr' | 'sabnzbd';
-    /** The Finished downloads entry, when it went to SABnzbd. */
+    /** The Finished downloads entry, when it went to SABnzbd or NZBGet. */
     handoffId?: string;
+    /** Which download client took it ("SABnzbd" or "NZBGet"), when it went to one. */
+    client?: string;
   }> {
     const config = await this.requireConfig();
     const replacing = !!options.replacesStashSceneId;
@@ -243,7 +245,7 @@ export class DownloadsService {
     if (replacing && !handoffActive) {
       // Only Finished downloads can swap the file in; Prowlarr's client can't.
       throw new ConflictException(
-        'Turn on Finished downloads (with SABnzbd) to replace a file with a smaller copy.',
+        'Turn on Finished downloads (with SABnzbd or NZBGet) to replace a file with a smaller copy.',
       );
     }
     if (this.handoff && handoffActive) {
@@ -280,9 +282,14 @@ export class DownloadsService {
           releaseSize: found.size,
         });
         this.logger.log(
-          `Sent “${found.title}”${found.indexer ? ` from ${found.indexer}` : ''} to SABnzbd for “${scene.title ?? scene.id}”.`,
+          `Sent “${found.title}”${found.indexer ? ` from ${found.indexer}` : ''} to ${sent.client} for “${scene.title ?? scene.id}”.`,
         );
-        return { accepted: true, sentTo: 'sabnzbd', handoffId: sent.id };
+        return {
+          accepted: true,
+          sentTo: 'sabnzbd',
+          handoffId: sent.id,
+          client: sent.client,
+        };
       }
       if (replacing) {
         throw new ConflictException(

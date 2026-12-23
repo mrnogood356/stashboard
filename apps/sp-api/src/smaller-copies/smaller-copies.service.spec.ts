@@ -32,6 +32,7 @@ describe('SmallerCopiesService', () => {
     stashConfig: jest.Mock;
     isActive: jest.Mock;
     failedReleases: jest.Mock;
+    clientName: string;
   };
   let stash: { listLibraryFiles: jest.Mock; getJobQueue: jest.Mock };
   let service: SmallerCopiesService;
@@ -334,6 +335,7 @@ describe('SmallerCopiesService', () => {
       ),
     };
     handoff = {
+      clientName: 'SABnzbd',
       stashConfig: jest
         .fn()
         .mockResolvedValue({ baseUrl: 'http://stash:9999' }),
@@ -541,7 +543,7 @@ describe('SmallerCopiesService', () => {
     });
 
     await expect(service.grabListed('2')).rejects.toThrow(
-      'SABnzbd couldn’t download that release before (Out of retention.)',
+      'The download client couldn’t download that release before (Out of retention.)',
     );
     expect(downloads.grabRelease).not.toHaveBeenCalled();
     expect(attempts.get('2')).toMatchObject({ outcome: 'none-found' });
@@ -558,7 +560,7 @@ describe('SmallerCopiesService', () => {
     );
 
     await expect(service.grabListed('2')).rejects.toThrow(
-      'SABnzbd couldn’t download that release before (Aborted.)',
+      'The download client couldn’t download that release before (Aborted.)',
     );
     expect(handoff.failedReleases).toHaveBeenCalledWith([
       'Studio.Scene.1080p.x265',
@@ -1302,7 +1304,7 @@ describe('SmallerCopiesService', () => {
         '2160p, not 1080p',
       ]);
       expect(byGuid.get('failed')?.[0]).toBe(
-        'SABnzbd couldn’t download it before: Missing articles',
+        'The download client couldn’t download it before: Missing articles',
       );
     });
 
