@@ -199,24 +199,6 @@ a.media-studio:focus-visible {
   font-size: 0.7rem;
 }
 
-.media-action {
-  gap: 0.3rem;
-}
-
-/* Icon only beside Find, so the footer keeps room for the studio and date. */
-.want-cta {
-  padding-inline: 0.45rem;
-}
-
-.want-cta.on {
-  color: var(--accent, var(--text-primary));
-}
-
-.want-cta:disabled {
-  opacity: 0.6;
-  cursor: progress;
-}
-
 .request-cta:hover {
   border-color: transparent;
   color: var(--text-primary);
@@ -265,6 +247,37 @@ a.media-studio:focus-visible {
   -webkit-backdrop-filter: blur(10px);
   color: #fff;
   cursor: pointer;
+}
+
+.card-want {
+  display: grid;
+  place-items: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 50%);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #fff;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.card-want:hover,
+.card-want:focus-visible {
+  background: rgb(0 0 0 / 70%);
+}
+
+/* On Wanted: the accent, so it reads at a glance across a page of cards. */
+.card-want.on {
+  color: var(--accent);
+}
+
+.card-want:disabled {
+  opacity: 0.6;
+  cursor: progress;
 }
 
 .card-menu-list {
