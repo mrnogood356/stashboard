@@ -3,6 +3,7 @@ CREATE TABLE "CatalogWant" (
     "id" TEXT NOT NULL,
     "provider" TEXT NOT NULL,
     "sceneId" TEXT NOT NULL,
+    "otherIds" TEXT[] DEFAULT ARRAY[]::TEXT[],
     "title" TEXT,
     "imageUrl" TEXT,
     "studioName" TEXT,

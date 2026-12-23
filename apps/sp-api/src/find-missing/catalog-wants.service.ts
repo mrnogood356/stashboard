@@ -58,6 +58,7 @@ export interface CatalogWantStatusDto {
 export interface CatalogWantBackupItem {
   provider: string;
   sceneId: string;
+  otherIds?: string[];
   title?: string | null;
   imageUrl?: string | null;
   studioName?: string | null;
@@ -69,8 +70,8 @@ export interface FindMissingSwitch {
   getSettings(): Promise<{ enabled: boolean }>;
 }
 
-/** Read at most this many at once. */
-const WANTS_SHOWN = 500;
+/** The most kept: what a settings backup accepts (CatalogWantsBackupDto). */
+export const MAX_WANTS = 20_000;
 
 /**
  * Scenes wanted from a catalog Whisparr doesn't know (FansDB, ThePornDB,
@@ -114,6 +115,16 @@ export class CatalogWantsService {
     if (blocked) {
       throw new ConflictException(blocked);
     }
+    const already = await this.prisma.catalogWant.findUnique({
+      where: { provider_sceneId: { provider: key, sceneId: id } },
+      select: { id: true },
+    });
+    // Kept within what a backup can hold, so every backup restores.
+    if (!already && (await this.prisma.catalogWant.count()) >= MAX_WANTS) {
+      throw new ConflictException(
+        `Wanted holds up to ${MAX_WANTS.toLocaleString('en-US')} scenes from other catalogs. Remove some first.`,
+      );
+    }
     const { value: scene, provider: used } =
       await runWithRequestedCatalogProvider(key, () =>
         this.catalog.withDetailFallback((config) =>
@@ -127,6 +138,7 @@ export class CatalogWantsService {
       );
     }
     const data = {
+      otherIds: (scene.otherIds ?? []).filter((other) => other !== scene.id),
       title: scene.title?.trim() || null,
       imageUrl: scene.imageUrl ?? null,
       studioName: scene.studioName ?? null,
@@ -145,7 +157,8 @@ export class CatalogWantsService {
 
   /** Takes one off Wanted; nothing on its way is stopped. */
   async remove(provider: string, sceneId: string): Promise<void> {
-    const key = await this.wantableProvider(provider);
+    // Any catalog's: one stays removable whatever the instance's catalog is now.
+    const key = knownProvider(provider);
     await this.prisma.catalogWant.deleteMany({
       where: { provider: key, sceneId: this.sceneIdOf(sceneId) },
     });
@@ -161,17 +174,21 @@ export class CatalogWantsService {
    * in the library now (a Stash scene carries their id) are dropped first.
    */
   async wanted(): Promise<CatalogWant[]> {
+    // Every one: Find missing searches them all, not just the oldest.
     const rows = await this.prisma.catalogWant.findMany({
       orderBy: { createdAt: 'asc' },
-      take: WANTS_SHOWN,
     });
     if (rows.length === 0) {
       return rows;
     }
-    const refOf = (row: CatalogWant) => `${row.provider}|${row.sceneId}`;
+    // Its ids as Stash links them: ThePornDB's number counts as the scene.
+    const refsOf = (row: CatalogWant) =>
+      [row.sceneId, ...(row.otherIds ?? [])].map(
+        (id) => `${row.provider}|${id}`,
+      );
     const inLibrary = await this.prisma.librarySceneIndex
       .findMany({
-        where: { linkedCatalogRefs: { hasSome: rows.map(refOf) } },
+        where: { linkedCatalogRefs: { hasSome: rows.flatMap(refsOf) } },
         select: { linkedCatalogRefs: true },
       })
       .catch((error: unknown) => {
@@ -182,7 +199,8 @@ export class CatalogWantsService {
         return [];
       });
     const have = new Set(inLibrary.flatMap((row) => row.linkedCatalogRefs));
-    const done = rows.filter((row) => have.has(refOf(row)));
+    const isIn = (row: CatalogWant) => refsOf(row).some((ref) => have.has(ref));
+    const done = rows.filter(isIn);
     if (done.length > 0) {
       await this.prisma.catalogWant.deleteMany({
         where: { id: { in: done.map((row) => row.id) } },
@@ -193,7 +211,7 @@ export class CatalogWantsService {
         );
       }
     }
-    return rows.filter((row) => !have.has(refOf(row)));
+    return rows.filter((row) => !isIn(row));
   }
 
   /** For Settings → Backup: every scene wanted from another catalog. */
@@ -205,6 +223,7 @@ export class CatalogWantsService {
       catalogWants: rows.map((row) => ({
         provider: row.provider,
         sceneId: row.sceneId,
+        otherIds: row.otherIds ?? [],
         title: row.title,
         imageUrl: row.imageUrl,
         studioName: row.studioName,
@@ -218,11 +237,33 @@ export class CatalogWantsService {
     catalogWants: CatalogWantBackupItem[];
   }): Promise<void> {
     const known = CATALOG_PROVIDER_KEYS as readonly string[];
-    const items = values.catalogWants.filter(
-      (item) => known.includes(item.provider) && item.sceneId.trim(),
-    );
+    // The instance's own catalog's go to Whisparr, as Add refuses them.
+    const instance = await this.catalog
+      .getInstanceCatalogProvider()
+      .then((provider) => provider.providerKey as string)
+      .catch(() => null);
+    const seen = new Set<string>();
+    const items: CatalogWantBackupItem[] = [];
+    for (const item of values.catalogWants) {
+      const sceneId = item.sceneId.trim();
+      const key = `${item.provider}|${sceneId}`;
+      if (!known.includes(item.provider) || !sceneId || seen.has(key)) {
+        continue;
+      }
+      if (item.provider === instance) {
+        this.logger.warn(
+          `Left out ${getCatalogProviderLabel(item.provider as CatalogProviderKey)} scene ${sceneId} from the backup: its scenes go to Whisparr here.`,
+        );
+        continue;
+      }
+      seen.add(key);
+      items.push({ ...item, sceneId });
+    }
     for (const item of items) {
       const data = {
+        otherIds: (item.otherIds ?? [])
+          .map((other) => other.trim())
+          .filter((other) => other && other !== item.sceneId),
         title: item.title ?? null,
         imageUrl: item.imageUrl ?? null,
         studioName: item.studioName ?? null,
@@ -339,10 +380,7 @@ export class CatalogWantsService {
 
   /** A catalog these can be wanted from: a known one, not the instance's own. */
   private async wantableProvider(value: string): Promise<CatalogProviderKey> {
-    const key = value.trim().toUpperCase();
-    if (!(CATALOG_PROVIDER_KEYS as readonly string[]).includes(key)) {
-      throw new BadRequestException(`“${value}” isn’t a catalog.`);
-    }
+    const key = knownProvider(value);
     const instance = (await this.catalog.getInstanceCatalogProvider())
       .providerKey;
     if (key === instance) {
@@ -350,7 +388,7 @@ export class CatalogWantsService {
         `${getCatalogProviderLabel(instance)} scenes go to Whisparr: add them to Wanted from the scene’s page.`,
       );
     }
-    return key as CatalogProviderKey;
+    return key;
   }
 
   private sceneIdOf(value: string): string {
@@ -360,4 +398,13 @@ export class CatalogWantsService {
     }
     return id;
   }
+}
+
+/** One of the catalogs Stashboard knows, by its key; else a 400. */
+function knownProvider(value: string): CatalogProviderKey {
+  const key = value.trim().toUpperCase();
+  if (!(CATALOG_PROVIDER_KEYS as readonly string[]).includes(key)) {
+    throw new BadRequestException(`“${value}” isn’t a catalog.`);
+  }
+  return key as CatalogProviderKey;
 }

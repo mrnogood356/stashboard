@@ -160,7 +160,7 @@
               <a
                 class="scene-title"
                 [routerLink]="['/scene', now.sceneId]"
-                [queryParams]="sceneQuery(now.sceneId)"
+                [queryParams]="sceneQuery(now)"
                 >{{ now.title }}</a
               >
               @if (now.studio) {
@@ -229,7 +229,7 @@
                     <a
                       class="scene-title"
                       [routerLink]="['/scene', row.sceneId]"
-                      [queryParams]="sceneQuery(row.sceneId)"
+                      [queryParams]="sceneQuery(row)"
                       >{{ row.title }}</a
                     >
                     <span class="badge" [attr.data-state]="row.state">{{
@@ -282,7 +282,7 @@
                     <a
                       class="scene-title"
                       [routerLink]="['/scene', row.sceneId]"
-                      [queryParams]="sceneQuery(row.sceneId)"
+                      [queryParams]="sceneQuery(row)"
                       >{{ row.title }}</a
                     >
                     <span class="badge" [attr.data-outcome]="row.outcome">{{
@@ -378,7 +378,11 @@
                       <figcaption>Grabbed for</figcaption>
                       <ng-container *ngTemplateOutlet="thumb; context: { $implicit: row.wanted }" />
                       @if (row.wanted; as wanted) {
-                        <a [routerLink]="['/scene', wanted.sceneId]">{{ wanted.title }}</a>
+                        <a
+                          [routerLink]="['/scene', wanted.sceneId]"
+                          [queryParams]="sceneQuery(wanted)"
+                          >{{ wanted.title }}</a
+                        >
                       }
                     </figure>
                     <i class="pi pi-arrow-right compare-arrow" aria-hidden="true"></i>
@@ -402,6 +406,7 @@
                       @if (row.actual; as actual) {
                         <a
                           [routerLink]="['/scene', actual.sceneId]"
+                          [queryParams]="sceneQuery(actual)"
                           data-testid="find-missing-actual"
                           >{{ actual.title }}</a
                         >
@@ -513,7 +518,7 @@
                     <a
                       class="scene-title"
                       [routerLink]="['/scene', row.sceneId]"
-                      [queryParams]="sceneQuery(row.sceneId)"
+                      [queryParams]="sceneQuery(row)"
                       >{{ row.title }}</a
                     >
                     <span class="badge" [attr.data-outcome]="row.outcome">{{

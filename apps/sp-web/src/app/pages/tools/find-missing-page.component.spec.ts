@@ -222,6 +222,34 @@ describe('FindMissingPageComponent', () => {
     expect(root.textContent).toContain('Showing the first 2 of 12');
   });
 
+  it('opens a FansDB download’s scenes in FansDB', async () => {
+    const { root, open } = await render(
+      status({
+        grabbed: 1,
+        wrongScene: 1,
+        grabs: [
+          grab({
+            id: 'h3',
+            state: 'wrong-scene',
+            needsCheck: true,
+            wanted: { ...picture({ sceneId: 'f1', title: 'Fans Scene' }), provider: 'FANSDB' },
+            actual: {
+              ...picture({ sceneId: 'f2', title: 'Other Fans Scene', imageUrl: null }),
+              provider: 'FANSDB',
+            },
+          }),
+        ],
+      }),
+    );
+    open('grabbed');
+    const wrong = root.querySelector('[data-testid="find-missing-wrong"]');
+    expect(
+      [...(wrong?.querySelectorAll('a') ?? [])]
+        .map((link) => link.getAttribute('href'))
+        .filter((href) => href?.startsWith('/scene/')),
+    ).toEqual(['/scene/f1?provider=FANSDB', '/scene/f2?provider=FANSDB']);
+  });
+
   it('shows a wrong grab beside the scene it really is', async () => {
     const { root, open, fixture } = await render(
       status({

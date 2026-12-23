@@ -1,4 +1,5 @@
 import { SuggestionsApiService } from '../../core/api/suggestions.service';
+import { CatalogWantsComponent } from './catalog-wants/catalog-wants.component';
 import { CatalogWantsApiService, type CatalogWant } from '../../core/api/catalog-wants.service';
 import {
   DownloadHandoffApiService,
@@ -7,6 +8,7 @@ import {
 } from '../../core/api/download-handoff.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import { signal } from '@angular/core';
+import { By } from '@angular/platform-browser';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { Subject, of, throwError } from 'rxjs';
@@ -187,9 +189,14 @@ describe('AcquisitionPageComponent', () => {
     handoffs?: ProcessingHandoff[];
     recentHandoffs?: ProcessingHandoff[];
     catalogWants?: CatalogWant[];
+    catalogWantsError?: boolean;
   }) {
     const catalogWantsApi = {
-      list: vi.fn(() => of(options?.catalogWants ?? [])),
+      list: vi.fn(() =>
+        options?.catalogWantsError
+          ? throwError(() => ({ error: { message: 'Database busy' } }))
+          : of(options?.catalogWants ?? []),
+      ),
       remove: vi.fn(() => of(undefined)),
     };
     const downloadsApi = {
@@ -1192,6 +1199,62 @@ describe('AcquisitionPageComponent', () => {
 
     expect(catalogWantsApi.remove).toHaveBeenCalledWith('THEPORNDB', 't1');
     expect(root.querySelectorAll('[data-testid="catalog-want-row"]')).toHaveLength(1);
+  });
+
+  it('says when the other-catalog list can’t be read, and tries again', async () => {
+    const { fixture, catalogWantsApi } = await renderPage({ catalogWantsError: true });
+    const root = fixture.nativeElement as HTMLElement;
+    const box = root.querySelector('[data-testid="catalog-wants-error"]');
+    expect(box?.textContent).toContain('Database busy');
+
+    catalogWantsApi.list.mockReturnValue(of([]));
+    (box?.querySelector('button') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    expect(catalogWantsApi.list).toHaveBeenCalledTimes(2);
+    expect(root.querySelector('[data-testid="catalog-wants-error"]')).toBeNull();
+  });
+
+  it('filters the other-catalog list like the page, and says when it’s searched next', async () => {
+    const want = (sceneId: string, title: string, state: CatalogWant['state']): CatalogWant => ({
+      provider: 'FANSDB',
+      providerLabel: 'FansDB',
+      sceneId,
+      title,
+      imageUrl: null,
+      studio: null,
+      releaseDate: null,
+      addedAt: '2026-12-23T00:00:00.000Z',
+      state,
+      detail: null,
+      nextSearchAt: state === 'not-found' ? '2026-12-30T00:00:00.000Z' : null,
+    });
+    const { fixture } = await renderPage({
+      catalogWants: [want('a', 'Beach Day', 'not-found'), want('b', 'Pool Party', 'downloading')],
+    });
+    const root = fixture.nativeElement as HTMLElement;
+    const titles = () =>
+      [...root.querySelectorAll('[data-testid="catalog-want-row"] .title')].map((node) =>
+        node.textContent?.trim(),
+      );
+    expect(root.textContent).toContain('next search');
+    expect(root.textContent).not.toContain('searched again');
+
+    const list = fixture.debugElement.query(By.directive(CatalogWantsComponent))
+      .componentInstance as CatalogWantsComponent;
+    list.search = 'pool';
+    fixture.detectChanges();
+    expect(titles()).toEqual(['Pool Party']);
+
+    list.search = '';
+    list.lifecycleFilter = 'REQUESTED';
+    fixture.detectChanges();
+    expect(titles()).toEqual(['Beach Day']);
+
+    // A tab these can't be on shows none of them.
+    list.lifecycleFilter = 'FAILED';
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="catalog-wants"]')).toBeNull();
   });
 
   it('shows no other-catalog list when there are none', async () => {

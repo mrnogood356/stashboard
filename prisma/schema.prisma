@@ -992,6 +992,9 @@ model CatalogWant {
   /// FANSDB, THEPORNDB or JAVSTASH: never the instance's own catalog.
   provider    String
   sceneId     String
+  /// The scene's other ids in its catalog (ThePornDB's number, which
+  /// Stash's links use): a Stash scene with any of them has it.
+  otherIds    String[] @default([])
   title       String?
   imageUrl    String?
   studioName  String?

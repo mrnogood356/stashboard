@@ -128,9 +128,12 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
       ),
   );
 
-  /** The scene link's query: its catalog, for one wanted from FansDB, say. */
-  protected sceneQuery(sceneId: string): { provider: string } | null {
-    const provider = this.providers().get(sceneId);
+  /** The scene link's query: its catalog (its own, else the queue's), for one from FansDB, say. */
+  protected sceneQuery(scene: {
+    sceneId: string;
+    provider?: string | null;
+  }): { provider: string } | null {
+    const provider = scene.provider ?? this.providers().get(scene.sceneId);
     return provider ? { provider } : null;
   }
   protected readonly grabs = computed(() => this.data()?.grabs ?? []);

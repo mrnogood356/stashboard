@@ -107,6 +107,8 @@ export interface FindMissingSettingsInput {
 
 export interface FindMissingSceneDto {
   sceneId: string;
+  /** The catalog it's from, when not the instance's (wanted from FansDB, say). */
+  provider?: CatalogProviderKey;
   title: string;
   imageUrl: string | null;
   studio: string | null;
@@ -286,6 +288,9 @@ export class FindMissingService {
     const picture = new Map(plan.map((scene) => [scene.sceneId, scene]));
     const toDto = (row: FindMissingAttempt): FindMissingSceneDto => ({
       sceneId: row.sceneId,
+      ...(picture.get(row.sceneId)?.provider
+        ? { provider: picture.get(row.sceneId)?.provider }
+        : {}),
       title: row.title,
       imageUrl: picture.get(row.sceneId)?.imageUrl ?? null,
       studio: picture.get(row.sceneId)?.studio ?? null,
@@ -381,6 +386,13 @@ export class FindMissingService {
       });
       if (!row || row.outcome !== 'found' || !row.releaseTitle) {
         throw new NotFoundException('There’s no match waiting for this scene.');
+      }
+      // Listed a while ago, maybe: one in the library since (or no longer
+      // wanted) isn't sent, whichever catalog it's from.
+      if (!(await this.wantedIds()).includes(sceneId)) {
+        throw new ConflictException(
+          'It isn’t wanted any more (it may be in your library now), so nothing was sent.',
+        );
       }
       const provider =
         (await this.wants.providerOf(sceneId)) ??
@@ -989,9 +1001,17 @@ export class FindMissingService {
           })
         : [];
     const scenes = new Map(known.map((scene) => [scene.stashId, scene]));
+    // Downloads for a scene from another catalog (FansDB, say) name it,
+    // so its links open it there: checked against that catalog, the scene
+    // it really is is from there too.
+    const instance = await this.catalog
+      .getInstanceCatalogProvider()
+      .then((provider) => provider.providerKey as string)
+      .catch(() => null);
     const picture = (
       id: string | null,
       fallbackTitle: string | null,
+      provider: string | null,
     ): FindMissingPictureDto | null => {
       if (!id) {
         return null;
@@ -1005,13 +1025,16 @@ export class FindMissingService {
           : null,
         studio: scene?.studioName ?? null,
         releaseDate: scene?.releaseDate ?? null,
+        ...(provider && provider !== instance
+          ? { provider: provider as CatalogProviderKey }
+          : {}),
       };
     };
     return rows.map((row) => {
       const state = grabStateOf(row);
       return {
         id: row.id,
-        wanted: picture(row.sceneId, null),
+        wanted: picture(row.sceneId, null, row.provider),
         releaseTitle: row.releaseTitle,
         state,
         detail:
@@ -1020,7 +1043,7 @@ export class FindMissingService {
             : row.verdictDetail,
         actual:
           state === 'wrong-scene'
-            ? picture(row.actualSceneId, row.actualTitle)
+            ? picture(row.actualSceneId, row.actualTitle, row.provider)
             : null,
         // The file that came in, once Stash has it (and it wasn't deleted).
         arrivedImageUrl:

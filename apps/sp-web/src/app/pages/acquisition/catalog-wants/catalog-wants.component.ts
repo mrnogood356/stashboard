@@ -1,12 +1,13 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, Input, OnInit, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { CatalogWantsApiService, type CatalogWant } from '../../../core/api/catalog-wants.service';
+import type { AcquisitionLifecycleFilter } from '../../../core/api/acquisition.types';
 import { AppNotificationsService } from '../../../core/notifications/app-notifications.service';
 
 /**
  * Scenes wanted from a catalog Whisparr doesn't know (FansDB, ThePornDB…),
  * on the Wanted page: Find missing searches Prowlarr for them. Shown only
- * when there are any.
+ * when there are any (or they couldn't be read), and filtered like the page.
  */
 @Component({
   selector: 'app-catalog-wants',
@@ -18,14 +19,67 @@ export class CatalogWantsComponent implements OnInit {
   private readonly api = inject(CatalogWantsApiService);
   private readonly notifications = inject(AppNotificationsService);
 
+  private readonly query = signal('');
+  private readonly lifecycle = signal<AcquisitionLifecycleFilter>('ANY');
+
+  /** The page's search: only wanted scenes whose title or studio has it. */
+  @Input() set search(value: string | null | undefined) {
+    this.query.set((value ?? '').trim().toLowerCase());
+  }
+
+  /** The page's tab: Wanted, Downloading or everything show these; the rest don't. */
+  @Input() set lifecycleFilter(value: AcquisitionLifecycleFilter | null | undefined) {
+    this.lifecycle.set(value ?? 'ANY');
+  }
+
   protected readonly wants = signal<CatalogWant[]>([]);
+  /** The list couldn't be read; null when it was. */
+  protected readonly loadError = signal<string | null>(null);
+  protected readonly loadingList = signal(false);
   protected readonly removing = signal<ReadonlySet<string>>(new Set());
 
+  /** The ones the page's search and tab show. */
+  protected readonly shown = computed(() => {
+    const query = this.query();
+    const lifecycle = this.lifecycle();
+    return this.wants().filter((want) => {
+      const tab: AcquisitionLifecycleFilter =
+        want.state === 'downloading' ? 'DOWNLOADING' : 'REQUESTED';
+      if (lifecycle !== 'ANY' && lifecycle !== tab) {
+        return false;
+      }
+      return (
+        !query ||
+        want.title.toLowerCase().includes(query) ||
+        (want.studio ?? '').toLowerCase().includes(query)
+      );
+    });
+  });
+
   ngOnInit(): void {
+    this.refresh();
+  }
+
+  /**
+   * Reads the list again (the page's live refresh calls this). A scene being
+   * removed stays out, whatever an answer read before the removal says.
+   */
+  refresh(): void {
+    if (this.loadingList()) {
+      return;
+    }
+    this.loadingList.set(true);
     this.api.list().subscribe({
-      next: (wants) => this.wants.set(wants),
-      // Whisparr's list still shows: this one just stays hidden.
-      error: () => this.wants.set([]),
+      next: (wants) => {
+        this.loadingList.set(false);
+        this.loadError.set(null);
+        const removing = this.removing();
+        this.wants.set(wants.filter((want) => !removing.has(this.keyOf(want))));
+      },
+      error: (error: { error?: { message?: string } }) => {
+        this.loadingList.set(false);
+        this.loadError.set(error.error?.message ?? 'The list couldn’t be read.');
+      },
     });
   }
 
@@ -41,7 +95,7 @@ export class CatalogWantsComponent implements OnInit {
         return 'A match is waiting in Find missing';
       case 'not-found':
         return want.nextSearchAt
-          ? `Not found yet · searched again ${new Date(want.nextSearchAt).toLocaleDateString()}`
+          ? `Not found yet · next search ${new Date(want.nextSearchAt).toLocaleDateString()}`
           : 'Not found yet';
       default:
         return 'Waiting to be searched';
@@ -58,8 +112,8 @@ export class CatalogWantsComponent implements OnInit {
       this.removing.update((keys) => new Set([...keys].filter((item) => item !== key)));
     this.api.remove(want.provider, want.sceneId).subscribe({
       next: () => {
-        done();
         this.wants.update((wants) => wants.filter((item) => this.keyOf(item) !== key));
+        done();
       },
       error: (error: { error?: { message?: string } }) => {
         done();

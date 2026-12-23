@@ -1,4 +1,13 @@
-@if (wants().length > 0) {
+@if (loadError(); as problem) {
+  <section class="catalog-wants app-section-panel" data-testid="catalog-wants-error">
+    <p class="error" role="alert">
+      Couldn’t read the scenes wanted from other catalogs: {{ problem }}
+    </p>
+    <button type="button" class="app-btn" [disabled]="loadingList()" (click)="refresh()">
+      Try again
+    </button>
+  </section>
+} @else if (shown().length > 0) {
   <section
     class="catalog-wants app-section-panel"
     data-tone="active"
@@ -9,7 +18,7 @@
       <div class="app-section-head__copy">
         <div class="title-row">
           <h3 id="catalog-wants-title">From other catalogs</h3>
-          <span class="count">{{ wants().length }}</span>
+          <span class="count">{{ shown().length }}</span>
         </div>
         <p>
           Whisparr can’t search for these, so
@@ -20,7 +29,7 @@
     </div>
 
     <ul class="list">
-      @for (want of wants(); track keyOf(want)) {
+      @for (want of shown(); track keyOf(want)) {
         <li class="row" data-testid="catalog-want-row">
           <a
             class="picture"

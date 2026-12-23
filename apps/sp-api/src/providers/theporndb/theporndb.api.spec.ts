@@ -811,7 +811,8 @@ describe('ThePornDB catalog (REST)', () => {
     routes['/scenes/11789276'] = () => json({ data: sceneRow() });
 
     await expect(adapter.getSceneById('11789276', tpdb)).resolves.toMatchObject(
-      { id: SCENE_ID },
+      // Its number kept too: Stash's links to the scene use it.
+      { id: SCENE_ID, otherIds: ['11789276'] },
     );
   });
 

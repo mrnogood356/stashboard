@@ -35,6 +35,7 @@ function setup(
   const prisma = {
     catalogWant: {
       findMany: jest.fn(() => Promise.resolve(rows)),
+      count: jest.fn(() => Promise.resolve(rows.length)),
       findUnique: jest.fn(
         ({
           where,
@@ -131,7 +132,7 @@ function setup(
     getSettings: () =>
       Promise.resolve({ enabled: options.findMissing ?? true }),
   };
-  return { service, prisma, stashdb, rows: () => rows };
+  return { service, prisma, stashdb, catalog, rows: () => rows };
 }
 
 describe('CatalogWantsService', () => {
@@ -253,6 +254,7 @@ describe('CatalogWantsService', () => {
         {
           provider: 'FANSDB',
           sceneId: 'f1',
+          otherIds: [],
           title: 'Fans Scene',
           imageUrl: 'http://img/f1.jpg',
           studioName: 'Fan Studio',
@@ -283,6 +285,83 @@ describe('CatalogWantsService', () => {
       where: {
         NOT: { OR: [{ provider: 'THEPORNDB', sceneId: 't1' }] },
       },
+    });
+  });
+
+  it('keeps ThePornDB’s number with a scene, and drops it once Stash links that number', async () => {
+    const { service, stashdb, rows } = setup({ foundIn: 'THEPORNDB' });
+    stashdb.getSceneById.mockResolvedValueOnce({
+      id: 'uuid-1',
+      otherIds: ['11789276'],
+      title: 'Porn DB Scene',
+      imageUrl: 'http://img/t1.jpg',
+      studioName: 'Studio',
+      releaseDate: '2026-01-01',
+    } as never);
+    await service.add('THEPORNDB', 'uuid-1');
+    expect(rows()[0]).toMatchObject({
+      sceneId: 'uuid-1',
+      otherIds: ['11789276'],
+    });
+
+    const later = setup({
+      rows: [
+        want({
+          provider: 'THEPORNDB',
+          sceneId: 'uuid-1',
+          otherIds: ['11789276'],
+        }),
+      ],
+      library: [['THEPORNDB|11789276']],
+    });
+    await expect(later.service.wanted()).resolves.toEqual([]);
+  });
+
+  it('searches every one, not just the oldest', async () => {
+    const { service, prisma } = setup({ rows: [want()] });
+    await service.wanted();
+    expect(prisma.catalogWant.findMany).toHaveBeenCalledWith({
+      orderBy: { createdAt: 'asc' },
+    });
+  });
+
+  it('keeps the list within what a backup holds', async () => {
+    const { service, prisma } = setup();
+    prisma.catalogWant.count.mockResolvedValue(20_000);
+    await expect(service.add('FANSDB', 'f1')).rejects.toThrow(
+      'Wanted holds up to 20,000 scenes',
+    );
+  });
+
+  it('removes one even with no catalog chosen for the instance', async () => {
+    const { service, catalog, rows } = setup({ rows: [want()] });
+    catalog.getInstanceCatalogProvider.mockRejectedValue(
+      new Error('No catalog provider'),
+    );
+    await service.remove('fansdb', ' f1 ');
+    expect(rows()).toEqual([]);
+  });
+
+  it('restores without the instance’s own catalog’s scenes, ids trimmed and once each', async () => {
+    const { service, prisma } = setup();
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+
+    await service.restoreFromBackup({
+      catalogWants: [
+        { provider: 'STASHDB', sceneId: 's1' },
+        { provider: 'FANSDB', sceneId: ' f1 ' },
+        { provider: 'FANSDB', sceneId: 'f1' },
+      ],
+    });
+
+    expect(prisma.catalogWant.upsert).toHaveBeenCalledTimes(1);
+    expect(prisma.catalogWant.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { provider_sceneId: { provider: 'FANSDB', sceneId: 'f1' } },
+      }),
+    );
+    expect(prisma.catalogWant.deleteMany).toHaveBeenCalledWith({
+      where: { NOT: { OR: [{ provider: 'FANSDB', sceneId: 'f1' }] } },
     });
   });
 

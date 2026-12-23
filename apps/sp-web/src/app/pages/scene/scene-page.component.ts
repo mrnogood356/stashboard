@@ -216,10 +216,15 @@ export class ScenePageComponent implements OnInit, OnDestroy {
     }
     this.catalogWantBusy.set(true);
     const done = () => this.catalogWantBusy.set(false);
+    // An answer counts only for the scene it was about: another may be open by then.
+    const stillOpen = () => this.scene()?.id === scene.id && this.scene()?.source === scene.source;
     if (want.wanted) {
       this.catalogWants.remove(scene.source, scene.id).subscribe({
         next: () => {
           done();
+          if (!stillOpen()) {
+            return;
+          }
           this.catalogWant.set({ ...want, wanted: false });
           this.notifications.success('Off Wanted', 'It won’t be searched for any more.');
         },
@@ -233,6 +238,9 @@ export class ScenePageComponent implements OnInit, OnDestroy {
     this.catalogWants.add(scene.source, scene.id).subscribe({
       next: () => {
         done();
+        if (!stillOpen()) {
+          return;
+        }
         this.catalogWant.set({ ...want, wanted: true });
         this.notifications.success(
           'Added to Wanted',

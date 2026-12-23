@@ -293,6 +293,53 @@ describe('FindMissingService', () => {
     );
   });
 
+  it('won’t grab a listed match for a scene no longer wanted, in the library since', async () => {
+    const { service, prisma, downloads } = setup({
+      attempts: [
+        {
+          sceneId: 'f1',
+          title: 'Fans Scene',
+          outcome: 'found',
+          releaseTitle: 'Studio.Beach.House.1080p',
+          skippedTitles: [],
+          misses: 0,
+          retryAfter: new Date(NOW + 1_000),
+        },
+      ],
+    });
+    // Its want was dropped when the library found it; nothing else wants it.
+    prisma.sceneIndex.findMany.mockResolvedValue([]);
+
+    await expect(service.grab('f1')).rejects.toThrow('isn’t wanted any more');
+    expect(downloads.searchReleases).not.toHaveBeenCalled();
+    expect(downloads.grabRelease).not.toHaveBeenCalled();
+  });
+
+  it('names the catalog of a FansDB scene’s listed match, for its link', async () => {
+    const { service, prisma } = setup({
+      wants: [{ provider: 'FANSDB', sceneId: 'f1', title: 'Fans Scene' }],
+      attempts: [
+        {
+          sceneId: 'f1',
+          title: 'Fans Scene',
+          outcome: 'found',
+          releaseTitle: 'Studio.Beach.House.1080p',
+          skippedTitles: [],
+          misses: 0,
+          searchedAt: new Date(NOW),
+          retryAfter: new Date(NOW + 1_000),
+        },
+      ],
+    });
+    prisma.sceneIndex.findMany.mockResolvedValue([]);
+
+    const status = await service.status();
+
+    expect(status.found).toEqual([
+      expect.objectContaining({ sceneId: 'f1', provider: 'FANSDB' }),
+    ]);
+  });
+
   it('adds up the space its grabs that came in added, not wrong scenes', async () => {
     const { service, prisma } = setup();
     expect((await service.status()).spaceAdded).toBe(0);

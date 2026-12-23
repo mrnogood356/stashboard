@@ -335,6 +335,11 @@ export const STASHDB_MATCH_SCENE_FIELDS = `
 `;
 
 export interface StashdbSceneDetails extends StashdbSceneMetadata {
+  /**
+   * The same scene's other ids in this catalog: ThePornDB's number, which
+   * Stash's links to it use, next to the UUID in `id`.
+   */
+  otherIds?: string[];
   /** The studio's own code for the scene, like "ABC-123" (most JAV has one). */
   code?: string | null;
   images: StashdbSceneImage[];
