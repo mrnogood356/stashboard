@@ -1,6 +1,12 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { NavigationEnd, NavigationStart, Router } from '@angular/router';
+import {
+  NavigationCancel,
+  NavigationEnd,
+  NavigationError,
+  NavigationStart,
+  Router,
+} from '@angular/router';
 import { Observable, catchError, filter, of, shareReplay, tap } from 'rxjs';
 
 import {
@@ -14,6 +20,12 @@ export type CatalogProviderKey = CatalogProviderType;
 export interface CatalogBrowseProviders {
   instance: CatalogProviderKey | null;
   available: Array<{ key: CatalogProviderKey; label: string; browseOnly: boolean }>;
+}
+
+interface PendingLink {
+  key: CatalogProviderKey;
+  /** The last request made before the link was opened. */
+  after: number;
 }
 
 const STORAGE_KEY = 'stashboard.browseProvider';
@@ -36,10 +48,18 @@ export class CatalogBrowseService {
   private readonly pageProvider = signal<CatalogProviderKey | null>(null);
   private readonly providers = signal<CatalogBrowseProviders | null>(null);
   private readonly stored = signal<CatalogProviderKey | null>(readStored());
-  /** A browse page's linked catalog, waiting to be checked against the ready ones. */
-  private pendingLink: CatalogProviderKey | null = null;
+  /**
+   * A browse page's linked catalog, waiting to be checked against the ready
+   * ones. Only an answer to a request made after `after` decides it: one
+   * asked earlier may predate a catalog set up or removed in Settings.
+   */
+  private pendingLink: PendingLink | null = null;
+  /** Number of the last request for the ready catalogs. */
+  private requestSeq = 0;
   /** A request for the ready catalogs is on its way. */
   private loading = false;
+  /** Ask again once the request on its way answers: it's too old for a link. */
+  private askAgain = false;
   private providersRequest: Observable<CatalogBrowseProviders | null> | null = null;
 
   readonly options = computed(() => this.providers()?.available ?? []);
@@ -78,22 +98,36 @@ export class CatalogBrowseService {
     this.pageProvider.set(this.providerForUrl(this.router.url, null));
     // Provider of the page being left; detail pages inherit it.
     let previousPage = this.pageProvider();
+    // The link of the page being left, for a navigation that's cancelled.
+    let previousLink: PendingLink | null = null;
     this.router.events
       .pipe(
         filter(
-          (event): event is NavigationStart | NavigationEnd =>
-            event instanceof NavigationStart || event instanceof NavigationEnd,
+          (event): event is NavigationStart | NavigationEnd | NavigationCancel | NavigationError =>
+            event instanceof NavigationStart ||
+            event instanceof NavigationEnd ||
+            event instanceof NavigationCancel ||
+            event instanceof NavigationError,
         ),
       )
       .subscribe((event) => {
         if (event instanceof NavigationStart) {
           // Leaving the page: its link, still waiting, no longer counts.
-          this.pendingLink = null;
+          previousLink = this.pendingLink;
+          this.pendingLink = this.linkFor(event.url, null);
           previousPage = this.pageProvider();
           this.pageProvider.set(this.providerForUrl(event.url, previousPage));
-        } else {
-          this.adoptLinkedCatalog(event.urlAfterRedirects);
+        } else if (event instanceof NavigationEnd) {
+          this.pendingLink = this.linkFor(event.urlAfterRedirects, this.pendingLink);
+          if (this.pendingLink) {
+            this.ensureLoaded();
+          }
           this.pageProvider.set(this.providerForUrl(event.urlAfterRedirects, previousPage));
+        } else {
+          // Still on the page you were on: its link, if it was waiting, still counts.
+          const stayed = this.linkFor(this.router.url, null);
+          this.pendingLink = stayed && previousLink?.key === stayed.key ? previousLink : null;
+          this.pageProvider.set(previousPage);
         }
       });
   }
@@ -116,33 +150,20 @@ export class CatalogBrowseService {
    * A browse page opened on a named catalog (a Home row's link, say) makes
    * it the one Browse shows from then on, as picking it in the switch does:
    * otherwise the switch, and the next visit to Browse, would still show the
-   * catalog browsed last.
+   * catalog browsed last. The link waits for an answer asked after it was
+   * opened, so a catalog set up or removed in Settings meanwhile is judged
+   * as it is now. `current` is kept when it names the same catalog.
    */
-  private adoptLinkedCatalog(url: string): void {
-    // A link waiting for the ready catalogs is dropped by the next page.
-    this.pendingLink = null;
+  private linkFor(url: string, current: PendingLink | null): PendingLink | null {
     const [path, query] = pathAndQuery(url);
     if (!LIST_ROUTE.test(path)) {
-      return;
+      return null;
     }
     const explicit = new URLSearchParams(query).get('provider')?.toUpperCase();
     if (!isCatalogProviderType(explicit)) {
-      return;
+      return null;
     }
-    const providers = this.providers();
-    if (!providers) {
-      // Not known yet whether it's ready: decided once the answer comes.
-      this.pendingLink = explicit;
-      return;
-    }
-    // Only a catalog that's ready replaces the one you chose: an unknown or
-    // broken one would leave Browse on the main catalog from then on.
-    if (
-      providers.available.some((option) => option.key === explicit) &&
-      this.stored() !== explicit
-    ) {
-      this.select(explicit);
-    }
+    return current?.key === explicit ? current : { key: explicit, after: this.requestSeq };
   }
 
   private providerForUrl(
@@ -155,10 +176,17 @@ export class CatalogBrowseService {
       return null;
     }
     const explicit = new URLSearchParams(query).get('provider')?.toUpperCase();
+    const list = LIST_ROUTE.test(path);
     if (isCatalogProviderType(explicit)) {
+      const providers = this.providers();
+      // A list page linked to a catalog that isn't ready gets its lists from
+      // the one Browse shows, as the server would answer: say so, not the link.
+      if (list && providers && !providers.available.some((option) => option.key === explicit)) {
+        return this.selected();
+      }
       return explicit;
     }
-    if (LIST_ROUTE.test(path)) {
+    if (list) {
       return this.selected();
     }
     if (DETAIL_ROUTE.test(path)) {
@@ -176,17 +204,27 @@ export class CatalogBrowseService {
    */
   ensureLoaded(): void {
     if (this.loading) {
+      // A link opened since this request was made needs a newer answer.
+      if (this.pendingLink && this.pendingLink.after >= this.requestSeq) {
+        this.askAgain = true;
+      }
       return;
     }
     this.loading = true;
+    this.askAgain = false;
+    const seq = ++this.requestSeq;
+    const done = () => {
+      this.loading = false;
+      if (this.askAgain) {
+        this.ensureLoaded();
+      }
+    };
     this.http.get<CatalogBrowseProviders>('/api/catalog/providers').subscribe({
       next: (providers) => {
-        this.loading = false;
-        this.useProviders(providers);
+        this.useProviders(providers, seq);
+        done();
       },
-      error: () => {
-        this.loading = false;
-      },
+      error: done,
     });
   }
 
@@ -196,8 +234,12 @@ export class CatalogBrowseService {
     if (loaded) {
       return of(loaded);
     }
-    this.providersRequest ??= this.http.get<CatalogBrowseProviders>('/api/catalog/providers').pipe(
-      tap((providers) => this.useProviders(providers)),
+    if (this.providersRequest) {
+      return this.providersRequest;
+    }
+    const seq = ++this.requestSeq;
+    this.providersRequest = this.http.get<CatalogBrowseProviders>('/api/catalog/providers').pipe(
+      tap((providers) => this.useProviders(providers, seq)),
       catchError(() => {
         this.providersRequest = null;
         return of(null);
@@ -212,16 +254,19 @@ export class CatalogBrowseService {
    * again: one remembered from an earlier visit that's no longer ready
    * gives way to the main one, for this page's requests and recent picks.
    */
-  private useProviders(providers: CatalogBrowseProviders): void {
+  private useProviders(providers: CatalogBrowseProviders, seq: number): void {
     this.providers.set(providers);
     const linked = this.pendingLink;
-    this.pendingLink = null;
-    if (
-      linked &&
-      providers.available.some((option) => option.key === linked) &&
-      this.stored() !== linked
-    ) {
-      this.select(linked);
+    // Only a catalog that's ready replaces the one you chose: an unknown or
+    // broken one would leave Browse on the main catalog from then on.
+    if (linked && seq > linked.after) {
+      this.pendingLink = null;
+      if (
+        providers.available.some((option) => option.key === linked.key) &&
+        this.stored() !== linked.key
+      ) {
+        this.select(linked.key);
+      }
     }
     if (!this.router.getCurrentNavigation()) {
       this.pageProvider.set(this.providerForUrl(this.router.url, this.pageProvider()));
