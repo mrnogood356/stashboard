@@ -89,6 +89,8 @@ export interface ThePornDbMovieDetails extends ThePornDbMovie {
   /** The movie's page at its studio. */
   url: string | null;
   backCoverUrl: string | null;
+  /** The movie's own page on ThePornDB, which only this movie has. */
+  pageUrl: string | null;
   /** A video file at the studio, when ThePornDB has one. */
   trailerUrl: string | null;
   tagNames: string[];
@@ -858,6 +860,7 @@ export class ThePornDbApi {
       description: text_(row.description),
       url: text_(row.url),
       backCoverUrl: text_(row.back_image),
+      pageUrl: tpdbMoviePage(text_(row.slug)),
       trailerUrl: httpUrl(row.trailer),
       tagNames: rows_(row.tags).flatMap((tag) => {
         const name = text_(tag.name);
@@ -1932,4 +1935,11 @@ function numberOf(value: unknown): number | null {
     return Number(value.trim());
   }
   return null;
+}
+
+/** A movie's page on ThePornDB, from its slug; null without a usable one. */
+function tpdbMoviePage(slug: string | null): string | null {
+  return slug && /^[a-z0-9][a-z0-9-]*$/i.test(slug)
+    ? `https://theporndb.net/movies/${slug}`
+    : null;
 }

@@ -417,9 +417,17 @@ export function isSureByName(candidate: MatchCandidateDto): boolean {
 export function pickSure(
   candidates: MatchCandidateDto[],
 ): MatchCandidateDto | null {
-  // Fingerprint matches all come from one source.
-  const exact = candidates.filter(
+  // The same video on several sources: the first source's (candidates come
+  // in source order, your main catalog first). Two on that one source is
+  // too close to call.
+  const firstExact = candidates.find(
     (candidate) => candidate.confidence === 'exact',
+  );
+  const exact = candidates.filter(
+    (candidate) =>
+      candidate.confidence === 'exact' &&
+      !!firstExact &&
+      sourceKeyOf(candidate) === sourceKeyOf(firstExact),
   );
   if (exact.length === 1) {
     return exact[0];
@@ -431,7 +439,9 @@ export function pickSure(
   const best = candidates[0];
   const next = candidates
     .slice(1)
-    .find((candidate) => candidate.source === best?.source);
+    .find(
+      (candidate) => !!best && sourceKeyOf(candidate) === sourceKeyOf(best),
+    );
   if (
     best?.confidence === 'strong' &&
     (!next || best.score - next.score >= 0.15)
@@ -481,6 +491,15 @@ export function isUnmatched(scene: StashOrganizerScene): boolean {
 export function lastFolderName(folder: string): string | null {
   const name = folder.split(/[\\/]/).filter(Boolean).pop();
   return name ?? null;
+}
+
+/**
+ * Which source a candidate came from, by the source's own key (see
+ * candidateId), not its name: two stash-boxes can share a name.
+ */
+export function sourceKeyOf(candidate: { id: string }): string {
+  const dash = candidate.id.indexOf('-');
+  return dash < 0 ? candidate.id : candidate.id.slice(0, dash);
 }
 
 export function candidateId(

@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { IndexingModule } from '../indexing/indexing.module';
+import { MoviesModule } from '../movies/movies.module';
 import { OrganizerModule } from '../organizer/organizer.module';
 import { StashModule } from '../providers/stash/stash.module';
 import {
@@ -9,7 +10,7 @@ import {
 import { AutomationService } from './automation.service';
 
 @Module({
-  imports: [StashModule, IndexingModule, OrganizerModule],
+  imports: [StashModule, IndexingModule, OrganizerModule, MoviesModule],
   controllers: [AutomationController, AutomationWebhookController],
   providers: [AutomationService],
   exports: [AutomationService],

@@ -1,3 +1,5 @@
+import { MovieGroupsService } from '../movies/movie-groups.service';
+import { hasMovieFile, readMovieFolder } from '../movies/movie-folder';
 import {
   Inject,
   Injectable,
@@ -114,6 +116,11 @@ export class AutomationService
   private foldersVisible: boolean | null = null;
   /** An import came in without a folder: only a full scan will find it. */
   private pendingFullScan = false;
+  /**
+   * New scenes Stash couldn't show to tell movie from scene, by Stash
+   * server (ids mean nothing on another); tried again next run.
+   */
+  private readonly unclassified = new Map<string, Set<string>>();
   private lastWaitingSignature: string | null = null;
   /** How often previews were asked for each scene, so a broken file isn't asked about forever. */
   private readonly previewTries = new Map<string, number>();
@@ -135,6 +142,10 @@ export class AutomationService
   @Optional()
   @Inject(ActivityService)
   private readonly activity?: ActivityService;
+
+  @Optional()
+  @Inject(MovieGroupsService)
+  private readonly movieGroups?: MovieGroupsService;
 
   async onApplicationBootstrap(): Promise<void> {
     await this.getSettings().catch((error: unknown) =>
@@ -568,7 +579,10 @@ export class AutomationService
         }
       }
 
-      if (newIds.length > 0 && settings.identifyNew) {
+      if (
+        (newIds.length > 0 || this.pendingFor(config).size > 0) &&
+        settings.identifyNew
+      ) {
         await this.record(
           reason,
           'RUNNING',
@@ -606,6 +620,8 @@ export class AutomationService
           steps.push(`rename skipped (${messageOf(error)})`);
         }
       }
+
+      steps.push(...(await this.groupMovies(config)));
 
       // Whisparr's imports can leave copies behind: tidy up after them.
       if (
@@ -662,6 +678,9 @@ export class AutomationService
     sceneIds: string[],
   ): Promise<string[]> {
     const steps: string[] = [];
+    // Scenes an earlier run couldn't look at come along again.
+    const pending = this.pendingFor(config);
+    sceneIds = [...new Set([...sceneIds, ...pending])];
     let left = sceneIds;
     if (this.organizer) {
       try {
@@ -678,11 +697,21 @@ export class AutomationService
           );
         }
         left = result.left;
+        // Named by the organizer: Stash showed them, so they're no longer
+        // waiting to be told apart from movies.
+        for (const id of sceneIds) {
+          if (!left.includes(id)) {
+            pending.delete(id);
+          }
+        }
       } catch (error) {
         this.logger.warn(`Matching new scenes failed: ${messageOf(error)}`);
         steps.push(`matching skipped (${messageOf(error)})`);
       }
     }
+    // Movies are left to their group (see MovieGroupsService): Stash's
+    // Identify would file a movie as whatever scene it resembles.
+    left = await this.withoutMovies(config, left);
     if (left.length === 0) {
       return steps.length ? steps : ['already identified'];
     }
@@ -763,6 +792,65 @@ export class AutomationService
     }
   }
 
+  /** The scenes without a file in the movie folder. */
+  private async withoutMovies(
+    config: StashAdapterBaseConfig,
+    sceneIds: string[],
+  ): Promise<string[]> {
+    const pending = this.pendingFor(config);
+    let folder: string | null;
+    try {
+      folder = await readMovieFolder(this.prisma);
+    } catch (error) {
+      // The settings couldn't be read: nothing can be told apart, so these
+      // wait for the next run, and the rest of this one goes on.
+      sceneIds.forEach((id) => pending.add(id));
+      this.logger.warn(
+        `Couldn't read the movie folder, so new scenes wait for the next run before Identify: ${messageOf(error)}`,
+      );
+      return [];
+    }
+    if (!folder) {
+      // No movie folder: every scene is a scene, and none waits any more.
+      sceneIds.forEach((id) => pending.delete(id));
+      return sceneIds;
+    }
+    const kept: string[] = [];
+    for (const id of sceneIds) {
+      // One that can't be looked at now waits for the next run (Run now
+      // included), rather than being sent to Identify unchecked or lost.
+      const scene = await this.stash.getOrganizerScene(config, id).then(
+        (found) => ({ found, failed: false }),
+        () => ({ found: null, failed: true }),
+      );
+      if (scene.failed) {
+        pending.add(id);
+        continue;
+      }
+      pending.delete(id);
+      if (scene.found && !hasMovieFile(scene.found, folder)) {
+        kept.push(id);
+      }
+    }
+    return kept;
+  }
+
+  /** Movies downloaded since the last run, each put in its Stash group. */
+  private async groupMovies(config: StashAdapterBaseConfig): Promise<string[]> {
+    if (!this.movieGroups) {
+      return [];
+    }
+    const result = await this.movieGroups.groupNewMovies(config);
+    return [
+      ...(result.grouped.length > 0
+        ? [
+            `put ${result.grouped.length} ${result.grouped.length === 1 ? 'movie' : 'movies'} in a Stash group`,
+          ]
+        : []),
+      ...(result.problem ? [`movie groups: ${result.problem}`] : []),
+    ];
+  }
+
   /** The latest scenes in Stash without a hover preview, less these and those asked about enough. */
   private async recentWithoutPreviews(
     config: StashAdapterBaseConfig,
@@ -784,6 +872,16 @@ export class AutomationService
   }
 
   /** Attempts are counted per Stash, so a different one starts afresh. */
+  /** The scenes waiting to be told apart from movies on this Stash. */
+  private pendingFor(config: StashAdapterBaseConfig): Set<string> {
+    let pending = this.unclassified.get(config.baseUrl);
+    if (!pending) {
+      pending = new Set();
+      this.unclassified.set(config.baseUrl, pending);
+    }
+    return pending;
+  }
+
   private previewTryKey(config: StashAdapterBaseConfig, id: string): string {
     return `${config.baseUrl}|${id}`;
   }

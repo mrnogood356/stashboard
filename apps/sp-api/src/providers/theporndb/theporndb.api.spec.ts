@@ -722,6 +722,7 @@ describe('ThePornDB catalog (REST)', () => {
           type: 'Movie',
           back_image: 'https://movieassets.example.com/back.jpg',
           trailer: 'https://cdn.example.com/trailer.mp4',
+          slug: 'studio-a-long-movie',
         }),
       });
 
@@ -732,6 +733,7 @@ describe('ThePornDB catalog (REST)', () => {
       description: 'A scene.',
       url: 'https://www.tabooheat.com/en/video/1',
       backCoverUrl: 'https://movieassets.example.com/back.jpg',
+      pageUrl: 'https://theporndb.net/movies/studio-a-long-movie',
       trailerUrl: 'https://cdn.example.com/trailer.mp4',
       tagNames: ['All Sex', 'Pegging'],
       tags: [

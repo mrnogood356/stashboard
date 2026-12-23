@@ -57,6 +57,8 @@ describe('WhisparrHandoffService', () => {
   let indexing: Record<string, jest.Mock>;
   let service: WhisparrHandoffService;
 
+  let prisma: Record<string, unknown>;
+
   beforeEach(() => {
     whisparr = {
       // Missing before the import, there after it.
@@ -117,7 +119,9 @@ describe('WhisparrHandoffService', () => {
     indexing = {
       requestImmediateRefresh: jest.fn().mockResolvedValue(undefined),
     };
-    const prisma = {
+    prisma = {
+      requestSettings: { findUnique: jest.fn().mockResolvedValue(null) },
+      organizerSettings: { findUnique: jest.fn().mockResolvedValue(null) },
       sceneIndex: {
         count: jest.fn().mockResolvedValue(5001),
         findMany: jest
@@ -368,6 +372,28 @@ describe('WhisparrHandoffService', () => {
       'not-in-whisparr': 1,
       'not-catalog': 1,
     });
+    expect(whisparr.startManualImport).not.toHaveBeenCalled();
+  });
+
+  it('never hands a movie in the movie folder to Whisparr as a scene', async () => {
+    prisma.requestSettings = {
+      findUnique: jest
+        .fn()
+        .mockResolvedValue({ movieRootFolderPath: '/data/movies' }),
+    };
+    const result = await service.send(
+      { baseUrl: 'http://stash' },
+      [
+        scene({
+          files: [
+            { ...scene().files[0], path: '/data/movies/Film (2026)/film.mp4' },
+          ],
+        }),
+      ],
+      settings,
+    );
+    expect(result.skipped).toEqual({ movie: 1 });
+    expect(whisparr.findMovieByStashId).not.toHaveBeenCalled();
     expect(whisparr.startManualImport).not.toHaveBeenCalled();
   });
 
@@ -852,6 +878,9 @@ describe('WhisparrHandoffService', () => {
     );
     expect(mapPath('/database/x.mp4', '/data', '/m')).toBe('/database/x.mp4');
     expect(mapPath('/data/a.mp4', '', '')).toBe('/data/a.mp4');
+    // A mapping whose source is the root: every absolute path is under it.
+    expect(mapPath('/movies/a.mp4', '/', '/data')).toBe('/data/movies/a.mp4');
+    expect(mapPath('relative/a.mp4', '/', '/data')).toBe('relative/a.mp4');
     expect(mapPath('/data/a/b.mp4', '/data', 'D:\\media')).toBe(
       'D:\\media\\a\\b.mp4',
     );

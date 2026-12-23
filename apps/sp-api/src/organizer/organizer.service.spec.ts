@@ -178,6 +178,7 @@ describe('OrganizerService', () => {
       lastRunMessage: null,
     };
     prisma = {
+      requestSettings: { findUnique: jest.fn().mockResolvedValue(null) },
       organizerSettings: {
         findUnique: jest.fn(() => Promise.resolve(settings)),
         create: jest.fn(),
@@ -1098,6 +1099,128 @@ describe('OrganizerService', () => {
           { endpoint: 'https://theporndb.net/graphql', stashId: 'tp-9' },
         ],
       }),
+    );
+  });
+
+  it('asks every source for the fingerprint at once, and saves StashDB’s when it has the scene too', async () => {
+    settings.tpdbApiKey = 'tpdb-key';
+    stash.listStashBoxes.mockResolvedValue([
+      { name: 'StashDB', endpoint: 'https://stashdb.org/graphql', apiKey: 'k' },
+      { name: 'FansDB', endpoint: 'https://fansdb.cc/graphql', apiKey: 'f' },
+    ]);
+    stashdb.findScenesByFingerprints.mockImplementation(
+      (api: { baseUrl: string }) =>
+        Promise.resolve(
+          api.baseUrl.includes('theporndb')
+            ? [[{ ...remote, id: 'tp-9' }]]
+            : api.baseUrl.includes('fansdb')
+              ? [[]]
+              : [[remote]],
+        ),
+    );
+
+    const [result] = await service.lookup(['7']);
+    expect(stashdb.findScenesByFingerprints).toHaveBeenCalledTimes(3);
+    expect(result.candidates.map((candidate) => candidate.source)).toEqual([
+      'StashDB',
+      'ThePornDB',
+    ]);
+    // A fingerprint match: names aren't looked up.
+    expect(stashdb.searchScenesByText).not.toHaveBeenCalled();
+
+    // On its own, the StashDB match is the one saved.
+    const identified = await service.identifyNewScenes(['7']);
+    expect(identified.matched).toEqual(['7']);
+    expect(stash.applySceneMatch).toHaveBeenCalledWith(
+      expect.anything(),
+      '7',
+      expect.objectContaining({
+        stashIds: [
+          { endpoint: 'https://stashdb.org/graphql', stashId: 'remote-1' },
+        ],
+      }),
+    );
+  });
+
+  it('looks names up on every source, StashDB first among equally sure matches', async () => {
+    settings.tpdbApiKey = 'tpdb-key';
+    stashdb.findScenesByFingerprints.mockResolvedValue([[]]);
+    stashdb.searchScenesByText.mockImplementation((api: { baseUrl: string }) =>
+      Promise.resolve(
+        api.baseUrl.includes('theporndb')
+          ? [{ ...remote, id: 'tp-9' }]
+          : // A little off on length: still a strong match, scored lower.
+            [{ ...remote, duration: 1830 }],
+      ),
+    );
+
+    const [result] = await service.lookup(['7']);
+    const searched = stashdb.searchScenesByText.mock.calls.map(
+      ([api]) => (api as { baseUrl: string }).baseUrl,
+    );
+    expect(searched).toEqual(
+      expect.arrayContaining([
+        'https://stashdb.org',
+        'https://theporndb.net/graphql',
+      ]),
+    );
+    expect(result.candidates[0].confidence).toBe(
+      result.candidates[1].confidence,
+    );
+    expect(result.candidates[0].score).toBeLessThan(result.candidates[1].score);
+    expect(result.candidates.map((candidate) => candidate.source)).toEqual([
+      'StashDB',
+      'ThePornDB',
+    ]);
+  });
+
+  it('lists a scene found by both its fingerprint and its name once', async () => {
+    // A little off on length: a likely fingerprint match, so names are looked up too.
+    const longer = { ...remote, duration: 1830 };
+    stashdb.findScenesByFingerprints.mockResolvedValue([[longer]]);
+    stashdb.searchScenesByText.mockResolvedValue([longer]);
+
+    const [result] = await service.lookup(['7']);
+
+    const ids = result.candidates.map((candidate) => candidate.id);
+    expect(ids).toEqual([...new Set(ids)]);
+    const [only] = result.candidates;
+    expect(only.reasons).toEqual(
+      expect.arrayContaining(['Same video fingerprint']),
+    );
+  });
+
+  it('saves the details it showed when the name result is the one kept', async () => {
+    // The fingerprint finds it a little off on length (likely); the name
+    // search, answering a moment later, has a newer title (strong).
+    const byPrint = { ...remote, duration: 1830, title: 'Old Title' };
+    stashdb.findScenesByFingerprints.mockResolvedValue([[byPrint]]);
+    stashdb.searchScenesByText.mockResolvedValue([remote]);
+
+    const [result] = await service.lookup(['7']);
+    const [shown] = result.candidates;
+    expect(shown.confidence).toBe('strong');
+    expect(shown.title).toBe('Summer Afternoon');
+
+    await service.apply('7', shown.id);
+    expect(stash.applySceneMatch).toHaveBeenCalledWith(
+      expect.anything(),
+      '7',
+      expect.objectContaining({ title: 'Summer Afternoon' }),
+    );
+  });
+
+  it('matches against ThePornDB set up in Integrations, without a key in Match scenes', async () => {
+    catalog.getProvider = jest.fn().mockResolvedValue({
+      baseUrl: 'https://api.theporndb.net',
+      apiKey: 'from-integrations',
+    });
+    stashdb.findScenesByFingerprints.mockResolvedValue([[]]);
+    await service.lookup(['7']);
+    expect(stashdb.findScenesByFingerprints).toHaveBeenCalledWith(
+      { baseUrl: 'https://theporndb.net/graphql', apiKey: 'from-integrations' },
+      expect.anything(),
+      false,
     );
   });
 
@@ -2113,6 +2236,51 @@ describe('OrganizerService', () => {
     const preview = await service.renamePreview();
     expect(preview.counts.whisparr).toBe(1);
     expect(preview.counts.ready).toBe(0);
+  });
+
+  it('never renames a movie in the movie folder, even with “Leave Whisparr’s files alone” off', async () => {
+    settings.skipWhisparrFiles = false;
+    prisma.requestSettings.findUnique.mockResolvedValue({
+      movieRootFolderPath: '/data/movies',
+    });
+    stash.findOrganizerScenes.mockResolvedValue({
+      total: 1,
+      items: [
+        localScene({
+          title: 'T',
+          studio: { id: 's', name: 'S' },
+          stashIds: [{ endpoint: 'e', stashId: 'x' }],
+          files: [
+            { ...localScene().files[0], path: '/data/movies/Film/film.mp4' },
+          ],
+        }),
+      ],
+    });
+    const preview = await service.renamePreview();
+    expect(preview.counts.whisparr).toBe(1);
+    expect(preview.counts.ready).toBe(0);
+  });
+
+  it('renames a file in a folder whose name only differs in case from the movie folder', async () => {
+    settings.skipWhisparrFiles = false;
+    prisma.requestSettings.findUnique.mockResolvedValue({
+      movieRootFolderPath: '/data/movies',
+    });
+    stash.findOrganizerScenes.mockResolvedValue({
+      total: 1,
+      items: [
+        localScene({
+          title: 'T',
+          studio: { id: 's', name: 'S' },
+          stashIds: [{ endpoint: 'e', stashId: 'x' }],
+          files: [
+            { ...localScene().files[0], path: '/data/Movies/Film/film.mp4' },
+          ],
+        }),
+      ],
+    });
+    const preview = await service.renamePreview();
+    expect(preview.counts.whisparr).toBe(0);
   });
 
   it('trusts Whisparr’s own answer over an index that’s a sync behind, and the index when Whisparr isn’t set up', async () => {
@@ -3345,6 +3513,45 @@ describe('OrganizerService', () => {
     expect(() => service.cleanEmptyFoldersNow()).toThrow(/already busy/);
   });
 
+  it('leaves a movie in the movie folder unmatched, even when Whisparr or a fingerprint points at a scene', async () => {
+    prisma.requestSettings.findUnique.mockResolvedValue({
+      movieRootFolderPath: '/data/movies/',
+    });
+    const movie = localScene({
+      files: [
+        {
+          ...localScene().files[0],
+          path: '/data/movies/Deep Desires (2026)/Deep Desires (2026).mp4',
+        },
+      ],
+    });
+    stash.getOrganizerScene.mockResolvedValue(movie);
+    handoff.filesAsStashSees = jest.fn().mockResolvedValue([
+      {
+        stashId: 'some-scene',
+        filePath: movie.files[0].path,
+        folder: '/data/movies/Deep Desires (2026)',
+      },
+    ]);
+    stashdb.getMatchScenesById = jest
+      .fn()
+      .mockResolvedValue(
+        new Map([['some-scene', { ...remote, id: 'some-scene' }]]),
+      );
+
+    const result = await service.identifyNewScenes(['7'], { trustNames: true });
+
+    expect(result).toEqual({
+      linked: [],
+      matched: [],
+      proposed: [],
+      byName: [],
+      left: ['7'],
+    });
+    expect(stash.applySceneMatch).not.toHaveBeenCalled();
+    expect(stashdb.getMatchScenesById).not.toHaveBeenCalled();
+  });
+
   it('links a scene Whisparr imported straight to the StashDB scene it was downloaded for', async () => {
     const scenes: Record<string, StashOrganizerScene> = {
       '7': localScene(),
@@ -3678,6 +3885,47 @@ describe('OrganizerService', () => {
       .mockResolvedValue(new Map([['sdb-a', { ...remote, id: 'sdb-a' }]]));
 
     await expect(service.linkWaitingScenes(['sdb-a'])).resolves.toEqual(['22']);
+  });
+
+  it('never links a movie found by name for a waiting scene', async () => {
+    prisma.requestSettings.findUnique.mockResolvedValue({
+      movieRootFolderPath: '/data/movies',
+    });
+    const movie = localScene({
+      id: '23',
+      files: [
+        {
+          ...localScene().files[0],
+          id: 'f23',
+          path: '/data/movies/Film/a.mp4',
+        },
+      ],
+    });
+    handoff.filesAsStashSees = jest
+      .fn()
+      .mockResolvedValue([
+        { stashId: 'sdb-a', filePath: '/data/scenes/A/a.mp4', folder: null },
+      ]);
+    stash.findOrganizerScenes.mockImplementation(
+      (
+        _config,
+        options: {
+          sceneFilter: { path?: { value: string; modifier: string } };
+        },
+      ) =>
+        Promise.resolve(
+          options.sceneFilter.path?.modifier === 'INCLUDES' &&
+            options.sceneFilter.path.value === 'a.mp4'
+            ? { total: 1, items: [movie] }
+            : { total: 0, items: [] },
+        ),
+    );
+    stashdb.getMatchScenesById = jest
+      .fn()
+      .mockResolvedValue(new Map([['sdb-a', { ...remote, id: 'sdb-a' }]]));
+
+    await expect(service.linkWaitingScenes(['sdb-a'])).resolves.toEqual([]);
+    expect(stash.applySceneMatch).not.toHaveBeenCalled();
   });
 
   it('says why each scene is still waiting for import', async () => {
@@ -4204,7 +4452,7 @@ describe('planRename', () => {
 
 describe('pickSure', () => {
   const base: MatchCandidateDto = {
-    id: 'a',
+    id: 's0-a',
     title: null,
     date: null,
     studio: null,
@@ -4225,11 +4473,17 @@ describe('pickSure', () => {
   };
 
   it('takes a single fingerprint match', () => {
-    expect(pickSure([base])?.id).toBe('a');
+    expect(pickSure([base])?.id).toBe('s0-a');
   });
 
   it('won’t guess between two fingerprint matches', () => {
-    expect(pickSure([base, { ...base, id: 'b' }])).toBeNull();
+    expect(pickSure([base, { ...base, id: 's0-b' }])).toBeNull();
+  });
+
+  it('takes the first source’s fingerprint match when another source has the scene too', () => {
+    expect(
+      pickSure([base, { ...base, id: 's2-b', source: 'ThePornDB' }])?.id,
+    ).toBe('s0-a');
   });
 
   it('takes a strong name match only when it is well ahead', () => {
@@ -4237,15 +4491,25 @@ describe('pickSure', () => {
     expect(
       pickSure([
         strong,
-        { ...base, id: 'b', confidence: 'likely' as const, score: 0.5 },
+        { ...base, id: 's0-b', confidence: 'likely' as const, score: 0.5 },
       ])?.id,
-    ).toBe('a');
+    ).toBe('s0-a');
     expect(
       pickSure([
         strong,
-        { ...base, id: 'b', confidence: 'strong' as const, score: 0.8 },
+        { ...base, id: 's0-b', confidence: 'strong' as const, score: 0.8 },
       ]),
     ).toBeNull();
+  });
+
+  it('tells sources apart by their key, not their name', () => {
+    // Two stash-boxes both called "Catalog": the first one's match wins.
+    expect(
+      pickSure([
+        { ...base, source: 'Catalog' },
+        { ...base, id: 's1-b', source: 'Catalog' },
+      ])?.id,
+    ).toBe('s0-a');
   });
 
   it('ignores the same scene found on another site', () => {
@@ -4253,8 +4517,8 @@ describe('pickSure', () => {
     expect(
       pickSure([
         strong,
-        { ...strong, id: 'b', source: 'ThePornDB', score: 0.84 },
+        { ...strong, id: 's2-b', source: 'ThePornDB', score: 0.84 },
       ])?.id,
-    ).toBe('a');
+    ).toBe('s0-a');
   });
 });

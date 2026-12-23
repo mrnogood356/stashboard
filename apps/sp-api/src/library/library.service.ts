@@ -1,4 +1,4 @@
-import { mapPath } from '../organizer/whisparr-handoff.service';
+import { readMovieFolder } from '../movies/movie-folder';
 import type { LibraryKind } from './dto/library-scenes-query.dto';
 import type { LibraryPerformersDto } from './dto/library-performers.dto';
 import { stashMediaUrl } from '../media/media-url.util';
@@ -45,7 +45,7 @@ export class LibraryService {
     resolution?: LibraryResolution,
     kind?: LibraryKind,
   ): Promise<LibraryScenesFeedDto> {
-    const movieFolder = kind ? await this.movieFolder() : undefined;
+    const movieFolder = kind ? await readMovieFolder(this.prisma) : undefined;
     if (kind === 'MOVIES' && !movieFolder) {
       // No movie folder chosen: no file can be told to be a movie.
       return {
@@ -80,27 +80,6 @@ export class LibraryService {
       },
     );
     return kind ? { ...feed, movieFolder: movieFolder ?? null } : feed;
-  }
-
-  /**
-   * The movie folder chosen in Settings → Integrations → Whisparr, as Stash
-   * sees it: Whisparr's path turned into Stash's with the folder mapping in
-   * Settings → Automation (as renames and scans do).
-   */
-  private async movieFolder(): Promise<string | null> {
-    const [requests, organizer] = await Promise.all([
-      this.prisma.requestSettings.findUnique({ where: { key: 'GLOBAL' } }),
-      this.prisma.organizerSettings.findUnique({ where: { key: 'GLOBAL' } }),
-    ]);
-    const folder = requests?.movieRootFolderPath?.trim();
-    if (!folder) {
-      return null;
-    }
-    return (
-      mapPath(folder, organizer?.whisparrPathTo, organizer?.whisparrPathFrom)
-        // Shown as a folder, without the separator it may end with.
-        .replace(/(.)[\\/]+$/, '$1')
-    );
   }
 
   async getScenesPreview(
