@@ -2,7 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { Component } from '@angular/core';
-import { Router, provideRouter } from '@angular/router';
+import { NavigationStart, Router, provideRouter } from '@angular/router';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CatalogBrowseService, type CatalogBrowseProviders } from './catalog-browse.service';
 
@@ -220,6 +220,41 @@ describe('CatalogBrowseService', () => {
         .expectOne('/api/catalog/providers')
         .flush(withThePornDb);
       expect(fresh.selected()).toBe('THEPORNDB');
+    } finally {
+      localStorage.clear();
+    }
+  });
+
+  it('drops a waiting link as soon as you leave its page, even if the answer comes mid-way', async () => {
+    localStorage.setItem('stashboard.browseProvider', 'THEPORNDB');
+    @Component({ template: '' })
+    class Blank {}
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([
+          { path: 'scenes', component: Blank },
+          { path: 'home', component: Blank },
+        ]),
+      ],
+    });
+    const browse = TestBed.inject(CatalogBrowseService);
+    const router = TestBed.inject(Router);
+    const http = TestBed.inject(HttpTestingController);
+    try {
+      await router.navigateByUrl('/scenes?provider=STASHDB');
+      browse.ensureLoaded();
+      const request = http.expectOne('/api/catalog/providers');
+      // The answer arrives after leaving starts, before the next page ends.
+      const answered = router.events.subscribe((event) => {
+        if (event instanceof NavigationStart) {
+          request.flush(withThePornDb);
+        }
+      });
+      await router.navigateByUrl('/home');
+      answered.unsubscribe();
+      expect(browse.selected()).toBe('THEPORNDB');
     } finally {
       localStorage.clear();
     }

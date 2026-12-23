@@ -87,6 +87,8 @@ export class CatalogBrowseService {
       )
       .subscribe((event) => {
         if (event instanceof NavigationStart) {
+          // Leaving the page: its link, still waiting, no longer counts.
+          this.pendingLink = null;
           previousPage = this.pageProvider();
           this.pageProvider.set(this.providerForUrl(event.url, previousPage));
         } else {
