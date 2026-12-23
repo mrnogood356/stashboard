@@ -132,6 +132,18 @@ export interface WhisparrMovieSummary {
   date?: string | null;
 }
 
+/** A full movie in Whisparr (whisparr-next), added from ThePornDB. */
+export interface WhisparrFullMovie {
+  id: number;
+  /** ThePornDB's UUID, lowercase. */
+  tpdbId: string;
+  title: string;
+  /** The movie's folder, as Whisparr sees it. */
+  path: string | null;
+  /** Its file, as Whisparr sees it; null until it's downloaded. */
+  filePath: string | null;
+}
+
 /** A scene on Whisparr's calendar: one it has, with a release date in the range asked. */
 export interface WhisparrCalendarScene {
   movieId: number;
@@ -988,6 +1000,42 @@ export class WhisparrAdapter {
           raw: quality,
         },
       ];
+    });
+  }
+
+  /**
+   * Whisparr's full movies (whisparr-next) that have a file, with their
+   * ThePornDB UUID: what Stash groups are made from.
+   */
+  async listFullMovies(
+    config: WhisparrAdapterBaseConfig,
+  ): Promise<WhisparrFullMovie[]> {
+    return this.trackRuntimeHealth(async () => {
+      const parsed = new URL(config.baseUrl);
+      parsed.pathname = `${parsed.pathname.replace(/\/+$/, '')}/api/v3/movie`;
+      parsed.search = '';
+      const payload = await this.fetchJsonPayload(parsed.toString(), config, {
+        timeoutMs: 180_000,
+      });
+      return (Array.isArray(payload) ? payload : []).flatMap((entry) => {
+        const row = entry as Record<string, unknown> | null;
+        const id = this.readNumber(row?.id);
+        const tpdbId = tpdbMovieIdOf(row);
+        if (!row || id === null || !isFullMovie(row) || !tpdbId) {
+          return [];
+        }
+        const movieFile = row.movieFile as
+          Record<string, unknown> | null | undefined;
+        return [
+          {
+            id,
+            tpdbId,
+            title: this.readString(row.title) ?? `Movie ${id}`,
+            path: this.readString(row.path),
+            filePath: this.readString(movieFile?.path),
+          },
+        ];
+      });
     });
   }
 

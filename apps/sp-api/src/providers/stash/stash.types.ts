@@ -523,6 +523,30 @@ export interface StashOrganizerScene {
   createdAt?: string | null;
 }
 
+/** A movie, made as a Stash group. */
+export interface StashGroupInput {
+  name: string;
+  /** YYYY-MM-DD. */
+  date: string | null;
+  /** Seconds. */
+  duration: number | null;
+  studioId: string | null;
+  synopsis: string | null;
+  urls: string[];
+  frontImageUrl: string | null;
+  backImageUrl: string | null;
+}
+
+/** A movie's details for its scene, saved only when the scene has no title. */
+export interface StashGroupSceneDetails {
+  title: string;
+  date: string | null;
+  studioId: string | null;
+  details: string | null;
+  urls: string[];
+  coverImageUrl: string | null;
+}
+
 export interface StashSceneMatchInput {
   title: string | null;
   code: string | null;
