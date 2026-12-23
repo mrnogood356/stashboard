@@ -207,6 +207,72 @@ describe('movie folders', () => {
     ).toEqual([]);
   });
 
+  it('never counts a folder the mapping turns into a drive', () => {
+    expect(
+      movieFoldersFrom(
+        {
+          movieFolders: ['/remote/A', '/remote/B'],
+          sceneFolders: [],
+          rootFolders: ['/remote'],
+        },
+        (path) =>
+          path === '/remote/A' ? 'C:' : path.replace('/remote', 'C:\\Movies'),
+      ),
+    ).toEqual(['C:\\Movies/B']);
+  });
+
+  it('checks roots and scenes again once mapped', () => {
+    // Whisparr's /remote/A maps to Stash's /stash, the root its scenes are in.
+    const toStash = (path: string) =>
+      path.startsWith('/remote/A') ? path.replace('/remote/A', '/stash') : path;
+    expect(
+      movieFoldersFrom(
+        {
+          movieFolders: ['/remote/A'],
+          sceneFolders: ['/stash/B'],
+          rootFolders: ['/remote', '/stash'],
+        },
+        toStash,
+      ),
+    ).toEqual([]);
+    expect(
+      movieFoldersFrom(
+        {
+          movieFolders: ['/remote/A'],
+          sceneFolders: ['/elsewhere/A/B'],
+          rootFolders: ['/remote'],
+        },
+        (path) => path.replace('/elsewhere/A', '/remote/A'),
+      ),
+    ).toEqual([]);
+  });
+
+  it('asks Whisparr itself on a fresh look, and keeps that answer for the next', async () => {
+    const { service, whisparr } = setup();
+    let answer: (value: unknown) => void = () => undefined;
+    whisparr.listItemFolders.mockImplementationOnce(
+      () => new Promise((resolve) => (answer = resolve)),
+    );
+    // A look already on its way, from before a new import.
+    const early = service.folders();
+    await new Promise((resolve) => setImmediate(resolve));
+    whisparr.listItemFolders.mockResolvedValueOnce({
+      movieFolders: [
+        '/data/stash content/movies/Deep Anal Desires (2026)',
+        '/data/stash content/movies/New (2026)',
+      ],
+      sceneFolders: [],
+    });
+    const fresh = await service.folders({ fresh: true });
+    expect(fresh).toHaveLength(2);
+    expect(whisparr.listItemFolders).toHaveBeenCalledTimes(2);
+    // The older read ends last; it doesn't put its answer back.
+    answer({ movieFolders: [], sceneFolders: [] });
+    await early;
+    await expect(service.folders()).resolves.toEqual(fresh);
+    expect(whisparr.listItemFolders).toHaveBeenCalledTimes(2);
+  });
+
   it('throws when the settings can’t be read, rather than taking movies for scenes', async () => {
     const { service, prisma } = setup();
     prisma.integrationConfig.findUnique.mockRejectedValue(new Error('db down'));

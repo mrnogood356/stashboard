@@ -38,13 +38,18 @@ export class MovieFolderService {
     baseUrl: string;
     at: number;
     generation: number;
+    /** Which read it came from (see reads). */
+    order: number;
     folders: WhisparrFolders;
   } | null = null;
   private reading: {
     baseUrl: string;
     generation: number;
+    order: number;
     result: Promise<WhisparrFolders>;
   } | null = null;
+  /** Reads started so far, numbering each in turn. */
+  private reads = 0;
   /** Moved on by forget(): an answer asked for before then is out of date. */
   private generation = 0;
   /** Used by tests to move time along. */
@@ -76,6 +81,11 @@ export class MovieFolderService {
     );
   }
 
+  /** Whisparr is set up, enabled and tested: it's where movies come from. */
+  async whisparrReady(): Promise<boolean> {
+    return (await this.whisparrConfig()) !== null;
+  }
+
   /**
    * Marks the folders read as out of date, so the next look asks Whisparr
    * (a movie was added). They stay the fallback for when it can't be asked.
@@ -97,7 +107,10 @@ export class MovieFolderService {
     ) {
       return known.folders;
     }
+    // A fresh look asks Whisparr itself: a read already on its way may have
+    // started before a new import.
     if (
+      fresh ||
       this.reading?.baseUrl !== config.baseUrl ||
       this.reading.generation !== this.generation
     ) {
@@ -109,6 +122,7 @@ export class MovieFolderService {
       this.reading = {
         baseUrl: config.baseUrl,
         generation: this.generation,
+        order: ++this.reads,
         result,
       };
     }
@@ -116,12 +130,17 @@ export class MovieFolderService {
     try {
       const folders = await reading.result;
       // An answer asked for before forget() is used, but not kept: the next
-      // look asks again.
-      if (reading.generation === this.generation) {
+      // look asks again. Nor is one that started before the answer kept:
+      // it would put an older answer back.
+      if (
+        reading.generation === this.generation &&
+        reading.order >= (this.known?.order ?? 0)
+      ) {
         this.known = {
           baseUrl: config.baseUrl,
           at: this.now(),
           generation: reading.generation,
+          order: reading.order,
           folders,
         };
       }
@@ -185,6 +204,10 @@ export function movieFoldersFrom(
       !roots.some((root) => sameOrInside(root, folder)) &&
       !whisparr.sceneFolders.some((scene) => sameOrInside(scene, folder)),
   );
+  // Checked again as Stash sees them: a mapping can turn a movie's folder
+  // into a root folder, or one that holds a scene's.
+  const stashRoots = roots.map(toStash);
+  const stashScenes = whisparr.sceneFolders.map(toStash);
   return [
     ...new Set(
       folders
@@ -194,11 +217,22 @@ export function movieFoldersFrom(
             .trim()
             .replace(/(.)[\\/]+$/, '$1'),
         )
-        // A mapping can turn a folder into nothing, or the whole disk: such
-        // a folder would hold every file, so it never counts.
-        .filter((folder) => !/^[\\/]*$/.test(folder)),
+        .filter(
+          (folder) =>
+            !isWholeDisk(folder) &&
+            !stashRoots.some((root) => sameOrInside(root, folder)) &&
+            !stashScenes.some((scene) => sameOrInside(scene, folder)),
+        ),
     ),
   ];
+}
+
+/**
+ * True for a folder that holds every file: nothing, "/" or a drive ("C:",
+ * "C:\\"). A mapping can turn a movie's folder into one.
+ */
+function isWholeDisk(folder: string): boolean {
+  return /^([A-Za-z]:)?[\\/]*$/.test(folder.trim());
 }
 
 /**

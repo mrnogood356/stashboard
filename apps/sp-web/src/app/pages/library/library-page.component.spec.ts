@@ -256,6 +256,20 @@ describe('LibraryPageComponent', () => {
       'No movie folders in Whisparr yet',
     );
     expect(root.querySelector('[data-testid="library-empty-state"]')).toBeNull();
+    expect(root.querySelector('[data-testid="library-no-whisparr"]')).toBeNull();
+  });
+
+  it('says to set up Whisparr when it isn’t, instead of asking for a movie', async () => {
+    const { fixture } = await renderPage({
+      initialQueryParams: { kind: 'movies' },
+      feedResponse: buildFeedResponse([], { movieFolder: null, whisparrReady: false }),
+    });
+    const root = fixture.nativeElement as HTMLElement;
+
+    expect(root.querySelector('[data-testid="library-no-whisparr"]')?.textContent).toContain(
+      'Set up Whisparr',
+    );
+    expect(root.querySelector('[data-testid="library-no-movie-folder"]')).toBeNull();
   });
 
   it('picks scenes and deletes them only after a second tap', async () => {

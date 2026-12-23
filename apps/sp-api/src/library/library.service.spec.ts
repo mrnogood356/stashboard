@@ -61,6 +61,7 @@ describe('LibraryService', () => {
   const syncStateFindUniqueMock = jest.fn();
   const queryRawMock = jest.fn();
   const movieFoldersMock = jest.fn();
+  const whisparrReadyMock = jest.fn();
 
   const prismaService = {
     librarySceneIndex: {
@@ -78,9 +79,13 @@ describe('LibraryService', () => {
     service = new LibraryService(
       prismaService,
       new LibrarySceneQueryService(prismaService),
-      { folders: movieFoldersMock } as unknown as MovieFolderService,
+      {
+        folders: movieFoldersMock,
+        whisparrReady: whisparrReadyMock,
+      } as unknown as MovieFolderService,
     );
     movieFoldersMock.mockResolvedValue([]);
+    whisparrReadyMock.mockResolvedValue(true);
     librarySceneIndexFindManyMock.mockResolvedValue([buildLibraryRow()]);
     librarySceneIndexCountMock.mockResolvedValue(3);
     // The last library sync began at midnight and took a minute.
@@ -365,8 +370,19 @@ describe('LibraryService', () => {
       movieFoldersMock.mockResolvedValue([]);
 
       const movies = await feed('MOVIES');
-      expect(movies).toMatchObject({ total: 0, items: [], movieFolder: null });
+      expect(movies).toMatchObject({
+        total: 0,
+        items: [],
+        movieFolder: null,
+        whisparrReady: true,
+      });
       expect(librarySceneIndexFindManyMock).not.toHaveBeenCalled();
+
+      // Without Whisparr set up, Movies says so.
+      whisparrReadyMock.mockResolvedValue(false);
+      await expect(feed('MOVIES')).resolves.toMatchObject({
+        whisparrReady: false,
+      });
 
       const scenes = await feed('SCENES');
       expect(scenes.movieFolder).toBeNull();

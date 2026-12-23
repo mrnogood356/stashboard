@@ -48,7 +48,7 @@ export class LibraryService {
   ): Promise<LibraryScenesFeedDto> {
     const movieFolders = kind ? await this.movieFolder.folders() : [];
     if (kind === 'MOVIES' && movieFolders.length === 0) {
-      // Whisparr has no movies (or isn't set up): no file is a movie.
+      // Whisparr has no movie folders (or isn't set up): no file is a movie.
       return {
         total: 0,
         page,
@@ -57,6 +57,7 @@ export class LibraryService {
         latestSyncAt: null,
         items: [],
         movieFolder: null,
+        whisparrReady: await this.movieFolder.whisparrReady(),
       };
     }
     const feed = await this.librarySceneQueryService.getScenesFeed(

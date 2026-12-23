@@ -334,6 +334,8 @@ export class LibraryPageComponent implements OnInit, AfterViewInit, OnDestroy {
   protected readonly kind = signal<LibraryKind>('SCENES');
   /** Where Whisparr's movies are, as Stash sees it; null when Whisparr has none. */
   protected readonly movieFolder = signal<string | null | undefined>(undefined);
+  /** False when Movies is empty because Whisparr isn't set up at all. */
+  protected readonly whisparrReady = signal(true);
   protected readonly resolutionChoices: FilterOption[] = LIBRARY_RESOLUTION_CHOICES;
   protected readonly resolutionValue = computed(
     () =>
@@ -717,7 +719,7 @@ export class LibraryPageComponent implements OnInit, AfterViewInit, OnDestroy {
 
   protected emptyStateMessage(): string {
     if (this.kind() === 'MOVIES' && !this.hasNarrowingFilters()) {
-      return 'Stash has none of Whisparr’s movies yet. Once Whisparr downloads a movie and Stash scans it, it shows here.';
+      return 'No movies found here yet. A movie shows here once Whisparr downloads it into a folder of its own and Stash scans it; one kept straight in a root folder never does.';
     }
     if (this.hasNarrowingFilters()) {
       return 'Clear or adjust the current filters to bring local scenes back into view. If you just imported something, Stash or indexing may still be catching up.';
@@ -998,6 +1000,7 @@ export class LibraryPageComponent implements OnInit, AfterViewInit, OnDestroy {
           this.hasMore.set(response.hasMore);
           this.latestSyncAt.set(response.latestSyncAt);
           this.movieFolder.set(response.movieFolder);
+          this.whisparrReady.set(response.whisparrReady !== false);
           this.items.update((current) =>
             isInitialPage ? response.items : [...current, ...response.items],
           );

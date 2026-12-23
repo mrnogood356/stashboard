@@ -54,6 +54,8 @@ export interface LibraryScenesFeedResponse {
    * Movies was asked for; null when Whisparr has no movies.
    */
   movieFolder?: string | null;
+  /** With no movie folders: false when Whisparr isn't set up at all. */
+  whisparrReady?: boolean;
 }
 
 /** Movies: what's in the folders Whisparr keeps its movies in. Scenes: the rest. */
