@@ -51,8 +51,8 @@ describe('Library: movies by their folder (Postgres)', () => {
   });
 
   const titles = async (filters: {
-    insideFolder?: string;
-    outsideFolder?: string;
+    insideFolders?: string[];
+    outsideFolders?: string[];
   }) =>
     (
       await query.getScenesFeed(1, 50, {
@@ -65,10 +65,10 @@ describe('Library: movies by their folder (Postgres)', () => {
       .filter((title) => title in files);
 
   it('matches a folder with _ in its name exactly', async () => {
-    expect(await titles({ insideFolder: '/media/movies_hd' })).toEqual([
+    expect(await titles({ insideFolders: ['/media/movies_hd'] })).toEqual([
       'movie',
     ]);
-    expect(await titles({ outsideFolder: '/media/movies_hd' })).toEqual([
+    expect(await titles({ outsideFolders: ['/media/movies_hd'] })).toEqual([
       'lookalike',
       'percent',
       'unknown',
@@ -77,17 +77,30 @@ describe('Library: movies by their folder (Postgres)', () => {
   });
 
   it('matches folders with % and backslashes as they are', async () => {
-    expect(await titles({ insideFolder: '/media/100%' })).toEqual(['percent']);
-    expect(await titles({ insideFolder: 'D:\\movies' })).toEqual(['windows']);
+    expect(await titles({ insideFolders: ['/media/100%'] })).toEqual([
+      'percent',
+    ]);
+    expect(await titles({ insideFolders: ['D:\\movies'] })).toEqual([
+      'windows',
+    ]);
+  });
+
+  it('takes several movie folders together', async () => {
+    expect(
+      await titles({ insideFolders: ['/media/movies_hd', '/media/100%'] }),
+    ).toEqual(['movie', 'percent']);
+    expect(
+      await titles({ outsideFolders: ['/media/movies_hd', '/media/100%'] }),
+    ).toEqual(['lookalike', 'unknown', 'windows']);
   });
 
   it('takes the root folder as everything with a path', async () => {
-    expect(await titles({ insideFolder: '/' })).toEqual([
+    expect(await titles({ insideFolders: ['/'] })).toEqual([
       'lookalike',
       'movie',
       'percent',
     ]);
-    expect(await titles({ outsideFolder: '/' })).toEqual([
+    expect(await titles({ outsideFolders: ['/'] })).toEqual([
       'unknown',
       'windows',
     ]);

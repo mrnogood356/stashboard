@@ -15,7 +15,11 @@ import {
   type WhisparrFullMovie,
 } from '../providers/whisparr/whisparr.adapter';
 import { RequestsService } from '../requests/requests.service';
-import { isInMovieFolder, readMovieFolder } from './movie-folder';
+import {
+  MovieFolderService,
+  isInAnyMovieFolder,
+  isInMovieFolder,
+} from './movie-folder';
 
 /** Movies grouped at most per run, so one run never takes long. */
 const PER_RUN = 25;
@@ -56,6 +60,7 @@ export class MovieGroupsService {
     private readonly whisparr: WhisparrAdapter,
     private readonly catalogProvider: CatalogProviderService,
     private readonly requests: RequestsService,
+    private readonly movieFolder: MovieFolderService,
   ) {}
 
   @Optional()
@@ -63,7 +68,7 @@ export class MovieGroupsService {
   private readonly activity?: ActivityService;
 
   /**
-   * Groups the movies in the movie folder that aren't in a group yet. Never
+   * Groups the movies in Whisparr's movie folders that aren't in a group yet. Never
    * throws: what went wrong comes back as the problem.
    */
   async groupNewMovies(
@@ -71,13 +76,9 @@ export class MovieGroupsService {
   ): Promise<MovieGroupsResult> {
     const result: MovieGroupsResult = { grouped: [], problem: null };
     try {
-      const folder = await readMovieFolder(this.prisma);
-      if (!folder) {
-        return result;
-      }
       // Movies come from ThePornDB: without it there's nothing to fill a
       // group with, and nothing to say on every run. Checked before reading
-      // the movie folder or asking Whisparr for its whole list.
+      // Stash's scenes or asking Whisparr for its whole list.
       const catalog = await this.catalogProvider
         .getProvider('THEPORNDB')
         .catch(() => null);
@@ -85,7 +86,11 @@ export class MovieGroupsService {
         this.logger.debug('ThePornDB isn’t set up: movies aren’t grouped.');
         return result;
       }
-      const scenes = await this.ungroupedIn(config, folder);
+      const folders = await this.movieFolder.folders();
+      if (folders.length === 0) {
+        return result;
+      }
+      const scenes = await this.ungroupedIn(config, folders);
       if (scenes.length === 0) {
         return result;
       }
@@ -103,7 +108,7 @@ export class MovieGroupsService {
       const now = this.now();
       const due = scenes
         .flatMap((scene) => {
-          const movie = movieFor(scene, folder, movies, toStash);
+          const movie = movieFor(scene, folders, movies, toStash);
           return movie ? [{ scene, movie }] : [];
         })
         .filter(
@@ -164,32 +169,38 @@ export class MovieGroupsService {
     return result;
   }
 
-  /** Every scene in the movie folder that isn't in a group yet. */
+  /** Every scene in a movie folder that isn't in a group yet. */
   private async ungroupedIn(
     config: StashAdapterBaseConfig,
-    folder: string,
+    folders: string[],
   ): Promise<StashOrganizerScene[]> {
-    const found: StashOrganizerScene[] = [];
-    // Every page: the movie folder holds movies, so this is the size of the
-    // movie collection, read 100 at a time.
-    for (let page = 1; ; page++) {
-      const { total, scenes } = await this.stash.findUngroupedScenesIn(
-        config,
-        folder,
-        page,
-        PAGE_SIZE,
-      );
-      // Stash's path filter is a loose match: next-door folders are left out.
-      found.push(
-        ...scenes.filter((scene) =>
-          scene.files.some((file) => isInMovieFolder(file.path, folder)),
-        ),
-      );
-      if (scenes.length === 0 || page * PAGE_SIZE >= total) {
-        break;
+    const found = new Map<string, StashOrganizerScene>();
+    // Asked by the folders the movies are in (…/movies), not movie by
+    // movie: one read for a whole collection kept together.
+    for (const parent of new Set(folders.map(parentFolder))) {
+      // Every page: read 100 at a time.
+      for (let page = 1; ; page++) {
+        const { total, scenes } = await this.stash.findUngroupedScenesIn(
+          config,
+          parent,
+          page,
+          PAGE_SIZE,
+        );
+        // Stash's path filter is a loose match, and the parent can hold
+        // more than movies: only a file in a movie's own folder counts.
+        for (const scene of scenes) {
+          if (
+            scene.files.some((file) => isInAnyMovieFolder(file.path, folders))
+          ) {
+            found.set(scene.id, scene);
+          }
+        }
+        if (scenes.length === 0 || page * PAGE_SIZE >= total) {
+          break;
+        }
       }
     }
-    return found;
+    return [...found.values()];
   }
 
   /** Finds or makes the movie's group, and puts the scene in it. */
@@ -247,13 +258,13 @@ export class MovieGroupsService {
  */
 export function movieFor(
   scene: StashOrganizerScene,
-  folder: string,
+  folders: readonly string[],
   movies: WhisparrFullMovie[],
   toStash: (path: string) => string,
 ): WhisparrFullMovie | null {
   const files = scene.files
     .map((file) => file.path)
-    .filter((path) => isInMovieFolder(path, folder))
+    .filter((path) => isInAnyMovieFolder(path, folders))
     .map(slashes);
   const byFile = movies.find(
     (movie) =>
@@ -262,13 +273,30 @@ export function movieFor(
   if (byFile) {
     return byFile;
   }
+  // Only a movie whose folder is one of the movie folders: one Whisparr
+  // reports at a root folder would otherwise take every file in it.
+  const trusted = new Set(folders.map(withoutTrailingSlash));
   return (
-    movies.find(
-      (movie) =>
-        movie.path &&
-        files.some((path) => isInMovieFolder(path, toStash(movie.path!))),
-    ) ?? null
+    movies.find((movie) => {
+      const folder = movie.path ? toStash(movie.path) : null;
+      return (
+        !!folder &&
+        trusted.has(withoutTrailingSlash(folder)) &&
+        files.some((path) => isInMovieFolder(path, folder))
+      );
+    }) ?? null
   );
+}
+
+/** The folder a folder is in ("/a/movies/X" → "/a/movies"). */
+function parentFolder(folder: string): string {
+  const trimmed = withoutTrailingSlash(folder);
+  const index = trimmed.lastIndexOf('/');
+  return index > 0 ? trimmed.slice(0, index) : trimmed;
+}
+
+function withoutTrailingSlash(folder: string): string {
+  return slashes(folder).replace(/(.)\/+$/, '$1');
 }
 
 /**

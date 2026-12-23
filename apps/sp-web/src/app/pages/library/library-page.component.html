@@ -221,13 +221,13 @@
     <button type="button" class="retry-button" (click)="retryInitialLoad()">Retry</button>
   } @else if (noMovieFolder()) {
     <section class="state-shell empty-shell app-state-block" data-testid="library-no-movie-folder">
-      <h2>Choose where your movies are</h2>
+      <h2>No movies in Whisparr yet</h2>
       <p class="state-copy app-state-copy">
-        Movies are the videos in your movie folder. Pick it under Settings → Integrations → Whisparr
-        → Requests → Default folder for movies, and they show here.
+        Movies are the full movies Whisparr keeps, each in its own folder. Request one from
+        ThePornDB under Movies; once Whisparr downloads it and Stash scans it, it shows here.
       </p>
       <div class="state-actions app-action-row">
-        <a class="app-btn app-btn--primary" routerLink="/settings/integrations">Open Settings</a>
+        <a class="app-btn app-btn--primary" routerLink="/movies">Browse movies</a>
       </div>
     </section>
   } @else if (!hasItems()) {

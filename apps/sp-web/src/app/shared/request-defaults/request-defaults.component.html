@@ -40,7 +40,11 @@
         [disabled]="!loaded() || saving() || folderOptions().length <= 1"
         appendTo="body"
       />
-      <span class="hint">Where full movies from ThePornDB go. Scenes keep their own folder.</span>
+      <span class="hint"
+        >The root folder new movies from ThePornDB are added to. Whisparr puts each in a folder of
+        its own, and only those folders count as movies, so it can be the root your scenes are
+        in.</span
+      >
     </div>
     @if (profilesError(); as error) {
       <p class="hint">Whisparr’s profiles couldn’t be listed: {{ error }}</p>

@@ -1,5 +1,5 @@
 import { MovieGroupsService } from '../movies/movie-groups.service';
-import { hasMovieFile, readMovieFolder } from '../movies/movie-folder';
+import { MovieFolderService, hasMovieFile } from '../movies/movie-folder';
 import {
   Inject,
   Injectable,
@@ -146,6 +146,10 @@ export class AutomationService
   @Optional()
   @Inject(MovieGroupsService)
   private readonly movieGroups?: MovieGroupsService;
+
+  @Optional()
+  @Inject(MovieFolderService)
+  private readonly movieFolder?: MovieFolderService;
 
   async onApplicationBootstrap(): Promise<void> {
     await this.getSettings().catch((error: unknown) =>
@@ -792,26 +796,27 @@ export class AutomationService
     }
   }
 
-  /** The scenes without a file in the movie folder. */
+  /** The scenes without a file in one of Whisparr's movie folders. */
   private async withoutMovies(
     config: StashAdapterBaseConfig,
     sceneIds: string[],
   ): Promise<string[]> {
     const pending = this.pendingFor(config);
-    let folder: string | null;
+    let folders: string[];
     try {
-      folder = await readMovieFolder(this.prisma);
+      // Asked afresh: a new import can be a movie added to Whisparr since.
+      folders = (await this.movieFolder?.folders({ fresh: true })) ?? [];
     } catch (error) {
-      // The settings couldn't be read: nothing can be told apart, so these
-      // wait for the next run, and the rest of this one goes on.
+      // Where movies are couldn't be told: nothing can be told apart, so
+      // these wait for the next run, and the rest of this one goes on.
       sceneIds.forEach((id) => pending.add(id));
       this.logger.warn(
-        `Couldn't read the movie folder, so new scenes wait for the next run before Identify: ${messageOf(error)}`,
+        `Couldn't tell where Whisparr keeps movies, so new scenes wait for the next run before Identify: ${messageOf(error)}`,
       );
       return [];
     }
-    if (!folder) {
-      // No movie folder: every scene is a scene, and none waits any more.
+    if (folders.length === 0) {
+      // No movies: every scene is a scene, and none waits any more.
       sceneIds.forEach((id) => pending.delete(id));
       return sceneIds;
     }
@@ -828,7 +833,7 @@ export class AutomationService
         continue;
       }
       pending.delete(id);
-      if (scene.found && !hasMovieFile(scene.found, folder)) {
+      if (scene.found && !hasMovieFile(scene.found, folders)) {
         kept.push(id);
       }
     }

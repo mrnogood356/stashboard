@@ -245,7 +245,7 @@ describe('LibraryPageComponent', () => {
     );
   });
 
-  it('says where to choose the movie folder when there is none', async () => {
+  it('says how to get movies when Whisparr has none', async () => {
     const { fixture } = await renderPage({
       initialQueryParams: { kind: 'movies' },
       feedResponse: buildFeedResponse([], { movieFolder: null }),
@@ -253,7 +253,7 @@ describe('LibraryPageComponent', () => {
     const root = fixture.nativeElement as HTMLElement;
 
     expect(root.querySelector('[data-testid="library-no-movie-folder"]')?.textContent).toContain(
-      'Default folder for movies',
+      'No movies in Whisparr yet',
     );
     expect(root.querySelector('[data-testid="library-empty-state"]')).toBeNull();
   });

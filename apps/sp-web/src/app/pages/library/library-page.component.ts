@@ -330,9 +330,9 @@ export class LibraryPageComponent implements OnInit, AfterViewInit, OnDestroy {
   protected readonly favoriteTagsOnly = signal(false);
   /** One quality only (from the Stats page's groups); null for all. */
   protected readonly resolution = signal<LibraryResolution | null>(null);
-  /** Scenes or Movies ("kind=movies" in the address): split by the movie folder. */
+  /** Scenes or Movies ("kind=movies" in the address): split by Whisparr's movie folders. */
   protected readonly kind = signal<LibraryKind>('SCENES');
-  /** The movie folder as Stash sees it; null when none is chosen in Settings. */
+  /** Where Whisparr's movies are, as Stash sees it; null when Whisparr has none. */
   protected readonly movieFolder = signal<string | null | undefined>(undefined);
   protected readonly resolutionChoices: FilterOption[] = LIBRARY_RESOLUTION_CHOICES;
   protected readonly resolutionValue = computed(
@@ -698,7 +698,7 @@ export class LibraryPageComponent implements OnInit, AfterViewInit, OnDestroy {
     });
   }
 
-  /** Movies, with no movie folder chosen: nothing can be told to be a movie. */
+  /** Movies, while Whisparr has none: nothing can be told to be a movie. */
   protected readonly noMovieFolder = computed(
     () => this.kind() === 'MOVIES' && this.movieFolder() === null,
   );

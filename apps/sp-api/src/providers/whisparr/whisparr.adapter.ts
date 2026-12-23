@@ -1010,33 +1010,70 @@ export class WhisparrAdapter {
   async listFullMovies(
     config: WhisparrAdapterBaseConfig,
   ): Promise<WhisparrFullMovie[]> {
+    return this.trackRuntimeHealth(async () =>
+      (await this.fetchItems(config)).flatMap((row) => {
+        const movie = this.fullMovieOf(row);
+        return movie ? [movie] : [];
+      }),
+    );
+  }
+
+  /**
+   * Where Whisparr keeps each full movie and each scene, from one read of
+   * its list: what tells a movie's file from a scene's.
+   */
+  async listItemFolders(config: WhisparrAdapterBaseConfig): Promise<{
+    movieFolders: string[];
+    sceneFolders: string[];
+  }> {
     return this.trackRuntimeHealth(async () => {
-      const parsed = new URL(config.baseUrl);
-      parsed.pathname = `${parsed.pathname.replace(/\/+$/, '')}/api/v3/movie`;
-      parsed.search = '';
-      const payload = await this.fetchJsonPayload(parsed.toString(), config, {
-        timeoutMs: 180_000,
-      });
-      return (Array.isArray(payload) ? payload : []).flatMap((entry) => {
-        const row = entry as Record<string, unknown> | null;
-        const id = this.readNumber(row?.id);
-        const tpdbId = tpdbMovieIdOf(row);
-        if (!row || id === null || !isFullMovie(row) || !tpdbId) {
-          return [];
+      const movieFolders: string[] = [];
+      const sceneFolders: string[] = [];
+      for (const row of await this.fetchItems(config)) {
+        const path = this.readString(row.path)?.trim();
+        if (!path) {
+          continue;
         }
-        const movieFile = row.movieFile as
-          Record<string, unknown> | null | undefined;
-        return [
-          {
-            id,
-            tpdbId,
-            title: this.readString(row.title) ?? `Movie ${id}`,
-            path: this.readString(row.path),
-            filePath: this.readString(movieFile?.path),
-          },
-        ];
-      });
+        if (isFullMovie(row)) {
+          movieFolders.push(path);
+        } else {
+          sceneFolders.push(path);
+        }
+      }
+      return { movieFolders, sceneFolders };
     });
+  }
+
+  /** Every item Whisparr tracks (scenes and full movies), as it sends them. */
+  private async fetchItems(
+    config: WhisparrAdapterBaseConfig,
+  ): Promise<Array<Record<string, unknown>>> {
+    const parsed = new URL(config.baseUrl);
+    parsed.pathname = `${parsed.pathname.replace(/\/+$/, '')}/api/v3/movie`;
+    parsed.search = '';
+    const payload = await this.fetchJsonPayload(parsed.toString(), config, {
+      timeoutMs: 180_000,
+    });
+    return (Array.isArray(payload) ? payload : []).filter(
+      (row): row is Record<string, unknown> => !!row && typeof row === 'object',
+    );
+  }
+
+  private fullMovieOf(row: Record<string, unknown>): WhisparrFullMovie | null {
+    const id = this.readNumber(row.id);
+    const tpdbId = tpdbMovieIdOf(row);
+    if (id === null || !isFullMovie(row) || !tpdbId) {
+      return null;
+    }
+    const movieFile = row.movieFile as
+      Record<string, unknown> | null | undefined;
+    return {
+      id,
+      tpdbId,
+      title: this.readString(row.title) ?? `Movie ${id}`,
+      path: this.readString(row.path),
+      filePath: this.readString(movieFile?.path),
+    };
   }
 
   /** Every scene Whisparr tracks, with where its folder is. */

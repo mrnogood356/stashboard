@@ -50,22 +50,22 @@ interface LibrarySceneQueryFilters {
   favoriteStudiosOnly?: boolean;
   favoriteTagsOnly?: boolean;
   resolution?: LibraryResolution;
-  /** Only scenes whose file is inside this folder (as Stash sees it). */
-  insideFolder?: string;
-  /** Only scenes whose file isn't (or that have no file known). */
-  outsideFolder?: string;
+  /** Only scenes whose file is inside one of these folders (as Stash sees them). */
+  insideFolders?: string[];
+  /** Only scenes whose file is in none of them (or that have no file known). */
+  outsideFolders?: string[];
 }
 
 type NormalizedFilters = Required<
   Omit<
     LibrarySceneQueryFilters,
-    'resolution' | 'insideFolder' | 'outsideFolder'
+    'resolution' | 'insideFolders' | 'outsideFolders'
   >
 > & {
   query: string;
   resolution: LibraryResolution | null;
-  insideFolder: string | null;
-  outsideFolder: string | null;
+  insideFolders: string[];
+  outsideFolders: string[];
 };
 
 /**
@@ -182,8 +182,8 @@ export class LibrarySceneQueryService {
       favoriteStudiosOnly: filters.favoriteStudiosOnly ?? false,
       favoriteTagsOnly: filters.favoriteTagsOnly ?? false,
       resolution: filters.resolution ?? null,
-      insideFolder: folderPrefix(filters.insideFolder),
-      outsideFolder: folderPrefix(filters.outsideFolder),
+      insideFolders: folderPrefixes(filters.insideFolders),
+      outsideFolders: folderPrefixes(filters.outsideFolders),
     };
   }
 
@@ -262,13 +262,15 @@ export class LibrarySceneQueryService {
 
     // startsWith is a LIKE pattern: the folder's own % _ and \ are matched
     // as they are, not as wildcards ("movies_hd" isn't "moviesXhd").
-    if (filters.insideFolder) {
+    if (filters.insideFolders.length > 0) {
       andClauses.push({
-        filePath: { startsWith: likeLiteral(filters.insideFolder) },
+        OR: filters.insideFolders.map((folder) => ({
+          filePath: { startsWith: likeLiteral(folder) },
+        })),
       });
     }
 
-    if (filters.outsideFolder) {
+    if (filters.outsideFolders.length > 0) {
       // A scene whose file isn't known yet (synced before paths were kept)
       // stays with the scenes.
       andClauses.push({
@@ -276,7 +278,9 @@ export class LibrarySceneQueryService {
           { filePath: null },
           {
             NOT: {
-              filePath: { startsWith: likeLiteral(filters.outsideFolder) },
+              OR: filters.outsideFolders.map((folder) => ({
+                filePath: { startsWith: likeLiteral(folder) },
+              })),
             },
           },
         ],
@@ -397,4 +401,12 @@ export function folderPrefix(folder: string | undefined): string | null {
 /** Text matched as it is in a LIKE pattern (Postgres' escape is \\). */
 function likeLiteral(text: string): string {
   return text.replace(/[\\%_]/g, (character) => `\\${character}`);
+}
+
+/** Each folder as a prefix (see folderPrefix), with empty ones left out. */
+function folderPrefixes(folders: string[] | undefined): string[] {
+  return (folders ?? []).flatMap((folder) => {
+    const prefix = folderPrefix(folder);
+    return prefix ? [prefix] : [];
+  });
 }

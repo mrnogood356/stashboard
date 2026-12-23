@@ -1,4 +1,4 @@
-import { hasMovieFile, readMovieFolder } from '../movies/movie-folder';
+import { hasMovieFile } from '../movies/movie-folder';
 import {
   BadRequestException,
   ConflictException,
@@ -804,7 +804,7 @@ export class OrganizerService
       // fingerprint and name and wait for you to check them.
       const whisparrFiles = ids.length > 0 ? await this.whisparrFiles() : [];
       // Movies are left out: see identifyNewScenes.
-      const movieFolder = await readMovieFolder(this.prisma);
+      const movieFolders = await this.handoff.movieFolders();
       for (let index = 0; index < ids.length; index += LOOKUP_LIMIT) {
         const chunk = ids.slice(index, index + LOOKUP_LIMIT);
         const scenes = (
@@ -817,7 +817,7 @@ export class OrganizerService
           )
         ).filter(
           (scene): scene is StashOrganizerScene =>
-            scene !== null && !hasMovieFile(scene, movieFolder),
+            scene !== null && !hasMovieFile(scene, movieFolders),
         );
         const linked = await this.linkFromWhisparr(
           context,
@@ -1400,9 +1400,9 @@ export class OrganizerService
     // Movies aren't scenes: StashDB doesn't know them, and a guess would
     // file the movie as some scene it resembles. They're left as they are
     // (still unmatched), and get a Stash group instead (see MovieGroupsService).
-    const movieFolder = await readMovieFolder(this.prisma);
+    const movieFolders = await this.handoff.movieFolders();
     const loaded = (await this.loadToIdentify(context.config, sceneIds)).filter(
-      (scene) => !hasMovieFile(scene, movieFolder),
+      (scene) => !hasMovieFile(scene, movieFolders),
     );
     const alreadyLinked = new Set(
       loaded
@@ -2166,9 +2166,9 @@ export class OrganizerService
     }
     // Never a movie, whichever pass found it (a waiting scene's file found
     // by name, say): it would get the scene's details.
-    const movieFolder = await readMovieFolder(this.prisma);
+    const movieFolders = await this.handoff.movieFolders();
     const scenes = candidates.filter(
-      (scene) => !hasMovieFile(scene, movieFolder),
+      (scene) => !hasMovieFile(scene, movieFolders),
     );
     const linkTo = new Map<string, string>();
     for (const scene of scenes) {
