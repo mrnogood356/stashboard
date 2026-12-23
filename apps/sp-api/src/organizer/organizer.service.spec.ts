@@ -178,7 +178,6 @@ describe('OrganizerService', () => {
       lastRunMessage: null,
     };
     prisma = {
-      requestSettings: { findUnique: jest.fn().mockResolvedValue(null) },
       organizerSettings: {
         findUnique: jest.fn(() => Promise.resolve(settings)),
         create: jest.fn(),
@@ -309,6 +308,7 @@ describe('OrganizerService', () => {
       requestImmediateRefresh: jest.fn().mockResolvedValue(undefined),
     };
     handoff = {
+      movieFolders: jest.fn().mockResolvedValue([]),
       noteNotInStash: jest.fn(),
       noteSharedFile: jest.fn(),
       send: jest.fn().mockResolvedValue({ sent: [], skipped: {}, failed: [] }),
@@ -2238,11 +2238,9 @@ describe('OrganizerService', () => {
     expect(preview.counts.ready).toBe(0);
   });
 
-  it('never renames a movie in the movie folder, even with “Leave Whisparr’s files alone” off', async () => {
+  it('never renames a movie in a movie’s folder, even with “Leave Whisparr’s files alone” off', async () => {
     settings.skipWhisparrFiles = false;
-    prisma.requestSettings.findUnique.mockResolvedValue({
-      movieRootFolderPath: '/data/movies',
-    });
+    handoff.movieFolders.mockResolvedValue(['/data/movies/Film']);
     stash.findOrganizerScenes.mockResolvedValue({
       total: 1,
       items: [
@@ -2261,11 +2259,9 @@ describe('OrganizerService', () => {
     expect(preview.counts.ready).toBe(0);
   });
 
-  it('renames a file in a folder whose name only differs in case from the movie folder', async () => {
+  it('renames a file in a folder whose name only differs in case from a movie’s folder', async () => {
     settings.skipWhisparrFiles = false;
-    prisma.requestSettings.findUnique.mockResolvedValue({
-      movieRootFolderPath: '/data/movies',
-    });
+    handoff.movieFolders.mockResolvedValue(['/data/movies/Film']);
     stash.findOrganizerScenes.mockResolvedValue({
       total: 1,
       items: [
@@ -3513,10 +3509,10 @@ describe('OrganizerService', () => {
     expect(() => service.cleanEmptyFoldersNow()).toThrow(/already busy/);
   });
 
-  it('leaves a movie in the movie folder unmatched, even when Whisparr or a fingerprint points at a scene', async () => {
-    prisma.requestSettings.findUnique.mockResolvedValue({
-      movieRootFolderPath: '/data/movies/',
-    });
+  it('leaves a movie in a movie’s folder unmatched, even when Whisparr or a fingerprint points at a scene', async () => {
+    handoff.movieFolders.mockResolvedValue([
+      '/data/movies/Deep Desires (2026)',
+    ]);
     const movie = localScene({
       files: [
         {
@@ -3888,9 +3884,7 @@ describe('OrganizerService', () => {
   });
 
   it('never links a movie found by name for a waiting scene', async () => {
-    prisma.requestSettings.findUnique.mockResolvedValue({
-      movieRootFolderPath: '/data/movies',
-    });
+    handoff.movieFolders.mockResolvedValue(['/data/movies/Film']);
     const movie = localScene({
       id: '23',
       files: [

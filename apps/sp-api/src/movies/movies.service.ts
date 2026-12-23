@@ -6,6 +6,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { ActivityService } from '../activity/activity.service';
+import { MovieFolderService } from './movie-folder';
 import { CatalogProviderService } from '../providers/catalog/catalog-provider.service';
 import { StashdbAdapter } from '../providers/stashdb/stashdb.adapter';
 import type { StashdbAdapterBaseConfig } from '../providers/stashdb/stashdb.types';
@@ -45,6 +46,10 @@ export class MoviesService {
     private readonly whisparrAdapter: WhisparrAdapter,
     private readonly requestsService: RequestsService,
   ) {}
+
+  @Optional()
+  @Inject(MovieFolderService)
+  private readonly movieFolder?: MovieFolderService;
 
   @Optional()
   @Inject(ActivityService)
@@ -147,6 +152,8 @@ export class MoviesService {
       },
       whisparrConfig,
     );
+    // Its folder is a movie's from now on: the next look asks Whisparr.
+    this.movieFolder?.forget();
     this.logger.log(
       `Requested movie “${movie.title}” in Whisparr (movie ${created.movieId ?? 'unknown'}, ThePornDB ${tpdbId}${dto.searchForMovie ? ', searching' : ''}).`,
     );

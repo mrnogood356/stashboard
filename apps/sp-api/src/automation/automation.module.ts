@@ -1,3 +1,4 @@
+import { MovieFolderModule } from '../movies/movie-folder.module';
 import { Module } from '@nestjs/common';
 import { IndexingModule } from '../indexing/indexing.module';
 import { MoviesModule } from '../movies/movies.module';
@@ -10,7 +11,13 @@ import {
 import { AutomationService } from './automation.service';
 
 @Module({
-  imports: [StashModule, IndexingModule, OrganizerModule, MoviesModule],
+  imports: [
+    StashModule,
+    IndexingModule,
+    OrganizerModule,
+    MoviesModule,
+    MovieFolderModule,
+  ],
   controllers: [AutomationController, AutomationWebhookController],
   providers: [AutomationService],
   exports: [AutomationService],

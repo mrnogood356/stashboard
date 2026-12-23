@@ -50,11 +50,13 @@ export interface LibraryScenesFeedResponse {
   latestSyncAt: string | null;
   items: LibrarySceneItem[];
   /**
-   * The movie folder as Stash sees it, when Scenes or Movies was asked for;
-   * null when none is chosen in Settings.
+   * The folder Whisparr's movies are in, as Stash sees it, when Scenes or
+   * Movies was asked for; null when Whisparr has no movies.
    */
   movieFolder?: string | null;
+  /** With no movie folders: false when Whisparr isn't set up at all. */
+  whisparrReady?: boolean;
 }
 
-/** Movies: what's in the movie folder from Settings. Scenes: the rest. */
+/** Movies: what's in the folders Whisparr keeps its movies in. Scenes: the rest. */
 export type LibraryKind = 'SCENES' | 'MOVIES';

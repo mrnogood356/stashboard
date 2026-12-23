@@ -30,8 +30,13 @@ export class LibraryScenesFeedDto {
   latestSyncAt!: Date | null;
   items!: LibrarySceneFeedItemDto[];
   /**
-   * The movie folder, as Stash sees it, when Movies or Scenes was asked for;
-   * null when none is chosen in Settings (then Movies is empty).
+   * Where Whisparr's movies are, as Stash sees it, when Movies or Scenes was
+   * asked for: a label to show, the folder they're all in, or the first
+   * one's parent when they're spread over more than one root (filtering
+   * uses every movie folder). Null when Whisparr has no movie folders (then
+   * Movies is empty).
    */
   movieFolder?: string | null;
+  /** With no movie folders: false when Whisparr isn't set up at all. */
+  whisparrReady?: boolean;
 }

@@ -1,4 +1,5 @@
 import type { IndexingService } from '../indexing/indexing.service';
+import type { MovieFolderService } from '../movies/movie-folder';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { CatalogProviderService } from '../providers/catalog/catalog-provider.service';
 import type {
@@ -55,6 +56,7 @@ describe('WhisparrHandoffService', () => {
   let whisparr: Record<string, jest.Mock>;
   let stash: Record<string, jest.Mock>;
   let indexing: Record<string, jest.Mock>;
+  let movieFolder: { folders: jest.Mock };
   let service: WhisparrHandoffService;
 
   let prisma: Record<string, unknown>;
@@ -111,6 +113,7 @@ describe('WhisparrHandoffService', () => {
       getQualityProfiles: jest.fn().mockResolvedValue([{ id: 3, name: 'Any' }]),
       createMovie: jest.fn().mockResolvedValue({ movieId: 9 }),
     };
+    movieFolder = { folders: jest.fn().mockResolvedValue([]) };
     stash = {
       startLibraryTask: jest.fn().mockResolvedValue('scan'),
       scanPaths: jest.fn().mockResolvedValue('scan'),
@@ -120,7 +123,6 @@ describe('WhisparrHandoffService', () => {
       requestImmediateRefresh: jest.fn().mockResolvedValue(undefined),
     };
     prisma = {
-      requestSettings: { findUnique: jest.fn().mockResolvedValue(null) },
       organizerSettings: { findUnique: jest.fn().mockResolvedValue(null) },
       sceneIndex: {
         count: jest.fn().mockResolvedValue(5001),
@@ -150,6 +152,7 @@ describe('WhisparrHandoffService', () => {
       whisparr as unknown as WhisparrAdapter,
       catalog as unknown as CatalogProviderService,
       indexing as unknown as IndexingService,
+      movieFolder as unknown as MovieFolderService,
     );
     service.sleep = () => Promise.resolve();
   });
@@ -375,12 +378,8 @@ describe('WhisparrHandoffService', () => {
     expect(whisparr.startManualImport).not.toHaveBeenCalled();
   });
 
-  it('never hands a movie in the movie folder to Whisparr as a scene', async () => {
-    prisma.requestSettings = {
-      findUnique: jest
-        .fn()
-        .mockResolvedValue({ movieRootFolderPath: '/data/movies' }),
-    };
+  it('never hands a movie in a movie’s folder to Whisparr as a scene', async () => {
+    movieFolder.folders.mockResolvedValue(['/data/movies/Film (2026)']);
     const result = await service.send(
       { baseUrl: 'http://stash' },
       [

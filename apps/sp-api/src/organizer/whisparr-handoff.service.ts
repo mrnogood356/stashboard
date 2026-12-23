@@ -1,4 +1,4 @@
-import { hasMovieFile, readMovieFolder } from '../movies/movie-folder';
+import { MovieFolderService, hasMovieFile } from '../movies/movie-folder';
 import { Injectable, Logger } from '@nestjs/common';
 import { OrganizerSettings, Prisma } from '@prisma/client';
 import { IndexingService } from '../indexing/indexing.service';
@@ -17,6 +17,9 @@ import {
   WhisparrRootFolderOption,
 } from '../providers/whisparr/whisparr.adapter';
 import { trimTrailingSeparators } from '../path-separators';
+import { mapPath } from './map-path';
+
+export { mapPath };
 
 export type HandoffSkip =
   | 'not-catalog'
@@ -137,7 +140,16 @@ export class WhisparrHandoffService {
     private readonly whisparr: WhisparrAdapter,
     private readonly catalogProvider: CatalogProviderService,
     private readonly indexing: IndexingService,
+    private readonly movieFolder: MovieFolderService,
   ) {}
+
+  /**
+   * The folders Whisparr keeps its full movies in, as Stash sees them (see
+   * MovieFolderService). Throws when they can't be told.
+   */
+  movieFolders(options: { fresh?: boolean } = {}): Promise<string[]> {
+    return this.movieFolder.folders(options);
+  }
 
   /** Whisparr is set up and ready. */
   async isAvailable(): Promise<boolean> {
@@ -252,7 +264,7 @@ export class WhisparrHandoffService {
       return result;
     }
     const catalogHost = await this.catalogHost();
-    const movieFolder = await readMovieFolder(this.prisma);
+    const movieFolders = await this.movieFolder.folders();
     const files: Array<{
       item: WhisparrManualImportItem;
       movieId: number;
@@ -287,7 +299,7 @@ export class WhisparrHandoffService {
       }
       // A movie that Stash (or a guess) linked to a scene: importing it as
       // that scene would have Whisparr move it out of the movie folder.
-      if (hasMovieFile(scene, movieFolder)) {
+      if (hasMovieFile(scene, movieFolders)) {
         skip('movie');
         continue;
       }
@@ -1368,36 +1380,6 @@ export class WhisparrHandoffService {
     }
     return { baseUrl, apiKey: integration.apiKey };
   }
-}
-
-/** Stash's path for a file, as Whisparr sees it (e.g. /data → /mnt/user/media). */
-export function mapPath(
-  path: string,
-  from: string | null | undefined,
-  to: string | null | undefined,
-): string {
-  const rawSource = (from ?? '').trim();
-  const source = trimTrailingSeparators(rawSource);
-  const target = trimTrailingSeparators((to ?? '').trim());
-  // "/" as the source: every absolute path is under it.
-  const fromRoot = !source && /^[\\/]+$/.test(rawSource);
-  if (fromRoot) {
-    if (!/^[\\/]/.test(path)) {
-      return path;
-    }
-  } else if (
-    !source ||
-    !(
-      path === source ||
-      path.startsWith(`${source}/`) ||
-      path.startsWith(`${source}\\`)
-    )
-  ) {
-    return path;
-  }
-  const rest = fromRoot ? path : path.slice(source.length);
-  const separator = target.includes('\\') && !target.includes('/') ? '\\' : '/';
-  return `${target}${rest.replace(/[\\/]/g, separator)}`;
 }
 
 /** A Manual Import entry built by hand, for when Whisparr can see the file but won't list it. */

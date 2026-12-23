@@ -5,6 +5,7 @@ import type { StashOrganizerScene } from '../providers/stash/stash.types';
 import type { StashdbAdapter } from '../providers/stashdb/stashdb.adapter';
 import type { WhisparrAdapter } from '../providers/whisparr/whisparr.adapter';
 import type { RequestsService } from '../requests/requests.service';
+import type { MovieFolderService } from './movie-folder';
 import { MovieGroupsService, movieFor } from './movie-groups.service';
 
 function movieScene(
@@ -62,6 +63,7 @@ describe('MovieGroupsService', () => {
   let stashdb: Record<string, jest.Mock>;
   let catalog: Record<string, jest.Mock>;
   let prisma: Record<string, { findUnique: jest.Mock }>;
+  let movieFolders: jest.Mock;
   let activity: { record: jest.Mock };
   let service: MovieGroupsService;
   const config = { baseUrl: 'http://stash' };
@@ -94,13 +96,11 @@ describe('MovieGroupsService', () => {
         apiKey: 'k',
       }),
     };
+    // As Whisparr sees it: /data/movies is /data/stash/movies in Stash.
+    movieFolders = jest
+      .fn()
+      .mockResolvedValue(['/data/stash/movies/Deep Desires (2026)']);
     prisma = {
-      requestSettings: {
-        // As Whisparr sees it: /data/movies is /data/stash/movies in Stash.
-        findUnique: jest
-          .fn()
-          .mockResolvedValue({ movieRootFolderPath: '/data/movies' }),
-      },
       organizerSettings: {
         findUnique: jest.fn().mockResolvedValue({
           whisparrPathFrom: '/data/stash',
@@ -120,6 +120,7 @@ describe('MovieGroupsService', () => {
           .fn()
           .mockResolvedValue({ baseUrl: 'http://w', apiKey: 'k' }),
       } as unknown as RequestsService,
+      { folders: movieFolders } as unknown as MovieFolderService,
     );
     (service as unknown as { activity: typeof activity }).activity = activity;
   });
@@ -254,6 +255,9 @@ describe('MovieGroupsService', () => {
       ),
     });
     // The first 25 can't be grouped (ThePornDB answers nothing for them).
+    movieFolders.mockResolvedValue(
+      titles.map((title) => `/data/stash/movies/${title}`),
+    );
     stashdb.getMovieById.mockImplementation((id: string) =>
       Number(id.slice(1)) < 25
         ? Promise.reject(new Error('not found'))
@@ -335,19 +339,24 @@ describe('MovieGroupsService', () => {
       grouped: [],
       problem: null,
     });
-    // Nothing is read: not the movie folder, not Whisparr's list.
+    // Nothing is read: not the movie folders, not Whisparr's list.
+    expect(movieFolders).not.toHaveBeenCalled();
     expect(stash.findUngroupedScenesIn).not.toHaveBeenCalled();
     expect(whisparr.listFullMovies).not.toHaveBeenCalled();
   });
 
-  it('says so when the settings can’t be read', async () => {
-    prisma.requestSettings.findUnique.mockRejectedValue(new Error('db down'));
+  it('says so when where movies are can’t be told', async () => {
+    movieFolders.mockRejectedValue(new Error('db down'));
     const result = await service.groupNewMovies(config);
     expect(result.problem).toMatch(/db down/);
     expect(stash.findUngroupedScenesIn).not.toHaveBeenCalled();
   });
 
   it('leaves a file Whisparr has no movie for alone, without calling it a problem', async () => {
+    movieFolders.mockResolvedValue([
+      '/data/stash/movies/Deep Desires (2026)',
+      '/data/stash/movies/Mine',
+    ]);
     stash.findUngroupedScenesIn.mockResolvedValue({
       total: 1,
       scenes: [movieScene('/data/stash/movies/Mine/home.mp4', '50')],
@@ -360,19 +369,15 @@ describe('MovieGroupsService', () => {
     expect(stash.createGroup).not.toHaveBeenCalled();
   });
 
-  it('does nothing without a movie folder, or without ThePornDB', async () => {
-    prisma.requestSettings.findUnique.mockResolvedValue({
-      movieRootFolderPath: null,
-    });
+  it('does nothing without movies in Whisparr, or without ThePornDB', async () => {
+    movieFolders.mockResolvedValue([]);
     await expect(service.groupNewMovies(config)).resolves.toEqual({
       grouped: [],
       problem: null,
     });
     expect(stash.findUngroupedScenesIn).not.toHaveBeenCalled();
 
-    prisma.requestSettings.findUnique.mockResolvedValue({
-      movieRootFolderPath: '/data/movies',
-    });
+    movieFolders.mockResolvedValue(['/data/stash/movies/Deep Desires (2026)']);
     catalog.getProvider.mockRejectedValue(new Error('not set up'));
     await expect(service.groupNewMovies(config)).resolves.toEqual({
       grouped: [],
@@ -381,10 +386,13 @@ describe('MovieGroupsService', () => {
     expect(stash.createGroup).not.toHaveBeenCalled();
   });
 
-  it('ignores scenes Stash’s loose path filter returned from next door', async () => {
+  it('ignores scenes in the movies’ folder that aren’t in a movie’s own', async () => {
     stash.findUngroupedScenesIn.mockResolvedValue({
-      total: 1,
-      scenes: [movieScene('/data/stash/movies_old/x.mp4', '60')],
+      total: 2,
+      scenes: [
+        movieScene('/data/stash/movies_old/x.mp4', '60'),
+        movieScene('/data/stash/movies/loose.mp4', '61'),
+      ],
     });
     const result = await service.groupNewMovies(config);
     expect(result).toEqual({ grouped: [], problem: null });
@@ -420,25 +428,38 @@ describe('movieFor', () => {
   ];
   const toStash = (path: string) => path.replace(/^\/w/, '/s');
 
+  const folders = ['/s/movies/A (2020)', '/s/movies/B (2021)'];
+
   it('finds the movie by its file, or else by the folder holding it', () => {
     expect(
-      movieFor(
-        movieScene('/s/movies/A (2020)/a.mkv'),
-        '/s/movies',
-        movies,
-        toStash,
-      )?.tpdbId,
+      movieFor(movieScene('/s/movies/A (2020)/a.mkv'), folders, movies, toStash)
+        ?.tpdbId,
     ).toBe('a');
     expect(
       movieFor(
         movieScene('/s/movies/B (2021)/renamed.mp4'),
-        '/s/movies',
+        folders,
         movies,
         toStash,
       )?.tpdbId,
     ).toBe('b');
     expect(
-      movieFor(movieScene('/s/movies/C/c.mp4'), '/s/movies', movies, toStash),
+      movieFor(movieScene('/s/movies/C/c.mp4'), folders, movies, toStash),
     ).toBeNull();
+  });
+
+  it('never pairs a file with a movie Whisparr reports at a root folder', () => {
+    const atRoot = [
+      { id: 9, tpdbId: 'r', title: 'R', path: '/w', filePath: null },
+      ...movies,
+    ];
+    expect(
+      movieFor(
+        movieScene('/s/movies/B (2021)/renamed.mp4'),
+        folders,
+        atRoot,
+        toStash,
+      )?.tpdbId,
+    ).toBe('b');
   });
 });

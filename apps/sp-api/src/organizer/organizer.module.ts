@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { MovieFolderModule } from '../movies/movie-folder.module';
 import { IndexingModule } from '../indexing/indexing.module';
 import { IntegrationsModule } from '../integrations/integrations.module';
 import { StashModule } from '../providers/stash/stash.module';
@@ -15,6 +16,7 @@ import { OrganizerService } from './organizer.service';
     WhisparrModule,
     IntegrationsModule,
     IndexingModule,
+    MovieFolderModule,
   ],
   controllers: [OrganizerController],
   providers: [OrganizerService, WhisparrHandoffService],

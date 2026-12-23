@@ -1,4 +1,4 @@
-import { readMovieFolder } from '../movies/movie-folder';
+import { MovieFolderService } from '../movies/movie-folder';
 import type { LibraryKind } from './dto/library-scenes-query.dto';
 import type { LibraryPerformersDto } from './dto/library-performers.dto';
 import { stashMediaUrl } from '../media/media-url.util';
@@ -28,6 +28,7 @@ export class LibraryService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly librarySceneQueryService: LibrarySceneQueryService,
+    private readonly movieFolder: MovieFolderService,
   ) {}
 
   async getScenesFeed(
@@ -45,9 +46,9 @@ export class LibraryService {
     resolution?: LibraryResolution,
     kind?: LibraryKind,
   ): Promise<LibraryScenesFeedDto> {
-    const movieFolder = kind ? await readMovieFolder(this.prisma) : undefined;
-    if (kind === 'MOVIES' && !movieFolder) {
-      // No movie folder chosen: no file can be told to be a movie.
+    const movieFolders = kind ? await this.movieFolder.folders() : [];
+    if (kind === 'MOVIES' && movieFolders.length === 0) {
+      // Whisparr has no movie folders (or isn't set up): no file is a movie.
       return {
         total: 0,
         page,
@@ -56,6 +57,7 @@ export class LibraryService {
         latestSyncAt: null,
         items: [],
         movieFolder: null,
+        whisparrReady: await this.movieFolder.whisparrReady(),
       };
     }
     const feed = await this.librarySceneQueryService.getScenesFeed(
@@ -72,14 +74,16 @@ export class LibraryService {
         favoriteStudiosOnly,
         favoriteTagsOnly,
         resolution,
-        ...(movieFolder
+        ...(movieFolders.length > 0
           ? kind === 'MOVIES'
-            ? { insideFolder: movieFolder }
-            : { outsideFolder: movieFolder }
+            ? { insideFolders: movieFolders }
+            : { outsideFolders: movieFolders }
           : {}),
       },
     );
-    return kind ? { ...feed, movieFolder: movieFolder ?? null } : feed;
+    return kind
+      ? { ...feed, movieFolder: sharedFolder(movieFolders) ?? null }
+      : feed;
   }
 
   async getScenesPreview(
@@ -308,4 +312,31 @@ const OPTION_LIMIT = 200;
 /** Text for ILIKE that matches itself: %, _ and \\ escaped. */
 function likeLiteral(text: string): string {
   return text.replace(/[\\%_]/g, (character) => `\\${character}`);
+}
+
+/**
+ * The folder all the movie folders are in (…/movies), to name where movies
+ * go; with none shared, the first one's. Null only with no movie folders.
+ */
+export function sharedFolder(folders: readonly string[]): string | null {
+  if (folders.length === 0) {
+    return null;
+  }
+  const split = (folder: string) =>
+    folder.replace(/\\/g, '/').replace(/\/+$/, '').split('/');
+  const parts = folders.map(split);
+  // A single movie's folder is named by the folder it's in, as with many.
+  let shared = parts[0].slice(0, -1);
+  for (const other of parts.slice(1)) {
+    let length = 0;
+    while (
+      length < shared.length &&
+      length < other.length - 1 &&
+      shared[length] === other[length]
+    ) {
+      length += 1;
+    }
+    shared = shared.slice(0, length);
+  }
+  return shared.join('/') || parts[0].slice(0, -1).join('/') || '/';
 }

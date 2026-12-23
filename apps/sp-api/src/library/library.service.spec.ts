@@ -1,6 +1,7 @@
 import { PrismaService } from '../prisma/prisma.service';
 import { LibrarySceneQueryService } from './library-scene-query.service';
-import { LibraryService } from './library.service';
+import type { MovieFolderService } from '../movies/movie-folder';
+import { LibraryService, sharedFolder } from './library.service';
 
 const librarySceneListSelect = {
   stashSceneId: true,
@@ -59,8 +60,8 @@ describe('LibraryService', () => {
   const librarySceneIndexCountMock = jest.fn();
   const syncStateFindUniqueMock = jest.fn();
   const queryRawMock = jest.fn();
-  const requestSettingsFindUniqueMock = jest.fn();
-  const organizerSettingsFindUniqueMock = jest.fn();
+  const movieFoldersMock = jest.fn();
+  const whisparrReadyMock = jest.fn();
 
   const prismaService = {
     librarySceneIndex: {
@@ -68,8 +69,6 @@ describe('LibraryService', () => {
       count: librarySceneIndexCountMock,
     },
     syncState: { findUnique: syncStateFindUniqueMock },
-    requestSettings: { findUnique: requestSettingsFindUniqueMock },
-    organizerSettings: { findUnique: organizerSettingsFindUniqueMock },
     $queryRaw: queryRawMock,
   } as unknown as PrismaService;
 
@@ -80,7 +79,13 @@ describe('LibraryService', () => {
     service = new LibraryService(
       prismaService,
       new LibrarySceneQueryService(prismaService),
+      {
+        folders: movieFoldersMock,
+        whisparrReady: whisparrReadyMock,
+      } as unknown as MovieFolderService,
     );
+    movieFoldersMock.mockResolvedValue([]);
+    whisparrReadyMock.mockResolvedValue(true);
     librarySceneIndexFindManyMock.mockResolvedValue([buildLibraryRow()]);
     librarySceneIndexCountMock.mockResolvedValue(3);
     // The last library sync began at midnight and took a minute.
@@ -308,22 +313,28 @@ describe('LibraryService', () => {
       );
 
     beforeEach(() => {
-      // Whisparr's movie folder, and where Stash sees Whisparr's /data.
-      requestSettingsFindUniqueMock.mockResolvedValue({
-        movieRootFolderPath: '/data/movies/',
-      });
-      organizerSettingsFindUniqueMock.mockResolvedValue({
-        whisparrPathTo: '/data',
-        whisparrPathFrom: '/media',
-      });
+      // The folders Whisparr keeps two movies in, as Stash sees them.
+      movieFoldersMock.mockResolvedValue([
+        '/media/movies/A (2026)',
+        '/media/movies/B (2025)',
+      ]);
     });
 
-    it('shows as movies the files in the movie folder, as Stash sees it', async () => {
+    it('shows as movies the files in a movie’s folder, as Stash sees it', async () => {
       const result = await feed('MOVIES');
 
       expect(librarySceneIndexFindManyMock).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { AND: [{ filePath: { startsWith: '/media/movies/' } }] },
+          where: {
+            AND: [
+              {
+                OR: [
+                  { filePath: { startsWith: '/media/movies/A (2026)/' } },
+                  { filePath: { startsWith: '/media/movies/B (2025)/' } },
+                ],
+              },
+            ],
+          },
         }),
       );
       expect(result.movieFolder).toBe('/media/movies');
@@ -339,7 +350,14 @@ describe('LibraryService', () => {
               {
                 OR: [
                   { filePath: null },
-                  { NOT: { filePath: { startsWith: '/media/movies/' } } },
+                  {
+                    NOT: {
+                      OR: [
+                        { filePath: { startsWith: '/media/movies/A (2026)/' } },
+                        { filePath: { startsWith: '/media/movies/B (2025)/' } },
+                      ],
+                    },
+                  },
                 ],
               },
             ],
@@ -348,14 +366,23 @@ describe('LibraryService', () => {
       );
     });
 
-    it('has no movies, and every scene, while no movie folder is chosen', async () => {
-      requestSettingsFindUniqueMock.mockResolvedValue({
-        movieRootFolderPath: null,
-      });
+    it('has no movies, and every scene, while Whisparr has no movies', async () => {
+      movieFoldersMock.mockResolvedValue([]);
 
       const movies = await feed('MOVIES');
-      expect(movies).toMatchObject({ total: 0, items: [], movieFolder: null });
+      expect(movies).toMatchObject({
+        total: 0,
+        items: [],
+        movieFolder: null,
+        whisparrReady: true,
+      });
       expect(librarySceneIndexFindManyMock).not.toHaveBeenCalled();
+
+      // Without Whisparr set up, Movies says so.
+      whisparrReadyMock.mockResolvedValue(false);
+      await expect(feed('MOVIES')).resolves.toMatchObject({
+        whisparrReady: false,
+      });
 
       const scenes = await feed('SCENES');
       expect(scenes.movieFolder).toBeNull();
@@ -590,5 +617,16 @@ describe('LibraryService', () => {
     expect(perfStudios.values).toEqual(['%arc%', 'p1', 200]);
     expect(studioTags.strings.join(' ')).toContain('"studioId" =');
     expect(studioTags.values).toEqual(['s1', 200]);
+  });
+});
+
+describe('sharedFolder', () => {
+  it('names the folder the movie folders are in', () => {
+    expect(sharedFolder(['/media/movies/A (2026)'])).toBe('/media/movies');
+    expect(
+      sharedFolder(['/media/movies/A (2026)', '/media/movies/B (2025)/']),
+    ).toBe('/media/movies');
+    expect(sharedFolder(['/a/movies/A', '/b/movies/B'])).toBe('/a/movies');
+    expect(sharedFolder([])).toBeNull();
   });
 });
