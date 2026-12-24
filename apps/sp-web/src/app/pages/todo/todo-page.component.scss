@@ -1,35 +1,6 @@
 .todo-filters {
-  display: flex;
-  gap: 0.5rem;
-  overflow-x: auto;
-  overflow-y: hidden;
-  overscroll-behavior-x: contain;
+  display: block;
   margin: 0.25rem 0 1.25rem;
-  scrollbar-width: none;
-
-  .chip {
-    flex: none;
-    height: 2rem;
-    padding: 0 0.8rem;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: var(--soft-fill);
-    color: var(--text-primary);
-    font: inherit;
-    font-size: 0.84rem;
-    cursor: pointer;
-  }
-
-  .chip.active {
-    background: var(--accent);
-    color: #fff;
-  }
-
-  .count {
-    margin-left: 0.25rem;
-    opacity: 0.7;
-    font-variant-numeric: tabular-nums;
-  }
 }
 
 a.btn {
@@ -163,14 +134,9 @@ a.btn {
   font-weight: 500;
 }
 
+/* The shared status pill, beside the title. */
 .todo-tag {
-  color: var(--warning-text);
-  font-size: 0.75rem;
-  font-weight: 600;
-
-  &[data-verdict='different'] {
-    color: var(--danger-text);
-  }
+  flex: none;
 }
 
 /* Says the picture is the scene's, not a frame of the download. */

@@ -211,7 +211,7 @@ export class SceneCardComponent implements OnInit {
     return this.variant === 'rail' ? 'rail' : 'default';
   }
 
-  /** The status pill on the picture (Grid and List), in words. */
+  /** The status pill on the picture, in words: every card but Compact's. */
   protected statusPill(): { tone: StatusTone; label: string } | null {
     return this.layout === 'compact' ? null : this.layoutStatus();
   }
@@ -224,7 +224,6 @@ export class SceneCardComponent implements OnInit {
   private layoutStatus(): { tone: StatusTone; label: string } | null {
     const status = this.item.status;
     if (
-      !this.layout ||
       !status ||
       status.state === 'NOT_REQUESTED' ||
       (this.hideAvailable && status.state === 'AVAILABLE')
@@ -237,23 +236,9 @@ export class SceneCardComponent implements OnInit {
     };
   }
 
-  /** The status in the footer: not when a pill already says it. */
+  /** The status in the footer: only when no pill says it (one hidden on Library). */
   protected footerStatusShown(): SceneStatus | null {
-    return this.layout ? null : this.footerStatus();
-  }
-
-  protected statusIcon(): SceneStatus | null {
-    if (this.layout) {
-      return null;
-    }
-    const status = this.item.status;
-    // Said once: not as an icon when the footer already says it in words.
-    return status && status.state !== 'NOT_REQUESTED' && !this.showsFooterStatus() ? status : null;
-  }
-
-  /** The footer shows the status badge only when no Find or Search button takes its place. */
-  protected showsFooterStatus(): boolean {
-    return !!this.footerStatus() && !this.canFindDownloads() && !this.canSearchReleases();
+    return this.layoutStatus() ? null : this.footerStatus();
   }
 
   protected primaryLink(): SceneCardShellLink {

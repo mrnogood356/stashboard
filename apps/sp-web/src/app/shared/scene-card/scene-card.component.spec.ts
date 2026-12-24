@@ -202,9 +202,11 @@ describe('SceneCardComponent', () => {
 
     const search = fixture.nativeElement.querySelector('.search-cta') as HTMLButtonElement;
     expect(search?.textContent).toContain('Search');
-    // Search takes the footer, so the status stays on the picture.
+    // Search takes the footer; the status is the pill on the picture.
     expect(fixture.nativeElement.querySelector('.footer-status-badge')).toBeNull();
-    expect(fixture.nativeElement.querySelector('.status-icon')).not.toBeNull();
+    expect(
+      fixture.nativeElement.querySelector('[data-testid="card-status-pill"]')?.textContent?.trim(),
+    ).toBe('Wanted');
     search.click();
 
     expect(TestBed.inject(ReleaseSearchService).target()).toEqual({
@@ -289,7 +291,7 @@ describe('SceneCardComponent', () => {
     expect(navigateSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('renders status-driven external cards without the request CTA, the status said once', async () => {
+  it('renders status-driven external cards without the request CTA, the status said once as a pill', async () => {
     const { fixture, component } = await renderCard();
     component.item = buildSceneCardItem({
       status: { state: 'AVAILABLE' },
@@ -307,15 +309,15 @@ describe('SceneCardComponent', () => {
     ) as HTMLAnchorElement | null;
     const requestButton = fixture.nativeElement.querySelector('.request-cta');
     const footerStatusBadge = fixture.nativeElement.querySelector('.footer-status-badge');
-    const statusIcon = fixture.nativeElement.querySelector('.status-icon');
+    const pill = fixture.nativeElement.querySelector('[data-testid="card-status-pill"]');
     const host = fixture.nativeElement as HTMLElement;
 
     expect(host.classList.contains('scene-card-variant-rail')).toBe(true);
     expect(sceneLink?.getAttribute('href')).toBe('http://stash.local/scenes/scene-1');
     expect(requestButton).toBeNull();
-    expect(footerStatusBadge).toBeTruthy();
-    // The footer says it in words: no second icon on the picture.
-    expect(statusIcon).toBeNull();
+    // Said once: the pill on the picture, not again in the footer.
+    expect(pill?.textContent?.trim()).toBe('In library');
+    expect(footerStatusBadge).toBeNull();
   });
 
   it('supports compact library cards with a scene-details primary link and stash footer action', async () => {

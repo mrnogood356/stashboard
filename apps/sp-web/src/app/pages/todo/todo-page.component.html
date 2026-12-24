@@ -6,20 +6,14 @@
     </div>
   </header>
 
-  <div class="todo-filters" role="group" aria-label="Show">
-    @for (option of filters; track option.id) {
-      <button
-        type="button"
-        class="chip"
-        [class.active]="filter() === option.id"
-        [attr.aria-pressed]="filter() === option.id"
-        [attr.data-testid]="'todo-filter-' + option.id"
-        (click)="filter.set(option.id)"
-      >
-        {{ option.label }} <span class="count">{{ chipCount(option.id) }}</span>
-      </button>
-    }
-  </div>
+  <app-status-chips
+    class="todo-filters"
+    label="Show"
+    testId="todo-filter"
+    [chips]="chips()"
+    [selected]="filter()"
+    (picked)="filter.set($any($event))"
+  />
 
   @if (!loaded()) {
     <p class="muted" data-testid="todo-loading">Looking for what needs you…</p>
@@ -86,19 +80,12 @@
                 <span>{{
                   entry.review?.wanted?.title ?? entry.scene?.title ?? entry.releaseTitle
                 }}</span>
-                <span class="todo-tag" [attr.data-verdict]="entry.verdict">
-                  @switch (entry.verdict) {
-                    @case ('different') {
-                      Different scene
-                    }
-                    @case ('held') {
-                      Held back
-                    }
-                    @default {
-                      Couldn’t confirm
-                    }
-                  }
-                </span>
+                <app-status-pill
+                  class="todo-tag"
+                  [attr.data-verdict]="entry.verdict"
+                  [tone]="entry.verdict === 'different' ? 'failed' : 'import-pending'"
+                  [label]="verdictLabel(entry.verdict)"
+                />
               </p>
               <p class="todo-file" data-testid="todo-arrived">
                 {{ entry.review?.arrived?.fileName ?? entry.releaseTitle }}
@@ -301,7 +288,12 @@
             <div class="todo-body">
               <p class="todo-title">
                 <span>{{ item.title }}</span>
-                <span class="todo-tag" data-verdict="different">Failed</span>
+                <app-status-pill
+                  class="todo-tag"
+                  data-verdict="different"
+                  tone="failed"
+                  label="Failed"
+                />
               </p>
               <p class="todo-detail">{{ stuckReason(item) }}</p>
               <div class="todo-actions">

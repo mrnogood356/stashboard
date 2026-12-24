@@ -1,3 +1,5 @@
+import { StatusChip, StatusChipsComponent } from '../../shared/status-chips/status-chips.component';
+import { StatusPillComponent, StatusTone } from '../../shared/status-pill/status-pill.component';
 import {
   Component,
   DestroyRef,
@@ -64,7 +66,7 @@ const KIND_NAMES: Record<TodoKind, string> = {
  */
 @Component({
   selector: 'app-todo-page',
-  imports: [RouterLink],
+  imports: [RouterLink, StatusChipsComponent, StatusPillComponent],
   templateUrl: './todo-page.component.html',
   styleUrls: ['../tools/tools-shared.scss', './todo-page.component.scss'],
 })
@@ -192,6 +194,31 @@ export class TodoPageComponent implements OnInit {
 
   protected chipCount(id: Filter): number {
     return id === 'all' ? this.total() : this.count()[id];
+  }
+
+  /** The same status colours as Wanted: what each list asks of you. */
+  private static readonly FILTER_TONES: Partial<Record<Filter, StatusTone>> = {
+    'wrong-scene': 'import-pending',
+    'grab-or-skip': 'requested',
+    'check-match': 'import-pending',
+    stuck: 'failed',
+  };
+
+  protected readonly chips = computed<StatusChip[]>(() =>
+    this.filters.map((option) => ({
+      id: option.id,
+      label: option.label,
+      count: this.chipCount(option.id),
+      tone: TodoPageComponent.FILTER_TONES[option.id],
+    })),
+  );
+
+  protected verdictLabel(verdict: string | null | undefined): string {
+    return verdict === 'different'
+      ? 'Different scene'
+      : verdict === 'held'
+        ? 'Held back'
+        : 'Couldn’t confirm';
   }
 
   protected isBusy(kind: TodoKind, id: string): boolean {
