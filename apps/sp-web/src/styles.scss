@@ -2405,15 +2405,42 @@ body.app-sheet-open {
     display: none;
   }
 
+  /* A phone's Compact row: the picture, the status above the title, and
+     any buttons at the end, so every title keeps its room and the
+     pictures line up whatever the status says. */
+  .app-media-list[data-view='compact'] .app-media-card {
+    display: grid;
+    grid-template-columns: 3.5rem minmax(0, 1fr) auto;
+    grid-template-areas:
+      'art status actions'
+      'art body actions';
+    column-gap: 0.7rem;
+    row-gap: 0.15rem;
+    align-items: center;
+  }
+
   .app-media-list[data-view='compact'] {
+    .app-media-card__art {
+      grid-area: art;
+    }
+
     .app-media-card__status {
-      flex-basis: 6.5rem;
+      grid-area: status;
+      justify-self: start;
     }
 
     .app-media-card__body {
+      grid-area: body;
       flex-direction: column;
       align-items: stretch;
       gap: 0;
+    }
+
+    .app-media-card__actions,
+    .app-media-card__actions--always {
+      grid-area: actions;
+      flex-direction: column;
+      align-items: stretch;
     }
 
     .app-media-card__title,
