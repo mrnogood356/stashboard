@@ -1,5 +1,10 @@
 import { libraryChanges } from '../library-changes/library-changes';
-import { MetadataHydrationState, Prisma, SceneIndex } from '@prisma/client';
+import {
+  MetadataHydrationState,
+  Prisma,
+  RequestStatus,
+  SceneIndex,
+} from '@prisma/client';
 import { type StashLocalLibrarySceneItem } from '../providers/stash/stash.adapter';
 import { StashdbSceneMetadata } from '../providers/stashdb/stashdb.adapter';
 import {
@@ -22,6 +27,9 @@ import { IndexingCore } from './indexing-core';
 
 /** Library scenes gone from Stash, deleted this many to a statement (well under Postgres's parameter limit). */
 const GONE_DELETE_CHUNK = 5000;
+
+/** Requests checked against the scene index this many at a time. */
+const REQUEST_CHECK_CHUNK = 500;
 
 /**
  * The sync jobs themselves: Whisparr's movies and queue, Stash availability,
@@ -1014,10 +1022,15 @@ export abstract class IndexingSync extends IndexingCore {
       },
     });
 
+    // Only requests the index doesn't already have as they are: a full sync
+    // runs every 30 seconds, and rewriting every row each time was most of
+    // the database's writes when idle. The rows left alone count as checked
+    // by this run (the request-rows confirmation).
+    const changedRows = await this.requestRowsNotIndexed(requestRows);
     const now = new Date();
-    if (requestRows.length > 0) {
+    if (changedRows.length > 0) {
       await this.applySceneIndexPatches(
-        requestRows.map((requestRow) => ({
+        changedRows.map((requestRow) => ({
           stashId: requestRow.stashId,
           requestStatus: requestRow.status,
           requestUpdatedAt: requestRow.updatedAt,
@@ -1031,13 +1044,44 @@ export abstract class IndexingSync extends IndexingCore {
         INDEXING_JOB_NAMES.REQUEST_ROWS,
         {
           processedCount: requestRows.length,
-          updatedCount: requestRows.length,
+          updatedCount: changedRows.length,
           runReason: 'request-sync',
         },
       );
     }
 
     return requestRows.map((requestRow) => requestRow.stashId);
+  }
+
+  /** The requests whose status or time the scene index doesn't hold yet. */
+  private async requestRowsNotIndexed<
+    T extends { stashId: string; status: RequestStatus; updatedAt: Date },
+  >(requestRows: T[]): Promise<T[]> {
+    if (requestRows.length === 0) {
+      return [];
+    }
+    const indexed = new Map<
+      string,
+      { requestStatus: RequestStatus | null; requestUpdatedAt: Date | null }
+    >();
+    for (let i = 0; i < requestRows.length; i += REQUEST_CHECK_CHUNK) {
+      const batch = requestRows.slice(i, i + REQUEST_CHECK_CHUNK);
+      const rows = await this.prisma.sceneIndex.findMany({
+        where: { stashId: { in: batch.map((row) => row.stashId) } },
+        select: { stashId: true, requestStatus: true, requestUpdatedAt: true },
+      });
+      for (const row of rows) {
+        indexed.set(row.stashId, row);
+      }
+    }
+    return requestRows.filter((requestRow) => {
+      const row = indexed.get(requestRow.stashId);
+      return (
+        !row ||
+        row.requestStatus !== requestRow.status ||
+        row.requestUpdatedAt?.getTime() !== requestRow.updatedAt.getTime()
+      );
+    });
   }
 
   protected async lookupWhisparrMoviesById(

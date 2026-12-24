@@ -1467,6 +1467,94 @@ describe('IndexingService', () => {
     );
   });
 
+  describe('the request sync', () => {
+    const updatedAt = new Date('2026-03-27T00:00:00.000Z');
+    const service = (prisma: PrismaService) =>
+      new IndexingService(
+        prisma,
+        integrationsService,
+        catalogProviderService,
+        whisparrAdapter,
+        stashAdapter,
+        stashdbAdapter,
+        syncStateService,
+      );
+    const syncRequestRows = (indexing: IndexingService) =>
+      (
+        indexing as unknown as { syncRequestRows(): Promise<string[]> }
+      ).syncRequestRows();
+
+    it('leaves requests the index already has as they are', async () => {
+      const { prisma } = createPrismaMock({
+        sceneIndexRows: [
+          buildSceneIndexRow({
+            stashId: 'scene-same',
+            requestStatus: RequestStatus.REQUESTED,
+            requestUpdatedAt: updatedAt,
+          }),
+          buildSceneIndexRow({
+            stashId: 'scene-changed',
+            requestStatus: RequestStatus.REQUESTED,
+            requestUpdatedAt: updatedAt,
+          }),
+        ],
+        requestRows: [
+          { stashId: 'scene-same', status: RequestStatus.REQUESTED, updatedAt },
+          {
+            stashId: 'scene-changed',
+            status: RequestStatus.FAILED,
+            updatedAt: new Date('2026-03-28T00:00:00.000Z'),
+          },
+          { stashId: 'scene-new', status: RequestStatus.REQUESTED, updatedAt },
+        ],
+      });
+      const sceneIndex = prisma.sceneIndex as unknown as {
+        upsert: jest.Mock;
+        createMany: jest.Mock;
+      };
+
+      await syncRequestRows(service(prisma));
+
+      const written = [
+        ...sceneIndex.upsert.mock.calls.map(
+          ([args]: [{ where: { stashId: string } }]) => args.where.stashId,
+        ),
+        ...sceneIndex.createMany.mock.calls.flatMap(
+          ([args]: [{ data: Array<{ stashId: string }> }]) =>
+            args.data.map((row) => row.stashId),
+        ),
+      ];
+      expect(written.sort()).toEqual(['scene-changed', 'scene-new']);
+      expect(recordSuccessMock).toHaveBeenCalledWith(
+        INDEXING_JOB_NAMES.REQUEST_ROWS,
+        expect.objectContaining({ processedCount: 3, updatedCount: 2 }),
+      );
+    });
+
+    it('counts a request it left alone as checked by that run', () => {
+      const { prisma } = createPrismaMock({});
+      const row = buildSceneIndexRow({
+        stashId: 'scene-requested',
+        requestStatus: RequestStatus.REQUESTED,
+        lastSyncedAt: new Date(Date.now() - 24 * 60 * 60_000),
+      }) as unknown as Parameters<IndexingService['isIndexedStatusUsable']>[0];
+
+      expect(
+        service(prisma).isIndexedStatusUsable(row, {
+          library: null,
+          whisparr: null,
+          requests: new Date(),
+        }),
+      ).toBe(true);
+      expect(
+        service(prisma).isIndexedStatusUsable(
+          { ...row, requestStatus: null },
+          { library: null, whisparr: null, requests: new Date() },
+        ),
+      ).toBe(false);
+    });
+  });
+
   describe('a requested scene deleted in Whisparr', () => {
     const requested = (stashId: string, extra = {}) =>
       buildSceneIndexRow({
