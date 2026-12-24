@@ -70,6 +70,7 @@ export interface SceneIndexPatch {
   duration?: number | null;
   whisparrMovieId?: number | null;
   whisparrHasFile?: boolean | null;
+  whisparrMonitored?: boolean | null;
   whisparrQueuePosition?: number | null;
   whisparrQueueStatus?: string | null;
   whisparrQueueState?: string | null;

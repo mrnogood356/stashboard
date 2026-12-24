@@ -413,6 +413,8 @@ export class ScenePageComponent implements OnInit, OnDestroy {
         return 'In your library.';
       case 'FAILED':
         return 'The download failed. Pick another release, or retry it in Whisparr.';
+      case 'UNMONITORED':
+        return 'In Whisparr, but not monitored, so nothing looks for it. Request it to have Whisparr monitor and search for it.';
       case 'NOT_REQUESTED':
       default:
         return 'Not added to Wanted yet.';

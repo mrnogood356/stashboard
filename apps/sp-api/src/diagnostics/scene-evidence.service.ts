@@ -230,6 +230,7 @@ export class SceneEvidenceService {
 
 const LIFECYCLE_LABEL: Record<SceneLifecycle, string> = {
   NOT_REQUESTED: 'Not requested',
+  UNMONITORED: 'In Whisparr, not monitored',
   REQUESTED: 'Wanted',
   DOWNLOADING: 'Downloading',
   IMPORT_PENDING: 'Awaiting import',

@@ -1,4 +1,7 @@
-import { type SceneStatusDto } from '../scene-status/dto/scene-status.dto';
+import {
+  isSceneStatusRequestable,
+  type SceneStatusDto,
+} from '../scene-status/dto/scene-status.dto';
 import { type CatalogProviderKey } from '../providers/catalog/catalog-provider.util';
 
 export const FOLLOW_KINDS = ['PERFORMER', 'STUDIO'] as const;
@@ -165,7 +168,8 @@ export function pickNewScenes(
     if (day === null || known.has(scene.id)) {
       continue;
     }
-    if (scene.status.state !== 'NOT_REQUESTED') {
+    // Not requested yet, or in Whisparr without anyone watching for it.
+    if (!isSceneStatusRequestable(scene.status)) {
       continue;
     }
     fresh.push(scene);

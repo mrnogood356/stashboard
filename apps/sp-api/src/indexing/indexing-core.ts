@@ -234,7 +234,9 @@ export abstract class IndexingCore {
         next.title?.trim() || previous.title?.trim() || next.stashId;
       if (
         after === 'DOWNLOADING' &&
-        (before === 'REQUESTED' || before === 'NOT_REQUESTED')
+        (before === 'REQUESTED' ||
+          before === 'NOT_REQUESTED' ||
+          before === 'UNMONITORED')
       ) {
         notifications.push({ event: 'DOWNLOADING', title });
       } else if (after === 'AVAILABLE' && pending.has(before)) {
@@ -293,6 +295,10 @@ export abstract class IndexingCore {
       whisparrHasFile: this.pickValue(
         patch.whisparrHasFile,
         existing?.whisparrHasFile ?? null,
+      ),
+      whisparrMonitored: this.pickValue(
+        patch.whisparrMonitored,
+        existing?.whisparrMonitored ?? null,
       ),
       whisparrQueuePosition: this.pickValue(
         patch.whisparrQueuePosition,
@@ -356,6 +362,7 @@ export abstract class IndexingCore {
       | 'requestStatus'
       | 'whisparrMovieId'
       | 'whisparrHasFile'
+      | 'whisparrMonitored'
       | 'whisparrQueueStatus'
       | 'whisparrQueueState'
       | 'whisparrErrorMessage'
@@ -369,6 +376,7 @@ export abstract class IndexingCore {
             movieId: row.whisparrMovieId,
             stashId: row.stashId,
             hasFile: row.whisparrHasFile === true,
+            monitored: row.whisparrMonitored ?? null,
           }
         : null;
 
@@ -423,6 +431,8 @@ export abstract class IndexingCore {
         return 3;
       case SceneLifecycle.AVAILABLE:
         return 90;
+      case SceneLifecycle.UNMONITORED:
+        return 95;
       case SceneLifecycle.NOT_REQUESTED:
       default:
         return 100;

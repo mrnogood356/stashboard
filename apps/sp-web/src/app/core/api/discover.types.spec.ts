@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { isSceneStatusRequestable } from './discover.types';
 
 describe('isSceneStatusRequestable', () => {
-  it('returns true only for NOT_REQUESTED scenes', () => {
+  it('returns true for scenes not requested, or in Whisparr but not monitored', () => {
     expect(isSceneStatusRequestable({ state: 'NOT_REQUESTED' })).toBe(true);
+    expect(isSceneStatusRequestable({ state: 'UNMONITORED' })).toBe(true);
     expect(isSceneStatusRequestable({ state: 'FAILED' })).toBe(false);
   });
 

@@ -1,6 +1,9 @@
 import { DiscoverItem, SceneStatusState } from './discover.types';
 
-export type AcquisitionLifecycleState = Exclude<SceneStatusState, 'NOT_REQUESTED' | 'AVAILABLE'>;
+export type AcquisitionLifecycleState = Exclude<
+  SceneStatusState,
+  'NOT_REQUESTED' | 'UNMONITORED' | 'AVAILABLE'
+>;
 /** AVAILABLE: requests that reached the library in the last two weeks. */
 export type AcquisitionLifecycleFilter = 'ANY' | AcquisitionLifecycleState | 'AVAILABLE';
 

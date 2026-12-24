@@ -17,6 +17,17 @@ describe('scene-status-badge.model', () => {
   });
 });
 
+describe('an unmonitored scene', () => {
+  it('says so, set apart from wanted and not-added scenes', () => {
+    const unmonitored = { state: 'UNMONITORED' as const };
+
+    expect(sceneStatusBadgeLabel(unmonitored)).toBe('Unmonitored');
+    expect(sceneStatusBadgeModifier(unmonitored)).toBe('unmonitored');
+    expect(sceneStatusIconClass(unmonitored)).toBe('pi pi-eye-slash');
+    expect(sceneStatusIconVisible(unmonitored)).toBe(true);
+  });
+});
+
 describe('sceneStatusShortLabel', () => {
   it('shortens only what doesn’t fit beside a card’s date', async () => {
     const { sceneStatusShortLabel } = await import('./scene-status-badge.model');

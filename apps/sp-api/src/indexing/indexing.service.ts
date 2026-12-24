@@ -442,6 +442,7 @@ export class IndexingService extends IndexingSync {
     duration: number | null;
     whisparrMovieId?: number | null;
     whisparrHasFile?: boolean | null;
+    whisparrMonitored?: boolean | null;
   }): Promise<void> {
     const stashId = input.stashId.trim();
     if (!stashId) {
@@ -468,6 +469,7 @@ export class IndexingService extends IndexingSync {
         metadataRetryAfterAt: null,
         whisparrMovieId: input.whisparrMovieId,
         whisparrHasFile: input.whisparrHasFile,
+        whisparrMonitored: input.whisparrMonitored,
         whisparrLastSyncedAt:
           input.whisparrMovieId !== undefined ? now : undefined,
         lastSyncedAt: now,
@@ -496,6 +498,7 @@ export class IndexingService extends IndexingSync {
         requestUpdatedAt: null,
         whisparrMovieId: null,
         whisparrHasFile: null,
+        whisparrMonitored: null,
         whisparrQueuePosition: null,
         whisparrQueueStatus: null,
         whisparrQueueState: null,

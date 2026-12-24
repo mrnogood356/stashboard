@@ -406,7 +406,7 @@
         </section>
       }
 
-      @if (scene.status.state !== 'NOT_REQUESTED') {
+      @if (scene.status.state !== 'NOT_REQUESTED' && scene.status.state !== 'UNMONITORED') {
         <section class="section lifecycle-section app-section-panel" data-testid="scene-progress">
           <h2>Where it is</h2>
           <app-stage-track

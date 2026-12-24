@@ -163,6 +163,8 @@ export class RequestsService {
         duration: scene.duration,
         whisparrMovieId: existingMovie.movieId,
         whisparrHasFile: existingMovie.hasFile,
+        // Monitored now if it was asked for or already was.
+        whisparrMonitored: dto.monitored || existingMovie.monitored !== false,
       });
       this.refreshSoon(normalizedStashId, 'request-existing-movie');
       this.logger.log(
@@ -225,6 +227,7 @@ export class RequestsService {
       duration: scene.duration,
       whisparrMovieId: createdMovie.movieId ?? undefined,
       whisparrHasFile: false,
+      whisparrMonitored: dto.monitored,
     });
     this.refreshSoon(normalizedStashId, 'request-submitted');
     this.logger.log(

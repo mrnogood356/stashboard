@@ -1,6 +1,8 @@
 export const SCENE_STATUS_VALUES = [
   'NOT_REQUESTED',
   'REQUESTED',
+  // In Whisparr without a file, but not monitored: ignored until you request it.
+  'UNMONITORED',
   'DOWNLOADING',
   'IMPORT_PENDING',
   'AVAILABLE',
@@ -9,12 +11,17 @@ export const SCENE_STATUS_VALUES = [
 
 export type SceneStatus = (typeof SCENE_STATUS_VALUES)[number];
 
-export const SCENE_REQUESTABLE_STATUS_VALUES = ['NOT_REQUESTED'] as const;
+export const SCENE_REQUESTABLE_STATUS_VALUES = [
+  'NOT_REQUESTED',
+  'UNMONITORED',
+] as const;
 
 export function isSceneStatusRequestable(status: {
   state: SceneStatus;
 }): boolean {
-  return status.state === 'NOT_REQUESTED';
+  return (SCENE_REQUESTABLE_STATUS_VALUES as readonly string[]).includes(
+    status.state,
+  );
 }
 
 export class SceneStatusDto {

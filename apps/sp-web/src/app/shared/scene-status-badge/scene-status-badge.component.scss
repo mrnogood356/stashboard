@@ -19,6 +19,14 @@
   color: var(--badge-not-requested-text);
 }
 
+.unmonitored {
+  // Known to Whisparr but set aside: the not-added colours, dashed.
+  background: var(--badge-not-requested-bg);
+  border-color: color-mix(in srgb, var(--badge-not-requested-text) 45%, transparent);
+  border-style: dashed;
+  color: var(--badge-not-requested-text);
+}
+
 .requested {
   background: var(--badge-requested-bg);
   border-color: var(--badge-requested-border);

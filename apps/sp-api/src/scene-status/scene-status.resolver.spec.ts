@@ -255,6 +255,46 @@ describe('resolveSceneStatus', () => {
     ).toEqual({ state: 'REQUESTED' });
   });
 
+  it('returns UNMONITORED when Whisparr has the scene without a file but isn’t monitoring it', () => {
+    const base = {
+      stashId: 'scene-1',
+      queueItems: [],
+      stashAvailable: false,
+      fallbackRequestStatus: RequestStatus.REQUESTED,
+    };
+    const movie = { movieId: 101, stashId: 'scene-1', hasFile: false };
+
+    expect(
+      resolveSceneStatus({ ...base, movie: { ...movie, monitored: false } }),
+    ).toEqual({ state: 'UNMONITORED' });
+    // Not knowing counts as monitored, as before.
+    expect(
+      resolveSceneStatus({ ...base, movie: { ...movie, monitored: null } }),
+    ).toEqual({ state: 'REQUESTED' });
+    // A download on its way, or a file, says more than the flag.
+    expect(
+      resolveSceneStatus({
+        ...base,
+        movie: { ...movie, monitored: false },
+        queueItems: [
+          {
+            movieId: 101,
+            status: 'downloading',
+            trackedDownloadState: 'downloading',
+            trackedDownloadStatus: 'ok',
+            errorMessage: null,
+          },
+        ],
+      }),
+    ).toEqual({ state: 'DOWNLOADING' });
+    expect(
+      resolveSceneStatus({
+        ...base,
+        movie: { ...movie, hasFile: true, monitored: false },
+      }),
+    ).toEqual({ state: 'IMPORT_PENDING' });
+  });
+
   it('returns REQUESTED when fallback request evidence exists without live provider state', () => {
     expect(
       resolveSceneStatus({
