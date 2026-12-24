@@ -43,7 +43,9 @@ const TITLE_STOPWORDS = new Set([
 ]);
 /**
  * Words that fill porn titles: they say what happens, not which scene, so a
- * title made of them only counts when the name has all of it.
+ * title made of them only counts when the name has all of it. "Scene",
+ * "episode" and the like too: a movie's "Scene 1" would otherwise match its
+ * "Scene 2" (numbers that short aren't compared).
  */
 const COMMON_TITLE_WORDS = new Set([
   'all',
@@ -60,11 +62,13 @@ const COMMON_TITLE_WORDS = new Set([
   'brunette',
   'busty',
   'cock',
+  'clip',
   'creampie',
   'cum',
   'deep',
   'dick',
   'double',
+  'episode',
   'facial',
   'first',
   'fuck',
@@ -96,6 +100,7 @@ const COMMON_TITLE_WORDS = new Set([
   'pussy',
   'redhead',
   'rough',
+  'scene',
   'sex',
   'sexy',
   'slut',

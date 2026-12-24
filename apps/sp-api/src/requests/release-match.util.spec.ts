@@ -304,6 +304,24 @@ describe('matchRelease', () => {
     ).toBe('strong');
   });
 
+  it('doesn’t take “Scene 1” for the title of another scene of the movie', () => {
+    const scene = {
+      title: 'Scene 1',
+      studio: null,
+      releaseDate: null,
+      performers: ['Mia Malkova'],
+    };
+    expect(matchRelease('Mia.Malkova.Scene.2.XXX.1080p', scene)?.strength).toBe(
+      'partial',
+    );
+    expect(
+      matchRelease('Some.Movie.Episode.3.Mia.Malkova.XXX', {
+        ...scene,
+        title: 'Episode 1',
+      })?.strength,
+    ).toBe('partial');
+  });
+
   it('wants all of the title when none of its performers is named', () => {
     expect(
       matchRelease(
