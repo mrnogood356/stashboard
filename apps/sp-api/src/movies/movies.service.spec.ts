@@ -41,7 +41,12 @@ describe('MoviesService', () => {
   };
   let catalog: { getProvider: jest.Mock };
   let stashdb: { getMovies: jest.Mock; getMovieById: jest.Mock };
-  let whisparr: { findTpdbMovies: jest.Mock; createMovie: jest.Mock };
+  let whisparr: {
+    findTpdbMovies: jest.Mock;
+    createMovie: jest.Mock;
+    monitorMovies: jest.Mock;
+    searchMovies: jest.Mock;
+  };
   let requests: {
     getWhisparrConfig: jest.Mock;
     loadWhisparrChoices: jest.Mock;
@@ -68,6 +73,8 @@ describe('MoviesService', () => {
       ),
     };
     whisparr = {
+      monitorMovies: jest.fn(),
+      searchMovies: jest.fn(),
       findTpdbMovies: jest.fn().mockResolvedValue(
         new Map([
           [
@@ -195,6 +202,42 @@ describe('MoviesService', () => {
       alreadyExists: true,
       whisparrMovieId: 41,
       whisparrState: 'IN_LIBRARY',
+    });
+    // Downloaded already: nothing to look for.
+    expect(whisparr.monitorMovies).not.toHaveBeenCalled();
+    expect(whisparr.searchMovies).not.toHaveBeenCalled();
+  });
+
+  it('has Whisparr monitor and search a movie it has but isn’t looking for', async () => {
+    whisparr.findTpdbMovies.mockResolvedValue(
+      new Map([
+        [
+          MOVIE_ID,
+          { movieId: 41, tpdbId: MOVIE_ID, hasFile: false, monitored: false },
+        ],
+      ]),
+    );
+
+    const record = jest.fn();
+    (service as unknown as { activity: { record: jest.Mock } }).activity = {
+      record,
+    };
+
+    const result = await service.submitRequest(MOVIE_ID, request);
+
+    // Said in Activity, as for a new one.
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'request',
+        detail: 'Whisparr monitors it now, and is searching for it.',
+      }),
+    );
+    expect(whisparr.createMovie).not.toHaveBeenCalled();
+    expect(whisparr.monitorMovies).toHaveBeenCalledWith(whisparrConfig, [41]);
+    expect(whisparr.searchMovies).toHaveBeenCalledWith(whisparrConfig, [41]);
+    expect(result).toMatchObject({
+      alreadyExists: true,
+      whisparrState: 'WANTED',
     });
   });
 
