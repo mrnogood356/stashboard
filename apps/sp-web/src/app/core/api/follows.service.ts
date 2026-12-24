@@ -125,9 +125,20 @@ export const SINCE_OPTIONS = [
   { days: 365, label: 'A year ago' },
 ] as const;
 
-/** YYYY-MM-DD, `days` before `now` (UTC, like the catalog's dates). */
+/**
+ * Today as YYYY-MM-DD where you are. The catalog's dates are plain days, so
+ * "today" is your day: by UTC, an evening in the Americas is already tomorrow,
+ * and a follow started then would skip the scenes out today.
+ */
+export function localDay(now = new Date()): string {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+/** YYYY-MM-DD, `days` before your today. */
 export function sinceDaysAgo(days: number, now = new Date()): string {
-  return new Date(now.getTime() - days * 86_400_000).toISOString().slice(0, 10);
+  const day = new Date(Date.parse(`${localDay(now)}T00:00:00Z`) - days * 86_400_000);
+  return day.toISOString().slice(0, 10);
 }
 
 /**
@@ -136,9 +147,7 @@ export function sinceDaysAgo(days: number, now = new Date()): string {
  * ago, it's a fixed day by now, and is shown as one.
  */
 export function sinceOptionFor(since: string, now = new Date()): number | null {
-  const back = Math.round(
-    (Date.parse(now.toISOString().slice(0, 10)) - Date.parse(since)) / 86_400_000,
-  );
+  const back = Math.round((Date.parse(localDay(now)) - Date.parse(since)) / 86_400_000);
   const match = SINCE_OPTIONS.find((option) => Math.abs(back - option.days) <= 1);
   return match ? match.days : null;
 }
