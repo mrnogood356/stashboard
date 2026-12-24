@@ -17,6 +17,30 @@
     ></app-scene-status-badge>
   }
 
+  @if (showCatalogWant()) {
+    <button
+      sceneCardTopRight
+      type="button"
+      class="card-want"
+      [class.on]="isCatalogWanted()"
+      [disabled]="catalogWantBusy()"
+      [attr.aria-pressed]="isCatalogWanted()"
+      [attr.aria-label]="
+        (isCatalogWanted() ? 'Remove from Wanted: ' : 'Add to Wanted: ') + item.title
+      "
+      [attr.title]="isCatalogWanted() ? 'Remove from Wanted' : 'Add to Wanted'"
+      data-testid="card-catalog-want"
+      (click)="toggleCatalogWant($event)"
+    >
+      <i
+        class="pi"
+        [class.pi-bookmark-fill]="isCatalogWanted()"
+        [class.pi-bookmark]="!isCatalogWanted()"
+        aria-hidden="true"
+      ></i>
+    </button>
+  }
+
   @if (menuActions.length > 0) {
     <div sceneCardTopRight class="card-menu">
       <button
