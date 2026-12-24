@@ -259,6 +259,7 @@ describe('AcquisitionPageComponent', () => {
       REQUESTED:
         options?.responses?.REQUESTED ??
         buildResponse(allResponse.items.filter((item) => item.status.state === 'REQUESTED')),
+      UNMONITORED: options?.responses?.UNMONITORED ?? buildResponse([]),
       AVAILABLE: options?.responses?.AVAILABLE ?? buildResponse([]),
     };
 
@@ -1443,6 +1444,50 @@ describe('AcquisitionPageComponent', () => {
     expect(sections[0]?.querySelector('h3')?.textContent).toContain('All tracked');
     // The sort menu already says how it's sorted.
     expect(sections[0]?.textContent).not.toContain('Sorted by');
+  });
+
+  it('lists unmonitored scenes under their own tab, and says why instead of the steps', async () => {
+    const unmonitored = buildItem({
+      id: 'scene-unmonitored',
+      title: 'Set Aside',
+      status: { state: 'UNMONITORED' },
+      queueStatus: null,
+      queueState: null,
+    });
+    const { fixture, acquisitionService } = await renderPage({
+      responses: {
+        UNMONITORED: buildResponse([unmonitored], {
+          countsByLifecycle: {
+            REQUESTED: 0,
+            DOWNLOADING: 0,
+            IMPORT_PENDING: 0,
+            FAILED: 0,
+            UNMONITORED: 1,
+          },
+        }),
+      },
+    });
+    const root = fixture.nativeElement as HTMLElement;
+    const tab = () => root.querySelector('[data-testid="lifecycle-tab-UNMONITORED"]');
+    expect(tab()?.textContent).toContain('Unmonitored');
+
+    (tab() as HTMLButtonElement).click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(acquisitionService.getScenesFeed).toHaveBeenLastCalledWith(1, 24, 'UNMONITORED', {
+      q: '',
+      sort: 'status',
+    });
+    expect(tab()?.getAttribute('aria-pressed')).toBe('true');
+    expect(tab()?.textContent).toContain('1');
+    expect(root.textContent).toContain('Set Aside');
+    expect(
+      root.querySelector('[data-testid="unmonitored-scene-unmonitored"]')?.textContent,
+    ).toContain('Not monitored in Whisparr');
+    expect(root.querySelector('[data-testid="stage-track-scene-unmonitored"]')).toBeNull();
+    expect(root.querySelector('[data-testid="pick-release-scene-unmonitored"]')).toBeNull();
   });
 
   it('reads the sort from the address', async () => {

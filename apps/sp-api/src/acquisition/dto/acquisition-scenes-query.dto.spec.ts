@@ -30,6 +30,14 @@ describe('AcquisitionScenesQueryDto', () => {
     await expect(validate(instance)).resolves.toHaveLength(0);
   });
 
+  it('accepts unmonitored', async () => {
+    const instance = plainToInstance(AcquisitionScenesQueryDto, {
+      lifecycle: 'UNMONITORED',
+    });
+
+    await expect(validate(instance)).resolves.toHaveLength(0);
+  });
+
   it('accepts a search and a known sort', async () => {
     const instance = plainToInstance(AcquisitionScenesQueryDto, {
       q: 'studio name',

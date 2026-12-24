@@ -6,6 +6,8 @@ export class AcquisitionCountsByLifecycleDto {
   DOWNLOADING!: number;
   IMPORT_PENDING!: number;
   FAILED!: number;
+  /** In Whisparr but not monitored: not counted in the total. */
+  UNMONITORED!: number;
   /** Requests that reached the library in the last few days. */
   AVAILABLE!: number;
 }

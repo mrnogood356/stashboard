@@ -4,8 +4,12 @@ export type AcquisitionLifecycleState = Exclude<
   SceneStatusState,
   'NOT_REQUESTED' | 'UNMONITORED' | 'AVAILABLE'
 >;
-/** AVAILABLE: requests that reached the library in the last two weeks. */
-export type AcquisitionLifecycleFilter = 'ANY' | AcquisitionLifecycleState | 'AVAILABLE';
+/**
+ * AVAILABLE: requests that reached the library in the last two weeks.
+ * UNMONITORED: in Whisparr but not monitored; listed on its own, never in ANY.
+ */
+export type AcquisitionLifecycleFilter =
+  'ANY' | AcquisitionLifecycleState | 'UNMONITORED' | 'AVAILABLE';
 
 /** 'status' is the pipeline order (failed first); the rest are by date or title. */
 export type AcquisitionSort =
@@ -22,6 +26,8 @@ export interface AcquisitionCountsByLifecycle {
   DOWNLOADING: number;
   IMPORT_PENDING: number;
   FAILED: number;
+  /** In Whisparr but not monitored (older APIs: missing). */
+  UNMONITORED?: number;
   /** Recently added (older APIs: missing). */
   AVAILABLE?: number;
 }

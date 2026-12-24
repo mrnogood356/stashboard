@@ -447,11 +447,19 @@
                           {{ item.title }}
                         </a>
                       </h4>
-                      <app-stage-track
-                        [stages]="stages(item)"
-                        [label]="item.title"
-                        [testId]="'stage-track-' + item.id"
-                      />
+                      <!-- Set aside: it isn't moving through the steps, so just why. -->
+                      @if (item.status.state === 'UNMONITORED') {
+                        <p class="helper" [attr.data-testid]="'unmonitored-' + item.id">
+                          Not monitored in Whisparr, so nothing looks for it. Request it again from
+                          its scene page to start looking.
+                        </p>
+                      } @else {
+                        <app-stage-track
+                          [stages]="stages(item)"
+                          [label]="item.title"
+                          [testId]="'stage-track-' + item.id"
+                        />
+                      }
 
                       @if (item.status.state === 'DOWNLOADING' && item.download; as download) {
                         <div class="download-progress" [attr.data-testid]="'download-' + item.id">

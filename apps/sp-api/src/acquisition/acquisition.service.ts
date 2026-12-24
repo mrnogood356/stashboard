@@ -320,7 +320,10 @@ export class AcquisitionService {
     byLifecycle: AcquisitionCountsByLifecycleDto;
     tracked: number;
   }> {
-    const [counts, added] = await Promise.all([
+    const unmonitoredWhere: Prisma.SceneIndexWhereInput = {
+      computedLifecycle: SceneLifecycle.UNMONITORED,
+    };
+    const [counts, added, unmonitored] = await Promise.all([
       searchWhere
         ? this.countMatchesByLifecycle(searchWhere)
         : this.indexingService.getSceneIndexSummary().then((summary) => ({
@@ -328,9 +331,18 @@ export class AcquisitionService {
             tracked: summary.acquisitionTrackedScenes,
           })),
       recentlyAdded ?? this.findRecentlyAdded(searchWhere),
+      this.prisma.sceneIndex.count({
+        where: searchWhere
+          ? { AND: [unmonitoredWhere, searchWhere] }
+          : unmonitoredWhere,
+      }),
     ]);
     return {
-      byLifecycle: { ...counts.byLifecycle, AVAILABLE: added.length },
+      byLifecycle: {
+        ...counts.byLifecycle,
+        UNMONITORED: unmonitored,
+        AVAILABLE: added.length,
+      },
       tracked: counts.tracked,
     };
   }
@@ -612,7 +624,10 @@ export class AcquisitionService {
   private async countMatchesByLifecycle(
     searchWhere: Prisma.SceneIndexWhereInput,
   ): Promise<{
-    byLifecycle: Omit<AcquisitionCountsByLifecycleDto, 'AVAILABLE'>;
+    byLifecycle: Omit<
+      AcquisitionCountsByLifecycleDto,
+      'AVAILABLE' | 'UNMONITORED'
+    >;
     tracked: number;
   }> {
     const groups = await this.prisma.sceneIndex.groupBy({
@@ -622,7 +637,10 @@ export class AcquisitionService {
       },
       _count: { _all: true },
     });
-    const counts: Omit<AcquisitionCountsByLifecycleDto, 'AVAILABLE'> = {
+    const counts: Omit<
+      AcquisitionCountsByLifecycleDto,
+      'AVAILABLE' | 'UNMONITORED'
+    > = {
       REQUESTED: 0,
       DOWNLOADING: 0,
       IMPORT_PENDING: 0,
@@ -708,7 +726,7 @@ export class AcquisitionService {
     downloadingCount: number;
     importPendingCount: number;
     failedCount: number;
-  }): Omit<AcquisitionCountsByLifecycleDto, 'AVAILABLE'> {
+  }): Omit<AcquisitionCountsByLifecycleDto, 'AVAILABLE' | 'UNMONITORED'> {
     return {
       REQUESTED: summary.requestedCount,
       DOWNLOADING: summary.downloadingCount,
@@ -719,7 +737,7 @@ export class AcquisitionService {
 
   private getLifecycleTotal(
     countsByLifecycle: AcquisitionCountsByLifecycleDto,
-    lifecycle: AcquisitionLifecycle,
+    lifecycle: AcquisitionLifecycle | 'UNMONITORED',
   ): number {
     return countsByLifecycle[lifecycle];
   }

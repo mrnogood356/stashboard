@@ -143,6 +143,7 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
     DOWNLOADING: 0,
     IMPORT_PENDING: 0,
     FAILED: 0,
+    UNMONITORED: 0,
     AVAILABLE: 0,
   };
   /** The order the API lists them in (and the Home "Still Waiting" rail shows). */
@@ -490,14 +491,22 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
     AcquisitionPageComponent.EMPTY_COUNTS,
   );
   protected readonly tabs = computed<AcquisitionTab[]>(() =>
-    (['ANY', 'REQUESTED', 'DOWNLOADING', 'IMPORT_PENDING', 'FAILED', 'AVAILABLE'] as const).map(
-      (lifecycle) => ({
-        lifecycle,
-        label: this.filterLabel(lifecycle),
-        count: this.countForLifecycle(lifecycle),
-        tone: lifecycle === 'ANY' ? 'overview' : this.lifecycleTone(lifecycle),
-      }),
-    ),
+    (
+      [
+        'ANY',
+        'REQUESTED',
+        'DOWNLOADING',
+        'IMPORT_PENDING',
+        'FAILED',
+        'UNMONITORED',
+        'AVAILABLE',
+      ] as const
+    ).map((lifecycle) => ({
+      lifecycle,
+      label: this.filterLabel(lifecycle),
+      count: this.countForLifecycle(lifecycle),
+      tone: lifecycle === 'ANY' ? 'overview' : this.lifecycleTone(lifecycle),
+    })),
   );
   protected readonly visibleSections = computed<AcquisitionSectionView[]>(() => {
     const items = this.items();
@@ -758,6 +767,8 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
         return counts.IMPORT_PENDING;
       case 'FAILED':
         return counts.FAILED;
+      case 'UNMONITORED':
+        return counts.UNMONITORED ?? 0;
       case 'AVAILABLE':
         return counts.AVAILABLE ?? 0;
       case 'ANY':
@@ -938,6 +949,8 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
         return 'Nothing is downloading right now';
       case 'REQUESTED':
         return 'No queued requests are waiting to start';
+      case 'UNMONITORED':
+        return 'Nothing is set aside';
       case 'AVAILABLE':
         return 'Nothing new in the last two weeks';
       case 'ANY':
@@ -964,6 +977,8 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
         return 'Nothing is downloading right now.';
       case 'REQUESTED':
         return 'Whisparr is not holding any queued requests that have not started yet.';
+      case 'UNMONITORED':
+        return 'Scenes in Whisparr that aren’t monitored show up here. Whisparr doesn’t look for them, and neither does Find missing.';
       case 'AVAILABLE':
         return 'Wanted scenes show up here for two weeks once they’re in your library.';
       case 'ANY':
@@ -1017,6 +1032,8 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
         return 'Waiting for Stash';
       case 'FAILED':
         return 'Failed';
+      case 'UNMONITORED':
+        return 'Unmonitored';
       case 'AVAILABLE':
         return 'Added';
       case 'ANY':
@@ -1027,6 +1044,8 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
 
   private lifecycleDescription(lifecycle: Exclude<AcquisitionLifecycleFilter, 'ANY'>): string {
     switch (lifecycle) {
+      case 'UNMONITORED':
+        return 'In Whisparr but not monitored, so Whisparr and Find missing leave them alone. Request one again to start looking.';
       case 'AVAILABLE':
         return 'In your library now. From the last two weeks.';
       case 'FAILED':
@@ -1250,6 +1269,7 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
         lifecycle === 'DOWNLOADING' ||
         lifecycle === 'IMPORT_PENDING' ||
         lifecycle === 'FAILED' ||
+        lifecycle === 'UNMONITORED' ||
         lifecycle === 'AVAILABLE'
           ? lifecycle
           : 'ANY',
