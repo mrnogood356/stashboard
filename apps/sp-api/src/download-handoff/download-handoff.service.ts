@@ -49,6 +49,7 @@ import {
 } from '../providers/stash/stash.adapter';
 import { manualCutoff, manualSkipReason } from './download-handoff.adopt';
 import {
+  isClientWorkFolder,
   findMainVideo,
   HandoffFileError,
   isInside,
@@ -1614,7 +1615,7 @@ export class DownloadHandoffService {
     ) {
       return `${folder} isn’t a download’s own folder inside ${this.clientName}’s “${settings.category}” folder (${folders.category}); left it alone.`;
     }
-    if (SAB_WORK_FOLDER.test(path.basename(real))) {
+    if (isClientWorkFolder(path.basename(real), config.client === 'NZBGET')) {
       return `${this.clientName} is still working in ${folder}; left it alone.`;
     }
     return null;

@@ -11,6 +11,16 @@ describe('authRedirectInterceptor', () => {
   let http: HttpClient;
   let controller: HttpTestingController;
   const navigateByUrl = vi.fn().mockResolvedValue(true);
+  const currentNavigation = vi.fn<() => unknown>(() => null);
+  const router = {
+    url: '/',
+    navigateByUrl,
+    currentNavigation,
+    createUrlTree: (commands: string[], extras?: { queryParams?: Record<string, string> }) => ({
+      commands,
+      queryParams: extras?.queryParams ?? null,
+    }),
+  };
   const clear = vi.fn();
 
   beforeEach(() => {
@@ -20,7 +30,7 @@ describe('authRedirectInterceptor', () => {
       providers: [
         provideHttpClient(withInterceptors([authRedirectInterceptor])),
         provideHttpClientTesting(),
-        { provide: Router, useValue: { url: '/', navigateByUrl } },
+        { provide: Router, useValue: router },
         { provide: AuthStateStore, useValue: { clear } },
       ],
     });
@@ -42,7 +52,31 @@ describe('authRedirectInterceptor', () => {
   it('sends a signed-out session to the login page', async () => {
     await respond('/api/app-lock/unlock/pin', 401);
     expect(clear).toHaveBeenCalled();
-    expect(navigateByUrl).toHaveBeenCalledWith('/login');
+    expect(navigateByUrl).toHaveBeenCalledWith({ commands: ['/login'], queryParams: null });
+  });
+
+  it('comes back to the page you were on once you sign in again', async () => {
+    router.url = '/scene/abc?returnTo=%2Fscenes';
+    await respond('/api/scenes/abc', 401);
+    expect(navigateByUrl).toHaveBeenCalledWith({
+      commands: ['/login'],
+      queryParams: { returnTo: '/scene/abc?returnTo=%2Fscenes' },
+    });
+    router.url = '/';
+  });
+
+  it('comes back to the page being opened when it was signed out on the way', async () => {
+    // router.url is still the page before; the navigation knows where it's going.
+    router.url = '/scenes';
+    currentNavigation.mockReturnValueOnce({
+      extractedUrl: { toString: () => '/scene/abc' },
+    });
+    await respond('/api/setup/status', 401);
+    expect(navigateByUrl).toHaveBeenCalledWith({
+      commands: ['/login'],
+      queryParams: { returnTo: '/scene/abc' },
+    });
+    router.url = '/';
   });
 
   it('keeps the session when only the PIN or Face ID was wrong', async () => {

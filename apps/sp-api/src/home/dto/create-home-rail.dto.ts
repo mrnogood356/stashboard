@@ -108,6 +108,10 @@ export class CreateHomeRailDto {
   @IsIn(HOME_RAIL_SOURCE_VALUES)
   source!: HomeRailSource;
 
+  // Trimmed first: a title of spaces is no title (saved trimmed, it'd be empty).
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
   @IsString()
   @IsNotEmpty()
   title!: string;
@@ -129,6 +133,10 @@ export class UpdateHomeRailDto {
   @IsIn(HOME_RAIL_SOURCE_VALUES)
   source!: HomeRailSource;
 
+  // Trimmed first: a title of spaces is no title (saved trimmed, it'd be empty).
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
   @IsString()
   @IsNotEmpty()
   title!: string;
