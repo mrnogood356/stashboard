@@ -14,6 +14,8 @@ import type { OrganizerService } from '../organizer/organizer.service';
 import type { PlaybackSettingsService } from '../playback/playback-settings.service';
 import type { RequestSettingsService } from '../requests/request-settings.service';
 import type { CatalogWantsService } from '../find-missing/catalog-wants.service';
+import type { FindMissingService } from '../find-missing/find-missing.service';
+import type { HomeService } from '../home/home.service';
 import type { PrismaService } from '../prisma/prisma.service';
 import { BackupService, type SettingsBackup } from './backup.service';
 
@@ -217,6 +219,41 @@ function setup() {
     restoreFromBackup: jest.fn(),
   };
 
+  const findMissing = {
+    getSettings: jest.fn().mockResolvedValue({
+      key: 'GLOBAL',
+      enabled: true,
+      autoGrab: true,
+      scenesPerHour: 4,
+      maxOnTheWay: 3,
+      maxGb: 8,
+      minGb: null,
+      activeFromHour: 1,
+      activeToHour: 6,
+      timeZone: 'America/Chicago',
+      createdAt: new Date(0),
+      updatedAt: new Date(0),
+    }),
+    saveSettings: jest.fn(),
+  };
+
+  const home = {
+    exportForBackup: jest.fn().mockResolvedValue({
+      rows: [
+        {
+          key: 'CONTINUE_WATCHING',
+          source: 'STASH',
+          title: 'Continue Watching',
+          subtitle: null,
+          enabled: false,
+          display: null,
+        },
+      ],
+    }),
+    checkBackup: jest.fn().mockReturnValue(null),
+    restoreFromBackup: jest.fn(),
+  };
+
   const catalogWants = {
     exportForBackup: jest.fn().mockResolvedValue({
       catalogWants: [
@@ -242,9 +279,13 @@ function setup() {
     schedules as unknown as SchedulesService,
     requests as unknown as RequestSettingsService,
     catalogWants as unknown as CatalogWantsService,
+    findMissing as unknown as FindMissingService,
+    home as unknown as HomeService,
   );
   return {
     service,
+    home,
+    findMissing,
     catalogWants,
     follows,
     smallerCopies,
@@ -306,6 +347,24 @@ describe('BackupService', () => {
     });
     expect(file.settings.follows).toEqual({
       follows: [expect.objectContaining({ entityId: 'p1', autoRequest: true })],
+    });
+    // Find missing's own settings, not when they were saved.
+    expect(file.settings.findMissing).toEqual({
+      enabled: true,
+      autoGrab: true,
+      scenesPerHour: 4,
+      maxOnTheWay: 3,
+      maxGb: 8,
+      minGb: null,
+      activeFromHour: 1,
+      activeToHour: 6,
+      timeZone: 'America/Chicago',
+    });
+    // The Home rows: which are on, in order, and how each looks.
+    expect(file.settings.homeRows).toEqual({
+      rows: [
+        expect.objectContaining({ key: 'CONTINUE_WATCHING', enabled: false }),
+      ],
     });
     // Wanted from other catalogs: kept only here, so in the backup too.
     expect(file.settings.catalogWants).toEqual({
@@ -373,6 +432,43 @@ describe('BackupService', () => {
     );
   });
 
+  it('restores Find missing’s settings, “any size” and “any hour” over limits set here', async () => {
+    const { service, findMissing } = setup();
+    const here = await findMissing.getSettings();
+    findMissing.getSettings.mockResolvedValueOnce({
+      ...here,
+      maxGb: null,
+      activeFromHour: null,
+      activeToHour: null,
+      timeZone: null,
+    });
+    const file = await service.export(false);
+    findMissing.getSettings.mockResolvedValue({
+      ...here,
+      enabled: false,
+      maxGb: 3,
+      minGb: 1,
+      activeFromHour: 9,
+      activeToHour: 17,
+    });
+
+    await service.restore(file);
+
+    expect(findMissing.saveSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        enabled: true,
+        autoGrab: true,
+        scenesPerHour: 4,
+        maxOnTheWay: 3,
+        maxGb: null,
+        minGb: null,
+        activeFromHour: null,
+        activeToHour: null,
+        timeZone: null,
+      }),
+    );
+  });
+
   it('restores the default quality profile “Whisparr’s first” over a profile set here', async () => {
     const { service, requests } = setup();
     // The file was made with no default: Whisparr's first profile …
@@ -430,6 +526,7 @@ describe('BackupService', () => {
       prisma,
       smallerCopies,
       schedules,
+      home,
     } = setup();
     const file = await service.export(true);
 
@@ -463,6 +560,11 @@ describe('BackupService', () => {
     expect(schedules.restoreFromBackup).toHaveBeenCalledWith({
       schedules: [
         expect.objectContaining({ job: 'stash-scan', hour: 4, days: [1, 3] }),
+      ],
+    });
+    expect(home.restoreFromBackup).toHaveBeenCalledWith({
+      rows: [
+        expect.objectContaining({ key: 'CONTINUE_WATCHING', enabled: false }),
       ],
     });
     expect(results.every((result) => result.status === 'restored')).toBe(true);
@@ -500,6 +602,32 @@ describe('BackupService', () => {
     await expect(restoring).rejects.toThrow(/“PLEX” isn’t a known service/);
     expect(appearance.update).not.toHaveBeenCalled();
     expect(integrations.testIntegration).not.toHaveBeenCalled();
+  });
+
+  it('refuses a size range or Home rows that can’t be saved before saving anything', async () => {
+    const { service, appearance, findMissing, home } = setup();
+    home.checkBackup.mockReturnValueOnce(
+      'There’s no Home row “NOT_A_ROW” in this version.',
+    );
+
+    const restoring = service.restore({
+      format: 'stashboard-settings',
+      formatVersion: 1,
+      settings: {
+        appearance: { darkTheme: 'oled' },
+        findMissing: { minGb: 8, maxGb: 3 },
+        homeRows: { rows: [] },
+      },
+    });
+
+    await expect(restoring).rejects.toThrow(/Nothing was restored/);
+    await expect(restoring).rejects.toThrow(
+      /Find missing: The smallest size is bigger than the largest/,
+    );
+    await expect(restoring).rejects.toThrow(/Home rows: There’s no Home row/);
+    expect(appearance.update).not.toHaveBeenCalled();
+    expect(findMissing.saveSettings).not.toHaveBeenCalled();
+    expect(home.restoreFromBackup).not.toHaveBeenCalled();
   });
 
   it('refuses files that aren’t backups, or come from a newer version', async () => {

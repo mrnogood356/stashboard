@@ -33,6 +33,6 @@ import { CatalogWantsService } from '../find-missing/catalog-wants.service';
     FindMissingService,
     CatalogWantsService,
   ],
-  exports: [SmallerCopiesService, CatalogWantsService],
+  exports: [SmallerCopiesService, CatalogWantsService, FindMissingService],
 })
 export class DownloadsModule {}

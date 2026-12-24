@@ -887,8 +887,13 @@ export class HomePageComponent implements OnInit, OnDestroy {
           this.editorOpen.set(true);
           this.loadHome();
         },
-        error: () => {
-          this.railFormError.set('Couldn’t save this row. Try again in a moment.');
+        error: (error: { status?: number; error?: { message?: string | string[] } }) => {
+          // A refusal (Home is full, a field it can't use) says why.
+          const message = error?.status === 400 ? error.error?.message : undefined;
+          this.railFormError.set(
+            (Array.isArray(message) ? message[0] : message) ??
+              'Couldn’t save this row. Try again in a moment.',
+          );
         },
       });
   }

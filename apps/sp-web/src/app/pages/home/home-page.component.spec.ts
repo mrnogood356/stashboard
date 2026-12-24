@@ -596,6 +596,26 @@ describe('HomePageComponent', () => {
     expect(text).toContain('Unable to load discovery rail right now.');
   });
 
+  it('says why a new row was refused, and asks for a retry otherwise', async () => {
+    const { fixture, homeService } = await renderPage();
+    const component = fixture.componentInstance as any;
+
+    homeService.createRail.mockReturnValue(
+      throwError(() => ({
+        status: 400,
+        error: { message: 'Home can have up to 500 rows. Delete one first.' },
+      })),
+    );
+    component.openCreateRailForm();
+    component.updateRailForm('title', 'One too many');
+    component.saveRailForm();
+    expect(component.railFormError()).toBe('Home can have up to 500 rows. Delete one first.');
+
+    homeService.createRail.mockReturnValue(throwError(() => ({ status: 503 })));
+    component.saveRailForm();
+    expect(component.railFormError()).toBe('Couldn’t save this row. Try again in a moment.');
+  });
+
   it('keeps a row as it was when the row list fails to reload after a catalog save', async () => {
     const { fixture, homeService } = await renderPage();
     const component = fixture.componentInstance as any;
