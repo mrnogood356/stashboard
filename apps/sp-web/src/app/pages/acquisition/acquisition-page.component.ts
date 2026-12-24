@@ -1,3 +1,4 @@
+import { SheetComponent } from '../../shared/sheet/sheet.component';
 import { CatalogWantsComponent } from './catalog-wants/catalog-wants.component';
 import {
   FilterChipComponent,
@@ -131,6 +132,7 @@ interface AcquisitionPageAlert {
     SelectionBarComponent,
     SceneTimelineComponent,
     YouMayEnjoyComponent,
+    SheetComponent,
   ],
   templateUrl: './acquisition-page.component.html',
   styleUrl: './acquisition-page.component.scss',
@@ -266,23 +268,7 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
 
   /** The short timeline for each loaded card, by scene; one request per page of cards. */
   protected readonly timelines = signal<ReadonlyMap<string, SceneTimeline>>(new Map());
-  /** Cards whose whole timeline is open. */
-  protected readonly openTimelines = signal<ReadonlySet<string>>(new Set());
   protected readonly timelineTone = timelineTone;
-
-  protected isTimelineOpen(id: string): boolean {
-    return this.openTimelines().has(id);
-  }
-
-  protected toggleTimeline(id: string): void {
-    const next = new Set(this.openTimelines());
-    if (next.has(id)) {
-      next.delete(id);
-    } else {
-      next.add(id);
-    }
-    this.openTimelines.set(next);
-  }
 
   protected onTimelineAction(item: AcquisitionSceneItem, action: TimelineAction): void {
     if (action.kind === 'pick-release') {
@@ -318,6 +304,83 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
       },
       error: () => undefined,
     });
+  }
+
+  // ---------- the side panel ----------
+
+  /** The scene whose panel is open; the card's latest copy fills it. */
+  private readonly detailId = signal<string | null>(null);
+  protected readonly detailItem = computed(() => {
+    const id = this.detailId();
+    return id ? (this.items().find((item) => item.id === id) ?? null) : null;
+  });
+  protected readonly panelBusy = signal(false);
+  protected readonly confirmPanelRemove = signal(false);
+
+  /** A tap on a card: picks it while selecting, else opens its panel. */
+  protected openDetails(item: AcquisitionSceneItem): void {
+    if (this.selecting()) {
+      this.togglePick(item.id);
+      return;
+    }
+    this.confirmPanelRemove.set(false);
+    this.detailId.set(item.id);
+  }
+
+  protected closeDetails(): void {
+    this.detailId.set(null);
+    this.confirmPanelRemove.set(false);
+  }
+
+  /**
+   * The panel's opening line: why it stopped, why it's set aside, or where
+   * it is. None for one waiting on Stash: its own reason follows.
+   */
+  protected panelSummary(item: AcquisitionSceneItem): string | null {
+    const detail = this.operationalDetail(item) ?? (this.lifecycleHelperText(item) || null);
+    if (detail) {
+      return detail;
+    }
+    if (item.status.state === 'UNMONITORED') {
+      return 'Whisparr has this scene but isn’t monitoring it, so it won’t look for a release, and Find missing skips it. Monitor it in Whisparr, or request it again from the scene page, to start looking.';
+    }
+    if (item.status.state === 'IMPORT_PENDING') {
+      return null;
+    }
+    return this.timelines().get(item.id)?.now ?? null;
+  }
+
+  /** Search again, or remove (a second tap), for the scene in the panel. */
+  protected runForItem(action: 'search' | 'remove', item: AcquisitionSceneItem): void {
+    if (this.panelBusy()) {
+      return;
+    }
+    if (action === 'remove' && !this.confirmPanelRemove()) {
+      this.confirmPanelRemove.set(true);
+      return;
+    }
+    this.confirmPanelRemove.set(false);
+    this.panelBusy.set(true);
+    this.acquisitionService
+      .bulk(action, [item.id])
+      .pipe(finalize(() => this.panelBusy.set(false)))
+      .subscribe({
+        next: (result) => {
+          if (result.failed.length) {
+            this.notifications.error('That didn’t work', result.failed[0].reason);
+            return;
+          }
+          if (action === 'search') {
+            this.notifications.success('Searching again', item.title);
+            return;
+          }
+          this.notifications.success('Removed from Whisparr', item.title);
+          this.closeDetails();
+          this.resetFeedAndReload();
+        },
+        error: (error: { error?: { message?: string } }) =>
+          this.notifications.error('That didn’t work', error?.error?.message ?? 'Try again.'),
+      });
   }
 
   // ---------- picking scenes for bulk actions ----------

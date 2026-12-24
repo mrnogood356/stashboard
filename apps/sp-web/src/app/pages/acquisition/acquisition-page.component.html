@@ -381,11 +381,12 @@
                       ></i>
                     </button>
                   }
-                  <a
+                  <button
+                    type="button"
                     class="card-art-link"
-                    [routerLink]="['/scene', item.id]"
-                    [queryParams]="{ returnTo: currentRouteUrl() }"
-                    [attr.aria-label]="'Open scene details for ' + item.title"
+                    [attr.aria-label]="'Show details for ' + item.title"
+                    [attr.data-testid]="'open-art-' + item.id"
+                    (click)="openDetails(item)"
                   >
                     @if (item.cardImageUrl || item.imageUrl) {
                       <img
@@ -397,7 +398,7 @@
                     } @else {
                       <div class="card-art placeholder" aria-hidden="true"></div>
                     }
-                  </a>
+                  </button>
 
                   <div class="card-body">
                     <div class="card-status-row">
@@ -440,12 +441,14 @@
 
                     <div class="card-copy">
                       <h4 class="card-title">
-                        <a
-                          [routerLink]="['/scene', item.id]"
-                          [queryParams]="{ returnTo: currentRouteUrl() }"
+                        <button
+                          type="button"
+                          class="card-title-button"
+                          [attr.data-testid]="'open-title-' + item.id"
+                          (click)="openDetails(item)"
                         >
                           {{ item.title }}
-                        </a>
+                        </button>
                       </h4>
                       <!-- Set aside: it isn't moving through the steps, so just why. -->
                       @if (item.status.state === 'UNMONITORED') {
@@ -506,47 +509,6 @@
                         <p class="helper waiting-reason" [attr.data-kind]="waiting.kind">
                           {{ waiting.reason }}
                         </p>
-                        @if (waiting.path) {
-                          <code class="waiting-check-path">{{ waiting.path }}</code>
-                        }
-                        <div class="waiting-actions">
-                          @if (waiting.linkedTo) {
-                            <button
-                              type="button"
-                              class="secondary-action compact"
-                              [attr.data-testid]="'card-same-scene-' + item.id"
-                              [disabled]="checkingWaiting()"
-                              (click)="markSameScene(item.id)"
-                            >
-                              It’s the same scene
-                            </button>
-                            <button
-                              type="button"
-                              class="secondary-action compact"
-                              [attr.data-testid]="'card-link-here-' + item.id"
-                              [disabled]="checkingWaiting()"
-                              (click)="linkToWaitingScene(item.id)"
-                            >
-                              Link the file to this scene
-                            </button>
-                            <a
-                              class="secondary-action compact"
-                              routerLink="/tools/match"
-                              [queryParams]="pickMatchParams(waiting.path)"
-                              >Pick a different match</a
-                            >
-                          }
-                          @if (waiting.kind === 'not-linked') {
-                            <a class="secondary-action compact" routerLink="/tools/match"
-                              >Match scenes</a
-                            >
-                          }
-                          @if (waiting.kind === 'not-in-stash') {
-                            <a class="secondary-action compact" routerLink="/tools/jobs"
-                              >Scan in Stash jobs</a
-                            >
-                          }
-                        </div>
                       } @else if (item.status.state === 'IMPORT_PENDING' && checkingWaiting()) {
                         <p class="helper">Checking why it’s still waiting…</p>
                       } @else if (lifecycleHelperText(item); as helperText) {
@@ -557,63 +519,29 @@
                         <p class="detail" [class.detail-failed]="item.status.state === 'FAILED'">
                           {{ detail }}
                         </p>
-                        @if (rawFailure(item); as raw) {
-                          <p class="detail detail-raw">Whisparr said: {{ raw }}</p>
-                        }
                       }
 
                       @if (timelines().get(item.id); as timeline) {
-                        <button
-                          type="button"
+                        <p
                           class="where-now"
                           [attr.data-tone]="timelineTone(timeline)"
-                          [attr.aria-expanded]="isTimelineOpen(item.id)"
                           [attr.data-testid]="'where-now-' + item.id"
-                          (click)="toggleTimeline(item.id)"
                         >
                           <span class="where-now-label">Where it is now</span>
                           <span class="where-now-text">{{ timeline.now }}</span>
-                          <i
-                            [class]="
-                              isTimelineOpen(item.id) ? 'pi pi-chevron-up' : 'pi pi-chevron-down'
-                            "
-                            aria-hidden="true"
-                          ></i>
-                        </button>
-                        @if (isTimelineOpen(item.id)) {
-                          <app-scene-timeline
-                            class="card-timeline"
-                            [stashId]="item.id"
-                            [heading]="false"
-                            [lazy]="false"
-                            [whisparrUrl]="item.whisparrViewUrl"
-                            (details)="openScene(item)"
-                            (act)="onTimelineAction(item, $event)"
-                          />
-                        }
+                        </p>
                       }
                     </div>
                   </div>
                   <div class="card-actions app-action-row">
-                    <a
+                    <button
+                      type="button"
                       class="primary-link small details-link"
-                      [routerLink]="['/scene', item.id]"
-                      [queryParams]="{ returnTo: currentRouteUrl() }"
+                      [attr.data-testid]="'details-' + item.id"
+                      (click)="openDetails(item)"
                     >
-                      Scene details
-                    </a>
-
-                    @if (item.stashViewUrl) {
-                      <a
-                        class="secondary-link small"
-                        [href]="item.stashViewUrl"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        [attr.data-testid]="'open-in-stash-' + item.id"
-                      >
-                        Open in Stash
-                      </a>
-                    }
+                      Details
+                    </button>
 
                     @if (
                       item.status.state === 'REQUESTED' ||
@@ -632,16 +560,15 @@
                       </button>
                     }
 
-                    @if (item.whisparrViewUrl) {
+                    @if (item.stashViewUrl) {
                       <a
                         class="secondary-link small"
-                        [href]="item.whisparrViewUrl"
+                        [href]="item.stashViewUrl"
                         target="_blank"
                         rel="noopener noreferrer"
-                        aria-label="View in Whisparr in a new tab"
-                        title="View in Whisparr in a new tab"
+                        [attr.data-testid]="'open-in-stash-' + item.id"
                       >
-                        <i class="pi pi-external-link" aria-hidden="true"></i> Whisparr
+                        Open in Stash
                       </a>
                     }
                   </div>
@@ -698,5 +625,167 @@
       </button>
     </app-selection-bar>
   }
+  @if (detailItem(); as item) {
+    <app-sheet
+      open
+      placement="side"
+      testId="wanted-panel"
+      [title]="item.title"
+      [subtitle]="cardMeta(item.releaseDate, item.studio)"
+      [artUrl]="item.cardImageUrl ?? item.imageUrl ?? null"
+      [busy]="panelBusy()"
+      (closed)="closeDetails()"
+    >
+      <div class="panel">
+        @if (item.cardImageUrl || item.imageUrl) {
+          <div class="panel-hero" [attr.data-state]="item.status.state">
+            <img [src]="item.cardImageUrl ?? item.imageUrl" alt="" />
+          </div>
+        }
+
+        @if (panelSummary(item); as summary) {
+          <div class="panel-status" [attr.data-state]="item.status.state">
+            <p class="panel-detail" data-testid="panel-detail">{{ summary }}</p>
+            @if (rawFailure(item); as raw) {
+              <p class="panel-raw" data-testid="panel-raw">Whisparr said: {{ raw }}</p>
+            }
+          </div>
+        }
+
+        @if (item.status.state === 'IMPORT_PENDING') {
+          @if (waitingReasons().get(item.id); as waiting) {
+            <div class="panel-waiting">
+              <p class="waiting-reason" [attr.data-kind]="waiting.kind">{{ waiting.reason }}</p>
+              @if (waiting.path) {
+                <code class="waiting-check-path">{{ waiting.path }}</code>
+              }
+              <div class="waiting-actions">
+                @if (waiting.linkedTo) {
+                  <button
+                    type="button"
+                    class="secondary-action compact"
+                    [attr.data-testid]="'card-same-scene-' + item.id"
+                    [disabled]="checkingWaiting()"
+                    (click)="markSameScene(item.id)"
+                  >
+                    It’s the same scene
+                  </button>
+                  <button
+                    type="button"
+                    class="secondary-action compact"
+                    [attr.data-testid]="'card-link-here-' + item.id"
+                    [disabled]="checkingWaiting()"
+                    (click)="linkToWaitingScene(item.id)"
+                  >
+                    Link the file to this scene
+                  </button>
+                  <a
+                    class="secondary-action compact"
+                    routerLink="/tools/match"
+                    [queryParams]="pickMatchParams(waiting.path)"
+                    >Pick a different match</a
+                  >
+                }
+                @if (waiting.kind === 'not-linked') {
+                  <a class="secondary-action compact" routerLink="/tools/match">Match scenes</a>
+                }
+                @if (waiting.kind === 'not-in-stash') {
+                  <a class="secondary-action compact" routerLink="/tools/jobs"
+                    >Scan in Stash jobs</a
+                  >
+                }
+              </div>
+            </div>
+          } @else if (checkingWaiting()) {
+            <p class="panel-detail">Checking why it’s still waiting…</p>
+          }
+        }
+
+        @if (item.status.state !== 'UNMONITORED') {
+          <app-stage-track
+            [stages]="stages(item)"
+            [label]="item.title"
+            [testId]="'panel-stage-track-' + item.id"
+          />
+          <app-scene-timeline
+            class="panel-timeline"
+            [stashId]="item.id"
+            [heading]="false"
+            [lazy]="false"
+            [whisparrUrl]="item.whisparrViewUrl"
+            (details)="openScene(item)"
+            (act)="onTimelineAction(item, $event)"
+          />
+        }
+
+        <div class="panel-actions">
+          @if (
+            item.status.state === 'REQUESTED' ||
+            item.status.state === 'DOWNLOADING' ||
+            item.status.state === 'FAILED'
+          ) {
+            <button
+              type="button"
+              class="primary-action"
+              data-testid="panel-pick-release"
+              (click)="pickRelease(item)"
+            >
+              {{ item.status.state === 'FAILED' ? 'Pick another release' : 'Pick a release' }}
+            </button>
+          }
+          @if (item.status.state === 'REQUESTED' || item.status.state === 'FAILED') {
+            <button
+              type="button"
+              class="secondary-action"
+              data-testid="panel-search"
+              [disabled]="panelBusy()"
+              (click)="runForItem('search', item)"
+            >
+              Search again
+            </button>
+          }
+          @if (item.status.state !== 'AVAILABLE') {
+            <button
+              type="button"
+              class="secondary-action danger"
+              data-testid="panel-remove"
+              [class.confirm]="confirmPanelRemove()"
+              [disabled]="panelBusy()"
+              (click)="runForItem('remove', item)"
+            >
+              {{ confirmPanelRemove() ? 'Tap again to remove' : 'Remove from Whisparr' }}
+            </button>
+          }
+        </div>
+
+        <div class="panel-links">
+          <a
+            [routerLink]="['/scene', item.id]"
+            [queryParams]="{ returnTo: currentRouteUrl() }"
+            data-testid="panel-scene-link"
+            >Scene details <i class="pi pi-arrow-right" aria-hidden="true"></i
+          ></a>
+          @if (item.stashViewUrl) {
+            <a [href]="item.stashViewUrl" target="_blank" rel="noopener noreferrer"
+              >Open in Stash <i class="pi pi-external-link" aria-hidden="true"></i
+            ></a>
+          }
+          @if (item.whisparrViewUrl) {
+            <a
+              [href]="item.whisparrViewUrl"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="panel-whisparr-link"
+              >View in Whisparr <i class="pi pi-external-link" aria-hidden="true"></i
+            ></a>
+          }
+          @if (item.studioId) {
+            <a [routerLink]="['/studio', item.studioId]">{{ item.studio }}</a>
+          }
+        </div>
+      </div>
+    </app-sheet>
+  }
+
   <app-you-may-enjoy />
 </main>
