@@ -625,16 +625,20 @@ export class DownloadDropInService {
             ]
           : [],
       ),
-      // A job's folder once it's done is named after the job.
+      // A job's folder once it's done is named after the job. NZBGet with
+      // no InterDir downloads into "<name>.#<id>" there until it's done.
       ...queue.flatMap((entry) =>
         entry.name
           ? [
-              {
-                path: clean(path.join(folder, entry.name)),
-                detail:
-                  kinds.get(entry.nzoId) ?? sabJobDetails(this.client).other,
-              },
-            ]
+              entry.name,
+              ...(config.client === 'NZBGET'
+                ? [`${entry.name}.#${entry.nzoId}`]
+                : []),
+            ].map((name) => ({
+              path: clean(path.join(folder, name)),
+              detail:
+                kinds.get(entry.nzoId) ?? sabJobDetails(this.client).other,
+            }))
           : [],
       ),
     ];

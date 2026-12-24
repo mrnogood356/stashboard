@@ -348,12 +348,11 @@ export class SceneCardComponent implements OnInit {
    */
   protected canFindDownloads(): boolean {
     const state = this.item.status?.state;
-    const provider = this.catalogBrowse.providerForRequest();
     if (
       this.requestable ||
       this.primaryLinkMode !== 'scene' ||
-      !provider ||
-      (state && state !== 'NOT_REQUESTED')
+      (state && state !== 'NOT_REQUESTED') ||
+      !this.catalogBrowse.providerForRequest()
     ) {
       return false;
     }
@@ -369,6 +368,17 @@ export class SceneCardComponent implements OnInit {
       source: 'prowlarr',
       provider: this.catalogBrowse.providerForRequest(),
     });
+  }
+
+  /** The bookmark on the picture: on the cards whose footer offers Find. */
+  protected showCatalogWant(): boolean {
+    return (
+      this.showActions &&
+      !this.requestable &&
+      !this.footerLinkText() &&
+      !this.footerBadgeText() &&
+      this.canFindDownloads()
+    );
   }
 
   /** On Stashboard's own Wanted, which Find missing searches Prowlarr for. */

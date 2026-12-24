@@ -185,6 +185,19 @@ describe('NzbgetAdapter', () => {
     });
   });
 
+  it('names the file without what can’t be in a file name', async () => {
+    answer({ append: 43 });
+
+    await adapter.addNzb(config, {
+      content: new Uint8Array([60]),
+      fileName: 'x.nzb',
+      category: 'stashboard',
+      name: 'Studio: Part 1/2 "Uncut"',
+    });
+
+    expect(sent().params[0]).toBe('Studio Part 1 2 Uncut.nzb');
+  });
+
   it('says so when NZBGet doesn’t take the download', async () => {
     answer({ append: 0 });
 
@@ -365,6 +378,50 @@ describe('NzbgetAdapter', () => {
       queue: [],
       history: [],
     });
+  });
+
+  it('finds Whisparr’s downloads by the drone id Whisparr knows them by', async () => {
+    answer({
+      listgroups: [
+        {
+          NZBID: 21,
+          Category: 'whisparr',
+          Status: 'DOWNLOADING',
+          FileSizeMB: 100,
+          RemainingSizeMB: 25,
+          Parameters: [
+            { Name: '*Unpack:', Value: 'yes' },
+            { Name: 'drone', Value: 'a1b2c3d4e5f6' },
+          ],
+        },
+        { NZBID: 22, Category: 'whisparr', Status: 'QUEUED', Parameters: [] },
+      ],
+      history: [
+        {
+          NZBID: 23,
+          Category: 'whisparr',
+          Status: 'SUCCESS/ALL',
+          Parameters: [{ Name: 'drone', Value: 'f6e5d4c3b2a1' }],
+        },
+      ],
+      status: { DownloadRate: 1024 * 1024 },
+    });
+
+    const jobs = await adapter.jobs(config, [
+      'a1b2c3d4e5f6',
+      'f6e5d4c3b2a1',
+      '22',
+    ]);
+
+    // Each under the id it was asked by; nothing extra on it.
+    expect(jobs.queue).toEqual([
+      expect.objectContaining({ nzoId: 'a1b2c3d4e5f6', percentage: 75 }),
+      expect.objectContaining({ nzoId: '22', status: 'Queued' }),
+    ]);
+    expect(jobs.queue[0]).not.toHaveProperty('drone');
+    expect(jobs.history).toEqual([
+      expect.objectContaining({ nzoId: 'f6e5d4c3b2a1', status: 'Completed' }),
+    ]);
   });
 
   it('removes a failed download from the history for good', async () => {
