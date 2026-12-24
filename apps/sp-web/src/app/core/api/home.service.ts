@@ -27,9 +27,15 @@ export class HomeService {
     return this.http.get<HomeAttention>('/api/home/attention');
   }
 
-  getRailItems(id: string): Observable<HomeRailContentResponse> {
+  /**
+   * A row's scenes. `today` is this browser's own day, for Coming Soon: the
+   * server may keep UTC time, already tomorrow here in the evening.
+   */
+  getRailItems(id: string, now = new Date()): Observable<HomeRailContentResponse> {
+    const params = new HttpParams().set('today', localDay(now));
     return this.http.get<HomeRailContentResponse>(
       `/api/home/rails/${encodeURIComponent(id)}/items`,
+      { params },
     );
   }
 
@@ -76,4 +82,10 @@ export class HomeService {
   deleteRail(id: string): Observable<void> {
     return this.http.delete<void>(`/api/home/rails/${encodeURIComponent(id)}`);
   }
+}
+
+/** YYYY-MM-DD for the day it is here. */
+export function localDay(date = new Date()): string {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }

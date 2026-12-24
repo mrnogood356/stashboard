@@ -354,6 +354,8 @@ const DEFAULT_HOME_RAILS: Array<{
 @Injectable()
 export class HomeService {
   private readonly rowCache = new HomeRowCache();
+  /** Used by tests to set the day. */
+  now: () => number = () => Date.now();
 
   private readonly logger = new Logger(HomeService.name);
   private railsReady: Promise<void> | null = null;
@@ -596,7 +598,14 @@ export class HomeService {
     return this.createRail({ ...preset, enabled: true });
   }
 
-  async getRailContent(id: string): Promise<HomeRailContentDto> {
+  /**
+   * `today` is the viewer's own day (YYYY-MM-DD), for Coming Soon: the
+   * server's clock may be on UTC, already tomorrow in the evening west of it.
+   */
+  async getRailContent(
+    id: string,
+    today?: string,
+  ): Promise<HomeRailContentDto> {
     await this.ensureUserFacingRailsReady();
     const rail = await this.prisma.homeRail.findUnique({ where: { id } });
     if (!rail) {
@@ -610,10 +619,11 @@ export class HomeService {
     if (rail.contentType !== HomeRailContentType.SCENES) {
       throw new BadRequestException('Unsupported Home rail content type.');
     }
+    const day = viewerDay(today, this.now());
 
     return this.rowCache.get(
       rail,
-      () => this.loadRailContent(rail),
+      () => this.loadRailContent(rail, day),
       (kept) =>
         this.withCurrentStatuses(kept).then((content) =>
           rail.key === HomeRailKey.COMING_SOON
@@ -625,7 +635,9 @@ export class HomeService {
       // removing scenes), which builds the rows again instead of waiting out
       // their time.
       rulesStamp(await this.hiddenContent?.getRules().catch(() => null)) +
-        `|library:${libraryChanges.version}`,
+        `|library:${libraryChanges.version}` +
+        // Coming Soon starts from the viewer's day: a new day, a new row.
+        (rail.key === HomeRailKey.COMING_SOON ? `|day:${day}` : ''),
     );
   }
 
@@ -687,8 +699,11 @@ export class HomeService {
     };
   }
 
-  private async loadRailContent(rail: HomeRail): Promise<HomeRailContentDto> {
-    const content = await this.loadRailScenes(rail);
+  private async loadRailContent(
+    rail: HomeRail,
+    day: string,
+  ): Promise<HomeRailContentDto> {
+    const content = await this.loadRailScenes(rail, day);
     if (
       (rail.key && PICKED_ROW_KEYS.has(rail.key)) ||
       rail.source === HomeRailSource.HYBRID
@@ -703,7 +718,10 @@ export class HomeService {
     return content;
   }
 
-  private loadRailScenes(rail: HomeRail): Promise<HomeRailContentDto> {
+  private loadRailScenes(
+    rail: HomeRail,
+    day: string,
+  ): Promise<HomeRailContentDto> {
     switch (rail.key) {
       case HomeRailKey.STILL_WAITING:
         return this.getStillWaitingRailContent(rail);
@@ -719,7 +737,7 @@ export class HomeService {
       case HomeRailKey.LIBRARY_4K:
         return this.getPickedLibraryRowContent(rail, rail.key);
       case HomeRailKey.COMING_SOON:
-        return this.getComingSoonRowContent(rail);
+        return this.getComingSoonRowContent(rail, day);
       case HomeRailKey.YOU_MAY_ENJOY:
         return this.getYouMayEnjoyRowContent(rail);
       case HomeRailKey.FOLLOWING:
@@ -967,13 +985,15 @@ export class HomeService {
 
   private async getComingSoonRowContent(
     rail: HomeRail,
+    day: string,
   ): Promise<HomeRailContentDto> {
     if (!this.scenes) {
       return { items: [], message: 'The calendar is not available.' };
     }
-    const today = new Date();
-    const from = today.toISOString().slice(0, 10);
-    const to = new Date(today.getTime() + COMING_SOON_DAYS * 86_400_000)
+    const from = day;
+    const to = new Date(
+      Date.parse(`${day}T00:00:00Z`) + COMING_SOON_DAYS * 86_400_000,
+    )
       .toISOString()
       .slice(0, 10);
     try {
@@ -2357,4 +2377,24 @@ function withoutArrived(content: HomeRailContentDto): HomeRailContentDto {
             ? 'Nothing Whisparr is waiting for comes out soon.'
             : content.message,
       };
+}
+
+/**
+ * The viewer's day, as their browser gave it, when it's a real day within a
+ * day of the server's (UTC) one; else the server's.
+ */
+export function viewerDay(given: string | undefined, now: number): string {
+  const utc = new Date(now).toISOString().slice(0, 10);
+  if (!given || !/^\d{4}-\d{2}-\d{2}$/.test(given)) {
+    return utc;
+  }
+  const time = Date.parse(`${given}T00:00:00Z`);
+  if (
+    Number.isNaN(time) ||
+    new Date(time).toISOString().slice(0, 10) !== given ||
+    Math.abs(time - Date.parse(`${utc}T00:00:00Z`)) > 86_400_000
+  ) {
+    return utc;
+  }
+  return given;
 }

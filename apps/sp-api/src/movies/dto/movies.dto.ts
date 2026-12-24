@@ -11,7 +11,7 @@ import { DiscoverQueryDto } from '../../discover/dto/discover-query.dto';
 import type { ThePornDbMovie } from '../../providers/theporndb/theporndb.api';
 import type { RequestOptionsDto } from '../../requests/dto/request-options.dto';
 
-export const MOVIE_SORT_VALUES = ['DATE', 'CREATED_AT'] as const;
+export const MOVIE_SORT_VALUES = ['DATE', 'CREATED_AT', 'DURATION'] as const;
 export type MovieSort = (typeof MOVIE_SORT_VALUES)[number];
 
 export class MoviesQueryDto extends DiscoverQueryDto {

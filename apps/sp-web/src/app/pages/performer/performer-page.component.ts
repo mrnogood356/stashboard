@@ -61,6 +61,11 @@ import { HideOwnedService, isOwned } from '../../core/preferences/hide-owned.ser
 import { CollectionSwitchComponent } from '../../shared/collection-switch/collection-switch.component';
 import { LocalLibraryService, LocalMatch } from '../../core/api/local-library.service';
 import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
+import {
+  MORE_SCENE_SORT_CHOICES,
+  sceneSortChoicesFor,
+  shownSceneSort,
+} from '../../core/catalog/catalog-sorts';
 import { OwnedNoteComponent } from '../../shared/owned-note/owned-note.component';
 import { HiddenCountComponent } from '../../shared/hidden-count/hidden-count.component';
 import { HideToggleComponent } from '../../shared/hide-toggle/hide-toggle.component';
@@ -217,17 +222,31 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
     { label: 'Title A to Z', sort: 'TITLE', direction: 'ASC' },
     { label: 'Recently added', sort: 'CREATED_AT', direction: 'DESC' },
     { label: 'Recently updated', sort: 'UPDATED_AT', direction: 'DESC' },
+    ...MORE_SCENE_SORT_CHOICES,
   ];
-  protected readonly sortOptions = sortChoiceOptions(PerformerPageComponent.SORT_CHOICES);
-  protected readonly sortValue = computed(() =>
-    sortChoiceLabel(
-      PerformerPageComponent.SORT_CHOICES,
+  /** The orders this catalog can list by. */
+  protected readonly sortOptions = computed(() =>
+    sortChoiceOptions(
+      sceneSortChoicesFor(PerformerPageComponent.SORT_CHOICES, this.catalogBrowse.currentCatalog()),
+    ),
+  );
+  /** The order the list is really in (ThePornDB lists one it can't do newest first). */
+  private readonly shownSort = computed(() =>
+    shownSceneSort(
+      this.catalogBrowse.currentCatalog(),
       this.sceneSort(),
       this.sceneSortDirection(),
     ),
   );
+  protected readonly sortValue = computed(() =>
+    sortChoiceLabel(
+      PerformerPageComponent.SORT_CHOICES,
+      this.shownSort().sort,
+      this.shownSort().direction,
+    ),
+  );
   protected readonly sortPicked = computed(() => [
-    sortChoiceId(this.sceneSort(), this.sceneSortDirection()),
+    sortChoiceId(this.shownSort().sort, this.shownSort().direction),
   ]);
 
   /** Their own categories and studios, the most used first, with counts. */
@@ -468,7 +487,9 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
       nextValue === 'TITLE' ||
       nextValue === 'TRENDING' ||
       nextValue === 'CREATED_AT' ||
-      nextValue === 'UPDATED_AT'
+      nextValue === 'UPDATED_AT' ||
+      nextValue === 'POPULARITY' ||
+      nextValue === 'DURATION'
     ) {
       if (this.sceneSort() === nextValue) {
         return;
@@ -966,8 +987,9 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
         nextPage,
         PerformerPageComponent.SCENES_PAGE_SIZE,
         {
-          sort: this.sceneSort(),
-          direction: this.sceneSortDirection(),
+          // The order shown: ThePornDB lists one it can't do newest first.
+          sort: this.shownSort().sort,
+          direction: this.shownSort().direction,
           studioIds: this.selectedStudiosIds(),
           tagIds: this.selectedTags().map((tag) => tag.id),
           onlyFavoriteStudios: this.onlyFavoriteStudios(),
@@ -1107,7 +1129,9 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
       sortParam === 'TITLE' ||
       sortParam === 'TRENDING' ||
       sortParam === 'CREATED_AT' ||
-      sortParam === 'UPDATED_AT'
+      sortParam === 'UPDATED_AT' ||
+      sortParam === 'POPULARITY' ||
+      sortParam === 'DURATION'
         ? sortParam
         : PerformerPageComponent.DEFAULT_SORT;
     const directionParam = queryParamMap.get('dir');

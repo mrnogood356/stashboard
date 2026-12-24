@@ -14,7 +14,7 @@ import { StashdbAdapter } from '../providers/stashdb/stashdb.adapter';
 import { HybridScenesService } from '../hybrid-scenes/hybrid-scenes.service';
 import { AcquisitionService } from '../acquisition/acquisition.service';
 import { ScenesService } from '../scenes/scenes.service';
-import { HomeService } from './home.service';
+import { HomeService, viewerDay } from './home.service';
 
 const now = new Date('2026-03-24T00:00:00.000Z');
 
@@ -948,6 +948,93 @@ describe('HomeService', () => {
         ],
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('starts Coming Soon from the viewer’s own day, not the server’s UTC one', async () => {
+    upsertMock.mockResolvedValue({});
+    findUniqueMock.mockResolvedValue(
+      buildRail({
+        id: 'coming-soon',
+        key: HomeRailKey.COMING_SOON,
+        kind: HomeRailKind.BUILTIN,
+        title: 'Coming Soon',
+        config: { limit: 12 },
+      }),
+    );
+    // A row that's kept (an empty one isn't), so only the day can rebuild it.
+    const getCalendar = jest.fn().mockResolvedValue({
+      items: [
+        {
+          id: 'waiting',
+          title: 'Scene waiting',
+          description: null,
+          imageUrl: null,
+          cardImageUrl: null,
+          studioId: null,
+          studio: 'Studio',
+          studioImageUrl: null,
+          releaseDate: '2026-12-24',
+          duration: null,
+          type: 'SCENE',
+          source: 'STASHDB',
+          status: { state: 'REQUESTED' },
+          requestable: false,
+        },
+      ],
+      complete: true,
+      whisparr: 'ok',
+    });
+    service = new HomeService(
+      prismaService,
+      libraryService,
+      catalogProviderService,
+      sceneStatusService,
+      hybridScenesService,
+      acquisitionService,
+      stashAdapter,
+      undefined,
+      { getCalendar } as unknown as ScenesService,
+    );
+    // 7 pm on the 23rd in UTC−6: already the 24th on the server's UTC clock.
+    service.now = () => Date.parse('2026-12-24T01:00:00Z');
+
+    await service.getRailContent('coming-soon', '2026-12-23');
+    expect(getCalendar).toHaveBeenLastCalledWith(
+      '2026-12-23',
+      '2027-02-21',
+      'ALL',
+      'WHISPARR',
+    );
+
+    // The same day half a minute later: the kept row.
+    service.now = () => Date.parse('2026-12-24T01:00:30Z');
+    const kept = await service.getRailContent('coming-soon', '2026-12-23');
+    expect(kept.items.map((item) => item.id)).toEqual(['waiting']);
+    expect(getCalendar).toHaveBeenCalledTimes(1);
+
+    // Another day, still within the kept row's minute: a new row.
+    await service.getRailContent('coming-soon', '2026-12-24');
+    expect(getCalendar).toHaveBeenCalledTimes(2);
+    expect(getCalendar).toHaveBeenLastCalledWith(
+      '2026-12-24',
+      expect.any(String),
+      'ALL',
+      'WHISPARR',
+    );
+  });
+
+  it('takes the viewer’s day only when it’s a real day near the server’s', () => {
+    const now = Date.parse('2026-12-24T01:00:00Z');
+    expect(viewerDay('2026-12-23', now)).toBe('2026-12-23');
+    expect(viewerDay('2026-12-25', now)).toBe('2026-12-25');
+    expect(viewerDay(undefined, now)).toBe('2026-12-24');
+    expect(viewerDay('2026-12-20', now)).toBe('2026-12-24');
+    expect(viewerDay('2026-02-30', now)).toBe('2026-12-24');
+    expect(viewerDay('soon', now)).toBe('2026-12-24');
+    // Rolled over to 2 March, a day from this clock, but no real day.
+    expect(viewerDay('2026-02-30', Date.parse('2026-03-01T12:00:00Z'))).toBe(
+      '2026-03-01',
+    );
   });
 
   it('leaves scenes already in the library out of Coming Soon, even from a kept row', async () => {

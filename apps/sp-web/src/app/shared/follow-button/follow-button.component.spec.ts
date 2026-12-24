@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { Subject, of } from 'rxjs';
-import { Follow, FollowsApiService } from '../../core/api/follows.service';
+import { Follow, FollowsApiService, localDay } from '../../core/api/follows.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import { FollowButtonComponent } from './follow-button.component';
 
@@ -61,6 +61,7 @@ describe('FollowButtonComponent', () => {
       entityId: 'p1',
       name: 'Kaitlyn',
       imageUrl: null,
+      since: localDay(),
     });
     expect(toggle.textContent).toContain('Following');
     expect(document.querySelector('[data-testid="follow-sheet"]')).toBeNull();
