@@ -729,14 +729,15 @@
                   >
                 }
               </div>
-              @if (waitingCheckError(); as checkError) {
-                <p class="panel-error" role="alert" data-testid="panel-waiting-error">
-                  {{ checkError }}
-                </p>
-              }
             </div>
           } @else if (checkingWaiting()) {
             <p class="panel-detail">Checking why it’s still waiting…</p>
+          }
+          <!-- Outside the reason, so a check that failed (no reason) shows too. -->
+          @if (panelWaitingError(item.id); as waitingError) {
+            <p class="panel-error" role="alert" data-testid="panel-waiting-error">
+              {{ waitingError }}
+            </p>
           }
         }
 

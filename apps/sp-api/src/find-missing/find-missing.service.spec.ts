@@ -596,6 +596,38 @@ describe('FindMissingService', () => {
     });
   });
 
+  it('doesn’t report an older result for a scene dropped while it was searched', async () => {
+    const { service, prisma, downloads, wants } = setup({
+      settings: { autoGrab: true },
+      wants: [{ provider: 'FANSDB', sceneId: 'f1', title: 'Fans Scene' }],
+      attempts: [
+        {
+          sceneId: 'f1',
+          title: 'Fans Scene',
+          outcome: 'failed',
+          detail: 'Prowlarr was down last week',
+          skippedTitles: [],
+          misses: 0,
+          retryAfter: new Date(NOW - 1_000),
+          searchedAt: new Date(NOW - DAY),
+        },
+      ],
+    });
+    prisma.sceneIndex.findMany.mockResolvedValue([]);
+    downloads.searchReleases.mockImplementationOnce(() => {
+      // Taken off Wanted while this search runs.
+      wants.wanted.mockResolvedValue([]);
+      return Promise.resolve({
+        releases: [release()],
+        queries: ['fans scene'],
+      });
+    });
+
+    await expect(service.searchScene('f1')).resolves.toMatchObject({
+      notice: 'It isn’t wanted any more, so nothing was searched.',
+    });
+  });
+
   it('checks again before each scene of a Search all', async () => {
     const { service, prisma, downloads } = setup({
       wants: [

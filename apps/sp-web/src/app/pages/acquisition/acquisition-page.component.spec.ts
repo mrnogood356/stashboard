@@ -1003,16 +1003,17 @@ describe('AcquisitionPageComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('Nothing is left waiting.');
   });
 
-  it('shows in the panel why a waiting scene’s fix didn’t work', async () => {
-    const waiting = buildItem({
-      id: 'scene-waiting',
-      title: 'Waiting Scene',
-      status: { state: 'IMPORT_PENDING' },
-      queueStatus: null,
-      queueState: null,
-    });
-    const { fixture, organizerService } = await renderPage({
-      responses: { ANY: buildResponse([waiting]) },
+  it('shows in the panel why a waiting scene’s fix didn’t work, and only for that scene', async () => {
+    const waiting = (id: string) =>
+      buildItem({
+        id,
+        title: `Scene ${id}`,
+        status: { state: 'IMPORT_PENDING' },
+        queueStatus: null,
+        queueState: null,
+      });
+    const { fixture, component, organizerService } = await renderPage({
+      responses: { ANY: buildResponse([waiting('scene-waiting'), waiting('scene-other')]) },
     });
     fixture.detectChanges();
     await fixture.whenStable();
@@ -1020,16 +1021,26 @@ describe('AcquisitionPageComponent', () => {
     organizerService.markSameScene.mockReturnValue(
       throwError(() => ({ error: { message: 'Stash didn’t answer.' } })),
     );
+    const error = () => panel()?.querySelector('[data-testid="panel-waiting-error"]');
 
     const sheet = await openPanel(fixture, 'scene-waiting');
     (
       sheet.querySelector('[data-testid="card-same-scene-scene-waiting"]') as HTMLButtonElement
     ).click();
     fixture.detectChanges();
+    expect(error()?.getAttribute('role')).toBe('alert');
+    expect(error()?.textContent?.trim()).toBe('Stash didn’t answer.');
 
-    const error = panel()?.querySelector('[data-testid="panel-waiting-error"]');
-    expect(error?.getAttribute('role')).toBe('alert');
-    expect(error?.textContent?.trim()).toBeTruthy();
+    // Another scene's panel doesn't show it.
+    await openPanel(fixture, 'scene-other');
+    expect(panel()?.textContent).toContain('Scene scene-other');
+    expect(error()).toBeNull();
+
+    // A check that failed has no reason to show, so its error shows instead.
+    organizerService.checkWaiting.mockReturnValue(throwError(() => new Error('down')));
+    (component as unknown as { checkWaiting(): void }).checkWaiting();
+    fixture.detectChanges();
+    expect(error()?.textContent?.trim()).toBe('Couldn’t check these scenes. Try again.');
   });
 
   it('reloads the feed when a lifecycle tab is selected', async () => {

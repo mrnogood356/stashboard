@@ -411,8 +411,11 @@ export class FindMissingService {
         if (scene.busy) {
           notice = 'A download for it is already on its way.';
         } else {
-          await this.searchPlanned(scene);
-          notice = await this.howItWent(sceneId);
+          // Only what this search did: nothing is noted for a scene
+          // taken off Wanted meanwhile, so an older result isn't read.
+          notice = (await this.searchPlanned(scene))
+            ? await this.howItWent(sceneId)
+            : 'It isn’t wanted any more, so nothing was searched.';
         }
       }
     } finally {
@@ -525,10 +528,10 @@ export class FindMissingService {
    * A search asked for from Wanted. It leaves lastSearchAt alone, so the
    * schedule's own pacing carries on as if it hadn't happened.
    */
-  private async searchPlanned(scene: PlannedScene): Promise<void> {
+  private async searchPlanned(scene: PlannedScene): Promise<boolean> {
     this.current = pictureOf(scene);
     try {
-      await this.searchOne(scene);
+      return await this.searchOne(scene);
     } finally {
       this.current = null;
     }
@@ -710,7 +713,7 @@ export class FindMissingService {
     sceneId: string;
     title: string;
     provider?: CatalogProviderKey;
-  }): Promise<void> {
+  }): Promise<boolean> {
     const before = await this.prisma.findMissingAttempt.findUnique({
       where: { sceneId: scene.sceneId },
     });
@@ -756,7 +759,7 @@ export class FindMissingService {
           misses: misses + 1,
           retryAfter: new Date(this.now() + wait),
         });
-        return;
+        return true;
       }
       if (!settings.autoGrab) {
         await this.note(scene.sceneId, {
@@ -771,7 +774,7 @@ export class FindMissingService {
           misses: 0,
           retryAfter: new Date(this.now() + LONG_WAIT),
         });
-        return;
+        return true;
       }
       await this.send(scene.sceneId, scene.title, release, provider, kept);
     } catch (error) {
@@ -784,7 +787,7 @@ export class FindMissingService {
         this.logger.log(
           `Find missing: ${scene.title} isn’t wanted any more; nothing sent.`,
         );
-        return;
+        return false;
       }
       await this.note(scene.sceneId, {
         ...kept,
@@ -795,6 +798,7 @@ export class FindMissingService {
         retryAfter: new Date(this.now() + FAILED_WAIT),
       });
     }
+    return true;
   }
 
   private async send(

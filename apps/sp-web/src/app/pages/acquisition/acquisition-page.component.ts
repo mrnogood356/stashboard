@@ -559,6 +559,8 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
   protected readonly checkingWaiting = signal(false);
   protected readonly waitingCheck = signal<WaitingCheck | null>(null);
   protected readonly waitingCheckError = signal<string | null>(null);
+  /** A waiting scene's fix that failed, kept with that scene so no other panel shows it. */
+  private readonly waitingFixError = signal<{ sceneId: string; message: string } | null>(null);
   /** Why each scene waits for import, by scene, from the last check. */
   protected readonly waitingReasons = computed(
     () => new Map((this.waitingCheck()?.left ?? []).map((scene) => [scene.stashId, scene])),
@@ -759,6 +761,15 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
     this.releaseSearch.open({ stashId: item.id, title: item.title, source: 'whisparr' });
   }
 
+  /**
+   * What went wrong for a waiting scene's panel: its own fix that failed, or
+   * the check of every waiting scene (which covers this one too).
+   */
+  protected panelWaitingError(sceneId: string): string | null {
+    const fix = this.waitingFixError();
+    return fix?.sceneId === sceneId ? fix.message : this.waitingCheckError();
+  }
+
   /** Fixes what it can for "waiting for import" and says why the rest wait. */
   protected checkWaiting(): void {
     if (this.checkingWaiting()) {
@@ -786,7 +797,7 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
       return;
     }
     this.checkingWaiting.set(true);
-    this.waitingCheckError.set(null);
+    this.waitingFixError.set(null);
     this.organizerService
       .linkToWaitingScene(stashId)
       .pipe(finalize(() => this.checkingWaiting.set(false)))
@@ -797,11 +808,13 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
         },
         error: (error: { error?: { message?: unknown } }) => {
           const message = error?.error?.message;
-          this.waitingCheckError.set(
-            typeof message === 'string' && message
-              ? message
-              : 'Couldn’t link it to this scene. Try again.',
-          );
+          this.waitingFixError.set({
+            sceneId: stashId,
+            message:
+              typeof message === 'string' && message
+                ? message
+                : 'Couldn’t link it to this scene. Try again.',
+          });
         },
       });
   }
@@ -822,7 +835,7 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
       return;
     }
     this.checkingWaiting.set(true);
-    this.waitingCheckError.set(null);
+    this.waitingFixError.set(null);
     this.organizerService
       .markSameScene(stashId)
       .pipe(finalize(() => this.checkingWaiting.set(false)))
@@ -833,11 +846,13 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
         },
         error: (error: { error?: { message?: unknown } }) => {
           const message = error?.error?.message;
-          this.waitingCheckError.set(
-            typeof message === 'string' && message
-              ? message
-              : 'Couldn’t link that scene. Try again.',
-          );
+          this.waitingFixError.set({
+            sceneId: stashId,
+            message:
+              typeof message === 'string' && message
+                ? message
+                : 'Couldn’t link that scene. Try again.',
+          });
         },
       });
   }
