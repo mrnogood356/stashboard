@@ -305,6 +305,10 @@ export class ReleasePickerComponent implements OnChanges, OnDestroy {
       return;
     }
     this.subscription?.unsubscribe();
+    // Searched with these indexers now: closing the list needn't search again.
+    if (this.indexersWhenOpened !== null) {
+      this.indexersWhenOpened = this.pickedIndexersKey();
+    }
     this.loading.set(true);
     this.error.set(null);
     this.selected.set(null);
@@ -371,7 +375,7 @@ export class ReleasePickerComponent implements OnChanges, OnDestroy {
   /** Searches again when the list closes with other indexers picked than when it opened. */
   protected onIndexersToggled(event: Event): void {
     const open = (event.target as HTMLDetailsElement).open;
-    const now = [...this.pickedIndexers()].sort((a, b) => a - b).join(',');
+    const now = this.pickedIndexersKey();
     if (open) {
       this.indexersWhenOpened = now;
       return;
@@ -380,6 +384,10 @@ export class ReleasePickerComponent implements OnChanges, OnDestroy {
       this.search();
     }
     this.indexersWhenOpened = null;
+  }
+
+  private pickedIndexersKey(): string {
+    return [...this.pickedIndexers()].sort((a, b) => a - b).join(',');
   }
 
   protected pickSort(event: Event): void {

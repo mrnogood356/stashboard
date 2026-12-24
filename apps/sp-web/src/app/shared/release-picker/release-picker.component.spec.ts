@@ -539,6 +539,40 @@ describe('ReleasePickerComponent', () => {
       expect(api.searchProwlarr).toHaveBeenLastCalledWith('fans-1', 'FANSDB', '', [2]);
     });
 
+    it('doesn’t search again on closing the list after searching with those indexers', async () => {
+      const api = {
+        search: vi.fn(),
+        searchProwlarr: vi
+          .fn()
+          .mockReturnValue(
+            of({ releases: [prowlarrRelease('a', { indexerId: 2, protocol: 'usenet' })] }),
+          ),
+        grabProwlarr: vi.fn(),
+        prowlarrIndexers: vi
+          .fn()
+          .mockReturnValue(of([{ id: 2, name: 'NZBgeek', protocol: 'usenet' }])),
+      };
+      const { fixture, root } = await renderProwlarr(api);
+      const list = root.querySelector('[data-testid="release-indexers"]') as HTMLDetailsElement;
+      list.open = true;
+      list.dispatchEvent(new Event('toggle'));
+      const geek = Array.from(list.querySelectorAll('label.indexer')).find((label) =>
+        label.textContent?.includes('NZBgeek'),
+      )!;
+      (geek.querySelector('input') as HTMLInputElement).click();
+      fixture.detectChanges();
+
+      // Searched with the list still open...
+      (root.querySelector('form.own-search') as HTMLFormElement).dispatchEvent(new Event('submit'));
+      expect(api.searchProwlarr).toHaveBeenCalledTimes(2);
+      expect(api.searchProwlarr).toHaveBeenLastCalledWith('fans-1', 'FANSDB', '', [2]);
+
+      // ...so closing it changes nothing.
+      list.open = false;
+      list.dispatchEvent(new Event('toggle'));
+      expect(api.searchProwlarr).toHaveBeenCalledTimes(2);
+    });
+
     it('offers no seeders order when every release is usenet', async () => {
       const api = {
         search: vi.fn(),
