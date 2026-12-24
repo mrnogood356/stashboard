@@ -804,7 +804,7 @@ describe('ProcessingPageComponent', () => {
       'Nothing downloading right now.',
     );
     expect(text(root)).toContain('Finished downloads is off');
-    expect(root.querySelector('a[href="/acquisition"]')).not.toBeNull();
+    expect(root.querySelector('a[href="/wanted"]')).not.toBeNull();
   });
 
   it('refreshes every few seconds, and stops while the page is hidden', async () => {

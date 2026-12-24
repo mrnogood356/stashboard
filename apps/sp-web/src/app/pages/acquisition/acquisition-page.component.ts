@@ -7,7 +7,11 @@ import {
   FilterOption,
   FilterOptionsComponent,
 } from '../../shared/filter-bar/filter-options.component';
-import { PageTabsComponent, REQUESTS_TABS } from '../../shared/page-tabs/page-tabs.component';
+import { StatusChip, StatusChipsComponent } from '../../shared/status-chips/status-chips.component';
+import { StatusPillComponent, StatusTone } from '../../shared/status-pill/status-pill.component';
+import { ViewSwitchComponent } from '../../shared/view-switch/view-switch.component';
+import { ListView, readListView, saveListView } from '../../shared/view-switch/view-switch';
+import { SheetComponent } from '../../shared/sheet/sheet.component';
 import { failureReason } from './failure-reason';
 import { YouMayEnjoyComponent } from '../../shared/you-may-enjoy/you-may-enjoy.component';
 import { StageTrackComponent } from '../../shared/stage-track/stage-track.component';
@@ -46,7 +50,6 @@ import {
   AcquisitionCountsByLifecycle,
   AcquisitionFeedOptions,
   AcquisitionLifecycleFilter,
-  AcquisitionLifecycleState,
   AcquisitionSceneItem,
   AcquisitionSort,
 } from '../../core/api/acquisition.types';
@@ -65,14 +68,16 @@ import {
   initialIndexingGuidance,
 } from '../../shared/readiness/first-run-readiness.utils';
 
-type AcquisitionSectionTone = 'attention' | 'pending' | 'active' | 'passive' | 'done' | 'overview';
-
-interface AcquisitionTab {
-  lifecycle: AcquisitionLifecycleFilter;
-  label: string;
-  count: number;
-  tone: AcquisitionSectionTone;
-}
+/** The chips, in the order they show: what's moving first, set-aside last. */
+const LIFECYCLE_CHIPS: readonly AcquisitionLifecycleFilter[] = [
+  'ANY',
+  'REQUESTED',
+  'DOWNLOADING',
+  'IMPORT_PENDING',
+  'FAILED',
+  'UNMONITORED',
+  'AVAILABLE',
+];
 
 /** A failed download you started stays on Requests this long. */
 const FAILED_HANDOFF_SHOWN_MS = 24 * 3600_000;
@@ -82,16 +87,6 @@ const ACTIVE_HANDOFF_STAGES = ['queued', 'downloading', 'unpacking', 'moving', '
 const LIVE_REFRESH_MS = 15_000;
 /** The API sends at most 50 at once: up to two pages refresh as one. */
 const LIVE_REFRESH_MAX = 48;
-
-interface AcquisitionSectionView {
-  /** 'ANY' is the single flat list shown when sorting by date or title. */
-  lifecycle: AcquisitionLifecycleFilter;
-  label: string;
-  description: string;
-  tone: AcquisitionSectionTone;
-  totalCount: number;
-  items: AcquisitionSceneItem[];
-}
 
 interface AcquisitionUrlState {
   lifecycle: AcquisitionLifecycleFilter;
@@ -123,7 +118,10 @@ interface AcquisitionPageAlert {
     FilterChipComponent,
     FilterPanelDirective,
     FilterOptionsComponent,
-    PageTabsComponent,
+    StatusChipsComponent,
+    StatusPillComponent,
+    ViewSwitchComponent,
+    SheetComponent,
     StageTrackComponent,
     SkeletonComponent,
     RouterLink,
@@ -136,22 +134,15 @@ interface AcquisitionPageAlert {
   styleUrl: './acquisition-page.component.scss',
 })
 export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestroy {
-  protected readonly pageTabs = REQUESTS_TABS;
   private static readonly PAGE_SIZE = 24;
   private static readonly EMPTY_COUNTS: AcquisitionCountsByLifecycle = {
     REQUESTED: 0,
     DOWNLOADING: 0,
     IMPORT_PENDING: 0,
     FAILED: 0,
+    UNMONITORED: 0,
     AVAILABLE: 0,
   };
-  /** The order the API lists them in (and the Home "Still Waiting" rail shows). */
-  private static readonly LIFECYCLE_ORDER: AcquisitionLifecycleState[] = [
-    'FAILED',
-    'DOWNLOADING',
-    'IMPORT_PENDING',
-    'REQUESTED',
-  ];
 
   private readonly acquisitionService = inject(AcquisitionService);
   private readonly downloadsApi = inject(DownloadHandoffApiService);
@@ -489,47 +480,209 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
   protected readonly countsByLifecycle = signal<AcquisitionCountsByLifecycle>(
     AcquisitionPageComponent.EMPTY_COUNTS,
   );
-  protected readonly tabs = computed<AcquisitionTab[]>(() =>
-    (['ANY', 'REQUESTED', 'DOWNLOADING', 'IMPORT_PENDING', 'FAILED', 'AVAILABLE'] as const).map(
-      (lifecycle) => ({
-        lifecycle,
-        label: this.filterLabel(lifecycle),
-        count: this.countForLifecycle(lifecycle),
-        tone: lifecycle === 'ANY' ? 'overview' : this.lifecycleTone(lifecycle),
-      }),
-    ),
+  protected readonly chips = computed<StatusChip[]>(() =>
+    LIFECYCLE_CHIPS.map((lifecycle) => ({
+      id: lifecycle,
+      label: this.filterLabel(lifecycle),
+      count: this.countForLifecycle(lifecycle),
+      tone: lifecycle === 'ANY' ? undefined : this.lifecycleTone(lifecycle),
+    })),
   );
-  protected readonly visibleSections = computed<AcquisitionSectionView[]>(() => {
-    const items = this.items();
-    const selectedLifecycle = this.selectedLifecycle();
 
-    // Sorted by date or title: one list in that order, not grouped by stage.
-    if (selectedLifecycle === 'ANY' && this.selectedSort() !== 'status') {
-      return [
-        {
-          lifecycle: 'ANY',
-          label: 'All tracked',
-          description: '',
-          tone: 'overview',
-          totalCount: this.total(),
-          items,
+  // ---------- Grid, List or Compact ----------
+
+  protected readonly view = signal<ListView>(readListView('wanted'));
+
+  protected setView(view: ListView): void {
+    this.view.set(view);
+    saveListView('wanted', view);
+  }
+
+  // ---------- the side panel ----------
+
+  /** The scene whose panel is open; the card's latest copy fills it. */
+  private readonly detailId = signal<string | null>(null);
+  protected readonly detailItem = computed(() => {
+    const id = this.detailId();
+    return id ? (this.items().find((item) => item.id === id) ?? null) : null;
+  });
+  protected readonly panelBusy = signal(false);
+  protected readonly confirmPanelRemove = signal(false);
+
+  /** A tap on a card: picks it while selecting, else opens its panel. */
+  protected openDetails(item: AcquisitionSceneItem): void {
+    if (this.selecting()) {
+      this.togglePick(item.id);
+      return;
+    }
+    this.confirmPanelRemove.set(false);
+    this.detailId.set(item.id);
+  }
+
+  protected closeDetails(): void {
+    this.detailId.set(null);
+    this.confirmPanelRemove.set(false);
+  }
+
+  protected isOpen(item: AcquisitionSceneItem): boolean {
+    return this.detailId() === item.id;
+  }
+
+  /** Search again, or remove (a second tap), for the scene in the panel. */
+  protected runForItem(action: 'search' | 'remove', item: AcquisitionSceneItem): void {
+    if (this.panelBusy()) {
+      return;
+    }
+    if (action === 'remove' && !this.confirmPanelRemove()) {
+      this.confirmPanelRemove.set(true);
+      return;
+    }
+    this.confirmPanelRemove.set(false);
+    this.panelBusy.set(true);
+    this.acquisitionService
+      .bulk(action, [item.id])
+      .pipe(finalize(() => this.panelBusy.set(false)))
+      .subscribe({
+        next: (result) => {
+          if (result.failed.length) {
+            this.notifications.error('That didn’t work', result.failed[0].reason);
+            return;
+          }
+          if (action === 'search') {
+            this.notifications.success('Searching again', item.title);
+            return;
+          }
+          this.notifications.success('Removed from Whisparr', item.title);
+          this.closeDetails();
+          this.resetFeedAndReload();
         },
-      ];
-    }
+        error: (error: { error?: { message?: string } }) =>
+          this.notifications.error('That didn’t work', error?.error?.message ?? 'Try again.'),
+      });
+  }
 
-    if (selectedLifecycle !== 'ANY') {
-      return [
-        this.buildSection(selectedLifecycle, items, this.countForLifecycle(selectedLifecycle)),
-      ];
-    }
+  // ---------- what each card says ----------
 
-    return AcquisitionPageComponent.LIFECYCLE_ORDER.map((lifecycle) =>
-      this.buildSection(
-        lifecycle,
-        items.filter((item) => item.status.state === lifecycle),
-        this.countForLifecycle(lifecycle),
-      ),
-    ).filter((section) => section.items.length > 0);
+  /** The status on the card: a download's progress is part of it. */
+  protected pillLabel(item: AcquisitionSceneItem): string {
+    const handoff = this.aheadHandoff(item);
+    const progress = this.progressFor(item);
+    if (handoff) {
+      if (handoff.stage === 'unpacking') {
+        return 'Unpacking';
+      }
+      if (handoff.stage === 'queued') {
+        return 'Queued';
+      }
+      return progress !== null ? `Downloading ${percentText(progress)}%` : 'Downloading';
+    }
+    if (item.status.state === 'DOWNLOADING') {
+      if (item.download?.after === 'unpacking') {
+        return 'Unpacking';
+      }
+      if (item.download?.after === 'downloaded') {
+        return 'Downloaded';
+      }
+      return progress !== null ? `Downloading ${percentText(progress)}%` : 'Downloading';
+    }
+    return this.stateLabel(item.status.state);
+  }
+
+  protected pillTone(item: AcquisitionSceneItem): StatusTone {
+    if (this.aheadHandoff(item)) {
+      return 'downloading';
+    }
+    return this.stateTone(item.status.state);
+  }
+
+  /** The picture's progress bar, 0–100, while it downloads. */
+  protected progressFor(item: AcquisitionSceneItem): number | null {
+    const handoff = this.aheadHandoff(item);
+    if (handoff) {
+      return handoff.progress;
+    }
+    return item.status.state === 'DOWNLOADING' ? (item.download?.progress ?? null) : null;
+  }
+
+  /** Studio and release date: what the scene is. */
+  protected metaLine(item: AcquisitionSceneItem): string | null {
+    return this.cardMeta(item.releaseDate, item.studio);
+  }
+
+  /** One short line on where it is, or why it stopped. */
+  protected statusLine(item: AcquisitionSceneItem): string | null {
+    const handoff = this.aheadHandoff(item);
+    if (handoff) {
+      return this.handoffProgressText(handoff) ?? 'Download started';
+    }
+    switch (item.status.state) {
+      case 'FAILED': {
+        const plain = failureReason(item.errorMessage);
+        if (plain) {
+          return plain.reason;
+        }
+        return /^import\s*(blocked|failed)$/i.test(item.queueState?.trim() ?? '')
+          ? 'Downloaded, but Whisparr couldn’t import it'
+          : 'Stopped: needs a look';
+      }
+      case 'DOWNLOADING':
+        return this.downloadText(item);
+      case 'IMPORT_PENDING':
+        return this.waitingReasons().get(item.id)?.reason ?? 'Waiting for Stash to pick it up';
+      case 'UNMONITORED':
+        return 'Not monitored in Whisparr';
+      case 'AVAILABLE':
+        return this.addedText(item);
+      default:
+        return this.timelines().get(item.id)?.now ?? null;
+    }
+  }
+
+  private stateLabel(state: string): string {
+    switch (state) {
+      case 'REQUESTED':
+        return 'Requested';
+      case 'DOWNLOADING':
+        return 'Downloading';
+      case 'IMPORT_PENDING':
+        return 'Waiting for Stash';
+      case 'FAILED':
+        return 'Failed';
+      case 'UNMONITORED':
+        return 'Unmonitored';
+      case 'AVAILABLE':
+        return 'Available';
+      default:
+        return 'Not added';
+    }
+  }
+
+  private stateTone(state: string): StatusTone {
+    switch (state) {
+      case 'REQUESTED':
+        return 'requested';
+      case 'DOWNLOADING':
+        return 'downloading';
+      case 'IMPORT_PENDING':
+        return 'import-pending';
+      case 'FAILED':
+        return 'failed';
+      case 'UNMONITORED':
+        return 'unmonitored';
+      case 'AVAILABLE':
+        return 'available';
+      default:
+        return 'not-requested';
+    }
+  }
+
+  /** The "Waiting for Stash" check belongs to All and to Waiting for Stash. */
+  protected readonly showsWaitingCheck = computed(() => {
+    const lifecycle = this.selectedLifecycle();
+    return (
+      (lifecycle === 'ANY' || lifecycle === 'IMPORT_PENDING') &&
+      (this.countForLifecycle('IMPORT_PENDING') > 0 || this.waitingCheck() !== null)
+    );
   });
   protected readonly pageAlert = computed<AcquisitionPageAlert | null>(() => {
     return buildReadinessPageAlert(
@@ -758,6 +911,8 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
         return counts.IMPORT_PENDING;
       case 'FAILED':
         return counts.FAILED;
+      case 'UNMONITORED':
+        return counts.UNMONITORED ?? 0;
       case 'AVAILABLE':
         return counts.AVAILABLE ?? 0;
       case 'ANY':
@@ -938,6 +1093,8 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
         return 'Nothing is downloading right now';
       case 'REQUESTED':
         return 'No queued requests are waiting to start';
+      case 'UNMONITORED':
+        return 'Nothing is set aside';
       case 'AVAILABLE':
         return 'Nothing new in the last two weeks';
       case 'ANY':
@@ -964,6 +1121,8 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
         return 'Nothing is downloading right now.';
       case 'REQUESTED':
         return 'Whisparr is not holding any queued requests that have not started yet.';
+      case 'UNMONITORED':
+        return 'Scenes in Whisparr that aren’t monitored show up here. Whisparr doesn’t look for them, and neither does Find missing.';
       case 'AVAILABLE':
         return 'Wanted scenes show up here for two weeks once they’re in your library.';
       case 'ANY':
@@ -984,79 +1143,12 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
     return `${count} ${noun}${count === 1 ? '' : 's'}`;
   }
 
-  protected sectionVisibleCountLabel(section: AcquisitionSectionView): string {
-    if (section.totalCount === section.items.length) {
-      return this.countLabel(section.totalCount, 'scene');
-    }
-
-    return `${this.countLabel(section.items.length, 'scene')} shown of ${section.totalCount}`;
-  }
-
-  private buildSection(
-    lifecycle: Exclude<AcquisitionLifecycleFilter, 'ANY'>,
-    items: AcquisitionSceneItem[],
-    totalCount: number,
-  ): AcquisitionSectionView {
-    return {
-      lifecycle,
-      label: this.filterLabel(lifecycle),
-      description: this.lifecycleDescription(lifecycle),
-      tone: this.lifecycleTone(lifecycle),
-      totalCount,
-      items,
-    };
-  }
-
   private filterLabel(lifecycle: AcquisitionLifecycleFilter): string {
-    switch (lifecycle) {
-      case 'REQUESTED':
-        return 'Wanted';
-      case 'DOWNLOADING':
-        return 'Downloading';
-      case 'IMPORT_PENDING':
-        return 'Waiting for Stash';
-      case 'FAILED':
-        return 'Failed';
-      case 'AVAILABLE':
-        return 'Added';
-      case 'ANY':
-      default:
-        return 'All';
-    }
+    return lifecycle === 'ANY' ? 'All' : this.stateLabel(lifecycle);
   }
 
-  private lifecycleDescription(lifecycle: Exclude<AcquisitionLifecycleFilter, 'ANY'>): string {
-    switch (lifecycle) {
-      case 'AVAILABLE':
-        return 'In your library now. From the last two weeks.';
-      case 'FAILED':
-        return 'These stopped. Check them in Whisparr and retry.';
-      case 'IMPORT_PENDING':
-        return 'Downloaded, and waiting to show up in Stash.';
-      case 'DOWNLOADING':
-        return '';
-      case 'REQUESTED':
-      default:
-        return 'In Whisparr, waiting for a release to grab.';
-    }
-  }
-
-  private lifecycleTone(
-    lifecycle: Exclude<AcquisitionLifecycleFilter, 'ANY'>,
-  ): Exclude<AcquisitionSectionTone, 'overview'> {
-    switch (lifecycle) {
-      case 'AVAILABLE':
-        return 'done';
-      case 'FAILED':
-        return 'attention';
-      case 'IMPORT_PENDING':
-        return 'pending';
-      case 'DOWNLOADING':
-        return 'active';
-      case 'REQUESTED':
-      default:
-        return 'passive';
-    }
+  private lifecycleTone(lifecycle: Exclude<AcquisitionLifecycleFilter, 'ANY'>): StatusTone {
+    return this.stateTone(lifecycle);
   }
 
   private humanizeStatus(value: string): string {
@@ -1250,6 +1342,7 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
         lifecycle === 'DOWNLOADING' ||
         lifecycle === 'IMPORT_PENDING' ||
         lifecycle === 'FAILED' ||
+        lifecycle === 'UNMONITORED' ||
         lifecycle === 'AVAILABLE'
           ? lifecycle
           : 'ANY',

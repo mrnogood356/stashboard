@@ -238,11 +238,18 @@ export const routes: Routes = [
           import('./pages/todo/todo-page.component').then((m) => m.TodoPageComponent),
       },
       {
-        path: 'acquisition',
+        // Everything you asked for, and where each one is.
+        path: 'wanted',
         loadComponent: () =>
           import('./pages/acquisition/acquisition-page.component').then(
             (m) => m.AcquisitionPageComponent,
           ),
+      },
+      {
+        // Its old address: links and bookmarks still land, filters and all.
+        path: 'acquisition',
+        redirectTo: 'wanted',
+        pathMatch: 'full',
       },
       {
         // Downloads and drop-ins on their way into the library.

@@ -1,5 +1,7 @@
 import { Component, Input, OnInit, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { StatusPillComponent, StatusTone } from '../../../shared/status-pill/status-pill.component';
+import { ListView } from '../../../shared/view-switch/view-switch';
 import { CatalogWantsApiService, type CatalogWant } from '../../../core/api/catalog-wants.service';
 import type { AcquisitionLifecycleFilter } from '../../../core/api/acquisition.types';
 import { AppNotificationsService } from '../../../core/notifications/app-notifications.service';
@@ -11,7 +13,7 @@ import { AppNotificationsService } from '../../../core/notifications/app-notific
  */
 @Component({
   selector: 'app-catalog-wants',
-  imports: [RouterLink],
+  imports: [RouterLink, StatusPillComponent],
   templateUrl: './catalog-wants.component.html',
   styleUrl: './catalog-wants.component.scss',
 })
@@ -30,6 +32,12 @@ export class CatalogWantsComponent implements OnInit {
   /** The page's tab: Wanted, Downloading or everything show these; the rest don't. */
   @Input() set lifecycleFilter(value: AcquisitionLifecycleFilter | null | undefined) {
     this.lifecycle.set(value ?? 'ANY');
+  }
+
+  /** Grid, List or Compact: the same as the page's list. */
+  protected readonly viewValue = signal<ListView>('grid');
+  @Input() set view(value: ListView | null | undefined) {
+    this.viewValue.set(value ?? 'grid');
   }
 
   protected readonly wants = signal<CatalogWant[]>([]);
@@ -109,6 +117,21 @@ export class CatalogWantsComponent implements OnInit {
       default:
         return 'Waiting to be searched';
     }
+  }
+
+  protected pillLabel(want: CatalogWant): string {
+    switch (want.state) {
+      case 'downloading':
+        return 'Downloading';
+      case 'found':
+        return 'Match found';
+      default:
+        return 'Requested';
+    }
+  }
+
+  protected pillTone(want: CatalogWant): StatusTone {
+    return want.state === 'downloading' ? 'downloading' : 'requested';
   }
 
   protected remove(want: CatalogWant): void {

@@ -1,0 +1,61 @@
+:host {
+  display: inline-flex;
+  min-width: 0;
+}
+
+.status-pill {
+  --pill-color: var(--badge-not-requested-text);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  max-width: 100%;
+  padding: 0.18rem 0.6rem 0.18rem 0.45rem;
+  border: 1px solid color-mix(in srgb, var(--pill-color) 35%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--pill-color) 12%, transparent);
+  color: var(--pill-color);
+  font-size: 0.74rem;
+  font-weight: 650;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dot {
+  flex: none;
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: var(--pill-color);
+}
+
+.status-pill--overlay {
+  border-color: transparent;
+  background: rgb(0 0 0 / 62%);
+  color: #fff;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+[data-tone='requested'] {
+  --pill-color: var(--badge-requested-text);
+}
+[data-tone='downloading'] {
+  --pill-color: var(--badge-downloading-text);
+}
+[data-tone='import-pending'] {
+  --pill-color: var(--badge-import-pending-text);
+}
+[data-tone='available'] {
+  --pill-color: var(--badge-available-text);
+}
+[data-tone='failed'] {
+  --pill-color: var(--badge-failed-text);
+}
+[data-tone='unmonitored'] {
+  border-style: dashed;
+}
+.status-pill--overlay[data-tone='unmonitored'] {
+  border-color: rgb(255 255 255 / 45%);
+}

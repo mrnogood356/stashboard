@@ -53,7 +53,7 @@ export const QUICK_PAGES: readonly QuickPage[] = [
   { label: 'History', url: '/history', icon: 'pi-history', keywords: 'played watched recent' },
   {
     label: 'Wanted',
-    url: '/acquisition',
+    url: '/wanted',
     icon: 'pi-inbox',
     keywords: 'wanted requests requested whisparr queue',
   },
@@ -146,7 +146,7 @@ export function matchPages(query: string, feedEnabled: boolean, limit = 5): Quic
 
 /** The pages offered before you type anything. */
 export function startPages(feedEnabled: boolean): QuickItem[] {
-  return ['/home', '/scenes', '/library', '/acquisition', '/processing', '/settings']
+  return ['/home', '/scenes', '/library', '/wanted', '/processing', '/settings']
     .map((url) => QUICK_PAGES.find((page) => page.url === url))
     .filter((page): page is QuickPage => !!page && (!page.feed || feedEnabled))
     .map(pageItem);

@@ -28,46 +28,67 @@
       </div>
     </div>
 
-    <ul class="list">
+    <div class="app-media-list" [attr.data-view]="viewValue()">
       @for (want of shown(); track keyOf(want)) {
-        <li class="row" data-testid="catalog-want-row">
+        <article
+          class="app-media-card"
+          [attr.data-state]="want.state === 'downloading' ? 'DOWNLOADING' : 'REQUESTED'"
+          data-testid="catalog-want-row"
+        >
           <a
-            class="picture"
+            class="app-media-card__open"
             [routerLink]="['/scene', want.sceneId]"
             [queryParams]="{ provider: want.provider }"
             tabindex="-1"
             aria-hidden="true"
-          >
+          ></a>
+          <div class="app-media-card__status">
+            <app-status-pill [tone]="pillTone(want)" [label]="pillLabel(want)" />
+          </div>
+          <div class="app-media-card__art">
             @if (want.imageUrl) {
               <img [src]="want.imageUrl" alt="" loading="lazy" />
             }
-          </a>
-          <div class="copy">
-            <a
-              class="title"
-              [routerLink]="['/scene', want.sceneId]"
-              [queryParams]="{ provider: want.provider }"
-              >{{ want.title }}</a
-            >
-            <span class="meta">
+            <app-status-pill
+              class="app-media-card__pill"
+              overlay
+              [tone]="pillTone(want)"
+              [label]="pillLabel(want)"
+            />
+            <span class="app-media-card__tag">{{ want.providerLabel }}</span>
+          </div>
+          <div class="app-media-card__body">
+            <h4 class="app-media-card__title">
+              <a
+                class="title"
+                [routerLink]="['/scene', want.sceneId]"
+                [queryParams]="{ provider: want.provider }"
+                >{{ want.title }}</a
+              >
+            </h4>
+            <p class="app-media-card__meta">
               {{ want.providerLabel }}
               @if (want.studio) {
                 · {{ want.studio }}
               }
-            </span>
-            <span class="state" [attr.data-state]="want.state">{{ stateText(want) }}</span>
+            </p>
+            <p class="app-media-card__line" [attr.data-state]="want.state">
+              {{ stateText(want) }}
+            </p>
           </div>
-          <button
-            type="button"
-            class="app-btn remove"
-            [disabled]="removing().has(keyOf(want))"
-            [attr.aria-label]="'Remove ' + want.title + ' from Wanted'"
-            (click)="remove(want)"
-          >
-            Remove
-          </button>
-        </li>
+          <div class="app-media-card__actions app-media-card__actions--always">
+            <button
+              type="button"
+              class="app-btn remove"
+              [disabled]="removing().has(keyOf(want))"
+              [attr.aria-label]="'Remove ' + want.title + ' from Wanted'"
+              (click)="remove(want)"
+            >
+              Remove
+            </button>
+          </div>
+        </article>
       }
-    </ul>
+    </div>
   </section>
 }

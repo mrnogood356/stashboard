@@ -10,10 +10,14 @@ export const ACQUISITION_LIFECYCLE_VALUES = [
 
 export type AcquisitionLifecycle =
   (typeof ACQUISITION_LIFECYCLE_VALUES)[number];
-/** AVAILABLE: requests that reached the library in the last few days. */
+/**
+ * AVAILABLE: requests that reached the library in the last few days.
+ * UNMONITORED: in Whisparr but not monitored. Listed on its own, never in ANY.
+ */
 export const ACQUISITION_LIFECYCLE_FILTER_VALUES = [
   'ANY',
   ...ACQUISITION_LIFECYCLE_VALUES,
+  'UNMONITORED',
   'AVAILABLE',
 ] as const;
 export type AcquisitionLifecycleFilter =

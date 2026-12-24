@@ -1,4 +1,3 @@
-import { PageTabsComponent, REQUESTS_TABS } from '../../shared/page-tabs/page-tabs.component';
 import { DOCUMENT, NgTemplateOutlet } from '@angular/common';
 import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -41,12 +40,11 @@ const WATCH_LABELS: Record<DropInWatchStatus['state'], string> = {
  */
 @Component({
   selector: 'app-processing-page',
-  imports: [NgTemplateOutlet, PageTabsComponent, RouterLink, StageTrackComponent],
+  imports: [NgTemplateOutlet, RouterLink, StageTrackComponent],
   templateUrl: './processing-page.component.html',
   styleUrls: ['../tools/tools-shared.scss', './processing-page.component.scss'],
 })
 export class ProcessingPageComponent implements OnInit, OnDestroy {
-  protected readonly pageTabs = REQUESTS_TABS;
   private readonly api = inject(DownloadHandoffApiService);
   private readonly notifications = inject(AppNotificationsService);
   private readonly document = inject(DOCUMENT);

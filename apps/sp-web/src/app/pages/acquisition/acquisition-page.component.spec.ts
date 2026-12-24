@@ -259,6 +259,7 @@ describe('AcquisitionPageComponent', () => {
       REQUESTED:
         options?.responses?.REQUESTED ??
         buildResponse(allResponse.items.filter((item) => item.status.state === 'REQUESTED')),
+      UNMONITORED: options?.responses?.UNMONITORED ?? buildResponse([]),
       AVAILABLE: options?.responses?.AVAILABLE ?? buildResponse([]),
     };
 
@@ -408,10 +409,39 @@ describe('AcquisitionPageComponent', () => {
     };
   }
 
-  function stageStates(root: HTMLElement, id: string): string[] {
+  /** The side panel moves itself to the end of the page while it's open. */
+  function panel(): HTMLElement | null {
+    return document.querySelector<HTMLElement>('[data-testid="wanted-panel"]');
+  }
+
+  /** Taps a card, which opens its side panel. */
+  async function openCard(
+    fixture: { detectChanges(): void; whenStable(): Promise<unknown> },
+    id: string,
+  ) {
+    (document.querySelector(`[data-testid="open-${id}"]`) as HTMLButtonElement).click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+  }
+
+  /** The steps in a scene's side panel, opened for it first. */
+  async function stageStates(
+    fixture: { detectChanges(): void; whenStable(): Promise<unknown> },
+    id: string,
+  ): Promise<string[]> {
+    await openCard(fixture, id);
     return Array.from(
-      root.querySelectorAll<HTMLElement>(`[data-testid="stage-track-${id}"] .stage`),
+      document.querySelectorAll<HTMLElement>(`[data-testid="stage-track-${id}"] .stage`),
     ).map((stage) => `${stage.textContent?.trim()}:${stage.dataset['state']}`);
+  }
+
+  function line(root: HTMLElement, id: string): string | undefined {
+    return root.querySelector(`[data-testid="line-${id}"]`)?.textContent?.trim();
+  }
+
+  function bar(root: HTMLElement, id: string): string | null | undefined {
+    return root.querySelector(`[data-testid="download-${id}"]`)?.getAttribute('aria-valuenow');
   }
 
   it('shows where each request is, with the download’s progress', async () => {
@@ -428,22 +458,24 @@ describe('AcquisitionPageComponent', () => {
     const { fixture } = await renderPage({ responses: { ANY: buildResponse(items) } });
     const root = fixture.nativeElement as HTMLElement;
 
-    expect(stageStates(root, 'scene-downloading')).toEqual([
+    // The card: its progress on the picture, and in words.
+    expect(bar(root, 'scene-downloading')).toBe('45');
+    expect(line(root, 'scene-downloading')).toBe('45% · 6 min left');
+    expect(root.querySelector('[data-testid="pill-scene-downloading"]')?.textContent).toContain(
+      'Downloading 45%',
+    );
+    expect(root.querySelector('[data-testid="download-scene-failed"]')).toBeNull();
+
+    // Its panel: the steps.
+    expect(await stageStates(fixture, 'scene-downloading')).toEqual([
       'Wanted:done',
       'Downloading:current',
       'Waiting for Stash:todo',
       'In library:todo',
     ]);
     // A failed download stops at Downloading; a blocked import at Waiting for Stash.
-    expect(stageStates(root, 'scene-failed')[1]).toBe('Downloading:failed');
-    expect(stageStates(root, 'scene-blocked')[2]).toBe('Waiting for Stash:failed');
-
-    const download = root.querySelector('[data-testid="download-scene-downloading"]');
-    expect(download?.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe(
-      '45',
-    );
-    expect(download?.textContent).toContain('45% · 6 min left');
-    expect(root.querySelector('[data-testid="download-scene-failed"]')).toBeNull();
+    expect((await stageStates(fixture, 'scene-failed'))[1]).toBe('Downloading:failed');
+    expect((await stageStates(fixture, 'scene-blocked'))[2]).toBe('Waiting for Stash:failed');
   });
 
   it('says a download is done once SABnzbd has it, before Whisparr catches up', async () => {
@@ -464,12 +496,11 @@ describe('AcquisitionPageComponent', () => {
     const { fixture } = await renderPage({ responses: { ANY: buildResponse(items) } });
     const root = fixture.nativeElement as HTMLElement;
 
-    const done = root.querySelector('[data-testid="download-scene-done"]');
-    expect(done?.textContent).toContain('Downloaded · Whisparr brings it in next');
-    expect(done?.textContent).not.toContain('100%');
-    expect(root.querySelector('[data-testid="download-scene-unpacking"]')?.textContent).toContain(
-      'Downloaded · unpacking',
+    expect(line(root, 'scene-done')).toBe('Downloaded · Whisparr brings it in next');
+    expect(root.querySelector('[data-testid="pill-scene-done"]')?.textContent).not.toContain(
+      '100%',
     );
+    expect(line(root, 'scene-unpacking')).toBe('Downloaded · unpacking');
   });
 
   it('lists requests that reached the library under Added, with a link to Stash', async () => {
@@ -496,12 +527,15 @@ describe('AcquisitionPageComponent', () => {
       q: '',
       sort: 'status',
     });
-    expect(stageStates(root, 'scene-added').every((stage) => stage.endsWith(':done'))).toBe(true);
     expect(root.textContent).toContain('Added yesterday');
     expect(
       root.querySelector('[data-testid="open-in-stash-scene-added"]')?.getAttribute('href'),
     ).toBe('http://stash.local/scenes/9');
     expect(root.querySelector('[data-testid="pick-release-scene-added"]')).toBeNull();
+    const stages = await stageStates(fixture, 'scene-added');
+    expect(stages.length).toBeGreaterThan(0);
+    expect(stages.every((stage) => stage.endsWith(':done'))).toBe(true);
+    expect(panel()?.querySelector('[data-testid="panel-pick-release"]')).toBeNull();
   });
 
   it('refreshes by itself while something is downloading, and not otherwise', async () => {
@@ -526,11 +560,7 @@ describe('AcquisitionPageComponent', () => {
       q: '',
       sort: 'status',
     });
-    expect(
-      fixture.nativeElement
-        .querySelector('[data-testid="download-scene-downloading"] [role="progressbar"]')
-        ?.getAttribute('aria-valuenow'),
-    ).toBe('80');
+    expect(bar(fixture.nativeElement, 'scene-downloading')).toBe('80');
 
     // Once nothing is downloading, it stops asking.
     acquisitionService.getScenesFeed.mockClear();
@@ -620,17 +650,20 @@ describe('AcquisitionPageComponent', () => {
     });
     const root = fixture.nativeElement as HTMLElement;
 
-    const section = root.querySelector('[data-testid="handoff-section"]');
-    expect(section?.textContent).toContain('Downloading now');
+    // In the list with the rest, ahead of the scene cards.
     const card = root.querySelector('[data-testid="handoff-h1"]');
+    expect(card?.parentElement?.firstElementChild).toBe(card);
     expect(card?.textContent).toContain('Golden Hour');
     // The scene's title, not the download's name (that's on Downloads).
     expect(card?.textContent).not.toContain('Golden.Hour.1080p');
-    expect(stageStates(root, 'h1')[1]).toBe('Downloading:current');
+    expect(card?.textContent).toContain('Downloading');
     expect(card?.textContent).toContain('40% · 12 min left');
-    expect(stageStates(root, 'h2')[1]).toBe('Downloading:failed');
-    expect(root.querySelector('[data-testid="handoff-h2"]')?.textContent).toContain(
-      'Retry in Downloads',
+    expect(bar(root, 'h1')).toBe('40');
+    const failed = root.querySelector('[data-testid="handoff-h2"]');
+    expect(failed?.getAttribute('data-state')).toBe('FAILED');
+    expect(failed?.textContent).toContain('Unpacking failed');
+    expect(root.querySelector('[data-testid="retry-h2"]')?.getAttribute('aria-label')).toBe(
+      'Retry Golden Hour in Downloads',
     );
     expect(root.querySelector('[data-testid="handoff-h3"]')).toBeNull();
   });
@@ -648,13 +681,12 @@ describe('AcquisitionPageComponent', () => {
     const root = fixture.nativeElement as HTMLElement;
 
     // Whisparr doesn't know yet; the card shows where the download is.
-    expect(stageStates(root, 'scene-queued')[1]).toBe('Downloading:current');
-    expect(
-      root
-        .querySelector('[data-testid="download-scene-queued"] [role="progressbar"]')
-        ?.getAttribute('aria-valuenow'),
-    ).toBe('40');
+    expect(bar(root, 'scene-queued')).toBe('40');
+    expect(root.querySelector('[data-testid="pill-scene-queued"]')?.textContent).toContain(
+      'Downloading 40%',
+    );
     expect(root.querySelector('[data-testid="handoff-h-q"]')).toBeNull();
+    expect((await stageStates(fixture, 'scene-queued'))[1]).toBe('Downloading:current');
 
     acquisitionService.getScenesFeed.mockClear();
     (component as unknown as { liveRefresh(): void }).liveRefresh();
@@ -790,9 +822,7 @@ describe('AcquisitionPageComponent', () => {
 
     expect(root.querySelector('[data-testid="handoff-h1"]')).not.toBeNull();
     expect(root.querySelector('[data-testid="handoff-h-dup"]')).toBeNull();
-    expect(root.querySelector('[data-testid="handoff-section"]')?.textContent).toContain(
-      '1 download',
-    );
+    expect(root.querySelectorAll('[data-testid^="handoff-"]')).toHaveLength(1);
   });
 
   it('leaves downloads you started off the other tabs and searches, but their cards still show them', async () => {
@@ -807,8 +837,9 @@ describe('AcquisitionPageComponent', () => {
       queryParams: { lifecycle: 'REQUESTED' },
     });
     const root = fixture.nativeElement as HTMLElement;
-    expect(root.querySelector('[data-testid="handoff-section"]')).toBeNull();
-    expect(stageStates(root, 'scene-queued')[1]).toBe('Downloading:current');
+    expect(root.querySelector('[data-testid^="handoff-"]')).toBeNull();
+    expect(bar(root, 'scene-queued')).toBe('40');
+    expect((await stageStates(fixture, 'scene-queued'))[1]).toBe('Downloading:current');
   });
 
   it('says where each card is now from one batched request, and opens the whole story on tap', async () => {
@@ -821,18 +852,14 @@ describe('AcquisitionPageComponent', () => {
       'scene-downloading',
       'scene-requested',
     ]);
-    const line = root.querySelector<HTMLButtonElement>('[data-testid="where-now-scene-failed"]')!;
-    expect(line.textContent).toContain('Where it is now');
-    expect(line.textContent).toContain('Download failed');
-    expect(line.getAttribute('data-tone')).toBe('failed');
-    expect(root.querySelector('app-scene-timeline')).toBeNull();
+    // A request waiting for a release says where it is from its timeline.
+    expect(line(root, 'scene-requested')).toBe('Searching for a release');
+    expect(document.querySelector('app-scene-timeline')).toBeNull();
 
-    line.click();
-    fixture.detectChanges();
+    await openCard(fixture, 'scene-failed');
 
-    expect(line.getAttribute('aria-expanded')).toBe('true');
     expect(timelineApi.scene).toHaveBeenCalledWith('scene-failed');
-    expect(root.querySelector('app-scene-timeline')?.textContent).toContain(
+    expect(panel()?.querySelector('app-scene-timeline')?.textContent).toContain(
       'Whisparr says: Unpacking failed',
     );
   });
@@ -844,8 +871,8 @@ describe('AcquisitionPageComponent', () => {
     const { fixture } = await renderPage();
     const root = fixture.nativeElement as HTMLElement;
 
-    expect(root.querySelectorAll('.acquisition-card').length).toBe(3);
-    expect(root.querySelector('.where-now')).toBeNull();
+    expect(root.querySelectorAll('[data-testid^="wanted-card-"]').length).toBe(3);
+    expect(line(root, 'scene-requested')).toBeUndefined();
   });
 
   it('picks waiting scenes and searches again for all of them', async () => {
@@ -870,36 +897,55 @@ describe('AcquisitionPageComponent', () => {
     expect(root.querySelector('app-selection-bar')).toBeNull();
   });
 
-  it('renders lifecycle tabs, prioritizes failed sections, and exposes scene plus Whisparr actions', async () => {
+  it('renders the status chips, the cards in the API’s order, and a panel with scene plus Whisparr actions', async () => {
     const { fixture, acquisitionService, runtimeHealthService } = await renderPage();
-    const text = fixture.nativeElement.textContent;
-    const failedTab = fixture.nativeElement.querySelector(
-      '[data-testid="lifecycle-tab-FAILED"]',
-    ) as HTMLElement | null;
-    const lifecycleHeadings = Array.from(
-      fixture.nativeElement.querySelectorAll('.lifecycle-section h3') as NodeListOf<HTMLElement>,
-    ).map((element) => element.textContent?.trim());
+    const root = fixture.nativeElement as HTMLElement;
+    const failedChip = root.querySelector('[data-testid="lifecycle-tab-FAILED"]');
+    const titles = Array.from(root.querySelectorAll('[data-testid^="wanted-card-"] h3')).map(
+      (element) => element.textContent?.trim(),
+    );
 
     expect(runtimeHealthService.ensureStarted).toHaveBeenCalledTimes(1);
     expect(acquisitionService.getScenesFeed).toHaveBeenCalledWith(1, 24, 'ANY', {
       q: '',
       sort: 'status',
     });
-    expect(failedTab?.textContent).toContain('1');
-    expect(lifecycleHeadings).toEqual(['Failed', 'Downloading', 'Wanted']);
+    expect(failedChip?.textContent).toContain('1');
+    expect(
+      Array.from(root.querySelectorAll('[data-testid^="lifecycle-tab-"]')).map(
+        (chip) => chip.querySelector('span')?.textContent,
+      ),
+    ).toEqual([
+      'All',
+      'Requested',
+      'Downloading',
+      'Waiting for Stash',
+      'Failed',
+      'Unmonitored',
+      'Available',
+    ]);
+    expect(titles).toEqual(['Failed Scene', 'Downloading Scene', 'Requested Scene']);
+    // The card says why in a few words.
+    expect(line(root, 'scene-failed')).toBe('The download stalled: nobody was sending the file.');
+
+    await openCard(fixture, 'scene-failed');
+    const sheet = panel()!;
     // In plain words, with Whisparr's own words beneath.
-    expect(text).toContain(
+    expect(sheet.textContent).toContain(
       'The download stalled: nobody was sending the file. Pick another release.',
     );
-    expect(text).toContain('Whisparr said: The download is stalled with no connections');
+    expect(sheet.textContent).toContain(
+      'Whisparr said: The download is stalled with no connections',
+    );
     expect(
-      fixture.nativeElement
-        .querySelector('a[href="http://whisparr.local/movie/failed"]')
-        ?.getAttribute('aria-label'),
-    ).toContain('View in Whisparr');
-    expect(
-      fixture.nativeElement.querySelector('.card-actions a[href*="/scene/scene-failed"]'),
-    ).toBeTruthy();
+      sheet.querySelector('a[href="http://whisparr.local/movie/failed"]')?.textContent,
+    ).toContain('Open in Whisparr');
+    expect(sheet.querySelector('[data-testid="panel-scene-link"]')?.getAttribute('href')).toContain(
+      '/scene/scene-failed',
+    );
+    expect(root.querySelector('[data-testid="wanted-card-scene-failed"]')?.classList).toContain(
+      'is-open',
+    );
   });
 
   it('says a download Whisparr can’t import has failed, not that the file is coming', async () => {
@@ -917,7 +963,11 @@ describe('AcquisitionPageComponent', () => {
         ]),
       },
     });
-    const text = fixture.nativeElement.textContent as string;
+    expect(line(fixture.nativeElement, 'scene-blocked')).toBe(
+      'Downloaded, but Whisparr couldn’t import it',
+    );
+    await openCard(fixture, 'scene-blocked');
+    const text = panel()?.textContent ?? '';
 
     expect(text).toContain('Whisparr downloaded it but couldn’t import it.');
     expect(text).not.toContain('Whisparr marked this item as completed');
@@ -940,22 +990,24 @@ describe('AcquisitionPageComponent', () => {
 
     // Once, on its own: no button press, and no loop after the reload.
     expect(organizerService.checkWaiting).toHaveBeenCalledTimes(1);
-    const panel = fixture.nativeElement.querySelector('[data-testid="waiting-check"]');
-    expect(panel?.textContent).toContain('1 is no longer waiting');
+    const summary = fixture.nativeElement.querySelector('[data-testid="waiting-check"]');
+    expect(summary?.textContent).toContain('1 is no longer waiting');
     const card = fixture.nativeElement.querySelector('[data-state="IMPORT_PENDING"]');
     expect(card?.textContent).toContain('different StashDB scene');
-    expect(card?.textContent).toContain('/data/a/a.mp4');
+
+    await openCard(fixture, 'scene-waiting');
+    const sheet = panel()!;
+    expect(sheet.textContent).toContain('different StashDB scene');
+    expect(sheet.textContent).toContain('/data/a/a.mp4');
     // Or it's another scene: match it to this one, or pick another match.
-    expect(card?.querySelector('[data-testid="card-link-here-scene-waiting"]')).not.toBeNull();
-    const pick = Array.from<HTMLAnchorElement>(card?.querySelectorAll('a') ?? []).find((link) =>
+    expect(sheet.querySelector('[data-testid="card-link-here-scene-waiting"]')).not.toBeNull();
+    const pick = Array.from<HTMLAnchorElement>(sheet.querySelectorAll('a')).find((link) =>
       link.textContent?.includes('Pick a different match'),
     );
     expect(pick?.getAttribute('href')).toBe('/tools/match?q=a&scope=all');
 
     (
-      fixture.nativeElement.querySelector(
-        '[data-testid="card-same-scene-scene-waiting"]',
-      ) as HTMLButtonElement
+      sheet.querySelector('[data-testid="card-same-scene-scene-waiting"]') as HTMLButtonElement
     ).click();
     fixture.detectChanges();
 
@@ -982,9 +1034,7 @@ describe('AcquisitionPageComponent', () => {
     });
     expect(fixture.nativeElement.textContent).toContain('Failed Scene');
     expect(fixture.nativeElement.textContent).not.toContain('Downloading Scene');
-    expect(
-      fixture.nativeElement.querySelector('[data-testid="lifecycle-section-FAILED"]'),
-    ).toBeTruthy();
+    expect(failedTab?.getAttribute('aria-pressed')).toBe('true');
   });
 
   it('renders acquisition-specific degraded messaging and a strong empty state', async () => {
@@ -1133,7 +1183,7 @@ describe('AcquisitionPageComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('Show all tracked');
   });
 
-  it('lists sections in the same order as the API and the Home rail', async () => {
+  it('lists the cards in the same order as the API and the Home rail', async () => {
     const { fixture } = await renderPage({
       responses: {
         ANY: buildResponse([
@@ -1145,10 +1195,12 @@ describe('AcquisitionPageComponent', () => {
       },
     });
 
-    const headings = Array.from(
-      fixture.nativeElement.querySelectorAll('.lifecycle-section h3') as NodeListOf<HTMLElement>,
-    ).map((element) => element.textContent?.trim());
-    expect(headings).toEqual(['Failed', 'Downloading', 'Waiting for Stash', 'Wanted']);
+    const states = Array.from(
+      fixture.nativeElement.querySelectorAll(
+        '[data-testid^="wanted-card-"]',
+      ) as NodeListOf<HTMLElement>,
+    ).map((element) => element.dataset['state']);
+    expect(states).toEqual(['FAILED', 'DOWNLOADING', 'IMPORT_PENDING', 'REQUESTED']);
   });
 
   it('lists scenes wanted from other catalogs, linked to their catalog, and removes one', async () => {
@@ -1438,11 +1490,119 @@ describe('AcquisitionPageComponent', () => {
         queryParams: { lifecycle: null, q: null, sort: 'requested-desc' },
       }),
     );
-    const sections = fixture.nativeElement.querySelectorAll('.lifecycle-section');
-    expect(sections).toHaveLength(1);
-    expect(sections[0]?.querySelector('h3')?.textContent).toContain('All tracked');
-    // The sort menu already says how it's sorted.
-    expect(sections[0]?.textContent).not.toContain('Sorted by');
+    // One list either way; the sort menu already says how it's sorted.
+    expect(fixture.nativeElement.querySelectorAll('[data-testid="wanted-list"]')).toHaveLength(1);
+    expect(fixture.nativeElement.textContent).not.toContain('Sorted by');
+  });
+
+  it('lists unmonitored scenes on their own chip, says why, and shows no steps for them', async () => {
+    const unmonitored = buildItem({
+      id: 'scene-unmonitored',
+      title: 'Set Aside',
+      status: { state: 'UNMONITORED' },
+      queueStatus: null,
+      queueState: null,
+    });
+    const { fixture, acquisitionService } = await renderPage({
+      responses: {
+        UNMONITORED: buildResponse([unmonitored], {
+          countsByLifecycle: {
+            REQUESTED: 0,
+            DOWNLOADING: 0,
+            IMPORT_PENDING: 0,
+            FAILED: 0,
+            UNMONITORED: 1,
+          },
+        }),
+      },
+      queryParams: { lifecycle: 'UNMONITORED' },
+    });
+    const root = fixture.nativeElement as HTMLElement;
+
+    expect(acquisitionService.getScenesFeed).toHaveBeenCalledWith(1, 24, 'UNMONITORED', {
+      q: '',
+      sort: 'status',
+    });
+    const chip = root.querySelector('[data-testid="lifecycle-tab-UNMONITORED"]');
+    expect(chip?.getAttribute('aria-pressed')).toBe('true');
+    expect(chip?.textContent).toContain('1');
+    expect(line(root, 'scene-unmonitored')).toBe('Not monitored in Whisparr');
+    expect(root.querySelector('[data-testid="pill-scene-unmonitored"]')?.textContent).toContain(
+      'Unmonitored',
+    );
+    // Nothing to download or retry from the card.
+    expect(root.querySelector('[data-testid="pick-release-scene-unmonitored"]')).toBeNull();
+
+    await openCard(fixture, 'scene-unmonitored');
+    const sheet = panel()!;
+    expect(sheet.querySelector('[data-testid="panel-unmonitored"]')?.textContent).toContain(
+      'isn’t monitoring it',
+    );
+    expect(sheet.querySelector('[data-testid="stage-track-scene-unmonitored"]')).toBeNull();
+    expect(sheet.querySelector('app-scene-timeline')).toBeNull();
+    expect(sheet.querySelector('[data-testid="panel-search"]')).toBeNull();
+  });
+
+  it('shows the list as Grid, List or Compact, and remembers the pick', async () => {
+    localStorage.removeItem('stashboard.listView.wanted');
+    const { fixture } = await renderPage();
+    const root = fixture.nativeElement as HTMLElement;
+    const list = () => root.querySelector('[data-testid="wanted-list"]');
+    expect(list()?.getAttribute('data-view')).toBe('grid');
+
+    (root.querySelector('[data-testid="view-compact"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    expect(list()?.getAttribute('data-view')).toBe('compact');
+    expect(root.querySelector('[data-testid="view-compact"]')?.getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+    expect(localStorage.getItem('stashboard.listView.wanted')).toBe('compact');
+    localStorage.removeItem('stashboard.listView.wanted');
+  });
+
+  it('searches again from the panel, and removes only on a second tap', async () => {
+    const { fixture, acquisitionService, notifications } = await renderPage();
+    await openCard(fixture, 'scene-failed');
+    const button = (id: string) =>
+      panel()!.querySelector(`[data-testid="${id}"]`) as HTMLButtonElement;
+
+    button('panel-search').click();
+    fixture.detectChanges();
+    expect(acquisitionService.bulk).toHaveBeenCalledWith('search', ['scene-failed']);
+    expect(notifications.success).toHaveBeenCalledWith('Searching again', 'Failed Scene');
+
+    acquisitionService.bulk.mockClear();
+    button('panel-remove').click();
+    fixture.detectChanges();
+    expect(acquisitionService.bulk).not.toHaveBeenCalled();
+    expect(button('panel-remove').textContent).toContain('Tap again to remove');
+
+    acquisitionService.bulk.mockReturnValueOnce(of({ action: 'remove', done: 1, failed: [] }));
+    button('panel-remove').click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(acquisitionService.bulk).toHaveBeenCalledWith('remove', ['scene-failed']);
+    expect(panel()).toBeNull();
+  });
+
+  it('picks cards while selecting instead of opening them', async () => {
+    const { fixture } = await renderPage();
+    const root = fixture.nativeElement as HTMLElement;
+    (
+      Array.from(root.querySelectorAll<HTMLButtonElement>('button')).find(
+        (button) => button.textContent?.trim() === 'Select',
+      ) as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+
+    await openCard(fixture, 'scene-requested');
+
+    expect(panel()).toBeNull();
+    expect(root.querySelector('[data-testid="wanted-card-scene-requested"]')?.classList).toContain(
+      'is-picked',
+    );
   });
 
   it('reads the sort from the address', async () => {

@@ -1,7 +1,14 @@
 <main class="app-page-shell app-page-shell--wide processing">
-  <app-page-tabs title="Queue" [tabs]="pageTabs" />
-  <header class="page-head-compact">
+  <header class="page-head-compact downloads-head">
+    <div class="downloads-head-copy">
+      <h1>Downloads</h1>
+      <p>What’s on its way, and what needs a look before it goes in your library.</p>
+    </div>
     <div class="head-actions">
+      <a class="head-action" routerLink="/wanted" data-testid="downloads-wanted-link">
+        <i class="pi pi-star" aria-hidden="true"></i>
+        <span>Wanted</span>
+      </a>
       @if (hasHistory()) {
         <button
           type="button"
@@ -742,9 +749,7 @@
 
     <p class="footnote">
       <i class="pi pi-info-circle" aria-hidden="true"></i>
-      <span
-        >Downloads Whisparr starts are followed on <a routerLink="/acquisition">Wanted</a>.</span
-      >
+      <span>Downloads Whisparr starts are followed on <a routerLink="/wanted">Wanted</a>.</span>
     </p>
   }
 </main>

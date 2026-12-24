@@ -2131,3 +2131,315 @@ body.app-sheet-open {
   white-space: nowrap !important;
   border: 0 !important;
 }
+
+/* ---------- Picture lists: Grid, List or Compact (Wanted, Downloads…) ----------
+   <div class="app-media-list" [attr.data-view]="view"> holds .app-media-card
+   items. Each card: __art (picture, an overlay pill, a tag, a progress bar),
+   then __body (__title, __meta, __line), then __actions for List view, and
+   __status for Compact view, which drops the picture's overlays. */
+.app-media-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 12.5rem), 1fr));
+  gap: 1rem;
+}
+
+.app-media-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+  color: inherit;
+  text-align: left;
+  transition:
+    border-color 0.15s ease,
+    transform 0.15s ease;
+}
+
+.app-media-card__open {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+}
+
+.app-media-card:hover {
+  border-color: color-mix(in srgb, var(--text-primary) 22%, var(--border-subtle));
+}
+
+.app-media-card.is-open,
+.app-media-card.is-picked {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.app-media-card__art {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  background: linear-gradient(135deg, var(--surface-2), var(--surface-1));
+
+  img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+}
+
+.app-media-card[data-state='UNMONITORED'] .app-media-card__art img {
+  filter: grayscale(0.85) brightness(0.7);
+}
+
+.app-media-card__pill {
+  position: absolute;
+  top: 0.5rem;
+  left: 0.5rem;
+  max-width: calc(100% - 1rem);
+}
+
+.app-media-card__tag {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: 5px;
+  background: rgb(0 0 0 / 62%);
+  color: #fff;
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.app-media-card__bar {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 4px;
+  background: rgb(255 255 255 / 18%);
+
+  span {
+    display: block;
+    height: 100%;
+    background: var(--badge-downloading-text);
+    transition: width 0.4s ease;
+  }
+}
+
+.app-media-card__body {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+  padding: 0.6rem 0.75rem 0.7rem;
+}
+
+.app-media-card__title {
+  margin: 0;
+  overflow: hidden;
+  font-size: 0.9rem;
+  font-weight: 650;
+  line-height: 1.3;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.app-media-card__meta,
+.app-media-card__line {
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.app-media-card__line[data-tone='failed'] {
+  color: var(--badge-failed-text);
+}
+
+/* Shown only in Compact view, where the picture is too small for a pill. */
+.app-media-card__status {
+  display: none;
+}
+
+/* Buttons on the card itself: List view only (Grid opens the panel). */
+.app-media-card__actions {
+  display: none;
+}
+
+/* List: one wide row each, a bigger picture and its buttons on the row. */
+.app-media-list[data-view='list'] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+
+  .app-media-card {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.9rem;
+    padding: 0.5rem;
+  }
+
+  .app-media-card__art {
+    flex: 0 0 clamp(7rem, 18vw, 10rem);
+    border-radius: calc(var(--radius-lg) - 4px);
+  }
+
+  .app-media-card__pill {
+    top: auto;
+    bottom: 0.4rem;
+    left: 0.4rem;
+  }
+
+  .app-media-card__body {
+    flex: 1;
+    padding: 0;
+  }
+
+  .app-media-card__title {
+    font-size: 0.95rem;
+  }
+
+  .app-media-card__actions {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex: none;
+    gap: 0.4rem;
+    padding-right: 0.25rem;
+  }
+}
+
+/* Compact: a dense table, for running down a long list. */
+.app-media-list[data-view='compact'] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+
+  .app-media-card {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.4rem 0.8rem;
+    border: 0;
+    border-bottom: 1px solid var(--border-subtle);
+    border-radius: 0;
+    background: transparent;
+
+    &:last-child {
+      border-bottom: 0;
+    }
+
+    &.is-open,
+    &.is-picked {
+      box-shadow: none;
+      background: color-mix(in srgb, var(--accent) 12%, transparent);
+    }
+  }
+
+  .app-media-card__status {
+    display: block;
+    flex: 0 0 9.5rem;
+    order: -1;
+  }
+
+  .app-media-card__art {
+    flex: 0 0 3.5rem;
+    border-radius: 5px;
+  }
+
+  .app-media-card__pill,
+  .app-media-card__tag {
+    display: none;
+  }
+
+  .app-media-card__bar {
+    height: 3px;
+  }
+
+  .app-media-card__body {
+    display: flex;
+    flex: 1;
+    align-items: baseline;
+    gap: 1rem;
+    padding: 0;
+  }
+
+  .app-media-card__title {
+    flex: 0 1 22rem;
+    font-size: 0.88rem;
+  }
+
+  .app-media-card__meta {
+    flex: 0 1 14rem;
+  }
+
+  .app-media-card__line {
+    flex: 1 1 0;
+  }
+}
+
+@media (max-width: 720px) {
+  .app-media-list {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
+    gap: 0.6rem;
+  }
+
+  .app-media-list[data-view='list'] .app-media-card__actions {
+    display: none;
+  }
+
+  .app-media-list[data-view='compact'] {
+    .app-media-card__status {
+      flex-basis: 6.5rem;
+    }
+
+    .app-media-card__body {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0;
+    }
+
+    .app-media-card__title,
+    .app-media-card__meta,
+    .app-media-card__line {
+      flex: none;
+    }
+  }
+}
+
+/* Buttons a card always shows, in every view (a card with no panel). */
+.app-media-card__actions--always {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  gap: 0.4rem;
+  padding: 0 0.75rem 0.7rem;
+}
+
+.app-media-list[data-view='list'] .app-media-card__actions--always,
+.app-media-list[data-view='compact'] .app-media-card__actions--always {
+  padding: 0;
+}
+
+@media (max-width: 720px) {
+  .app-media-list[data-view='list'] .app-media-card__actions--always {
+    display: flex;
+  }
+}
