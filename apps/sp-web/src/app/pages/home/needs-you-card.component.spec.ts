@@ -70,7 +70,7 @@ describe('NeedsYouCardComponent', () => {
     expect(row(root, 'matchesToCheck')?.getAttribute('href')).toBe('/todo?show=check-match');
     expect(row(root, 'failed')?.getAttribute('href')).toBe('/todo?show=stuck');
     expect(row(root, 'waitingForImport')?.getAttribute('href')).toBe(
-      '/acquisition?lifecycle=IMPORT_PENDING',
+      '/wanted?lifecycle=IMPORT_PENDING',
     );
     expect(row(root, 'unmatched')?.getAttribute('href')).toBe('/tools/match');
   });

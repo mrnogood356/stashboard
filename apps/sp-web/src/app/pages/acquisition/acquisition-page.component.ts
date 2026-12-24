@@ -8,7 +8,7 @@ import {
   FilterOption,
   FilterOptionsComponent,
 } from '../../shared/filter-bar/filter-options.component';
-import { PageTabsComponent, REQUESTS_TABS } from '../../shared/page-tabs/page-tabs.component';
+import { PageTabsComponent } from '../../shared/page-tabs/page-tabs.component';
 import { failureReason } from './failure-reason';
 import { YouMayEnjoyComponent } from '../../shared/you-may-enjoy/you-may-enjoy.component';
 import { StageTrackComponent } from '../../shared/stage-track/stage-track.component';
@@ -148,7 +148,8 @@ interface AcquisitionPageAlert {
   styleUrl: './acquisition-page.component.scss',
 })
 export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestroy {
-  protected readonly pageTabs = REQUESTS_TABS;
+  /** Wanted is a page of its own now, with no tabs. */
+  protected readonly pageTabs = [] as const;
   private static readonly PAGE_SIZE = 24;
   private static readonly EMPTY_COUNTS: AcquisitionCountsByLifecycle = {
     REQUESTED: 0,

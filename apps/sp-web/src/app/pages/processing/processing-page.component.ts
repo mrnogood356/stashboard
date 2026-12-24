@@ -1,4 +1,4 @@
-import { PageTabsComponent, REQUESTS_TABS } from '../../shared/page-tabs/page-tabs.component';
+import { PageTabsComponent } from '../../shared/page-tabs/page-tabs.component';
 import { DOCUMENT, NgTemplateOutlet } from '@angular/common';
 import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -46,7 +46,8 @@ const WATCH_LABELS: Record<DropInWatchStatus['state'], string> = {
   styleUrls: ['../tools/tools-shared.scss', './processing-page.component.scss'],
 })
 export class ProcessingPageComponent implements OnInit, OnDestroy {
-  protected readonly pageTabs = REQUESTS_TABS;
+  /** Downloads is a page of its own now, with no tabs. */
+  protected readonly pageTabs = [] as const;
   private readonly api = inject(DownloadHandoffApiService);
   private readonly notifications = inject(AppNotificationsService);
   private readonly document = inject(DOCUMENT);

@@ -1,6 +1,10 @@
 <main class="app-page-shell app-page-shell--wide">
-  <app-page-tabs title="Queue" [tabs]="pageTabs" />
+  <app-page-tabs title="Wanted" [tabs]="pageTabs" />
   <header class="page-head-compact">
+    <a class="select-toggle" routerLink="/processing" data-testid="wanted-downloads-link">
+      <i class="pi pi-download" aria-hidden="true"></i>
+      <span>Downloads</span>
+    </a>
     <button
       type="button"
       class="select-toggle"

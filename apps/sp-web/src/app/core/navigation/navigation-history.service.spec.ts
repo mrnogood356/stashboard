@@ -17,10 +17,10 @@ describe('NavigationHistoryService', () => {
     const history = TestBed.inject(NavigationHistoryService);
     history.start();
 
-    await router.navigateByUrl('/acquisition');
+    await router.navigateByUrl('/wanted');
     expect(history.previous()).toBeNull();
     await router.navigateByUrl('/performers');
-    expect(history.previous()).toBe('/acquisition');
+    expect(history.previous()).toBe('/wanted');
   });
 
   it('knows the page behind this one in the browser, after replaced addresses and Back and Forward', async () => {
@@ -78,7 +78,7 @@ describe('NavigationHistoryService', () => {
 
   it('names pages for the back button', () => {
     expect(pageLabel(null)).toBe('Home');
-    expect(pageLabel('/acquisition?lifecycle=FAILED')).toBe('Wanted');
+    expect(pageLabel('/wanted?lifecycle=FAILED')).toBe('Wanted');
     expect(pageLabel('/settings/indexing')).toBe('Indexing');
     expect(pageLabel('/scene/abc?returnTo=%2Fscenes')).toBe('Scene');
     expect(pageLabel('/library/performer/7')).toBe('Performer');

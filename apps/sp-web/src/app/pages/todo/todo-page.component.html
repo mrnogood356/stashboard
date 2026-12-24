@@ -282,7 +282,7 @@
         <h2 id="todo-stuck">
           Stuck downloads <span class="n">{{ count().stuck }}</span>
         </h2>
-        <a routerLink="/acquisition" [queryParams]="{ lifecycle: 'FAILED' }">Queue ›</a>
+        <a routerLink="/wanted" [queryParams]="{ lifecycle: 'FAILED' }">Wanted ›</a>
       </div>
       <ul class="todo-list">
         @for (item of stuck(); track item.id) {
@@ -341,7 +341,7 @@
       </ul>
       @if (stuckTotal() > (stuck()?.length ?? 0)) {
         <p class="todo-more">
-          <a routerLink="/acquisition" [queryParams]="{ lifecycle: 'FAILED' }"
+          <a routerLink="/wanted" [queryParams]="{ lifecycle: 'FAILED' }"
             >{{ stuckTotal() - (stuck()?.length ?? 0) }} more on Queue ›</a
           >
         </p>

@@ -82,7 +82,7 @@
           Repair integrations
         </a>
         <a class="secondary-link small" [routerLink]="['/settings/indexing']">Open Indexing</a>
-        <a class="secondary-link small" [routerLink]="['/acquisition']">Track Imports</a>
+        <a class="secondary-link small" [routerLink]="['/wanted']">Track Imports</a>
       </div>
     </section>
   }
@@ -254,9 +254,9 @@
         @if (hasNarrowingFilters()) {
           <button type="button" class="app-btn" (click)="resetFilters()">Clear filters</button>
           <a class="app-btn app-btn--primary" [routerLink]="['/scenes']">Browse Scenes</a>
-          <a class="app-btn" [routerLink]="['/acquisition']">Track Imports</a>
+          <a class="app-btn" [routerLink]="['/wanted']">Track Imports</a>
         } @else {
-          <a class="app-btn app-btn--primary" [routerLink]="['/acquisition']">Track Imports</a>
+          <a class="app-btn app-btn--primary" [routerLink]="['/wanted']">Track Imports</a>
           <a class="app-btn" [routerLink]="['/settings/indexing']">Open Indexing</a>
           <a class="app-btn" [routerLink]="['/scenes']">Browse Scenes</a>
           @if (pageAlert()) {

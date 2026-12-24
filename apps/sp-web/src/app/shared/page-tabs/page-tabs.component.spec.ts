@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { Router, provideRouter } from '@angular/router';
 import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
-import { BROWSE_TABS, PageTabsComponent, REQUESTS_TABS } from './page-tabs.component';
+import { BROWSE_TABS, PageTabsComponent } from './page-tabs.component';
 
 describe('PageTabsComponent', () => {
   afterEach(() => TestBed.resetTestingModule());
@@ -137,13 +137,5 @@ describe('PageTabsComponent', () => {
       (call) => (call[1] as { queryParams: unknown }).queryParams,
     );
     expect(searched).toEqual([{ q: 'golden' }, { q: null }, { q: 'golden' }]);
-  });
-
-  it('folds Downloads into Requests, without Search', async () => {
-    const root = await render(REQUESTS_TABS, false);
-    expect(root.querySelector('[data-testid="page-tabs-search"]')).toBeNull();
-    expect(
-      Array.from(root.querySelectorAll('.page-tab')).map((tab) => tab.textContent?.trim()),
-    ).toEqual(['Wanted', 'Downloads']);
   });
 });

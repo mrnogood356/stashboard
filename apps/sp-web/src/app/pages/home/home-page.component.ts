@@ -101,7 +101,7 @@ type HomeRailView = HomeRailConfig & {
   items: HomeRailItem[];
   error: string | null;
   seeAllLink: {
-    path: '/library' | '/scenes' | '/acquisition' | '/calendar' | '/you-may-enjoy' | '/following';
+    path: '/library' | '/scenes' | '/wanted' | '/calendar' | '/you-may-enjoy' | '/following';
     queryParams: Record<string, string>;
   } | null;
   summary: HomeRailViewSummary;
@@ -1350,12 +1350,12 @@ export class HomePageComponent implements OnInit, OnDestroy {
   }
 
   private buildSeeAllLink(rail: HomeRailConfig): {
-    path: '/library' | '/scenes' | '/acquisition' | '/calendar' | '/you-may-enjoy' | '/following';
+    path: '/library' | '/scenes' | '/wanted' | '/calendar' | '/you-may-enjoy' | '/following';
     queryParams: Record<string, string>;
   } | null {
     if (rail.key === 'STILL_WAITING') {
       const sort = wantedSortFor(chosenRowSort(rail));
-      return { path: '/acquisition', queryParams: sort ? { sort } : {} };
+      return { path: '/wanted', queryParams: sort ? { sort } : {} };
     }
 
     if (rail.key === 'COMING_SOON') {

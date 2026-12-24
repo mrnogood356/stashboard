@@ -441,6 +441,17 @@ describe('AcquisitionPageComponent', () => {
     ).map((stage) => `${stage.textContent?.trim()}:${stage.dataset['state']}`);
   }
 
+  it('is its own page, titled Wanted, with a button to Downloads', async () => {
+    const { fixture } = await renderPage({ responses: { ANY: buildResponse([]) } });
+    const root = fixture.nativeElement as HTMLElement;
+
+    expect(root.querySelector('h1')?.textContent?.trim()).toBe('Wanted');
+    expect(root.querySelector('.page-tab')).toBeNull();
+    expect(root.querySelector('[data-testid="wanted-downloads-link"]')?.getAttribute('href')).toBe(
+      '/processing',
+    );
+  });
+
   it('shows where each request is, with the download’s progress', async () => {
     const items = [
       buildItem({ id: 'scene-failed', status: { state: 'FAILED' }, queueState: 'warning' }),

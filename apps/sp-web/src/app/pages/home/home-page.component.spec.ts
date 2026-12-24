@@ -444,7 +444,7 @@ describe('HomePageComponent', () => {
     expect(link('Discovery Rail')).toContain('dir=ASC');
     expect(link('Library Rail')).toContain('sort=TITLE');
     expect(link('Library Rail')).toContain('dir=ASC');
-    expect(link('Still Waiting')).toContain('/acquisition?sort=requested-desc');
+    expect(link('Still Waiting')).toContain('/wanted?sort=requested-desc');
   });
 
   it('asks the catalog a row was made for and opens See all on that catalog', async () => {
