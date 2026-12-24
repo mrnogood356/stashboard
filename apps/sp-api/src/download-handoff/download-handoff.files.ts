@@ -15,13 +15,24 @@ const MAX_ENTRIES = 5_000;
  */
 const LEFTOVER =
   /\.(nfo|par2|txt|sfv|srr|srs|nzb|md5|sha1|url|log|html?|jpe?g|png|gif|webp)$/i;
+/** SABnzbd's folders for a download it's still unpacking, or that failed. */
+const SAB_WORK_FOLDER = /^_(UNPACK|FAILED)_/i;
 /**
- * The download client's folders for a download it's still working on, or
- * that failed: SABnzbd's _UNPACK_… and _FAILED_…, and NZBGet's
- * "<name>.#<id>", where it downloads with no InterDir until the job is done
- * (and which a failed job can leave behind).
+ * NZBGet's "<name>.#<id>", where it downloads with no InterDir until the
+ * job is done (and which a failed job can leave behind).
  */
-export const CLIENT_WORK_FOLDER = /^_(UNPACK|FAILED)_|\.#\d+$/i;
+const NZBGET_WORK_FOLDER = /\.#\d+$/;
+
+/**
+ * Whether a folder is the download client's own, for a download it's still
+ * working on or that failed: SABnzbd's always, NZBGet's only with NZBGet
+ * (with SABnzbd, "Movie.#123" is just a name).
+ */
+export function isClientWorkFolder(name: string, nzbget: boolean): boolean {
+  return (
+    SAB_WORK_FOLDER.test(name) || (nzbget && NZBGET_WORK_FOLDER.test(name))
+  );
+}
 
 /** Why a file was left where it is, in plain words. */
 export class HandoffFileError extends Error {}
@@ -400,8 +411,9 @@ export async function removeJobFolder(options: {
 export async function findLooseVideos(
   categoryFolder: string,
   skip: string[] = [],
+  options: { nzbget?: boolean } = {},
 ): Promise<string[]> {
-  return (await scanDropInFolder(categoryFolder, skip)).videos;
+  return (await scanDropInFolder(categoryFolder, skip, options)).videos;
 }
 
 /** Why something in the drop-in folder was left alone. */
@@ -436,6 +448,8 @@ const MAX_SKIPPED = 50;
 export async function scanDropInFolder(
   categoryFolder: string,
   skip: string[] = [],
+  /** NZBGet's working folders are known only when it's the client. */
+  options: { nzbget?: boolean } = {},
 ): Promise<DropInScan> {
   const base = trimTrailingSeparators(categoryFolder) || categoryFolder;
   const videos: string[] = [];
@@ -471,7 +485,7 @@ export async function scanDropInFolder(
         continue;
       }
       if (entry.isDirectory()) {
-        if (CLIENT_WORK_FOLDER.test(entry.name)) {
+        if (isClientWorkFolder(entry.name, options.nzbget === true)) {
           leave(full, 'sab-working');
         } else if (depth < MAX_DEPTH) {
           stack.push({ folder: full, depth: depth + 1 });

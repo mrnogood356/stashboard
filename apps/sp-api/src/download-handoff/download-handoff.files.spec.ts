@@ -430,8 +430,7 @@ describe('finished download files', () => {
       await write(path.join(category, '.hidden.mp4'), 10);
       await write(path.join(category, '_UNPACK_Busy', 'Busy.mkv'), 10);
       await write(path.join(category, '_FAILED_Bad', 'Bad.mkv'), 10);
-      // NZBGet's folder for a job still downloading, or one that failed.
-      await write(path.join(category, 'Broken.Release.#42', 'Broken.mkv'), 10);
+
       await fs.symlink(
         path.join(category, 'Loose.mp4'),
         path.join(category, 'Link.mp4'),
@@ -439,6 +438,21 @@ describe('finished download files', () => {
 
       expect(await findLooseVideos(category)).toEqual([
         path.join(category, 'Folder', 'In.Folder.mkv'),
+        path.join(category, 'Loose.mp4'),
+      ]);
+    });
+
+    it('leaves NZBGet’s working folders alone with NZBGet, not with SABnzbd', async () => {
+      // NZBGet's folder for a job still downloading, or one that failed.
+      await write(path.join(category, 'Broken.Release.#42', 'Broken.mkv'), 10);
+      await write(path.join(category, 'Loose.mp4'), 10);
+
+      expect(await findLooseVideos(category, [], { nzbget: true })).toEqual([
+        path.join(category, 'Loose.mp4'),
+      ]);
+      // With SABnzbd it's only a folder's name.
+      expect(await findLooseVideos(category)).toEqual([
+        path.join(category, 'Broken.Release.#42', 'Broken.mkv'),
         path.join(category, 'Loose.mp4'),
       ]);
     });
