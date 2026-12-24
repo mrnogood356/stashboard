@@ -1,7 +1,8 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { safeReturnTo } from '../../core/auth/login-return';
 import { AuthService } from '../../core/api/auth.service';
 import { HealthService } from '../../core/api/health.service';
 import { PASSKEY_SUPPORT } from './passkey-support';
@@ -16,6 +17,7 @@ export class LoginPageComponent implements OnInit {
   private readonly authService = inject(AuthService);
   private readonly healthService = inject(HealthService);
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
   private readonly passkeySupport = inject(PASSKEY_SUPPORT);
 
   protected readonly submitting = signal(false);
@@ -58,6 +60,11 @@ export class LoginPageComponent implements OnInit {
     });
   }
 
+  /** Where you were sent here from, once signed in; Home otherwise. */
+  private returnTo(): string {
+    return safeReturnTo(this.route.snapshot.queryParamMap.get('returnTo'));
+  }
+
   protected togglePassword(): void {
     this.showPassword.update((shown) => !shown);
   }
@@ -75,7 +82,7 @@ export class LoginPageComponent implements OnInit {
     this.authService.login(this.form.getRawValue()).subscribe({
       next: () => {
         this.submitting.set(false);
-        void this.router.navigateByUrl('/');
+        void this.router.navigateByUrl(this.returnTo());
       },
       error: (error: unknown) => {
         this.submitting.set(false);
@@ -95,7 +102,7 @@ export class LoginPageComponent implements OnInit {
     this.passkeyBusy.set(true);
     try {
       await this.authService.loginWithPasskey(this.form.controls.rememberMe.value);
-      void this.router.navigateByUrl('/');
+      void this.router.navigateByUrl(this.returnTo());
     } catch (error) {
       this.errorMessage.set(describePasskeyError(error));
     } finally {

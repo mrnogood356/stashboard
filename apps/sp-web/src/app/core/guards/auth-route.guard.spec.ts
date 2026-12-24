@@ -1,6 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
-import { GuardResult, Router, UrlTree, provideRouter } from '@angular/router';
+import { GuardResult, Router, UrlTree, convertToParamMap, provideRouter } from '@angular/router';
 import { firstValueFrom, isObservable, of, throwError } from 'rxjs';
 import { AuthService } from '../api/auth.service';
 import {
@@ -78,7 +78,7 @@ describe('auth route guards', () => {
 
     const result = await runGuard(requireAuthenticatedGuard);
 
-    expect(router.serializeUrl(result as UrlTree)).toBe('/login');
+    expect(router.serializeUrl(result as UrlTree)).toBe('/login?returnTo=%2Fscenes');
   });
 
   it('routes existing installs without a session to /login', async () => {
@@ -92,7 +92,7 @@ describe('auth route guards', () => {
 
     const result = await runGuard(requireAuthenticatedGuard);
 
-    expect(router.serializeUrl(result as UrlTree)).toBe('/login');
+    expect(router.serializeUrl(result as UrlTree)).toBe('/login?returnTo=%2Fscenes');
   });
 
   it('allows authenticated users through protected app routes', async () => {
@@ -136,13 +136,27 @@ describe('auth route guards', () => {
 
     expect(router.serializeUrl(result as UrlTree)).toBe('/');
   });
+
+  it('sends a signed-in admin on to the page the link was going to', async () => {
+    authService.refreshStatus.mockReturnValue(
+      of({ bootstrapRequired: false, authenticated: true, username: 'admin' }),
+    );
+
+    const onward = await runGuard(loginOnlyWhenLoggedOutGuard, '/login', '/scene/abc');
+    expect(router.serializeUrl(onward as UrlTree)).toBe('/scene/abc');
+    // Never another site.
+    const away = await runGuard(loginOnlyWhenLoggedOutGuard, '/login', '//evil.example');
+    expect(router.serializeUrl(away as UrlTree)).toBe('/');
+  });
 });
 
 async function runGuard(
   guard: typeof requireAuthenticatedGuard,
   url = '/scenes',
+  returnTo: string | null = null,
 ): Promise<GuardResult> {
-  const result = TestBed.runInInjectionContext(() => guard({} as never, { url } as never));
+  const route = { queryParamMap: convertToParamMap(returnTo ? { returnTo } : {}) };
+  const result = TestBed.runInInjectionContext(() => guard(route as never, { url } as never));
 
   if (isObservable(result)) {
     return firstValueFrom(result);
