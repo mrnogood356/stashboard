@@ -648,7 +648,9 @@ export class DownloadDropInService {
       .concat(settings.destination ? [clean(settings.destination)] : [])
       // Never the whole folder, or anything holding it.
       .filter((entry) => entry && !isInside(folder, entry));
-    const scan = await scanDropInFolder(folder, skip);
+    const scan = await scanDropInFolder(folder, skip, {
+      nzbget: config.client === 'NZBGET',
+    });
     const skipped: DropInSkippedDto[] = scan.skipped.map((entry) =>
       skippedDto(
         entry.path,
