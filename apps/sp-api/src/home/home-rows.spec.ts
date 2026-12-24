@@ -44,6 +44,7 @@ function setup() {
     ),
     findMany: jest.fn().mockResolvedValue([]),
     findFirst: jest.fn().mockResolvedValue(row({ sortOrder: 4 })),
+    count: jest.fn().mockResolvedValue(5),
     findUnique: jest.fn(),
     update: jest.fn(
       (args: {

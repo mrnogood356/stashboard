@@ -70,7 +70,10 @@ import {
   type HomeRailStashdbSceneConfigDto,
 } from './dto/home-rail.dto';
 import { UpdateHomeRailsDto } from './dto/update-home-rails.dto';
-import type { HomeRowBackupItemDto } from './dto/home-rows-backup.dto';
+import {
+  MAX_BACKUP_HOME_ROWS,
+  type HomeRowBackupItemDto,
+} from './dto/home-rows-backup.dto';
 import {
   HOME_ROW_GALLERY_IDS,
   type HomeRowGalleryId,
@@ -407,6 +410,12 @@ export class HomeService {
   async createRail(payload: CreateHomeRailDto): Promise<HomeRailDto> {
     await this.ensureUserFacingRailsReady();
     this.ensureSupportedCustomRailSource(payload.source);
+    // A backup holds this many; one with more couldn't be restored.
+    if ((await this.prisma.homeRail.count()) >= MAX_BACKUP_HOME_ROWS) {
+      throw new BadRequestException(
+        `Home can have up to ${MAX_BACKUP_HOME_ROWS} rows. Delete one first.`,
+      );
+    }
     const lastRail = await this.prisma.homeRail.findFirst({
       orderBy: { sortOrder: 'desc' },
     });

@@ -13,8 +13,11 @@ import {
 } from 'class-validator';
 import { HomeRailSource } from '@prisma/client';
 
-/** The most Home rows a backup holds. */
-export const MAX_BACKUP_HOME_ROWS = 100;
+/**
+ * The most Home rows there can be. Adding rows stops here, so every backup
+ * holds all of them and can be restored.
+ */
+export const MAX_BACKUP_HOME_ROWS = 500;
 
 /** One Home row in a settings backup, in the order Home shows them. */
 export class HomeRowBackupItemDto {
