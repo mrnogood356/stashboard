@@ -961,9 +961,29 @@ describe('HomeService', () => {
         config: { limit: 12 },
       }),
     );
-    const getCalendar = jest
-      .fn()
-      .mockResolvedValue({ items: [], complete: true, whisparr: 'ok' });
+    // A row that's kept (an empty one isn't), so only the day can rebuild it.
+    const getCalendar = jest.fn().mockResolvedValue({
+      items: [
+        {
+          id: 'waiting',
+          title: 'Scene waiting',
+          description: null,
+          imageUrl: null,
+          cardImageUrl: null,
+          studioId: null,
+          studio: 'Studio',
+          studioImageUrl: null,
+          releaseDate: '2026-12-24',
+          duration: null,
+          type: 'SCENE',
+          source: 'STASHDB',
+          status: { state: 'REQUESTED' },
+          requestable: false,
+        },
+      ],
+      complete: true,
+      whisparr: 'ok',
+    });
     service = new HomeService(
       prismaService,
       libraryService,
@@ -986,8 +1006,13 @@ describe('HomeService', () => {
       'WHISPARR',
     );
 
-    // The next day is a new row, not the kept one.
-    service.now = () => Date.parse('2026-12-24T15:00:00Z');
+    // The same day half a minute later: the kept row.
+    service.now = () => Date.parse('2026-12-24T01:00:30Z');
+    const kept = await service.getRailContent('coming-soon', '2026-12-23');
+    expect(kept.items.map((item) => item.id)).toEqual(['waiting']);
+    expect(getCalendar).toHaveBeenCalledTimes(1);
+
+    // Another day, still within the kept row's minute: a new row.
     await service.getRailContent('coming-soon', '2026-12-24');
     expect(getCalendar).toHaveBeenCalledTimes(2);
     expect(getCalendar).toHaveBeenLastCalledWith(
@@ -1006,6 +1031,10 @@ describe('HomeService', () => {
     expect(viewerDay('2026-12-20', now)).toBe('2026-12-24');
     expect(viewerDay('2026-02-30', now)).toBe('2026-12-24');
     expect(viewerDay('soon', now)).toBe('2026-12-24');
+    // Rolled over to 2 March, a day from this clock, but no real day.
+    expect(viewerDay('2026-02-30', Date.parse('2026-03-01T12:00:00Z'))).toBe(
+      '2026-03-01',
+    );
   });
 
   it('leaves scenes already in the library out of Coming Soon, even from a kept row', async () => {

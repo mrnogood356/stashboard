@@ -1,10 +1,22 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { HomeService, localDay } from './home.service';
 
 describe('HomeService', () => {
+  // West of UTC, so a UTC day would be the wrong one here (CI runs in UTC).
+  const zone = process.env['TZ'];
+  beforeAll(() => {
+    process.env['TZ'] = 'America/Chicago';
+  });
+  afterAll(() => {
+    if (zone === undefined) {
+      delete process.env['TZ'];
+    } else {
+      process.env['TZ'] = zone;
+    }
+  });
   afterEach(() => TestBed.resetTestingModule());
 
   it('asks for a row with the day it is here, for Coming Soon', () => {
