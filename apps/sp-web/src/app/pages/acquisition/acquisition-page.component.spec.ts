@@ -1559,6 +1559,31 @@ describe('AcquisitionPageComponent', () => {
     expect(root.querySelector('.acquisition-card.picked')).not.toBeNull();
   });
 
+  it('shows Wanted as Cards or Compact rows, and remembers the pick', async () => {
+    localStorage.removeItem('stashboard.wanted.compact');
+    const { fixture } = await renderPage();
+    const root = fixture.nativeElement as HTMLElement;
+    const list = () =>
+      root.querySelector('[data-testid="lifecycle-section-FAILED"] .acquisition-list');
+    expect(list()?.classList).not.toContain('is-compact');
+    expect(root.querySelector('[data-testid="view-cards"]')?.getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+
+    (root.querySelector('[data-testid="view-compact"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    expect(list()?.classList).toContain('is-compact');
+    expect(localStorage.getItem('stashboard.wanted.compact')).toBe('1');
+    expect(root.querySelector('[data-testid="compact-status-scene-failed"]')?.textContent).toBe(
+      'Failed',
+    );
+    expect(root.querySelector('[data-testid="compact-status-scene-requested"]')?.textContent).toBe(
+      'Wanted',
+    );
+    localStorage.removeItem('stashboard.wanted.compact');
+  });
+
   it('reads the sort from the address', async () => {
     const { fixture, acquisitionService } = await renderPage({
       queryParams: { sort: 'released-asc', lifecycle: 'FAILED' },

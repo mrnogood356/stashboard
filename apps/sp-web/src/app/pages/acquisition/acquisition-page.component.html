@@ -70,6 +70,28 @@
         </ng-template>
       </app-filter-chip>
     }
+    <div class="view-toggle" role="group" aria-label="Show as">
+      <button
+        type="button"
+        data-testid="view-cards"
+        [class.is-active]="!compact()"
+        [attr.aria-pressed]="!compact()"
+        title="Cards"
+        (click)="setCompact(false)"
+      >
+        <i class="pi pi-th-large" aria-hidden="true"></i><span class="label">Cards</span>
+      </button>
+      <button
+        type="button"
+        data-testid="view-compact"
+        [class.is-active]="compact()"
+        [attr.aria-pressed]="compact()"
+        title="Compact"
+        (click)="setCompact(true)"
+      >
+        <i class="pi pi-bars" aria-hidden="true"></i><span class="label">Compact</span>
+      </button>
+    </div>
   </form>
 
   @if (loading()) {
@@ -116,7 +138,7 @@
           </div>
           <a class="secondary-action compact" routerLink="/processing">All downloads</a>
         </div>
-        <div class="acquisition-list">
+        <div class="acquisition-list" [class.is-compact]="compact()">
           @for (handoff of extraHandoffs(); track handoff.id) {
             <article
               class="acquisition-card"
@@ -358,7 +380,7 @@
               }
             }
 
-            <div class="acquisition-list">
+            <div class="acquisition-list" [class.is-compact]="compact()">
               @for (item of section.items; track item.id) {
                 <article
                   class="acquisition-card"
@@ -402,6 +424,12 @@
 
                   <div class="card-body">
                     <div class="card-status-row">
+                      <span
+                        class="compact-status"
+                        [attr.data-state]="item.status.state"
+                        [attr.data-testid]="'compact-status-' + item.id"
+                        >{{ compactStatus(item) }}</span
+                      >
                       @if (addedText(item); as added) {
                         <span class="added-at">{{ added }}</span>
                       }

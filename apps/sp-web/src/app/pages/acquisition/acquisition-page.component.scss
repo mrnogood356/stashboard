@@ -1036,3 +1036,139 @@ button.primary-link {
     font-size: 0.75rem;
   }
 }
+
+/* ---------- Cards or Compact ---------- */
+
+.view-toggle {
+  display: inline-flex;
+  flex-shrink: 0;
+  padding: 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+
+  button {
+    display: inline-flex;
+    gap: 0.35rem;
+    align-items: center;
+    min-height: 1.9rem;
+    padding: 0.25rem 0.7rem;
+    border: 0;
+    border-radius: 999px;
+    background: none;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 0.82rem;
+    cursor: pointer;
+  }
+
+  button.is-active {
+    background: var(--soft-fill);
+    color: var(--text-primary);
+  }
+
+  button:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+  }
+
+  i {
+    font-size: 0.8rem;
+  }
+}
+
+/* Only Compact has room for the one-word status; Cards show the steps. */
+.compact-status {
+  display: none;
+}
+
+/* Compact: one short row each, the picture small, the panel a tap away. */
+.acquisition-list.is-compact {
+  gap: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+
+  .acquisition-card,
+  .acquisition-card[data-state] {
+    grid-template-columns: 4.5rem minmax(0, 1fr);
+    align-items: center;
+    gap: 0.75rem;
+    row-gap: 0;
+    padding: 0.5rem 0.75rem;
+    border: 0;
+    border-bottom: 1px solid var(--separator);
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .acquisition-card:last-child {
+    border-bottom: 0;
+  }
+
+  .card-art {
+    aspect-ratio: 16 / 10;
+    border-radius: 6px;
+  }
+
+  app-stage-track,
+  .download-progress,
+  .helper,
+  .detail,
+  .where-now,
+  .added-at,
+  .acquisition-card > .card-actions {
+    display: none;
+  }
+
+  .card-body {
+    gap: 0.1rem;
+  }
+
+  .card-status-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.15rem 0.6rem;
+    align-items: baseline;
+  }
+
+  .compact-status {
+    display: inline;
+    color: var(--text-secondary);
+    font-size: 0.76rem;
+    font-weight: 650;
+
+    &[data-state='FAILED'] {
+      color: var(--acquisition-attention-copy);
+    }
+
+    &[data-state='DOWNLOADING'] {
+      color: var(--badge-downloading-text);
+    }
+
+    &[data-state='IMPORT_PENDING'] {
+      color: var(--badge-import-pending-text);
+    }
+
+    &[data-state='REQUESTED'] {
+      color: var(--badge-requested-text);
+    }
+  }
+
+  .card-title {
+    overflow: hidden;
+    font-size: 0.92rem;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+}
+
+@media (max-width: 640px) {
+  .view-toggle .label {
+    display: none;
+  }
+
+  .acquisition-list.is-compact .acquisition-card,
+  .acquisition-list.is-compact .acquisition-card[data-state] {
+    grid-template-columns: 3.5rem minmax(0, 1fr);
+  }
+}

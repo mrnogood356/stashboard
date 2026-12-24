@@ -111,6 +111,16 @@ export const ACQUISITION_SORT_OPTIONS: ReadonlyArray<{ value: AcquisitionSort; l
 
 const SEARCH_DEBOUNCE_MS = 300;
 
+const COMPACT_KEY = 'stashboard.wanted.compact';
+
+function readCompact(): boolean {
+  try {
+    return localStorage.getItem(COMPACT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 interface AcquisitionPageAlert {
   eyebrow: string;
   title: string;
@@ -304,6 +314,30 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
       },
       error: () => undefined,
     });
+  }
+
+  // ---------- Cards or Compact ----------
+
+  /** Compact rows, for running down a long list; remembered on this device. */
+  protected readonly compact = signal(readCompact());
+
+  protected setCompact(on: boolean): void {
+    this.compact.set(on);
+    try {
+      localStorage.setItem(COMPACT_KEY, on ? '1' : '0');
+    } catch {
+      // Private mode or storage full: the choice holds for this visit.
+    }
+  }
+
+  /** The one word a compact row has room for: where it is. */
+  protected compactStatus(item: AcquisitionSceneItem): string {
+    const handoff = this.aheadHandoff(item);
+    const progress = handoff ? handoff.progress : (item.download?.progress ?? null);
+    if (handoff || item.status.state === 'DOWNLOADING') {
+      return progress !== null ? `Downloading ${percentText(progress)}%` : 'Downloading';
+    }
+    return this.filterLabel(item.status.state as AcquisitionLifecycleFilter);
   }
 
   // ---------- the side panel ----------
