@@ -342,6 +342,13 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
     if (handoff?.stage === 'moving' || handoff?.stage === 'linking') {
       return this.filterLabel('IMPORT_PENDING');
     }
+    // Finished in SABnzbd but not yet brought in: say so, not "Downloading 100%".
+    if (!handoff && item.download?.after === 'downloaded') {
+      return 'Downloaded';
+    }
+    if (!handoff && item.download?.after === 'unpacking') {
+      return 'Unpacking';
+    }
     const progress = handoff ? handoff.progress : (item.download?.progress ?? null);
     if (handoff || item.status.state === 'DOWNLOADING') {
       return progress !== null ? `Downloading ${percentText(progress)}%` : 'Downloading';
@@ -765,6 +772,12 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
    * What went wrong for a waiting scene's panel: its own fix that failed, or
    * the check of every waiting scene (which covers this one too).
    */
+  /** A failed fix for this scene alone (rows for scenes without a card show it too). */
+  protected fixErrorFor(sceneId: string): string | null {
+    const fix = this.waitingFixError();
+    return fix?.sceneId === sceneId ? fix.message : null;
+  }
+
   protected panelWaitingError(sceneId: string): string | null {
     const fix = this.waitingFixError();
     return fix?.sceneId === sceneId ? fix.message : this.waitingCheckError();
@@ -803,6 +816,8 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
       .pipe(finalize(() => this.checkingWaiting.set(false)))
       .subscribe({
         next: (result) => {
+          // Each fix ends with a fresh check: an older check's error no longer holds.
+          this.waitingCheckError.set(null);
           this.waitingCheck.set(result);
           this.resetFeedAndReload();
         },
@@ -841,6 +856,8 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
       .pipe(finalize(() => this.checkingWaiting.set(false)))
       .subscribe({
         next: (result) => {
+          // Each fix ends with a fresh check: an older check's error no longer holds.
+          this.waitingCheckError.set(null);
           this.waitingCheck.set(result);
           this.resetFeedAndReload();
         },

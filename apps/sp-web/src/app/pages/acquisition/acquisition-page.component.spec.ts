@@ -1043,6 +1043,63 @@ describe('AcquisitionPageComponent', () => {
     expect(error()?.textContent?.trim()).toBe('Couldn’t check these scenes. Try again.');
   });
 
+  it('shows a failed fix beside a waiting scene that has no card, and clears an old check error once a fix works', async () => {
+    const { fixture, component, organizerService } = await renderPage({
+      responses: {
+        ANY: buildResponse([
+          buildItem({
+            id: 'scene-waiting',
+            status: { state: 'IMPORT_PENDING' },
+            queueStatus: null,
+            queueState: null,
+          }),
+        ]),
+      },
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    const live = component as unknown as { checkWaiting(): void };
+
+    // A waiting scene the check found that isn't among the cards.
+    organizerService.checkWaiting.mockReturnValue(
+      of({
+        checked: 2,
+        fixed: 0,
+        left: [
+          {
+            stashId: 'scene-hidden',
+            title: 'Hidden Scene',
+            path: '/data/h/h.mp4',
+            linkedTo: 'other-scene',
+            reason: 'Stash links this file to a different StashDB scene.',
+          },
+        ],
+      }),
+    );
+    live.checkWaiting();
+    fixture.detectChanges();
+    organizerService.markSameScene.mockReturnValueOnce(
+      throwError(() => ({ error: { message: 'Stash didn’t answer.' } })),
+    );
+    (root.querySelector('[data-testid="same-scene-scene-hidden"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(
+      root.querySelector('[data-testid="waiting-row-error-scene-hidden"]')?.textContent?.trim(),
+    ).toBe('Stash didn’t answer.');
+
+    // A check fails, then a fix works: its fresh check replaces the old error.
+    organizerService.checkWaiting.mockReturnValue(throwError(() => new Error('down')));
+    live.checkWaiting();
+    fixture.detectChanges();
+    expect(root.textContent).toContain('Couldn’t check these scenes. Try again.');
+    organizerService.markSameScene.mockReturnValue(of({ checked: 1, fixed: 1, left: [] }));
+    (component as unknown as { markSameScene(id: string): void }).markSameScene('scene-waiting');
+    fixture.detectChanges();
+    expect(root.textContent).not.toContain('Couldn’t check these scenes. Try again.');
+  });
+
   it('reloads the feed when a lifecycle tab is selected', async () => {
     const { fixture, acquisitionService } = await renderPage();
     const failedTab = fixture.nativeElement.querySelector(
@@ -1741,6 +1798,34 @@ describe('AcquisitionPageComponent', () => {
     expect(
       root.querySelector('[data-testid="handoff-section"] .acquisition-list')?.classList,
     ).not.toContain('is-compact');
+    localStorage.removeItem('stashboard.wanted.compact');
+  });
+
+  it('says Downloaded or Unpacking in Compact once SABnzbd is done with it', async () => {
+    localStorage.setItem('stashboard.wanted.compact', '1');
+    const { fixture } = await renderPage({
+      responses: {
+        ANY: buildResponse([
+          buildItem({
+            id: 'scene-done',
+            status: { state: 'DOWNLOADING' },
+            queueState: null,
+            download: { progress: 100, timeLeft: null, after: 'downloaded' },
+          }),
+          buildItem({
+            id: 'scene-unpacking',
+            status: { state: 'DOWNLOADING' },
+            queueState: null,
+            download: { progress: 100, timeLeft: null, after: 'unpacking' },
+          }),
+        ]),
+      },
+    });
+    const root = fixture.nativeElement as HTMLElement;
+    const status = (id: string) =>
+      root.querySelector(`[data-testid="compact-status-${id}"]`)?.textContent?.trim();
+    expect(status('scene-done')).toBe('Downloaded');
+    expect(status('scene-unpacking')).toBe('Unpacking');
     localStorage.removeItem('stashboard.wanted.compact');
   });
 

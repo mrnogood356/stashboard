@@ -378,6 +378,15 @@
                               >Pick a different match</a
                             >
                           }
+                          @if (fixErrorFor(scene.stashId); as rowError) {
+                            <p
+                              class="panel-error"
+                              role="alert"
+                              [attr.data-testid]="'waiting-row-error-' + scene.stashId"
+                            >
+                              {{ rowError }}
+                            </p>
+                          }
                         </li>
                       }
                     </ul>

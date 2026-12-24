@@ -746,6 +746,8 @@ export class FindMissingService {
       // it ran count.
       const settings = await this.getSettings();
       const release = pickMissingRelease(found.releases, leaveOut, settings);
+      // Taken off Wanted while it was searched: note nothing (caught below).
+      await this.stillWanted(scene.sceneId);
       if (!release) {
         const wait = waitAfterMisses(misses + 1);
         await this.note(scene.sceneId, {
