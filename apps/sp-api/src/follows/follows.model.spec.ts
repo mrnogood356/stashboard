@@ -57,13 +57,15 @@ describe('pickNewScenes', () => {
     expect(reachedSince).toBe(true);
   });
 
-  it('leaves out scenes seen before, undated, requested or owned', () => {
+  it('leaves out scenes seen before, undated, requested, set aside or owned', () => {
     const { fresh, reachedSince } = pickNewScenes(
       [
         scene('seen', '2026-11-11'),
         scene('undated', null),
         scene('requested', '2026-11-11', 'REQUESTED'),
         scene('owned', '2026-11-11', 'AVAILABLE'),
+        // Set aside in Whisparr: a follow doesn't request it again.
+        scene('set-aside', '2026-11-11', 'UNMONITORED'),
         scene('new', '2026-11-11'),
       ],
       '2026-11-01',

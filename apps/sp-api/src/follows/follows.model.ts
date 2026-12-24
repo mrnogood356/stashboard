@@ -1,7 +1,4 @@
-import {
-  isSceneStatusRequestable,
-  type SceneStatusDto,
-} from '../scene-status/dto/scene-status.dto';
+import { type SceneStatusDto } from '../scene-status/dto/scene-status.dto';
 import { type CatalogProviderKey } from '../providers/catalog/catalog-provider.util';
 
 export const FOLLOW_KINDS = ['PERFORMER', 'STUDIO'] as const;
@@ -168,8 +165,9 @@ export function pickNewScenes(
     if (day === null || known.has(scene.id)) {
       continue;
     }
-    // Not requested yet, or in Whisparr without anyone watching for it.
-    if (!isSceneStatusRequestable(scene.status)) {
+    // Not requested yet. One set aside in Whisparr (unmonitored) stays
+    // set aside: a follow doesn't request it again behind your back.
+    if (scene.status.state !== 'NOT_REQUESTED') {
       continue;
     }
     fresh.push(scene);

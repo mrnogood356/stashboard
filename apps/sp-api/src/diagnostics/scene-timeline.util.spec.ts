@@ -111,6 +111,22 @@ describe('buildTimeline', () => {
     expect(timeline.now).toBe('Searching for a release');
   });
 
+  it('says nothing is looking for a scene Whisparr isn’t monitoring, without Pick a release', () => {
+    const timeline = buildTimeline(
+      facts({ row: row({ computedLifecycle: SceneLifecycle.UNMONITORED }) }),
+      NOW,
+    );
+
+    expect(timeline.route).toBe('whisparr');
+    expect(shape(timeline.steps)).toEqual([
+      'requested:done',
+      'searching:skipped',
+    ]);
+    expect(timeline.steps[1].action).toBeNull();
+    expect(timeline.steps[1].detail).toContain('isn’t monitoring it');
+    expect(timeline.now).toBe('Not monitored in Whisparr');
+  });
+
   it('leaves out an old import once the file is gone and Whisparr wants it again', () => {
     const imported = {
       eventType: 'downloadFolderImported' as const,
