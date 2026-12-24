@@ -445,6 +445,14 @@ export class AutomationService
       return null;
     });
     if (!settings) {
+      // Folder watching said "ok" a moment ago; this tick it didn't work.
+      if (reason === 'files') {
+        jobHeartbeats.record(
+          'folder-watch',
+          'failed',
+          'Couldn’t read automation settings.',
+        );
+      }
       return;
     }
     if (!settings.scanOnImport && reason !== 'manual') {

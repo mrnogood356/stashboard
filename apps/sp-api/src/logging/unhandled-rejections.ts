@@ -13,12 +13,22 @@ export function logUnhandledRejections(
 ): (reason: unknown) => void {
   const onRejection = (reason: unknown) => {
     logger.error(
-      `A background task failed and nothing handled it: ${
-        reason instanceof Error ? reason.message : String(reason)
-      }`,
+      `A background task failed and nothing handled it: ${describeReason(reason)}`,
       reason instanceof Error ? reason.stack : undefined,
     );
   };
   target.on('unhandledRejection', onRejection);
   return onRejection;
+}
+
+/** The reason in words; never throws, or the listener would stop the server itself. */
+function describeReason(reason: unknown): string {
+  if (reason instanceof Error) {
+    return reason.message;
+  }
+  try {
+    return String(reason);
+  } catch {
+    return 'a value that can’t be shown';
+  }
 }

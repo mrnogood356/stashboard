@@ -25,4 +25,15 @@ describe('logUnhandledRejections', () => {
       undefined,
     );
   });
+
+  it('logs a rejection that can’t be turned into text, without throwing', () => {
+    const logger = { error: jest.fn() };
+    const handler = logUnhandledRejections(logger, { on: jest.fn() });
+
+    expect(() => handler(Object.create(null))).not.toThrow();
+    expect(logger.error).toHaveBeenCalledWith(
+      'A background task failed and nothing handled it: a value that can’t be shown',
+      undefined,
+    );
+  });
 });
