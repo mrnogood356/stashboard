@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Logger } from '@nestjs/common';
 import {
   IntegrationStatus,
   IntegrationType,
@@ -365,6 +365,41 @@ describe('RequestsService', () => {
       stashId: 'scene-1',
       whisparrMovieId: 444,
     });
+  });
+
+  it('logs a failed refresh after a request instead of leaving it unhandled', async () => {
+    findMovieByStashIdMock.mockResolvedValue({
+      movieId: 999,
+      stashId: 'scene-1',
+      hasFile: false,
+    });
+    requestImmediateRefreshMock.mockRejectedValue(new Error('deadlock'));
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    const unhandled = jest.fn();
+    process.on('unhandledRejection', unhandled);
+
+    try {
+      await expect(
+        service.submitSceneRequest('scene-1', {
+          monitored: true,
+          rootFolderPath: '/media/b',
+          searchForMovie: false,
+          qualityProfileId: 10,
+          tags: [],
+        }),
+      ).resolves.toMatchObject({ accepted: true, alreadyExists: true });
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(warn).toHaveBeenCalledWith(
+        'Refreshing scene scene-1 after request-existing-movie failed: deadlock',
+      );
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+      warn.mockRestore();
+    }
   });
 
   it('treats existing whisparr movie as idempotent success', async () => {
