@@ -355,6 +355,42 @@ describe('DownloadDropInService', () => {
     expect(dropIns).toEqual([]);
   });
 
+  it('leaves NZBGet’s unfinished download alone in its “.#id” folder', async () => {
+    const others = prisma.integrationConfig.findUnique.getMockImplementation()!;
+    prisma.integrationConfig.findUnique.mockImplementation(
+      (args: { where: { type: string } }) =>
+        args.where.type === 'SABNZBD'
+          ? Promise.resolve(null)
+          : args.where.type === 'NZBGET'
+            ? Promise.resolve({
+                enabled: true,
+                status: 'CONFIGURED',
+                baseUrl: 'http://nzbget:6789',
+                apiKey: 'secret',
+                config: { username: 'nzbget' },
+              })
+            : others(args),
+    );
+    // NZBGet with no InterDir: it downloads into "<name>.#<id>" here.
+    const partial = path.join(sabFolder, 'Busy.Release.#42', 'Busy.mkv');
+    await write(partial);
+    sabnzbd.queue.mockResolvedValue([
+      {
+        nzoId: '42',
+        name: 'Busy.Release',
+        category: 'stashboard',
+        status: 'Paused',
+      },
+    ]);
+    sabnzbd.history.mockResolvedValue([]);
+
+    await twoChecks();
+
+    expect(await exists(partial)).toBe(true);
+    expect(await fs.readdir(destination)).toEqual([]);
+    expect(dropIns).toEqual([]);
+  });
+
   it('brings nothing in when SABnzbd’s queue or history can’t be read', async () => {
     await write(path.join(sabFolder, 'Loose.mp4'));
     sabnzbd.queue.mockRejectedValue(new Error('down'));

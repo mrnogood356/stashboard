@@ -123,7 +123,8 @@ export class NzbgetAdapter {
       config,
       'append',
       [
-        `${nzb.name}.nzb`,
+        // NZBGet names the download (and its folder) after the file.
+        nzbgetFileName(nzb.name),
         Buffer.from(nzb.content).toString('base64'),
         nzb.category,
         0, // Priority: normal.
@@ -155,7 +156,11 @@ export class NzbgetAdapter {
       .slice(start, start + LIST_LIMIT);
   }
 
-  /** Where these downloads are now, whatever their category (as SABnzbd's jobs). */
+  /**
+   * Where these downloads are now, whatever their category (as SABnzbd's
+   * jobs). Each is found by NZBGet's id, or by the "drone" id Whisparr
+   * (like Sonarr and Radarr) gives what it sends NZBGet and knows it by.
+   */
   async jobs(
     config: SabnzbdAdapterBaseConfig,
     nzoIds: string[],
@@ -165,13 +170,22 @@ export class NzbgetAdapter {
     }
     const ids = new Set(nzoIds);
     const [queue, history] = await Promise.all([
-      this.allQueue(config),
-      this.allHistory(config),
+      this.allQueue(config, true),
+      this.allHistory(config, true),
     ]);
-    return {
-      queue: queue.filter((entry) => ids.has(entry.nzoId)),
-      history: history.filter((entry) => ids.has(entry.nzoId)),
-    };
+    // By NZBGet's id, or by the one Whisparr knows it by: as asked.
+    const asked = <T extends { nzoId: string; drone?: string | null }>(
+      entries: T[],
+    ): Array<Omit<T, 'drone'>> =>
+      entries.flatMap(({ drone, ...entry }) => {
+        const id = ids.has(entry.nzoId)
+          ? entry.nzoId
+          : drone && ids.has(drone)
+            ? drone
+            : null;
+        return id ? [{ ...entry, nzoId: id }] : [];
+      });
+    return { queue: asked(queue), history: asked(history) };
   }
 
   /**
@@ -209,7 +223,8 @@ export class NzbgetAdapter {
 
   private async allQueue(
     config: SabnzbdAdapterBaseConfig,
-  ): Promise<SabnzbdQueueEntry[]> {
+    withDrone = false,
+  ): Promise<Array<SabnzbdQueueEntry & { drone?: string | null }>> {
     const groups = await this.call(config, 'listgroups', [0]);
     const rows = Array.isArray(groups)
       ? (groups as Array<Record<string, unknown>>)
@@ -218,62 +233,73 @@ export class NzbgetAdapter {
     const rate = rows.some((row) => queueStatus(row.Status) === 'Downloading')
       ? await this.downloadRate(config)
       : 0;
-    return rows.flatMap((row): SabnzbdQueueEntry[] => {
-      const id = readId(row.NZBID);
-      if (!id) {
-        return [];
-      }
-      const total = readNumber(row.FileSizeMB);
-      const remaining = readNumber(row.RemainingSizeMB);
-      const status = queueStatus(row.Status);
-      return [
-        {
-          nzoId: id,
-          name: readString(row.NZBName),
-          category: readString(row.Category),
-          status,
-          percentage:
-            total !== null && total > 0 && remaining !== null
-              ? ((total - remaining) / total) * 100
-              : null,
-          timeLeft:
-            status === 'Downloading' && rate > 0 && remaining !== null
-              ? clock((remaining * 1024 * 1024) / rate)
-              : null,
-        },
-      ];
-    });
+    return rows.flatMap(
+      (row): Array<SabnzbdQueueEntry & { drone?: string | null }> => {
+        const id = readId(row.NZBID);
+        if (!id) {
+          return [];
+        }
+        const total = readNumber(row.FileSizeMB);
+        const remaining = readNumber(row.RemainingSizeMB);
+        const status = queueStatus(row.Status);
+        return [
+          {
+            nzoId: id,
+            name: readString(row.NZBName),
+            category: readString(row.Category),
+            status,
+            percentage:
+              total !== null && total > 0 && remaining !== null
+                ? ((total - remaining) / total) * 100
+                : null,
+            timeLeft:
+              status === 'Downloading' && rate > 0 && remaining !== null
+                ? clock((remaining * 1024 * 1024) / rate)
+                : null,
+            ...(withDrone ? { drone: droneOf(row) } : {}),
+          },
+        ];
+      },
+    );
   }
 
   private async allHistory(
     config: SabnzbdAdapterBaseConfig,
-  ): Promise<SabnzbdHistoryEntry[]> {
+    withDrone = false,
+  ): Promise<Array<SabnzbdHistoryEntry & { drone?: string | null }>> {
     const items = await this.call(config, 'history', [false]);
     const rows = Array.isArray(items)
       ? (items as Array<Record<string, unknown>>)
       : [];
     return rows
-      .flatMap((row): Array<SabnzbdHistoryEntry & { time: number }> => {
-        const id = readId(row.NZBID);
-        const raw = readString(row.Status);
-        if (!id || !raw) {
-          return [];
-        }
-        const time = readNumber(row.HistoryTime) ?? 0;
-        const outcome = historyOutcome(raw);
-        return [
-          {
-            nzoId: id,
-            name: readString(row.Name),
-            category: readString(row.Category),
-            status: outcome.status,
-            storage: readString(row.FinalDir) ?? readString(row.DestDir),
-            failMessage: outcome.failMessage,
-            completedAt: time > 0 ? new Date(time * 1000) : null,
-            time,
-          },
-        ];
-      })
+      .flatMap(
+        (
+          row,
+        ): Array<
+          SabnzbdHistoryEntry & { time: number; drone?: string | null }
+        > => {
+          const id = readId(row.NZBID);
+          const raw = readString(row.Status);
+          if (!id || !raw) {
+            return [];
+          }
+          const time = readNumber(row.HistoryTime) ?? 0;
+          const outcome = historyOutcome(raw);
+          return [
+            {
+              nzoId: id,
+              name: readString(row.Name),
+              category: readString(row.Category),
+              status: outcome.status,
+              storage: readString(row.FinalDir) ?? readString(row.DestDir),
+              failMessage: outcome.failMessage,
+              completedAt: time > 0 ? new Date(time * 1000) : null,
+              time,
+              ...(withDrone ? { drone: droneOf(row) } : {}),
+            },
+          ];
+        },
+      )
       .sort((left, right) => right.time - left.time)
       .map(({ time: _time, ...entry }) => entry);
   }
@@ -382,6 +408,39 @@ export class NzbgetAdapter {
     }
     return body.result;
   }
+}
+
+/**
+ * The file name NZBGet is given: the download's name with what can't be in
+ * a file name (a slash would make NZBGet read part of it as a folder)
+ * replaced by spaces.
+ */
+function nzbgetFileName(name: string): string {
+  const base = name
+    .replace(/\.nzb$/i, '')
+    .replace(/[\\/:*?"<>|\0]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200);
+  return `${base || 'download'}.nzb`;
+}
+
+/**
+ * The "drone" post-processing parameter Whisparr (like Sonarr and Radarr)
+ * adds to what it sends NZBGet: the id Whisparr knows the download by.
+ */
+function droneOf(row: Record<string, unknown>): string | null {
+  const parameters = Array.isArray(row.Parameters) ? row.Parameters : [];
+  for (const parameter of parameters) {
+    const entry = parameter as { Name?: unknown; Value?: unknown } | null;
+    if (
+      typeof entry?.Name === 'string' &&
+      entry.Name.toLowerCase() === 'drone'
+    ) {
+      return readString(entry.Value);
+    }
+  }
+  return null;
 }
 
 /** NZBGet's categories ("Category1.Name", "Category1.DestDir", …). */
