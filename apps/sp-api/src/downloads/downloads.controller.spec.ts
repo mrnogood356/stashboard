@@ -43,7 +43,31 @@ describe('DownloadsController', () => {
       'scene-1',
       'FANSDB',
       undefined,
+      undefined,
     );
+  });
+
+  it('passes the indexers you picked, as a comma list or repeated', async () => {
+    service.searchReleases.mockResolvedValue({ releases: [], queries: [] });
+    for (const indexerIds of ['3, 7', ['3', '7']]) {
+      const query = await validate(ReleaseSearchQueryDto, 'query', {
+        provider: 'FANSDB',
+        indexerIds,
+      });
+      await controller.searchReleases('scene-1', query);
+      expect(service.searchReleases).toHaveBeenLastCalledWith(
+        'scene-1',
+        'FANSDB',
+        undefined,
+        [3, 7],
+      );
+    }
+    await expect(
+      validate(ReleaseSearchQueryDto, 'query', { indexerIds: 'geek' }),
+    ).rejects.toBeDefined();
+    await expect(
+      validate(ReleaseSearchQueryDto, 'query', { indexerIds: '0' }),
+    ).rejects.toBeDefined();
   });
 
   it('passes your own search words, trimmed', async () => {
@@ -59,6 +83,7 @@ describe('DownloadsController', () => {
       'scene-1',
       'FANSDB',
       'jane doe beach',
+      undefined,
     );
   });
 

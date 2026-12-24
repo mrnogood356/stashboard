@@ -13,6 +13,12 @@ export class DownloadsController {
     return this.downloadsService.getStatus();
   }
 
+  /** The indexers Find downloads can search one of. */
+  @Get('indexers')
+  listIndexers() {
+    return this.downloadsService.listIndexers();
+  }
+
   @Get('scenes/:sceneId/releases')
   searchReleases(
     @Param('sceneId') sceneId: string,
@@ -22,6 +28,7 @@ export class DownloadsController {
       sceneId,
       query.provider,
       query.q,
+      query.indexerIds,
     );
   }
 

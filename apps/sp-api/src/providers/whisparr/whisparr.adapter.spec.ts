@@ -566,6 +566,7 @@ describe('WhisparrAdapter', () => {
               id: 42,
               stashId: 'scene-1',
               hasFile: true,
+              monitored: false,
             },
           ]),
       });
@@ -579,6 +580,7 @@ describe('WhisparrAdapter', () => {
         movieId: 42,
         stashId: 'scene-1',
         hasFile: true,
+        monitored: false,
       });
 
       expect(fetchMock).toHaveBeenCalledWith(
@@ -617,6 +619,7 @@ describe('WhisparrAdapter', () => {
         movieId: 3,
         stashId: 'scene-1',
         hasFile: false,
+        monitored: true,
       });
     });
 
@@ -685,6 +688,28 @@ describe('WhisparrAdapter', () => {
     });
   });
 
+  describe('monitorMovies', () => {
+    it('turns monitoring on through the movie editor', async () => {
+      fetchMock.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve([]),
+      });
+
+      await adapter.monitorMovies(
+        { baseUrl: 'http://whisparr.local/base', apiKey: 'secret' },
+        [42],
+      );
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        'http://whisparr.local/base/api/v3/movie/editor',
+        expect.objectContaining({
+          method: 'PUT',
+          body: JSON.stringify({ movieIds: [42], monitored: true }),
+        }),
+      );
+    });
+  });
+
   describe('findMovieById', () => {
     it('normalizes movie-by-id payload', async () => {
       fetchMock.mockResolvedValue({
@@ -706,6 +731,7 @@ describe('WhisparrAdapter', () => {
         movieId: 42,
         stashId: 'scene-1',
         hasFile: true,
+        monitored: true,
       });
 
       expect(fetchMock).toHaveBeenCalledWith(

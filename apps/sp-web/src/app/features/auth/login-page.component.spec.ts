@@ -1,7 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { Router, provideRouter } from '@angular/router';
+import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { Observable, Subject, of, throwError } from 'rxjs';
 import { AuthService } from '../../core/api/auth.service';
 import type { AuthStatusResponse } from '../../core/api/auth.types';
@@ -28,6 +28,8 @@ describe('LoginPageComponent', () => {
       passkeysWork?: boolean;
       loginWithPasskey?: () => Promise<unknown>;
       version?: string;
+      /** The page the sign-in page was sent from. */
+      returnTo?: string;
     } = {},
   ) {
     const status = signal<AuthStatusResponse | null>(
@@ -58,6 +60,16 @@ describe('LoginPageComponent', () => {
         { provide: AuthService, useValue: authService },
         { provide: HealthService, useValue: healthService },
         { provide: PASSKEY_SUPPORT, useValue: () => options.passkeysWork ?? false },
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            snapshot: {
+              queryParamMap: convertToParamMap(
+                options.returnTo ? { returnTo: options.returnTo } : {},
+              ),
+            },
+          },
+        },
       ],
     }).compileComponents();
     const navigateByUrl = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
@@ -131,6 +143,17 @@ describe('LoginPageComponent', () => {
       rememberMe: true,
     });
     expect(navigateByUrl).toHaveBeenCalledWith('/');
+  });
+
+  it('goes back to the page it was sent from, never to another site', async () => {
+    const back = await render(undefined, { returnTo: '/scene/abc' });
+    await back.signIn('admin', 'correct horse');
+    expect(back.navigateByUrl).toHaveBeenCalledWith('/scene/abc');
+    TestBed.resetTestingModule();
+
+    const away = await render(undefined, { returnTo: '//evil.example' });
+    await away.signIn('admin', 'correct horse');
+    expect(away.navigateByUrl).toHaveBeenCalledWith('/');
   });
 
   it('sends "keep me signed in" unticked when the box is cleared', async () => {
@@ -278,6 +301,27 @@ describe('LoginPageComponent', () => {
       expect(authService.loginWithPasskey).toHaveBeenCalledWith(false);
       expect(authService.login).not.toHaveBeenCalled();
       expect(navigateByUrl).toHaveBeenCalledWith('/');
+    });
+
+    it('goes back to the page it was sent from after Face ID, never to another site', async () => {
+      const back = await render(undefined, {
+        status: { passkeySignIn: true },
+        passkeysWork: true,
+        returnTo: '/scene/abc',
+      });
+      back.faceIdButton()!.click();
+      await back.settle();
+      expect(back.navigateByUrl).toHaveBeenCalledWith('/scene/abc');
+      TestBed.resetTestingModule();
+
+      const away = await render(undefined, {
+        status: { passkeySignIn: true },
+        passkeysWork: true,
+        returnTo: '//evil.example',
+      });
+      away.faceIdButton()!.click();
+      await away.settle();
+      expect(away.navigateByUrl).toHaveBeenCalledWith('/');
     });
 
     it('explains a cancelled Face ID prompt and a refused passkey', async () => {

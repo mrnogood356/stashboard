@@ -57,6 +57,7 @@ describe('ScenePageComponent', () => {
     const releasesApi = {
       prowlarrStatus: vi.fn().mockReturnValue(of({ prowlarr: { configured: prowlarrConfigured } })),
       searchProwlarr: vi.fn().mockReturnValue(of({ releases: [] })),
+      prowlarrIndexers: vi.fn().mockReturnValue(of([])),
       ownedCopies: vi.fn().mockReturnValue(of({ copies: [] })),
       search: vi.fn().mockReturnValue(of({ movieId: 1, releases: [] })),
     };
@@ -364,7 +365,7 @@ describe('ScenePageComponent', () => {
     button.click();
     fixture.detectChanges();
 
-    expect(releasesApi.searchProwlarr).toHaveBeenCalledWith('scene-1', 'FANSDB', '');
+    expect(releasesApi.searchProwlarr).toHaveBeenCalledWith('scene-1', 'FANSDB', '', []);
     expect(root.textContent).toContain('Find downloads');
   });
 

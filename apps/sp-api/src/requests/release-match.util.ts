@@ -43,7 +43,9 @@ const TITLE_STOPWORDS = new Set([
 ]);
 /**
  * Words that fill porn titles: they say what happens, not which scene, so a
- * title made of them only counts when the name has all of it.
+ * title made of them only counts when the name has all of it. "Scene",
+ * "episode" and the like too: a movie's "Scene 1" would otherwise match its
+ * "Scene 2" (numbers that short aren't compared).
  */
 const COMMON_TITLE_WORDS = new Set([
   'all',
@@ -60,11 +62,13 @@ const COMMON_TITLE_WORDS = new Set([
   'brunette',
   'busty',
   'cock',
+  'clip',
   'creampie',
   'cum',
   'deep',
   'dick',
   'double',
+  'episode',
   'facial',
   'first',
   'fuck',
@@ -96,6 +100,7 @@ const COMMON_TITLE_WORDS = new Set([
   'pussy',
   'redhead',
   'rough',
+  'scene',
   'sex',
   'sexy',
   'slut',
@@ -163,12 +168,16 @@ export function matchRelease(
     ),
   ];
   const code = codeWords(scene.code);
+  // "Scene 2", "Ep 14": the number names it ("ep" and "14" are too short to
+  // be title words, so it's looked for on its own).
+  const numbered = sceneNumber(scene.title ?? '');
   if (
     !studio &&
     !date &&
     performers.length === 0 &&
     titleWords.length === 0 &&
-    !code
+    !code &&
+    !numbered
   ) {
     return null;
   }
@@ -220,13 +229,20 @@ export function matchRelease(
   const allOfTitle = titleWords.length > 0 && titleHits === titleWords.length;
   // Enough of the title, and of it more than filler ("big", "anal"); a title
   // of filler only counts in full, and three words or more.
-  const titleMatch =
-    titleWords.length > 0 &&
-    titleHits / titleWords.length >= (titleWords.length <= 2 ? 1 : 0.6) &&
-    (tellingHits > 0 || (allOfTitle && titleWords.length >= 3)) &&
-    // Its performers are known and none is named (or only the studio's
-    // own): only all of the title.
-    (performerHits > 0 || performers.length === 0 || allOfTitle);
+  // "Scene 2", "Episode 14": the number names it, so the same number in
+  // the release is the title, and another number never is. With its
+  // performers known it also takes one of them, or the studio: every movie
+  // has a "Scene 1", several out on the same day.
+  const numberedHit = numbered ? numberIn(releaseWords, numbered.marker) : null;
+  const titleMatch = numbered
+    ? numberedHit === numbered.number &&
+      (performerHits > 0 || performers.length === 0 || studioMatch)
+    : titleWords.length > 0 &&
+      titleHits / titleWords.length >= (titleWords.length <= 2 ? 1 : 0.6) &&
+      (tellingHits > 0 || (allOfTitle && titleWords.length >= 3)) &&
+      // Its performers are known and none is named (or only the studio's
+      // own): only all of the title.
+      (performerHits > 0 || performers.length === 0 || allOfTitle);
   if (titleMatch) {
     matched.push('title');
   }
@@ -250,8 +266,15 @@ export function matchRelease(
   // out several a day. A performer and the studio say whose scene, not
   // which: they made many there. The title names the scene; a performer
   // does on the day.
+  // Another number is another scene of the same movie, however much else
+  // fits (its performers, on the day).
+  const otherNumber =
+    numbered !== null &&
+    numberedHit !== null &&
+    numberedHit !== numbered.number;
   const namesScene =
-    (titleMatch && count >= 2) || (performerHits > 0 && dateMatch);
+    !otherNumber &&
+    ((titleMatch && count >= 2) || (performerHits > 0 && dateMatch));
   const strength: ReleaseMatchStrength =
     dateConflict || studioConflict
       ? 'weak'
@@ -262,6 +285,63 @@ export function matchRelease(
           : 'weak';
 
   return { strength, matched };
+}
+
+/** Words that number a scene in its movie or series, as titles write them. */
+const NUMBER_MARKERS: Record<string, string> = {
+  scene: 'scene',
+  sc: 'scene',
+  episode: 'episode',
+  ep: 'episode',
+  e: 'episode',
+  clip: 'clip',
+  part: 'part',
+  pt: 'part',
+};
+
+/**
+ * A title that's only a numbered part, like "Scene 1" or "Episode 14":
+ * which kind and the number. Null for any other title.
+ */
+function sceneNumber(title: string): { marker: string; number: number } | null {
+  const parts = words(title);
+  if (
+    parts.length === 2 &&
+    NUMBER_MARKERS[parts[0]] &&
+    /^\d{1,4}$/.test(parts[1])
+  ) {
+    return { marker: NUMBER_MARKERS[parts[0]], number: Number(parts[1]) };
+  }
+  // Written together: "Scene1", "E03" (one word: "Scene1-2" isn't 12).
+  const joined =
+    parts.length === 1 ? /^([a-z]+)(\d{1,4})$/.exec(parts[0]) : null;
+  return joined && NUMBER_MARKERS[joined[1]]
+    ? { marker: NUMBER_MARKERS[joined[1]], number: Number(joined[2]) }
+    : null;
+}
+
+/**
+ * The number after the same kind of marker in the release name
+ * ("…Scene.2…", "…Scene2…", "…E02…"), or null when it has none.
+ */
+function numberIn(releaseWords: string[], marker: string): number | null {
+  for (const [index, word] of releaseWords.entries()) {
+    const joined = /^([a-z]+)(\d{1,4})$/.exec(word);
+    if (joined && NUMBER_MARKERS[joined[1]] === marker) {
+      return Number(joined[2]);
+    }
+    const next = releaseWords[index + 1];
+    if (
+      NUMBER_MARKERS[word] === marker &&
+      next &&
+      /^\d{1,4}$/.test(next) &&
+      // "…Scene.24.03.15…": that's the date, not scene 24.
+      datesIn(releaseWords.slice(index + 1, index + 4)).length === 0
+    ) {
+      return Number(next);
+    }
+  }
+  return null;
 }
 
 /** Best match first; releases we couldn't check go with the strong ones. */
