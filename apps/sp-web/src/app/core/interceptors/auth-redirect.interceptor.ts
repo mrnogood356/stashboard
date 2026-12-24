@@ -3,6 +3,7 @@ import { inject } from '@angular/core';
 import { Router } from '@angular/router';
 import { catchError, throwError } from 'rxjs';
 import { AuthStateStore } from '../api/auth-state.store';
+import { loginUrl } from '../auth/login-return';
 
 export const authRedirectInterceptor: HttpInterceptorFn = (request, next) => {
   const router = inject(Router);
@@ -12,8 +13,12 @@ export const authRedirectInterceptor: HttpInterceptorFn = (request, next) => {
     catchError((error: unknown) => {
       if (shouldRedirectToLogin(request.url, error)) {
         authStateStore.clear();
-        if (router.url !== '/login') {
-          void router.navigateByUrl('/login');
+        if (!router.url.startsWith('/login')) {
+          // Back to this page once you've signed in again: the one being
+          // opened, when this came while moving to it (router.url is still
+          // the page before then).
+          const opening = router.currentNavigation()?.extractedUrl.toString();
+          void router.navigateByUrl(loginUrl(router, opening ?? router.url));
         }
       }
 
