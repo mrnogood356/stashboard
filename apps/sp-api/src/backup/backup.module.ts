@@ -6,6 +6,7 @@ import { AutomationModule } from '../automation/automation.module';
 import { DownloadHandoffModule } from '../download-handoff/download-handoff.module';
 import { FollowsModule } from '../follows/follows.module';
 import { HiddenContentModule } from '../hidden-content/hidden-content.module';
+import { HomeModule } from '../home/home.module';
 import { IntegrationsModule } from '../integrations/integrations.module';
 import { LogsModule } from '../logs/logs.module';
 import { NotificationsModule } from '../notifications/notifications.module';
@@ -24,6 +25,7 @@ import { BackupService } from './backup.service';
     DownloadsModule,
     FollowsModule,
     HiddenContentModule,
+    HomeModule,
     IntegrationsModule,
     LogsModule,
     NotificationsModule,

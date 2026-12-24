@@ -71,6 +71,10 @@ import {
 } from './dto/home-rail.dto';
 import { UpdateHomeRailsDto } from './dto/update-home-rails.dto';
 import {
+  MAX_HOME_ROWS,
+  type HomeRowBackupItemDto,
+} from './dto/home-rows-backup.dto';
+import {
   HOME_ROW_GALLERY_IDS,
   type HomeRowGalleryId,
   HomeRowGalleryItemDto,
@@ -181,6 +185,12 @@ const REDISCOVER_AFTER_DAYS = 60;
 const QUICK_PICK_SECONDS = 20 * 60;
 /** How far ahead Coming Soon looks. */
 const COMING_SOON_DAYS = 60;
+
+/** The lock a Home rows restore holds (any fixed number; unique to it). */
+const HOME_RESTORE_LOCK = 8_224_001;
+
+/** How long a Home rows restore may take to write. */
+const RESTORE_TRANSACTION_TIMEOUT_MS = 120_000;
 
 const DEFAULT_HOME_RAILS: Array<{
   key: HomeRailKey;
@@ -406,6 +416,11 @@ export class HomeService {
   async createRail(payload: CreateHomeRailDto): Promise<HomeRailDto> {
     await this.ensureUserFacingRailsReady();
     this.ensureSupportedCustomRailSource(payload.source);
+    if ((await this.prisma.homeRail.count()) >= MAX_HOME_ROWS) {
+      throw new BadRequestException(
+        `Home can have up to ${MAX_HOME_ROWS} rows. Delete one first.`,
+      );
+    }
     const lastRail = await this.prisma.homeRail.findFirst({
       orderBy: { sortOrder: 'desc' },
     });
@@ -472,6 +487,255 @@ export class HomeService {
     await this.prisma.homeRail.delete({ where: { id } });
     await this.reindexSortOrders();
     this.logger.log(`Removed the Home rail “${rail.title}”.`);
+  }
+
+  /** The Home rows, in order, for a settings backup. */
+  async exportForBackup(): Promise<{ rows: HomeRowBackupItemDto[] }> {
+    await this.ensureUserFacingRailsReady();
+    const rails = await this.listRails();
+    return {
+      rows: rails.map((rail) => ({
+        key: rail.key ?? null,
+        source: rail.source,
+        title: rail.title,
+        subtitle: rail.subtitle ?? null,
+        enabled: rail.enabled,
+        ...(rail.kind === HomeRailKind.CUSTOM
+          ? { config: this.asRecord(rail.config) }
+          : {}),
+        display: rail.display ? this.asRecord(rail.display) : null,
+      })),
+    };
+  }
+
+  /**
+   * Why a backup's Home rows can't be restored, or null when they can.
+   * Changes nothing, so a restore can refuse the whole file before any
+   * section is saved.
+   */
+  checkBackup(values: { rows: HomeRowBackupItemDto[] }): string | null {
+    try {
+      this.planRestore(values.rows);
+      return null;
+    } catch (error) {
+      if (error instanceof BadRequestException) {
+        return error.message;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Each backup row as it will be saved, checked as the row form and
+   * Customize check them. Throws on a row this version doesn't have, one
+   * listed twice, or lists that aren't lists; a sort the row doesn't offer
+   * is dropped, so it uses its own.
+   */
+  private planRestore(rows: HomeRowBackupItemDto[]) {
+    const keys = new Set<string>();
+    return rows.map((row) => {
+      const key = row.key?.trim() || null;
+      let entry: {
+        row: HomeRowBackupItemDto;
+        key: HomeRailKey | null;
+        stock: (typeof STOCK_HOME_ROWS)[number] | null;
+        config?: HomeRailSceneConfigDto;
+        sortRow: { key: HomeRailKey | null; source: string; config: unknown };
+      };
+      if (key) {
+        if (keys.has(key)) {
+          throw new BadRequestException(`The row “${key}” is in it twice.`);
+        }
+        keys.add(key);
+        const builtIn = DEFAULT_HOME_RAILS.find((rail) => rail.key === key);
+        const stock = STOCK_HOME_ROWS.find((stockRow) => stockRow.key === key);
+        if (!builtIn && !stock) {
+          throw new BadRequestException(
+            `There’s no Home row “${key}” in this version.`,
+          );
+        }
+        entry = {
+          row,
+          key: (builtIn ?? stock)!.key,
+          stock: stock ?? null,
+          sortRow: builtIn
+            ? {
+                key: builtIn.key,
+                source: builtIn.source,
+                config: builtIn.config,
+              }
+            : {
+                key: stock!.key,
+                source: HomeRailSource.STASH,
+                config: LIBRARY_ROW_CONFIG,
+              },
+        };
+      } else {
+        this.ensureSupportedCustomRailSource(row.source);
+        const given = row.config ?? {};
+        for (const list of [
+          'tagIds',
+          'tagNames',
+          'studioIds',
+          'studioNames',
+        ] as const) {
+          const value = given[list];
+          if (
+            value !== undefined &&
+            value !== null &&
+            !(
+              Array.isArray(value) &&
+              value.every((item) => typeof item === 'string')
+            )
+          ) {
+            throw new BadRequestException(
+              `The row “${row.title}” has a ${list} that isn’t a list of names.`,
+            );
+          }
+        }
+        const config = this.normalizeSceneRailConfig(
+          row.source as HomeRailDtoSource,
+          given,
+        );
+        entry = {
+          row,
+          key: null,
+          stock: null,
+          config,
+          sortRow: { key: null, source: row.source, config },
+        };
+      }
+      return {
+        ...entry,
+        display: this.restoredDisplay(row.display, entry.sortRow),
+      };
+    });
+  }
+
+  /** A backup row's looks, without a sort the row can't use. */
+  private restoredDisplay(
+    display: unknown,
+    row: { key: HomeRailKey | null; source: string; config: unknown },
+  ): Prisma.InputJsonValue | typeof Prisma.DbNull {
+    if (!display) {
+      return Prisma.DbNull;
+    }
+    const read = readRowDisplay(display);
+    if (read.sort) {
+      const choices = rowSortChoices(
+        row as unknown as Parameters<typeof rowSortChoices>[0],
+      );
+      if (
+        read.sort === choices.defaultSort ||
+        !choices.options.some((option) => option.value === read.sort)
+      ) {
+        read.sort = null;
+      }
+    }
+    return read as unknown as Prisma.InputJsonValue;
+  }
+
+  /**
+   * Puts back the Home rows a backup has, in its order: built-in rows on or
+   * off as it says, ready-made and your own rows as it has them (yours
+   * replaced by its), each looking as it did. Built-in rows the backup
+   * doesn't know (added in a later update) keep their place after its rows.
+   * Everything is checked before anything changes.
+   */
+  async restoreFromBackup(values: {
+    rows: HomeRowBackupItemDto[];
+  }): Promise<void> {
+    await this.ensureUserFacingRailsReady();
+    const plan = this.planRestore(values.rows);
+    const keys = new Set(
+      plan.flatMap((entry) => (entry.key ? [entry.key as string] : [])),
+    );
+
+    await this.prisma.$transaction(
+      async (tx) => {
+        // One restore at a time: a second waits here, then sees the first's
+        // rows and replaces them, instead of adding its own beside them.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${HOME_RESTORE_LOCK})`;
+        // Yours, and ready-made rows the backup doesn't have, go; its own
+        // come back below.
+        await tx.homeRail.deleteMany({
+          where: {
+            OR: [
+              { kind: HomeRailKind.CUSTOM },
+              {
+                key: {
+                  in: STOCK_HOME_ROWS.map((row) => row.key).filter(
+                    (key) => !keys.has(key),
+                  ),
+                },
+              },
+            ],
+          },
+        });
+        for (const [index, entry] of plan.entries()) {
+          const { row, display } = entry;
+          if (entry.key && !entry.stock) {
+            await tx.homeRail.update({
+              where: { key: entry.key },
+              data: { enabled: row.enabled, sortOrder: index, display },
+            });
+          } else if (entry.key && entry.stock) {
+            const stock = entry.stock;
+            await tx.homeRail.upsert({
+              where: { key: stock.key },
+              update: { enabled: row.enabled, sortOrder: index, display },
+              create: {
+                key: stock.key,
+                kind: HomeRailKind.BUILTIN,
+                source: HomeRailSource.STASH,
+                contentType: HomeRailContentType.SCENES,
+                title: stock.title,
+                subtitle: stock.subtitle,
+                enabled: row.enabled,
+                sortOrder: index,
+                config: LIBRARY_ROW_CONFIG as unknown as Prisma.InputJsonValue,
+                display,
+              },
+            });
+          } else {
+            await tx.homeRail.create({
+              data: {
+                key: null,
+                kind: HomeRailKind.CUSTOM,
+                source: row.source,
+                contentType: HomeRailContentType.SCENES,
+                title: row.title.trim(),
+                subtitle: this.normalizeSubtitle(row.subtitle),
+                enabled: row.enabled,
+                sortOrder: index,
+                config: entry.config as unknown as Prisma.InputJsonValue,
+                display,
+              },
+            });
+          }
+        }
+        // Built-in rows the backup doesn't know keep their order, after its.
+        const others = await tx.homeRail.findMany({
+          where: {
+            kind: HomeRailKind.BUILTIN,
+            key: { notIn: [...keys] as HomeRailKey[] },
+            source: { not: HomeRailSource.HYBRID },
+          },
+          orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+        });
+        for (const [index, rail] of others.entries()) {
+          await tx.homeRail.update({
+            where: { id: rail.id },
+            data: { sortOrder: plan.length + index },
+          });
+        }
+      },
+      // A long layout is many writes: more than Prisma's 5 s default.
+      { timeout: RESTORE_TRANSACTION_TIMEOUT_MS },
+    );
+    this.logger.log(
+      `Restored ${plan.length} Home row(s) from a backup: ${plan.filter((entry) => entry.row.enabled).length} shown.`,
+    );
   }
 
   /** Changes how one row looks; anything left out keeps its value. */

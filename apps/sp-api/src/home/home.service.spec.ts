@@ -97,6 +97,7 @@ describe('HomeService', () => {
   const transactionMock = jest.fn();
   const findFirstMock = jest.fn();
   const createMock = jest.fn();
+  const countMock = jest.fn();
   const findUniqueMock = jest.fn();
   const deleteMock = jest.fn();
   const integrationFindUniqueMock = jest.fn();
@@ -128,6 +129,7 @@ describe('HomeService', () => {
       create: createMock,
       findUnique: findUniqueMock,
       delete: deleteMock,
+      count: countMock,
     },
     integrationConfig: {
       findUnique: integrationFindUniqueMock,
@@ -172,6 +174,7 @@ describe('HomeService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    countMock.mockResolvedValue(3);
     transactionMock.mockImplementation(
       (operations: Array<Promise<unknown>> | ((tx: unknown) => unknown)) =>
         typeof operations === 'function'
@@ -379,6 +382,29 @@ describe('HomeService', () => {
         config: { ...config, sort: 'CREATED_AT' as const, catalog: 'FANSDB' },
       }),
     ).rejects.toThrow('Field catalog is not supported for STASH Home rails.');
+  });
+
+  it('refuses a new row once Home has as many as a backup can hold', async () => {
+    upsertMock.mockResolvedValue({});
+    countMock.mockResolvedValue(500);
+
+    await expect(
+      service.createRail({
+        source: 'STASHDB',
+        title: 'One too many',
+        enabled: true,
+        config: {
+          sort: 'DATE',
+          direction: 'DESC',
+          tagIds: [],
+          tagNames: [],
+          studioIds: [],
+          studioNames: [],
+          limit: 12,
+        },
+      }),
+    ).rejects.toThrow('Home can have up to 500 rows. Delete one first.');
+    expect(createMock).not.toHaveBeenCalled();
   });
 
   it('creates a custom StashDB scenes rail', async () => {

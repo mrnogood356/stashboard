@@ -14,11 +14,15 @@ import { DownloadHandoffService } from '../download-handoff/download-handoff.ser
 import { FollowsBackupDto } from '../follows/dto/follow.dto';
 import { CatalogWantsBackupDto } from '../find-missing/catalog-wants.dto';
 import { CatalogWantsService } from '../find-missing/catalog-wants.service';
+import { FindMissingSettingsDto } from '../find-missing/find-missing.controller';
+import { FindMissingService } from '../find-missing/find-missing.service';
 import { FollowsService } from '../follows/follows.service';
 import { UpdateDownloadHandoffDto } from '../download-handoff/dto/update-download-handoff.dto';
 import { resolveAppVersion } from '../health/health.controller';
 import { UpdateHiddenContentSettingsDto } from '../hidden-content/dto/hidden-content-settings.dto';
 import { HiddenContentService } from '../hidden-content/hidden-content.service';
+import { HomeRowsBackupDto } from '../home/dto/home-rows-backup.dto';
+import { HomeService } from '../home/home.service';
 import { UpdateIntegrationDto } from '../integrations/dto/update-integration.dto';
 import {
   IntegrationsService,
@@ -83,6 +87,11 @@ interface Section<T extends object = object> {
   /** Fields where null is a setting ("no limit"), kept as such. */
   nullableFields?: readonly string[];
   read(): Promise<Values>;
+  /**
+   * What the DTO can't see (one value against another, a row this version
+   * doesn't have), checked before any section is saved; null when fine.
+   */
+  check?(values: T): string | null;
   /** Saves values the DTO's checks have passed. */
   write(values: T): Promise<unknown>;
 }
@@ -124,6 +133,8 @@ export class BackupService {
     schedules: SchedulesService,
     requests: RequestSettingsService,
     catalogWants: CatalogWantsService,
+    findMissing: FindMissingService,
+    home: HomeService,
   ) {
     this.sections = [
       defineSection({
@@ -319,12 +330,52 @@ export class BackupService {
         write: (values) => follows.restoreFromBackup(values),
       }),
       defineSection({
+        id: 'findMissing',
+        label: 'Find missing',
+        dto: FindMissingSettingsDto,
+        fields: [
+          'enabled',
+          'autoGrab',
+          'scenesPerHour',
+          'maxOnTheWay',
+          'minGb',
+          'maxGb',
+          'activeFromHour',
+          'activeToHour',
+          // The zone those hours are in; null is the server's clock.
+          'timeZone',
+        ],
+        // Null is a setting of its own: any size, any hour.
+        nullableFields: [
+          'minGb',
+          'maxGb',
+          'activeFromHour',
+          'activeToHour',
+          'timeZone',
+        ],
+        read: async () => ({ ...(await findMissing.getSettings()) }),
+        check: ({ minGb, maxGb }) =>
+          minGb && maxGb && minGb > maxGb
+            ? 'The smallest size is bigger than the largest.'
+            : null,
+        write: (values) => findMissing.saveSettings(values),
+      }),
+      defineSection({
         id: 'catalogWants',
         label: 'Wanted from other catalogs',
         dto: CatalogWantsBackupDto,
         fields: ['catalogWants'],
         read: async () => ({ ...(await catalogWants.exportForBackup()) }),
         write: (values) => catalogWants.restoreFromBackup(values),
+      }),
+      defineSection({
+        id: 'homeRows',
+        label: 'Home rows',
+        dto: HomeRowsBackupDto,
+        fields: ['rows'],
+        read: async () => ({ ...(await home.exportForBackup()) }),
+        check: (values) => home.checkBackup(values),
+        write: (values) => home.restoreFromBackup(values),
       }),
     ];
   }
@@ -396,6 +447,11 @@ export class BackupService {
       const checked = await check(section.dto, values);
       if (typeof checked === 'string') {
         problems.push(`${section.label}: ${checked}`);
+        continue;
+      }
+      const problem = section.check?.(checked);
+      if (problem) {
+        problems.push(`${section.label}: ${problem}`);
         continue;
       }
       plan.push({ section, values: checked });

@@ -120,9 +120,38 @@ export class MoviesService {
       await this.whisparrAdapter.findTpdbMovies([tpdbId], whisparrConfig)
     ).get(tpdbId);
     if (existing) {
+      // Whisparr has it but may not be looking for it: asking for it here
+      // is asking Whisparr to look, as the request says.
+      const started: string[] = [];
+      if (!existing.hasFile) {
+        if (dto.monitored && !existing.monitored) {
+          await this.whisparrAdapter.monitorMovies(whisparrConfig, [
+            existing.movieId,
+          ]);
+          started.push('now monitored');
+        }
+        if (dto.searchForMovie && (dto.monitored || existing.monitored)) {
+          await this.whisparrAdapter.searchMovies(whisparrConfig, [
+            existing.movieId,
+          ]);
+          started.push('searching');
+        }
+      }
       this.logger.log(
-        `Requested movie “${movie.title}” (${tpdbId}); already in Whisparr (movie ${existing.movieId}).`,
+        `Requested movie “${movie.title}” (${tpdbId}); already in Whisparr (movie ${existing.movieId}${started.length > 0 ? `, ${started.join(', ')}` : ''}).`,
       );
+      if (started.length > 0) {
+        await this.activity?.record({
+          kind: 'request',
+          title: `Requested movie “${movie.title}” (already in Whisparr)`,
+          detail:
+            started.length === 2
+              ? 'Whisparr monitors it now, and is searching for it.'
+              : started[0] === 'now monitored'
+                ? 'Whisparr monitors it now.'
+                : 'Whisparr is searching for it.',
+        });
+      }
       return {
         accepted: true,
         alreadyExists: true,
