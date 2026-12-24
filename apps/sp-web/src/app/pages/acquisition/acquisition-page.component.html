@@ -142,7 +142,9 @@
           </div>
           <a class="secondary-action compact" routerLink="/processing">All downloads</a>
         </div>
-        <div class="acquisition-list" [class.is-compact]="compact()">
+        <!-- Downloads stay as cards in Compact: they have no panel to open,
+             so their progress, failure and buttons stay on show. -->
+        <div class="acquisition-list">
           @for (handoff of extraHandoffs(); track handoff.id) {
             <article
               class="acquisition-card"
@@ -727,6 +729,11 @@
                   >
                 }
               </div>
+              @if (waitingCheckError(); as checkError) {
+                <p class="panel-error" role="alert" data-testid="panel-waiting-error">
+                  {{ checkError }}
+                </p>
+              }
             </div>
           } @else if (checkingWaiting()) {
             <p class="panel-detail">Checking why it’s still waiting…</p>

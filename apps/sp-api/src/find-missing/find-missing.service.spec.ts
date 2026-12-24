@@ -565,6 +565,85 @@ describe('FindMissingService', () => {
     });
   });
 
+  it('leaves the schedule’s pace alone after a search from Wanted', async () => {
+    const { service, downloads } = setup({
+      wants: [{ provider: 'FANSDB', sceneId: 'f1', title: 'Fans Scene' }],
+    });
+    await service.searchScene('f1');
+    downloads.searchReleases.mockClear();
+
+    // The schedule's slot was free before, so it still is.
+    await expect(service.tick(false)).resolves.not.toBe(
+      'Waiting for the next search slot.',
+    );
+    expect(downloads.searchReleases).toHaveBeenCalledTimes(1);
+  });
+
+  it('says when a search from Wanted failed, or found nothing', async () => {
+    const { service, downloads } = setup({
+      wants: [{ provider: 'FANSDB', sceneId: 'f1', title: 'Fans Scene' }],
+    });
+    downloads.searchReleases.mockRejectedValueOnce(
+      new Error('Prowlarr is down'),
+    );
+    await expect(service.searchScene('f1')).rejects.toThrow(
+      'didn’t work: Prowlarr is down',
+    );
+
+    downloads.searchReleases.mockResolvedValueOnce({ releases: [] });
+    await expect(service.searchScene('f1')).resolves.toMatchObject({
+      notice: 'Nothing found for it yet. Find missing keeps looking.',
+    });
+  });
+
+  it('checks again before each scene of a Search all', async () => {
+    const { service, prisma, downloads } = setup({
+      wants: [
+        { provider: 'FANSDB', sceneId: 'f1', title: 'Fans One' },
+        { provider: 'FANSDB', sceneId: 'f2', title: 'Fans Two' },
+        { provider: 'FANSDB', sceneId: 'f3', title: 'Fans Three' },
+      ],
+    });
+    prisma.sceneIndex.findMany.mockResolvedValue([]);
+    const flush = async () => {
+      for (let turn = 0; turn < 30; turn++) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    };
+
+    // While f1 is searched, f2 is grabbed by hand: it's skipped.
+    const original = downloads.searchReleases.getMockImplementation();
+    downloads.searchReleases.mockImplementationOnce((...args: unknown[]) => {
+      prisma.downloadHandoff.findMany.mockImplementation(
+        (query?: { select?: Record<string, boolean> }) =>
+          Promise.resolve(
+            query?.select && Object.keys(query.select).join() === 'sceneId'
+              ? [{ sceneId: 'f2' }]
+              : [],
+          ),
+      );
+      return original!(...args);
+    });
+    await service.searchCatalog('FANSDB');
+    await flush();
+    expect(downloads.searchReleases.mock.calls).toEqual([
+      ['f1', 'FANSDB'],
+      ['f3', 'FANSDB'],
+    ]);
+
+    // Turned off partway: the rest wait.
+    downloads.searchReleases.mockClear();
+    downloads.searchReleases.mockImplementationOnce((...args: unknown[]) => {
+      prisma.findMissingSettings.upsert.mockResolvedValue(
+        settings({ enabled: false }),
+      );
+      return original!(...args);
+    });
+    await service.searchCatalog('FANSDB');
+    await flush();
+    expect(downloads.searchReleases).toHaveBeenCalledTimes(1);
+  });
+
   it('won’t search now while enough of its downloads are on their way', async () => {
     const { service, downloads } = setup({
       openHandoffs: 2,

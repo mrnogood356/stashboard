@@ -114,6 +114,8 @@ export class CatalogWantsComponent implements OnInit {
       error: (error: { error?: { message?: string } }) => {
         done();
         this.notifications.error('Couldn’t search', error.error?.message ?? 'Try again.');
+        // A failed search is noted on the scene too.
+        this.refresh();
       },
     });
   }

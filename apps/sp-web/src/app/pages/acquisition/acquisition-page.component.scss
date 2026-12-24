@@ -977,6 +977,12 @@ button.primary-link {
   font-size: 0.9rem;
 }
 
+.panel-error {
+  margin: 0.5rem 0 0;
+  color: var(--acquisition-attention-copy);
+  font-size: 0.86rem;
+}
+
 .panel-raw {
   color: var(--text-muted);
   font-size: 0.78rem;
@@ -1155,9 +1161,17 @@ button.primary-link {
     }
   }
 
+  // The button clips and shortens the title, not the heading around it, so
+  // the button's focus ring isn't cut off.
   .card-title {
-    overflow: hidden;
+    min-width: 0;
     font-size: 0.92rem;
+  }
+
+  .card-title-button {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
   }

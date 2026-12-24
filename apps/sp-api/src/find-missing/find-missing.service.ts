@@ -1,4 +1,5 @@
 import {
+  BadGatewayException,
   BadRequestException,
   ConflictException,
   Injectable,
@@ -411,6 +412,7 @@ export class FindMissingService {
           notice = 'A download for it is already on its way.';
         } else {
           await this.searchPlanned(scene);
+          notice = await this.howItWent(sceneId);
         }
       }
     } finally {
@@ -474,15 +476,43 @@ export class FindMissingService {
       : null;
   }
 
-  /** Searches scenes in turn, stopping once enough downloads are on their way. */
+  /**
+   * What a search from Wanted turned up: an error when the search itself
+   * failed, a notice when it found nothing yet, null when it went fine.
+   */
+  private async howItWent(sceneId: string): Promise<string | null> {
+    const row = await this.prisma.findMissingAttempt.findUnique({
+      where: { sceneId },
+    });
+    if (row?.outcome === 'failed') {
+      throw new BadGatewayException(
+        `The search didn’t work${row.detail ? `: ${row.detail}` : ''}. Find missing tries it again later.`,
+      );
+    }
+    if (row?.outcome === 'none-found') {
+      return 'Nothing found for it yet. Find missing keeps looking.';
+    }
+    return null;
+  }
+
+  /**
+   * Searches scenes in turn. Before each it checks again: it stops once Find
+   * missing is turned off or enough downloads are on their way, and skips a
+   * scene that's on its way already or no longer wanted.
+   */
   private async searchInTurn(scenes: PlannedScene[]): Promise<void> {
     for (const scene of scenes) {
       try {
-        const settings = await this.getSettings();
-        if ((await this.onTheWay()) >= settings.maxOnTheWay) {
+        if (await this.cantSearchNow()) {
           return;
         }
-        await this.searchPlanned(scene);
+        const fresh = (await this.plan()).find(
+          (planned) => planned.sceneId === scene.sceneId,
+        );
+        if (!fresh || fresh.busy) {
+          continue;
+        }
+        await this.searchPlanned(fresh);
       } catch (error) {
         this.logger.warn(
           `Find missing: searching ${scene.title} failed: ${messageOf(error)}`,
@@ -491,8 +521,11 @@ export class FindMissingService {
     }
   }
 
+  /**
+   * A search asked for from Wanted. It leaves lastSearchAt alone, so the
+   * schedule's own pacing carries on as if it hadn't happened.
+   */
   private async searchPlanned(scene: PlannedScene): Promise<void> {
-    this.lastSearchAt = this.now();
     this.current = pictureOf(scene);
     try {
       await this.searchOne(scene);
