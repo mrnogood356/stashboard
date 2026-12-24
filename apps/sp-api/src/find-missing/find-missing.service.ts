@@ -737,7 +737,14 @@ export class FindMissingService {
         scene.sceneId,
         true,
       );
-      const skipped = new Set(before?.skippedTitles ?? []);
+      // Read again after the search: a Skip made while it ran must count,
+      // or Grab by itself could send the release just skipped.
+      const latest = await this.prisma.findMissingAttempt.findUnique({
+        where: { sceneId: scene.sceneId },
+      });
+      const skipped = new Set(
+        latest?.skippedTitles ?? before?.skippedTitles ?? [],
+      );
       const leaveOut = (candidate: MatchedProwlarrRelease) => {
         const key = releaseKeyOf(candidate.title);
         return failed.has(key) || skipped.has(key);

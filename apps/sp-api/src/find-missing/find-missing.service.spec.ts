@@ -635,6 +635,36 @@ describe('FindMissingService', () => {
     },
   );
 
+  it('won’t send by itself a release skipped while its search ran', async () => {
+    const { service, downloads, attempts } = setup({
+      settings: { autoGrab: true },
+      wants: [{ provider: 'FANSDB', sceneId: 'f1', title: 'Fans Scene' }],
+    });
+    const original = downloads.searchReleases.getMockImplementation();
+    downloads.searchReleases.mockImplementationOnce(
+      async (...args: unknown[]) => {
+        const found = await original!(...args);
+        // Skipped in another tab while this search runs.
+        attempts.set('f1', {
+          sceneId: 'f1',
+          title: 'Fans Scene',
+          outcome: 'skipped',
+          skippedTitles: found.releases.map((r: { title: string }) =>
+            r.title.toLowerCase(),
+          ),
+          misses: 0,
+          retryAfter: new Date(NOW + DAY),
+          searchedAt: new Date(NOW),
+        });
+        return found;
+      },
+    );
+
+    await service.searchScene('f1');
+
+    expect(downloads.grabRelease).not.toHaveBeenCalled();
+  });
+
   it('checks again before each scene of a Search all', async () => {
     const { service, prisma, downloads } = setup({
       wants: [
