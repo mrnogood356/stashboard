@@ -1,6 +1,5 @@
 import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsIn,
@@ -15,13 +14,6 @@ import { HomeRailSource } from '@prisma/client';
 
 /** The most Home rows you can add; past this, Add row is refused. */
 export const MAX_HOME_ROWS = 500;
-
-/**
- * The most a backup holds: well above what Home allows, so a layout from
- * before that limit, or a few over it (two adds at once, a ready-made row
- * turned on), still restores. Only a file that can't be real is refused.
- */
-export const MAX_BACKUP_HOME_ROWS = 5000;
 
 /** One Home row in a settings backup, in the order Home shows them. */
 export class HomeRowBackupItemDto {
@@ -58,8 +50,9 @@ export class HomeRowBackupItemDto {
 }
 
 export class HomeRowsBackupDto {
+  // No row limit: every layout Home has (one from before Add row stopped
+  // at 500 included) must restore. The restore body's size limit bounds it.
   @IsArray()
-  @ArrayMaxSize(MAX_BACKUP_HOME_ROWS)
   @ValidateNested({ each: true })
   @Type(() => HomeRowBackupItemDto)
   rows!: HomeRowBackupItemDto[];

@@ -186,6 +186,9 @@ const QUICK_PICK_SECONDS = 20 * 60;
 /** How far ahead Coming Soon looks. */
 const COMING_SOON_DAYS = 60;
 
+/** How long a Home rows restore may take to write. */
+const RESTORE_TRANSACTION_TIMEOUT_MS = 120_000;
+
 const DEFAULT_HOME_RAILS: Array<{
   key: HomeRailKey;
   title: string;
@@ -645,81 +648,85 @@ export class HomeService {
       plan.flatMap((entry) => (entry.key ? [entry.key as string] : [])),
     );
 
-    await this.prisma.$transaction(async (tx) => {
-      // Yours, and ready-made rows the backup doesn't have, go; its own
-      // come back below.
-      await tx.homeRail.deleteMany({
-        where: {
-          OR: [
-            { kind: HomeRailKind.CUSTOM },
-            {
-              key: {
-                in: STOCK_HOME_ROWS.map((row) => row.key).filter(
-                  (key) => !keys.has(key),
-                ),
+    await this.prisma.$transaction(
+      async (tx) => {
+        // Yours, and ready-made rows the backup doesn't have, go; its own
+        // come back below.
+        await tx.homeRail.deleteMany({
+          where: {
+            OR: [
+              { kind: HomeRailKind.CUSTOM },
+              {
+                key: {
+                  in: STOCK_HOME_ROWS.map((row) => row.key).filter(
+                    (key) => !keys.has(key),
+                  ),
+                },
               },
-            },
-          ],
-        },
-      });
-      for (const [index, entry] of plan.entries()) {
-        const { row, display } = entry;
-        if (entry.key && !entry.stock) {
+            ],
+          },
+        });
+        for (const [index, entry] of plan.entries()) {
+          const { row, display } = entry;
+          if (entry.key && !entry.stock) {
+            await tx.homeRail.update({
+              where: { key: entry.key },
+              data: { enabled: row.enabled, sortOrder: index, display },
+            });
+          } else if (entry.key && entry.stock) {
+            const stock = entry.stock;
+            await tx.homeRail.upsert({
+              where: { key: stock.key },
+              update: { enabled: row.enabled, sortOrder: index, display },
+              create: {
+                key: stock.key,
+                kind: HomeRailKind.BUILTIN,
+                source: HomeRailSource.STASH,
+                contentType: HomeRailContentType.SCENES,
+                title: stock.title,
+                subtitle: stock.subtitle,
+                enabled: row.enabled,
+                sortOrder: index,
+                config: LIBRARY_ROW_CONFIG as unknown as Prisma.InputJsonValue,
+                display,
+              },
+            });
+          } else {
+            await tx.homeRail.create({
+              data: {
+                key: null,
+                kind: HomeRailKind.CUSTOM,
+                source: row.source,
+                contentType: HomeRailContentType.SCENES,
+                title: row.title.trim(),
+                subtitle: this.normalizeSubtitle(row.subtitle),
+                enabled: row.enabled,
+                sortOrder: index,
+                config: entry.config as unknown as Prisma.InputJsonValue,
+                display,
+              },
+            });
+          }
+        }
+        // Built-in rows the backup doesn't know keep their order, after its.
+        const others = await tx.homeRail.findMany({
+          where: {
+            kind: HomeRailKind.BUILTIN,
+            key: { notIn: [...keys] as HomeRailKey[] },
+            source: { not: HomeRailSource.HYBRID },
+          },
+          orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+        });
+        for (const [index, rail] of others.entries()) {
           await tx.homeRail.update({
-            where: { key: entry.key },
-            data: { enabled: row.enabled, sortOrder: index, display },
-          });
-        } else if (entry.key && entry.stock) {
-          const stock = entry.stock;
-          await tx.homeRail.upsert({
-            where: { key: stock.key },
-            update: { enabled: row.enabled, sortOrder: index, display },
-            create: {
-              key: stock.key,
-              kind: HomeRailKind.BUILTIN,
-              source: HomeRailSource.STASH,
-              contentType: HomeRailContentType.SCENES,
-              title: stock.title,
-              subtitle: stock.subtitle,
-              enabled: row.enabled,
-              sortOrder: index,
-              config: LIBRARY_ROW_CONFIG as unknown as Prisma.InputJsonValue,
-              display,
-            },
-          });
-        } else {
-          await tx.homeRail.create({
-            data: {
-              key: null,
-              kind: HomeRailKind.CUSTOM,
-              source: row.source,
-              contentType: HomeRailContentType.SCENES,
-              title: row.title.trim(),
-              subtitle: this.normalizeSubtitle(row.subtitle),
-              enabled: row.enabled,
-              sortOrder: index,
-              config: entry.config as unknown as Prisma.InputJsonValue,
-              display,
-            },
+            where: { id: rail.id },
+            data: { sortOrder: plan.length + index },
           });
         }
-      }
-      // Built-in rows the backup doesn't know keep their order, after its.
-      const others = await tx.homeRail.findMany({
-        where: {
-          kind: HomeRailKind.BUILTIN,
-          key: { notIn: [...keys] as HomeRailKey[] },
-          source: { not: HomeRailSource.HYBRID },
-        },
-        orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-      });
-      for (const [index, rail] of others.entries()) {
-        await tx.homeRail.update({
-          where: { id: rail.id },
-          data: { sortOrder: plan.length + index },
-        });
-      }
-    });
+      },
+      // A long layout is many writes: more than Prisma's 5 s default.
+      { timeout: RESTORE_TRANSACTION_TIMEOUT_MS },
+    );
     this.logger.log(
       `Restored ${plan.length} Home row(s) from a backup: ${plan.filter((entry) => entry.row.enabled).length} shown.`,
     );

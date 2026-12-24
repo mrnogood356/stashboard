@@ -183,4 +183,26 @@ describe('Home rows: backing up and restoring (Postgres)', () => {
       'TITLE',
     );
   });
+
+  it('restores a layout longer than Add row allows', async () => {
+    const service = fresh();
+    const file = await service.exportForBackup();
+    const mine = Array.from({ length: 600 }, (_, index) => ({
+      key: null,
+      source: 'STASHDB' as const,
+      title: `Row ${index}`,
+      enabled: true,
+      config: { sort: 'DATE', direction: 'DESC', limit: 12 },
+    }));
+
+    await fresh().restoreFromBackup({ rows: [...file.rows, ...mine] });
+
+    expect(await prisma.homeRail.count({ where: { kind: 'CUSTOM' } })).toBe(
+      600,
+    );
+    // And its backup has every row, to restore again.
+    expect((await fresh().exportForBackup()).rows.length).toBe(
+      file.rows.length + 600,
+    );
+  }, 60_000);
 });
