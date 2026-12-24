@@ -14,6 +14,8 @@ export interface SyncConfirmations {
   library: Date | null;
   /** Whisparr's movie sync: every scene linked to a movie was checked then. */
   whisparr: Date | null;
+  /** The full request sync: every scene with a request was checked then. */
+  requests?: Date | null;
 }
 
 type SyncRun = Pick<
@@ -60,6 +62,7 @@ export async function readSyncConfirmations(
         in: [
           INDEXING_JOB_NAMES.LIBRARY_PROJECTION,
           INDEXING_JOB_NAMES.WHISPARR_MOVIES,
+          INDEXING_JOB_NAMES.REQUEST_ROWS,
         ],
       },
     },
@@ -69,6 +72,7 @@ export async function readSyncConfirmations(
   return {
     library: confirmedAtOf(byJob.get(INDEXING_JOB_NAMES.LIBRARY_PROJECTION)),
     whisparr: confirmedAtOf(byJob.get(INDEXING_JOB_NAMES.WHISPARR_MOVIES)),
+    requests: confirmedAtOf(byJob.get(INDEXING_JOB_NAMES.REQUEST_ROWS)),
   };
 }
 
@@ -76,6 +80,7 @@ export async function readSyncConfirmations(
 export const NO_CONFIRMATIONS: SyncConfirmations = {
   library: null,
   whisparr: null,
+  requests: null,
 };
 
 /**
@@ -112,15 +117,21 @@ export function whisparrCheckedAtOf(
 
 /** A row's last sync, counting the syncs that confirmed it without writing. */
 export function lastSyncedAtOf(
-  row: Pick<SceneIndex, 'stashAvailable' | 'whisparrMovieId' | 'lastSyncedAt'>,
+  row: Pick<
+    SceneIndex,
+    'stashAvailable' | 'whisparrMovieId' | 'requestStatus' | 'lastSyncedAt'
+  >,
   confirmations: SyncConfirmations,
 ): Date | null {
   return latest(
     latest(
-      row.lastSyncedAt,
-      row.stashAvailable === true ? confirmations.library : null,
+      latest(
+        row.lastSyncedAt,
+        row.stashAvailable === true ? confirmations.library : null,
+      ),
+      row.whisparrMovieId !== null ? confirmations.whisparr : null,
     ),
-    row.whisparrMovieId !== null ? confirmations.whisparr : null,
+    row.requestStatus != null ? (confirmations.requests ?? null) : null,
   );
 }
 
@@ -132,6 +143,7 @@ export function withConfirmedTimes<
     | 'stashLastSyncedAt'
     | 'whisparrMovieId'
     | 'whisparrLastSyncedAt'
+    | 'requestStatus'
     | 'lastSyncedAt'
   >,
 >(row: T, confirmations: SyncConfirmations): T {

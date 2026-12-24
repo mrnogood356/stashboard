@@ -8,6 +8,11 @@ export interface SyncStateSuccessInput {
   updatedCount?: number | null;
   durationMs?: number | null;
   runReason?: string | null;
+  /**
+   * When the run finished, if the caller timed it: with durationMs from the
+   * same clock reading, finish minus duration is exactly when it began.
+   */
+  finishedAt?: Date;
 }
 
 @Injectable()
@@ -128,7 +133,7 @@ export class SyncStateService {
     jobName: string,
     input?: SyncStateSuccessInput,
   ): Promise<void> {
-    const now = new Date();
+    const now = input?.finishedAt ?? new Date();
     const data: Prisma.SyncStateUpdateInput = {
       status: SyncJobStatus.SUCCEEDED,
       finishedAt: now,

@@ -187,6 +187,23 @@ describe('SyncStateService', () => {
     ]);
   });
 
+  it('records the finish time it was given, so finish minus duration is the start', async () => {
+    const finishedAt = new Date('2026-03-27T00:00:10.000Z');
+    await service.recordSuccess('request-sync', {
+      processedCount: 1,
+      durationMs: 4_000,
+      finishedAt,
+    });
+
+    await expect(service.listStates()).resolves.toEqual([
+      expect.objectContaining({
+        lastSuccessAt: finishedAt,
+        finishedAt,
+        lastDurationMs: 4_000,
+      }),
+    ]);
+  });
+
   it('logs a scheduled run at debug, and a startup or asked-for run at info', async () => {
     const info = jest
       .spyOn(Logger.prototype, 'log')

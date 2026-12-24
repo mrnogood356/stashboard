@@ -1,3 +1,4 @@
+import { readSyncConfirmations } from './library-confirmed.util';
 import { libraryChanges } from '../library-changes/library-changes';
 import { NotificationsService } from '../notifications/notifications.service';
 import {
@@ -1465,6 +1466,166 @@ describe('IndexingService', () => {
     expect(sceneIndexStore.get('scene-gone')).toEqual(
       expect.objectContaining({ whisparrMovieId: null }),
     );
+  });
+
+  describe('the request sync', () => {
+    const updatedAt = new Date('2026-03-27T00:00:00.000Z');
+    const service = (prisma: PrismaService) =>
+      new IndexingService(
+        prisma,
+        integrationsService,
+        catalogProviderService,
+        whisparrAdapter,
+        stashAdapter,
+        stashdbAdapter,
+        syncStateService,
+      );
+    const syncRequestRows = (indexing: IndexingService) =>
+      (
+        indexing as unknown as { syncRequestRows(): Promise<string[]> }
+      ).syncRequestRows();
+
+    it('leaves requests the index already has as they are', async () => {
+      const { prisma, sceneIndexStore } = createPrismaMock({
+        sceneIndexRows: [
+          // Equal times, not the same object: Prisma reads a new Date each time.
+          buildSceneIndexRow({
+            stashId: 'scene-same',
+            requestStatus: RequestStatus.REQUESTED,
+            requestUpdatedAt: new Date(updatedAt),
+          }),
+          buildSceneIndexRow({
+            stashId: 'scene-changed',
+            requestStatus: RequestStatus.REQUESTED,
+            requestUpdatedAt: new Date(updatedAt),
+          }),
+          // Shows a request that's no longer there.
+          buildSceneIndexRow({
+            stashId: 'scene-orphan',
+            requestStatus: RequestStatus.REQUESTED,
+            requestUpdatedAt: new Date(updatedAt),
+          }),
+        ],
+        requestRows: [
+          { stashId: 'scene-same', status: RequestStatus.REQUESTED, updatedAt },
+          {
+            stashId: 'scene-changed',
+            status: RequestStatus.FAILED,
+            updatedAt: new Date('2026-03-28T00:00:00.000Z'),
+          },
+          { stashId: 'scene-new', status: RequestStatus.REQUESTED, updatedAt },
+        ],
+      });
+      const sceneIndex = prisma.sceneIndex as unknown as {
+        upsert: jest.Mock;
+        createMany: jest.Mock;
+      };
+
+      await syncRequestRows(service(prisma));
+
+      const written = [
+        ...sceneIndex.upsert.mock.calls.map(
+          ([args]: [{ where: { stashId: string } }]) => args.where.stashId,
+        ),
+        ...sceneIndex.createMany.mock.calls.flatMap(
+          ([args]: [{ data: Array<{ stashId: string }> }]) =>
+            args.data.map((row) => row.stashId),
+        ),
+      ];
+      expect(written.sort()).toEqual([
+        'scene-changed',
+        'scene-new',
+        'scene-orphan',
+      ]);
+      // Cleared, so this run doesn't vouch for a request that's gone.
+      expect(sceneIndexStore.get('scene-orphan')).toEqual(
+        expect.objectContaining({ requestStatus: null }),
+      );
+      // How long it took, so its confirmation is the time it read the requests.
+      expect(recordSuccessMock).toHaveBeenCalledWith(
+        INDEXING_JOB_NAMES.REQUEST_ROWS,
+        expect.objectContaining({ processedCount: 3, updatedCount: 3 }),
+      );
+    });
+
+    it('vouches for the rows from when it read the requests', async () => {
+      const readAt = new Date('2026-03-27T12:00:00.000Z');
+      jest.useFakeTimers({
+        now: readAt,
+        doNotFake: ['nextTick', 'setImmediate'],
+      });
+      try {
+        const { prisma } = createPrismaMock({
+          requestRows: [
+            { stashId: 'scene-a', status: RequestStatus.REQUESTED, updatedAt },
+          ],
+        });
+        // The run takes 5 seconds after reading the requests.
+        const readRequests = prisma.request.findMany as unknown as jest.Mock;
+        const read = readRequests.getMockImplementation()!;
+        readRequests.mockImplementation(async (...args: unknown[]) => {
+          const rows = await read(...args);
+          jest.setSystemTime(readAt.getTime() + 5_000);
+          return rows;
+        });
+        // Saved as SyncStateService saves it, after a 2-second pause.
+        let saved: Record<string, unknown> | null = null;
+        recordSuccessMock.mockImplementation(
+          async (
+            jobName: string,
+            input: {
+              processedCount: number;
+              durationMs: number;
+              finishedAt?: Date;
+            },
+          ) => {
+            jest.setSystemTime(Date.now() + 2_000);
+            if (jobName === INDEXING_JOB_NAMES.REQUEST_ROWS) {
+              saved = {
+                jobName,
+                lastSuccessAt: input.finishedAt ?? new Date(),
+                lastDurationMs: input.durationMs,
+                lastProcessedCount: input.processedCount,
+              };
+            }
+          },
+        );
+
+        await syncRequestRows(service(prisma));
+
+        const confirmations = await readSyncConfirmations({
+          syncState: {
+            findMany: async () => (saved ? [saved] : []),
+          },
+        } as unknown as Parameters<typeof readSyncConfirmations>[0]);
+        expect(confirmations.requests).toEqual(readAt);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('counts a request it left alone as checked by that run', () => {
+      const { prisma } = createPrismaMock({});
+      const row = buildSceneIndexRow({
+        stashId: 'scene-requested',
+        requestStatus: RequestStatus.REQUESTED,
+        lastSyncedAt: new Date(Date.now() - 24 * 60 * 60_000),
+      }) as unknown as Parameters<IndexingService['isIndexedStatusUsable']>[0];
+
+      expect(
+        service(prisma).isIndexedStatusUsable(row, {
+          library: null,
+          whisparr: null,
+          requests: new Date(),
+        }),
+      ).toBe(true);
+      expect(
+        service(prisma).isIndexedStatusUsable(
+          { ...row, requestStatus: null },
+          { library: null, whisparr: null, requests: new Date() },
+        ),
+      ).toBe(false);
+    });
   });
 
   describe('a requested scene deleted in Whisparr', () => {
