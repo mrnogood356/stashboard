@@ -370,6 +370,27 @@ describe('LibraryPageComponent', () => {
     );
   });
 
+  it('shows Library as Grid, List or Compact, and remembers the pick', async () => {
+    localStorage.removeItem('stashboard.listView.library');
+    const { fixture } = await renderPage();
+    const root = fixture.nativeElement as HTMLElement;
+    const grid = () => root.querySelector('[data-testid="library-grid"]');
+    const oneColumn = () =>
+      root.querySelector<HTMLButtonElement>('[data-testid="library-one-column"]')!;
+    expect(grid()?.getAttribute('data-view')).toBe('grid');
+    expect(oneColumn().hidden).toBe(false);
+
+    (root.querySelector('[data-testid="view-list"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    expect(grid()?.getAttribute('data-view')).toBe('list');
+    expect(root.querySelector('app-scene-card')?.classList).toContain('scene-card-layout-list');
+    expect(localStorage.getItem('stashboard.listView.library')).toBe('list');
+    // "One scene a row" is for Grid; List is rows already.
+    expect(oneColumn().hidden).toBe(true);
+    localStorage.removeItem('stashboard.listView.library');
+  });
+
   it('shows one scene a row on phones when picked, and remembers it on this device', async () => {
     localStorage.removeItem('sp-library-one-column');
     const { fixture } = await renderPage();

@@ -7,7 +7,18 @@
   [playQueryParams]="playQueryParams"
   [progress]="progress"
   [previewUrl]="previewUrl()"
+  [layout]="layout"
 >
+  @if (statusPill(); as pill) {
+    <app-status-pill
+      sceneCardTopLeft
+      overlay
+      [tone]="pill.tone"
+      [label]="pill.label"
+      testId="card-status-pill"
+    />
+  }
+
   @if (statusIcon(); as statusIcon) {
     <app-scene-status-badge
       sceneCardTopRight
@@ -111,6 +122,15 @@
         }
       </p>
 
+      @if (compactStatusPill(); as pill) {
+        <app-status-pill
+          class="compact-status"
+          [tone]="pill.tone"
+          [label]="pill.label"
+          testId="card-status-pill"
+        />
+      }
+
       @if (showActions) {
         <div class="media-action">
           @if (requestable) {
@@ -157,7 +177,7 @@
               <i class="pi pi-search" aria-hidden="true"></i> Search
             </button>
           } @else {
-            @if (footerStatus(); as footerStatus) {
+            @if (footerStatusShown(); as footerStatus) {
               <app-scene-status-badge
                 class="footer-status-badge"
                 [status]="footerStatus"

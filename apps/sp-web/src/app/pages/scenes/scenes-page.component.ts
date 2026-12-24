@@ -1,3 +1,5 @@
+import { ViewSwitchComponent } from '../../shared/view-switch/view-switch.component';
+import { ListView, readListView, saveListView } from '../../shared/view-switch/view-switch';
 import { PageTabsComponent, BROWSE_TABS } from '../../shared/page-tabs/page-tabs.component';
 import {
   MORE_SCENE_SORT_CHOICES,
@@ -99,6 +101,7 @@ import { HiddenCountComponent } from '../../shared/hidden-count/hidden-count.com
 @Component({
   selector: 'app-scenes-page',
   imports: [
+    ViewSwitchComponent,
     PageTabsComponent,
     SkeletonComponent,
     CatalogProviderSwitchComponent,
@@ -118,6 +121,15 @@ import { HiddenCountComponent } from '../../shared/hidden-count/hidden-count.com
   styleUrl: './scenes-page.component.scss',
 })
 export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
+  // ---------- Grid, List or Compact ----------
+
+  protected readonly view = signal<ListView>(readListView('browse-scenes'));
+
+  protected setView(view: ListView): void {
+    this.view.set(view);
+    saveListView('browse-scenes', view);
+  }
+
   protected readonly pageTabs = BROWSE_TABS;
   private static readonly PAGE_SIZE = 24;
   private static readonly SEARCH_DEBOUNCE_MS = 250;

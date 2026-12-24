@@ -341,3 +341,8 @@ a.media-studio:focus-visible {
     display: none;
   }
 }
+
+/* Compact: the status sits in the row, before the button. */
+.compact-status {
+  flex: none;
+}

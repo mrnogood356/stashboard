@@ -385,6 +385,49 @@ describe('SceneCardComponent', () => {
     expect(footerStatusBadge).toBeNull();
   });
 
+  it('shows the status as a pill in words on a page that picks a layout', async () => {
+    const { fixture } = await renderCard();
+    fixture.componentRef.setInput('item', buildSceneCardItem({ status: { state: 'REQUESTED' } }));
+    fixture.componentRef.setInput('layout', 'grid');
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+
+    const pill = root.querySelector('.media-top-left [data-testid="card-status-pill"]');
+    expect(pill?.textContent?.trim()).toBe('Wanted');
+    expect(pill?.getAttribute('data-tone')).toBe('requested');
+    expect(root.querySelector('.status-icon')).toBeNull();
+    expect(root.querySelector('app-scene-card-shell')?.classList).not.toContain(
+      'scene-card-shell-layout-list',
+    );
+
+    // List is a wide row; Compact moves the pill off the picture into the row.
+    fixture.componentRef.setInput('layout', 'list');
+    fixture.detectChanges();
+    expect(root.querySelector('app-scene-card-shell')?.classList).toContain(
+      'scene-card-shell-layout-list',
+    );
+    fixture.componentRef.setInput('layout', 'compact');
+    fixture.detectChanges();
+    expect(root.querySelector('.media-top-left [data-testid="card-status-pill"]')).toBeNull();
+    expect(root.querySelector('.compact-status')?.textContent?.trim()).toBe('Wanted');
+  });
+
+  it('leaves “In library” off the cards on Library, and keeps the rest', async () => {
+    const { fixture } = await renderCard();
+    fixture.componentRef.setInput('item', buildSceneCardItem({ status: { state: 'AVAILABLE' } }));
+    fixture.componentRef.setInput('layout', 'grid');
+    fixture.componentRef.setInput('hideAvailable', true);
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('[data-testid="card-status-pill"]')).toBeNull();
+
+    fixture.componentRef.setInput('item', buildSceneCardItem({ status: { state: 'FAILED' } }));
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="card-status-pill"]')?.textContent?.trim()).toBe(
+      'Failed',
+    );
+  });
+
   it('closes the ⋯ menu on Escape or a click elsewhere', async () => {
     const { fixture, component } = await renderCard();
     component.item = buildSceneCardItem();

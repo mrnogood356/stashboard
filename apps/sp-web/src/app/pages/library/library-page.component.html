@@ -8,10 +8,12 @@
     </div>
     <div class="head-actions">
       <app-image-obscuration-toggle class="phone-eye" />
+      <app-view-switch [view]="view()" (viewChange)="setView($event)" />
       <button
         type="button"
         class="filters-toggle columns-toggle"
         data-testid="library-one-column"
+        [hidden]="view() !== 'grid'"
         [attr.aria-pressed]="oneColumn()"
         aria-label="One scene a row"
         title="One scene a row"
@@ -266,10 +268,18 @@
       </div>
     </section>
   } @else {
-    <section class="grid" [class.one-column]="oneColumn()" [class.posters]="showsPosters()">
+    <section
+      class="grid"
+      [class.one-column]="oneColumn() && view() === 'grid'"
+      [class.posters]="showsPosters()"
+      [attr.data-view]="view()"
+      data-testid="library-grid"
+    >
       @for (item of cards(); track item.id) {
         <div class="pick-cell" [class.picked]="selecting() && isPicked(item.id)">
           <app-scene-card
+            [layout]="view()"
+            hideAvailable
             [item]="item"
             primaryLinkMode="local"
             [sceneQueryParams]="{ returnTo: currentRouteUrl() }"

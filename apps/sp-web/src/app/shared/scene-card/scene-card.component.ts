@@ -4,6 +4,7 @@ import {
   EventEmitter,
   Injector,
   Input,
+  booleanAttribute,
   OnInit,
   Output,
   inject,
@@ -18,6 +19,12 @@ import {
   SceneCardTopRightDirective,
 } from './scene-card-shell.component';
 import { SceneStatusBadgeComponent } from '../scene-status-badge/scene-status-badge.component';
+import { StatusPillComponent, StatusTone } from '../status-pill/status-pill.component';
+import {
+  sceneStatusBadgeLabel,
+  sceneStatusBadgeModifier,
+} from '../scene-status-badge/scene-status-badge.model';
+import type { ListView } from '../view-switch/view-switch';
 import { ReleaseSearchService } from '../../core/releases/release-search.service';
 import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
 import { PlaybackSettingsService } from '../../core/playback/playback-settings.service';
@@ -57,6 +64,7 @@ export interface SceneCardBadge {
     SceneCardTopRightDirective,
     SceneCardMediaFooterDirective,
     SceneStatusBadgeComponent,
+    StatusPillComponent,
   ],
   templateUrl: './scene-card.component.html',
   styleUrl: './scene-card.component.scss',
@@ -65,6 +73,8 @@ export interface SceneCardBadge {
     '[class.scene-card-variant-default]': "variant !== 'rail'",
     '[class.scene-card-tone-media]': "tone !== 'surface'",
     '[class.scene-card-tone-surface]': "tone === 'surface'",
+    '[class.scene-card-layout-list]': "layout === 'list'",
+    '[class.scene-card-layout-compact]': "layout === 'compact'",
     '(document:click)': 'closeMenuOnOutsideClick($event)',
     '(document:keydown.escape)': 'closeMenuOnEscape()',
   },
@@ -98,6 +108,15 @@ export class SceneCardComponent implements OnInit {
   @Input() showActions = true;
   /** Extra actions in a ⋯ menu on the picture (e.g. Continue Watching). */
   @Input() menuActions: readonly SceneCardMenuAction[] = [];
+  /**
+   * Grid, List or Compact, on a page that offers the choice (Browse,
+   * Library). With it, the status is a pill in words on the picture, as on
+   * Wanted and Downloads; Compact, with no room on the picture, says it in
+   * the footer.
+   */
+  @Input() layout: ListView | null = null;
+  /** On Library everything is in the library: saying so on every card is noise. */
+  @Input({ transform: booleanAttribute }) hideAvailable = false;
   @Output() menuAction = new EventEmitter<string>();
 
   protected menuOpen = false;
@@ -192,7 +211,41 @@ export class SceneCardComponent implements OnInit {
     return this.variant === 'rail' ? 'rail' : 'default';
   }
 
+  /** The status pill on the picture (Grid and List), in words. */
+  protected statusPill(): { tone: StatusTone; label: string } | null {
+    return this.layout === 'compact' ? null : this.layoutStatus();
+  }
+
+  /** Compact has no room on the picture: the pill goes in the row instead. */
+  protected compactStatusPill(): { tone: StatusTone; label: string } | null {
+    return this.layout === 'compact' ? this.layoutStatus() : null;
+  }
+
+  private layoutStatus(): { tone: StatusTone; label: string } | null {
+    const status = this.item.status;
+    if (
+      !this.layout ||
+      !status ||
+      status.state === 'NOT_REQUESTED' ||
+      (this.hideAvailable && status.state === 'AVAILABLE')
+    ) {
+      return null;
+    }
+    return {
+      tone: sceneStatusBadgeModifier(status) as StatusTone,
+      label: sceneStatusBadgeLabel(status),
+    };
+  }
+
+  /** The status in the footer: not when a pill already says it. */
+  protected footerStatusShown(): SceneStatus | null {
+    return this.layout ? null : this.footerStatus();
+  }
+
   protected statusIcon(): SceneStatus | null {
+    if (this.layout) {
+      return null;
+    }
     const status = this.item.status;
     // Said once: not as an icon when the footer already says it in words.
     return status && status.state !== 'NOT_REQUESTED' && !this.showsFooterStatus() ? status : null;

@@ -89,6 +89,8 @@ export class SceneCardPlaceholderDirective {}
   host: {
     '[class.scene-card-shell-variant-rail]': "variant === 'rail'",
     '[class.scene-card-shell-variant-default]': "variant === 'default'",
+    '[class.scene-card-shell-layout-list]': "layout === 'list'",
+    '[class.scene-card-shell-layout-compact]': "layout === 'compact'",
   },
 })
 export class SceneCardShellComponent implements AfterViewInit, OnDestroy {
@@ -103,6 +105,8 @@ export class SceneCardShellComponent implements AfterViewInit, OnDestroy {
   @Input() progress: number | null = null;
   /** Stash's short preview clip; plays on hover, or on a touch screen while the card is in view. */
   @Input() previewUrl: string | null = null;
+  /** Grid, List or Compact, when the page offers the choice; null is the usual card. */
+  @Input() layout: 'grid' | 'list' | 'compact' | null = null;
 
   protected readonly previewing = signal(false);
   /** True once the clip is actually playing; until then the picture stays in front. */

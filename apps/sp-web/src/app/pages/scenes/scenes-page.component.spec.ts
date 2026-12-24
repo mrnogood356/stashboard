@@ -222,6 +222,21 @@ describe('ScenesPageComponent', () => {
     return { fixture, discoverService, navigateSpy, runtimeHealthService, router };
   }
 
+  it('shows Browse scenes as Grid, List or Compact, and remembers the pick', async () => {
+    localStorage.removeItem('stashboard.listView.browse-scenes');
+    const { fixture } = await renderPage();
+    const root = fixture.nativeElement as HTMLElement;
+    const grid = () => root.querySelector('[data-testid="scenes-grid"]');
+    expect(grid()?.getAttribute('data-view')).toBe('grid');
+
+    (root.querySelector('[data-testid="view-compact"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    expect(grid()?.getAttribute('data-view')).toBe('compact');
+    expect(localStorage.getItem('stashboard.listView.browse-scenes')).toBe('compact');
+    localStorage.removeItem('stashboard.listView.browse-scenes');
+  });
+
   it('offers ThePornDB only the orders it has, and shows its default as newest first', async () => {
     TestBed.overrideProvider(CatalogBrowseService, {
       useValue: {

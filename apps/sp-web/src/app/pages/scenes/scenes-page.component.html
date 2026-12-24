@@ -156,6 +156,7 @@
         Clear all
       </button>
     }
+    <app-view-switch class="filter-bar-end" [view]="view()" (viewChange)="setView($event)" />
   </div>
 
   @if (unknownTags().length && !loading()) {
@@ -204,9 +205,10 @@
       </div>
     </section>
   } @else {
-    <section class="grid">
+    <section class="grid" [attr.data-view]="view()" data-testid="scenes-grid">
       @for (item of shownItems(); track item.id) {
         <app-scene-card
+          [layout]="view()"
           [item]="item"
           [requestable]="isRequestable(item)"
           [sceneQueryParams]="{ returnTo: currentRouteUrl() }"

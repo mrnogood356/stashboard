@@ -1,3 +1,5 @@
+import { ViewSwitchComponent } from '../../shared/view-switch/view-switch.component';
+import { ListView, readListView, saveListView } from '../../shared/view-switch/view-switch';
 import { ImageObscurationToggleComponent } from '../../shared/image-obscuration-toggle/image-obscuration-toggle.component';
 import { SkeletonComponent } from '../../shared/skeleton/skeleton.component';
 import {
@@ -103,6 +105,7 @@ function readOneColumn(): boolean {
 @Component({
   selector: 'app-library-page',
   imports: [
+    ViewSwitchComponent,
     ImageObscurationToggleComponent,
     SkeletonComponent,
     RouterLink,
@@ -159,6 +162,15 @@ export class LibraryPageComponent implements OnInit, AfterViewInit, OnDestroy {
    * ones never do. Kept on this device.
    */
   protected readonly oneColumn = signal(readOneColumn());
+
+  // ---------- Grid, List or Compact ----------
+
+  protected readonly view = signal<ListView>(readListView('library'));
+
+  protected setView(view: ListView): void {
+    this.view.set(view);
+    saveListView('library', view);
+  }
 
   protected toggleOneColumn(): void {
     const next = !this.oneColumn();

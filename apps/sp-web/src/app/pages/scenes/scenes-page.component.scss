@@ -189,3 +189,23 @@ header p {
 .text-query-chip {
   display: none;
 }
+
+/* List and Compact: one column of rows (Compact as one bordered table). */
+.grid[data-view='list'],
+.grid[data-view='compact'] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+}
+
+.grid[data-view='compact'] {
+  gap: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+}
+
+/* The view switch sits at the far end of the filters. */
+.filter-bar-end {
+  margin-left: auto;
+}
