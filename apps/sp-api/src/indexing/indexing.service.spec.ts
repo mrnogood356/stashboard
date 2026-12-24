@@ -1485,17 +1485,24 @@ describe('IndexingService', () => {
       ).syncRequestRows();
 
     it('leaves requests the index already has as they are', async () => {
-      const { prisma } = createPrismaMock({
+      const { prisma, sceneIndexStore } = createPrismaMock({
         sceneIndexRows: [
+          // Equal times, not the same object: Prisma reads a new Date each time.
           buildSceneIndexRow({
             stashId: 'scene-same',
             requestStatus: RequestStatus.REQUESTED,
-            requestUpdatedAt: updatedAt,
+            requestUpdatedAt: new Date(updatedAt),
           }),
           buildSceneIndexRow({
             stashId: 'scene-changed',
             requestStatus: RequestStatus.REQUESTED,
-            requestUpdatedAt: updatedAt,
+            requestUpdatedAt: new Date(updatedAt),
+          }),
+          // Shows a request that's no longer there.
+          buildSceneIndexRow({
+            stashId: 'scene-orphan',
+            requestStatus: RequestStatus.REQUESTED,
+            requestUpdatedAt: new Date(updatedAt),
           }),
         ],
         requestRows: [
@@ -1524,10 +1531,23 @@ describe('IndexingService', () => {
             args.data.map((row) => row.stashId),
         ),
       ];
-      expect(written.sort()).toEqual(['scene-changed', 'scene-new']);
+      expect(written.sort()).toEqual([
+        'scene-changed',
+        'scene-new',
+        'scene-orphan',
+      ]);
+      // Cleared, so this run doesn't vouch for a request that's gone.
+      expect(sceneIndexStore.get('scene-orphan')).toEqual(
+        expect.objectContaining({ requestStatus: null }),
+      );
+      // How long it took, so its confirmation is the time it read the requests.
       expect(recordSuccessMock).toHaveBeenCalledWith(
         INDEXING_JOB_NAMES.REQUEST_ROWS,
-        expect.objectContaining({ processedCount: 3, updatedCount: 2 }),
+        expect.objectContaining({
+          processedCount: 3,
+          updatedCount: 3,
+          durationMs: expect.any(Number),
+        }),
       );
     });
 

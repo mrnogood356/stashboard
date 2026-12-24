@@ -501,33 +501,43 @@ export abstract class IndexingSync extends IndexingCore {
           },
         });
       }
-      const [indexed, live] = await Promise.all([
-        this.prisma.sceneIndex.findMany({
-          where: { requestStatus: { not: null } },
-          select: { stashId: true },
-        }),
-        this.prisma.request.findMany({ select: { stashId: true } }),
-      ]);
-      const liveIds = new Set(live.map((request) => request.stashId));
-      const orphanIds = indexed
-        .map((row) => row.stashId)
-        .filter((stashId) => !liveIds.has(stashId));
-      const now = new Date();
-      await this.applySceneIndexPatchesHoldingBarrier(
-        orphanIds.map((stashId) => ({
-          stashId,
-          requestStatus: null,
-          requestUpdatedAt: null,
-          lastSyncedAt: now,
-        })),
-      );
-      if (orphanIds.length > 0) {
+      const cleared = await this.clearOrphanedRequestRowsHoldingBarrier();
+      if (cleared > 0) {
         this.logger.log(
-          `Cleared ${orphanIds.length} request(s) for scenes deleted in Whisparr that Stash doesn't have.`,
+          `Cleared ${cleared} request(s) for scenes deleted in Whisparr that Stash doesn't have.`,
         );
       }
-      return orphanIds.length;
+      return cleared;
     });
+  }
+
+  /**
+   * Clears the request from index rows that show one with no request behind
+   * it, and returns how many. Run holding the index write barrier, so a scene
+   * requested again meanwhile keeps its new request.
+   */
+  private async clearOrphanedRequestRowsHoldingBarrier(): Promise<number> {
+    const [indexed, live] = await Promise.all([
+      this.prisma.sceneIndex.findMany({
+        where: { requestStatus: { not: null } },
+        select: { stashId: true },
+      }),
+      this.prisma.request.findMany({ select: { stashId: true } }),
+    ]);
+    const liveIds = new Set(live.map((request) => request.stashId));
+    const orphanIds = indexed
+      .map((row) => row.stashId)
+      .filter((stashId) => !liveIds.has(stashId));
+    const now = new Date();
+    await this.applySceneIndexPatchesHoldingBarrier(
+      orphanIds.map((stashId) => ({
+        stashId,
+        requestStatus: null,
+        requestUpdatedAt: null,
+        lastSyncedAt: now,
+      })),
+    );
+    return orphanIds.length;
   }
 
   /**
@@ -1007,6 +1017,9 @@ export abstract class IndexingSync extends IndexingCore {
     const normalizedIds =
       stashIds && stashIds.length > 0 ? this.normalizeStashIds(stashIds) : null;
     const isFullSync = normalizedIds === null;
+    // A full run vouches for the rows it leaves alone from when it read the
+    // requests (the request-rows confirmation), so its time is kept.
+    const startedAt = Date.now();
     const requestRows = await this.prisma.request.findMany({
       where: normalizedIds
         ? {
@@ -1040,11 +1053,17 @@ export abstract class IndexingSync extends IndexingCore {
     }
 
     if (isFullSync) {
+      // A row still showing a request that's gone would otherwise count as
+      // checked by this run.
+      const orphaned = await this.withSceneIndexWriteBarrier(() =>
+        this.clearOrphanedRequestRowsHoldingBarrier(),
+      );
       await this.syncStateService.recordSuccess(
         INDEXING_JOB_NAMES.REQUEST_ROWS,
         {
           processedCount: requestRows.length,
-          updatedCount: changedRows.length,
+          updatedCount: changedRows.length + orphaned,
+          durationMs: Date.now() - startedAt,
           runReason: 'request-sync',
         },
       );
