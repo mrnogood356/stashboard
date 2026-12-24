@@ -11,9 +11,11 @@ describe('authRedirectInterceptor', () => {
   let http: HttpClient;
   let controller: HttpTestingController;
   const navigateByUrl = vi.fn().mockResolvedValue(true);
+  const currentNavigation = vi.fn<() => unknown>(() => null);
   const router = {
     url: '/',
     navigateByUrl,
+    currentNavigation,
     createUrlTree: (commands: string[], extras?: { queryParams?: Record<string, string> }) => ({
       commands,
       queryParams: extras?.queryParams ?? null,
@@ -59,6 +61,20 @@ describe('authRedirectInterceptor', () => {
     expect(navigateByUrl).toHaveBeenCalledWith({
       commands: ['/login'],
       queryParams: { returnTo: '/scene/abc?returnTo=%2Fscenes' },
+    });
+    router.url = '/';
+  });
+
+  it('comes back to the page being opened when it was signed out on the way', async () => {
+    // router.url is still the page before; the navigation knows where it's going.
+    router.url = '/scenes';
+    currentNavigation.mockReturnValueOnce({
+      extractedUrl: { toString: () => '/scene/abc' },
+    });
+    await respond('/api/setup/status', 401);
+    expect(navigateByUrl).toHaveBeenCalledWith({
+      commands: ['/login'],
+      queryParams: { returnTo: '/scene/abc' },
     });
     router.url = '/';
   });

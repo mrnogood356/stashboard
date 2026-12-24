@@ -14,8 +14,11 @@ export const authRedirectInterceptor: HttpInterceptorFn = (request, next) => {
       if (shouldRedirectToLogin(request.url, error)) {
         authStateStore.clear();
         if (!router.url.startsWith('/login')) {
-          // Back to this page once you've signed in again.
-          void router.navigateByUrl(loginUrl(router, router.url));
+          // Back to this page once you've signed in again: the one being
+          // opened, when this came while moving to it (router.url is still
+          // the page before then).
+          const opening = router.currentNavigation()?.extractedUrl.toString();
+          void router.navigateByUrl(loginUrl(router, opening ?? router.url));
         }
       }
 

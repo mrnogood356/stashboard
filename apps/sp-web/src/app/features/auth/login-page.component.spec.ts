@@ -303,6 +303,27 @@ describe('LoginPageComponent', () => {
       expect(navigateByUrl).toHaveBeenCalledWith('/');
     });
 
+    it('goes back to the page it was sent from after Face ID, never to another site', async () => {
+      const back = await render(undefined, {
+        status: { passkeySignIn: true },
+        passkeysWork: true,
+        returnTo: '/scene/abc',
+      });
+      back.faceIdButton()!.click();
+      await back.settle();
+      expect(back.navigateByUrl).toHaveBeenCalledWith('/scene/abc');
+      TestBed.resetTestingModule();
+
+      const away = await render(undefined, {
+        status: { passkeySignIn: true },
+        passkeysWork: true,
+        returnTo: '//evil.example',
+      });
+      away.faceIdButton()!.click();
+      await away.settle();
+      expect(away.navigateByUrl).toHaveBeenCalledWith('/');
+    });
+
     it('explains a cancelled Face ID prompt and a refused passkey', async () => {
       const cancelled = Object.assign(new Error('cancelled'), { name: 'NotAllowedError' });
       const { faceIdButton, navigateByUrl, root, settle, authService } = await render(undefined, {
