@@ -430,6 +430,8 @@ describe('finished download files', () => {
       await write(path.join(category, '.hidden.mp4'), 10);
       await write(path.join(category, '_UNPACK_Busy', 'Busy.mkv'), 10);
       await write(path.join(category, '_FAILED_Bad', 'Bad.mkv'), 10);
+      // NZBGet's folder for a job still downloading, or one that failed.
+      await write(path.join(category, 'Broken.Release.#42', 'Broken.mkv'), 10);
       await fs.symlink(
         path.join(category, 'Loose.mp4'),
         path.join(category, 'Link.mp4'),

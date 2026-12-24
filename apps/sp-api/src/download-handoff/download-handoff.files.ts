@@ -15,8 +15,13 @@ const MAX_ENTRIES = 5_000;
  */
 const LEFTOVER =
   /\.(nfo|par2|txt|sfv|srr|srs|nzb|md5|sha1|url|log|html?|jpe?g|png|gif|webp)$/i;
-/** SABnzbd's folders for a download it's still unpacking, or that failed. */
-const SAB_WORK_FOLDER = /^_(UNPACK|FAILED)_/i;
+/**
+ * The download client's folders for a download it's still working on, or
+ * that failed: SABnzbd's _UNPACK_… and _FAILED_…, and NZBGet's
+ * "<name>.#<id>", where it downloads with no InterDir until the job is done
+ * (and which a failed job can leave behind).
+ */
+export const CLIENT_WORK_FOLDER = /^_(UNPACK|FAILED)_|\.#\d+$/i;
 
 /** Why a file was left where it is, in plain words. */
 export class HandoffFileError extends Error {}
@@ -466,7 +471,7 @@ export async function scanDropInFolder(
         continue;
       }
       if (entry.isDirectory()) {
-        if (SAB_WORK_FOLDER.test(entry.name)) {
+        if (CLIENT_WORK_FOLDER.test(entry.name)) {
           leave(full, 'sab-working');
         } else if (depth < MAX_DEPTH) {
           stack.push({ folder: full, depth: depth + 1 });
