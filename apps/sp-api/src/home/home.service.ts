@@ -70,6 +70,7 @@ import {
   type HomeRailStashdbSceneConfigDto,
 } from './dto/home-rail.dto';
 import { UpdateHomeRailsDto } from './dto/update-home-rails.dto';
+import type { HomeRowBackupItemDto } from './dto/home-rows-backup.dto';
 import {
   HOME_ROW_GALLERY_IDS,
   type HomeRowGalleryId,
@@ -472,6 +473,150 @@ export class HomeService {
     await this.prisma.homeRail.delete({ where: { id } });
     await this.reindexSortOrders();
     this.logger.log(`Removed the Home rail “${rail.title}”.`);
+  }
+
+  /** The Home rows, in order, for a settings backup. */
+  async exportForBackup(): Promise<{ rows: HomeRowBackupItemDto[] }> {
+    await this.ensureUserFacingRailsReady();
+    const rails = await this.listRails();
+    return {
+      rows: rails.map((rail) => ({
+        key: rail.key ?? null,
+        source: rail.source,
+        title: rail.title,
+        subtitle: rail.subtitle ?? null,
+        enabled: rail.enabled,
+        ...(rail.kind === HomeRailKind.CUSTOM
+          ? { config: this.asRecord(rail.config) }
+          : {}),
+        display: rail.display ? this.asRecord(rail.display) : null,
+      })),
+    };
+  }
+
+  /**
+   * Puts back the Home rows a backup has, in its order: built-in rows on or
+   * off as it says, ready-made and your own rows as it has them (yours
+   * replaced by its), each looking as it did. Built-in rows the backup
+   * doesn't know (added in a later update) keep their place after its rows.
+   * Everything is checked before anything changes.
+   */
+  async restoreFromBackup(values: {
+    rows: HomeRowBackupItemDto[];
+  }): Promise<void> {
+    await this.ensureUserFacingRailsReady();
+    const keys = new Set<string>();
+    const plan = values.rows.map((row) => {
+      const key = row.key?.trim() || null;
+      if (key) {
+        if (keys.has(key)) {
+          throw new BadRequestException(`The row “${key}” is in it twice.`);
+        }
+        keys.add(key);
+        const builtIn = DEFAULT_HOME_RAILS.find((rail) => rail.key === key);
+        const stock = STOCK_HOME_ROWS.find((stockRow) => stockRow.key === key);
+        if (!builtIn && !stock) {
+          throw new BadRequestException(
+            `There’s no Home row “${key}” in this version.`,
+          );
+        }
+        return { row, key: (builtIn ?? stock)!.key, stock: stock ?? null };
+      }
+      this.ensureSupportedCustomRailSource(row.source);
+      return {
+        row,
+        key: null,
+        stock: null,
+        config: this.normalizeSceneRailConfig(
+          row.source as HomeRailDtoSource,
+          row.config ?? {},
+        ),
+      };
+    });
+    const displayOf = (display: unknown) =>
+      display
+        ? (readRowDisplay(display) as unknown as Prisma.InputJsonValue)
+        : Prisma.DbNull;
+
+    await this.prisma.$transaction(async (tx) => {
+      // Yours, and ready-made rows the backup doesn't have, go; its own
+      // come back below.
+      await tx.homeRail.deleteMany({
+        where: {
+          OR: [
+            { kind: HomeRailKind.CUSTOM },
+            {
+              key: {
+                in: STOCK_HOME_ROWS.map((row) => row.key).filter(
+                  (key) => !keys.has(key),
+                ),
+              },
+            },
+          ],
+        },
+      });
+      for (const [index, entry] of plan.entries()) {
+        const { row } = entry;
+        const display = displayOf(row.display);
+        if (entry.key && !entry.stock) {
+          await tx.homeRail.update({
+            where: { key: entry.key },
+            data: { enabled: row.enabled, sortOrder: index, display },
+          });
+        } else if (entry.key && entry.stock) {
+          const stock = entry.stock;
+          await tx.homeRail.upsert({
+            where: { key: stock.key },
+            update: { enabled: row.enabled, sortOrder: index, display },
+            create: {
+              key: stock.key,
+              kind: HomeRailKind.BUILTIN,
+              source: HomeRailSource.STASH,
+              contentType: HomeRailContentType.SCENES,
+              title: stock.title,
+              subtitle: stock.subtitle,
+              enabled: row.enabled,
+              sortOrder: index,
+              config: LIBRARY_ROW_CONFIG as unknown as Prisma.InputJsonValue,
+              display,
+            },
+          });
+        } else {
+          await tx.homeRail.create({
+            data: {
+              key: null,
+              kind: HomeRailKind.CUSTOM,
+              source: row.source,
+              contentType: HomeRailContentType.SCENES,
+              title: row.title.trim(),
+              subtitle: this.normalizeSubtitle(row.subtitle),
+              enabled: row.enabled,
+              sortOrder: index,
+              config: entry.config as unknown as Prisma.InputJsonValue,
+              display,
+            },
+          });
+        }
+      }
+      // Built-in rows the backup doesn't know keep their order, after its.
+      const others = await tx.homeRail.findMany({
+        where: {
+          kind: HomeRailKind.BUILTIN,
+          key: { notIn: [...keys] as HomeRailKey[] },
+          source: { not: HomeRailSource.HYBRID },
+        },
+        orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+      });
+      for (const [index, rail] of others.entries()) {
+        await tx.homeRail.update({
+          where: { id: rail.id },
+          data: { sortOrder: plan.length + index },
+        });
+      }
+    });
+    this.logger.log(
+      `Restored ${plan.length} Home row(s) from a backup: ${plan.filter((entry) => entry.row.enabled).length} shown.`,
+    );
   }
 
   /** Changes how one row looks; anything left out keeps its value. */

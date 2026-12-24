@@ -34,5 +34,6 @@ import { HomeService } from './home.service';
   ],
   controllers: [HomeController],
   providers: [HomeService, HomeAttentionService],
+  exports: [HomeService],
 })
 export class HomeModule {}
