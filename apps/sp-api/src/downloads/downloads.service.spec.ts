@@ -193,6 +193,27 @@ describe('DownloadsService', () => {
     });
   });
 
+  it('searches only the indexers you picked, and says so when they find nothing', async () => {
+    search.mockResolvedValue([]);
+
+    const result = await service.searchReleases(
+      'scene-1',
+      'FANSDB',
+      'jane doe',
+      [3, 7],
+    );
+
+    expect(search).toHaveBeenCalledWith(
+      expect.anything(),
+      'jane doe',
+      undefined,
+      {
+        indexerIds: [3, 7],
+      },
+    );
+    expect(result.notice).toContain('None of the indexers you picked');
+  });
+
   it('searches your own words as typed, instead of the built queries', async () => {
     search.mockResolvedValue([
       release({ guid: 'c', title: 'OnlyFans.Jane.Doe.Beach.Day.1080p' }),

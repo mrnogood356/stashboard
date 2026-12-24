@@ -102,6 +102,37 @@ describe('ProwlarrAdapter', () => {
     ]);
   });
 
+  it('searches only the indexers given, when given', async () => {
+    fetchMock.mockResolvedValue(reply([]));
+
+    await adapter.search(config, 'Jane Doe', undefined, { indexerIds: [3, 7] });
+
+    const url = new URL(fetchMock.mock.calls[0][0] as string);
+    expect(url.searchParams.getAll('indexerIds')).toEqual(['3', '7']);
+    expect(url.searchParams.getAll('categories')).toContain('6000');
+  });
+
+  it('lists the indexers turned on, by name', async () => {
+    fetchMock.mockResolvedValue(
+      reply([
+        { id: 2, name: 'NZBgeek', protocol: 'usenet', enable: true },
+        { id: 5, name: 'Off', protocol: 'usenet', enable: false },
+        { id: 9, name: 'althub', protocol: 'usenet', enable: true },
+        { id: 4, name: 'Tracker', protocol: 'torrent', enable: true },
+        { name: 'No id', enable: true },
+      ]),
+    );
+
+    await expect(adapter.listIndexers(config)).resolves.toEqual([
+      { id: 9, name: 'althub', protocol: 'usenet' },
+      { id: 2, name: 'NZBgeek', protocol: 'usenet' },
+      { id: 4, name: 'Tracker', protocol: 'torrent' },
+    ]);
+    expect(new URL(fetchMock.mock.calls[0][0] as string).pathname).toBe(
+      '/api/v1/indexer',
+    );
+  });
+
   it('grabs by POSTing the guid and indexer to /api/v1/search', async () => {
     fetchMock.mockResolvedValue(reply({ guid: 'g1' }));
 

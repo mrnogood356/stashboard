@@ -23,6 +23,7 @@ import {
 import {
   ProwlarrAdapter,
   ProwlarrAdapterBaseConfig,
+  ProwlarrIndexer,
   ProwlarrRelease,
 } from '../providers/prowlarr/prowlarr.adapter';
 import { StashdbAdapter } from '../providers/stashdb/stashdb.adapter';
@@ -116,6 +117,12 @@ export class DownloadsService {
     }
   }
 
+  /** Prowlarr's indexers turned on, for searching one alone. */
+  async listIndexers(): Promise<ProwlarrIndexer[]> {
+    const config = await this.requireConfig();
+    return this.prowlarrAdapter.listIndexers(config);
+  }
+
   /** Whether "Find downloads" can be offered. */
   async getStatus(): Promise<{ prowlarr: { configured: boolean } }> {
     return { prowlarr: { configured: (await this.findConfig()) !== null } };
@@ -126,6 +133,8 @@ export class DownloadsService {
     provider?: CatalogProviderKey,
     /** Your own words; searched as typed instead of the built queries. */
     typed?: string,
+    /** The indexers to search; every one when left out or empty. */
+    indexerIds?: readonly number[],
   ): Promise<ProwlarrSearchResult> {
     const config = await this.requireConfig();
     const scene = await this.loadScene(sceneId, provider);
@@ -140,7 +149,13 @@ export class DownloadsService {
       `Searching Prowlarr for scene ${scene.id} with ${queries.length} quer${queries.length === 1 ? 'y' : 'ies'}: ${queries.map((query) => `“${query}”`).join(', ')}.`,
     );
     const results = await Promise.allSettled(
-      queries.map((query) => this.prowlarrAdapter.search(config, query)),
+      queries.map((query) =>
+        indexerIds?.length
+          ? this.prowlarrAdapter.search(config, query, undefined, {
+              indexerIds,
+            })
+          : this.prowlarrAdapter.search(config, query),
+      ),
     );
     const failures = results.filter(
       (result): result is PromiseRejectedResult => result.status === 'rejected',
@@ -190,7 +205,7 @@ export class DownloadsService {
       : {
           releases,
           queries,
-          notice: `None of Prowlarr’s indexers found anything for ${queries.map((query) => `“${query}”`).join(', ')}.`,
+          notice: `${indexerIds?.length ? 'None of the indexers you picked' : 'None of Prowlarr’s indexers'} found anything for ${queries.map((query) => `“${query}”`).join(', ')}.`,
         };
   }
 

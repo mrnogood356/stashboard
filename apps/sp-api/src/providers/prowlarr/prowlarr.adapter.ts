@@ -12,6 +12,13 @@ export interface ProwlarrAdapterBaseConfig {
 }
 
 /** One release an indexer found, as Prowlarr reports it. */
+/** An indexer turned on in Prowlarr. */
+export interface ProwlarrIndexer {
+  id: number;
+  name: string;
+  protocol: 'torrent' | 'usenet' | null;
+}
+
 export interface ProwlarrRelease {
   guid: string;
   indexerId: number;
@@ -78,6 +85,34 @@ export class ProwlarrAdapter {
       : 0;
   }
 
+  /** The indexers turned on, by name, for searching one of them alone. */
+  async listIndexers(
+    config: ProwlarrAdapterBaseConfig,
+  ): Promise<ProwlarrIndexer[]> {
+    const payload = await this.fetchJson(config, 'indexer');
+    if (!Array.isArray(payload)) {
+      return [];
+    }
+    return payload
+      .flatMap((entry) => {
+        const row = entry as {
+          id?: unknown;
+          name?: unknown;
+          protocol?: unknown;
+          enable?: unknown;
+        } | null;
+        const id = typeof row?.id === 'number' ? row.id : null;
+        const name = typeof row?.name === 'string' ? row.name.trim() : '';
+        if (row?.enable !== true || id === null || !name) {
+          return [];
+        }
+        return [{ id, name, protocol: readProtocol(row.protocol) }];
+      })
+      .sort((left, right) =>
+        left.name.localeCompare(right.name, undefined, { sensitivity: 'base' }),
+      );
+  }
+
   /** Names of the download clients turned on, for the setup check. */
   async listEnabledDownloadClients(
     config: ProwlarrAdapterBaseConfig,
@@ -94,15 +129,19 @@ export class ProwlarrAdapter {
     });
   }
 
-  /** Searches every indexer in Prowlarr for one query. */
+  /** Searches every indexer in Prowlarr for one query, or only the ones given. */
   async search(
     config: ProwlarrAdapterBaseConfig,
     query: string,
     categories: readonly number[] = PROWLARR_XXX_CATEGORIES,
+    options: { indexerIds?: readonly number[] } = {},
   ): Promise<ProwlarrRelease[]> {
     const params = new URLSearchParams({ query, type: 'search' });
     for (const category of categories) {
       params.append('categories', String(category));
+    }
+    for (const indexerId of options.indexerIds ?? []) {
+      params.append('indexerIds', String(indexerId));
     }
     const payload = await this.fetchJson(config, 'search', {
       params,
@@ -289,14 +328,13 @@ function parseRelease(entry: unknown): ProwlarrRelease | null {
   if (!guid || indexerId === null || !title) {
     return null;
   }
-  const protocol = readString(row.protocol)?.toLowerCase() ?? null;
   return {
     guid,
     indexerId,
     indexer: readString(row.indexer),
     title,
     size: readNumber(row.size),
-    protocol: protocol === 'torrent' || protocol === 'usenet' ? protocol : null,
+    protocol: readProtocol(row.protocol),
     seeders: readNumber(row.seeders),
     leechers: readNumber(row.leechers),
     ageHours: readNumber(row.ageHours),
@@ -304,6 +342,11 @@ function parseRelease(entry: unknown): ProwlarrRelease | null {
     infoUrl: readString(row.infoUrl),
     downloadUrl: readString(row.downloadUrl),
   };
+}
+
+function readProtocol(value: unknown): 'torrent' | 'usenet' | null {
+  const protocol = readString(value)?.toLowerCase() ?? null;
+  return protocol === 'torrent' || protocol === 'usenet' ? protocol : null;
 }
 
 function readString(value: unknown): string | null {
