@@ -3,6 +3,7 @@ import type { SortChoice } from '../../shared/filter-bar/filter-values';
 import {
   MORE_SCENE_SORT_CHOICES,
   performerSortChoicesFor,
+  shownPerformerSort,
   sceneSortChoicesFor,
   shownSceneSort,
 } from './catalog-sorts';
@@ -72,5 +73,20 @@ describe('catalog sorts', () => {
       'Recently added',
     ]);
     expect(performerSortChoicesFor(performers, 'FANSDB')).toHaveLength(5);
+  });
+
+  it('shows a performer order ThePornDB can’t do as by name', () => {
+    expect(shownPerformerSort('THEPORNDB', 'POPULARITY', 'DESC')).toEqual({
+      sort: 'NAME',
+      direction: 'ASC',
+    });
+    expect(shownPerformerSort('THEPORNDB', 'BIRTHDATE', 'DESC')).toEqual({
+      sort: 'BIRTHDATE',
+      direction: 'DESC',
+    });
+    expect(shownPerformerSort('STASHDB', 'POPULARITY', 'DESC')).toEqual({
+      sort: 'POPULARITY',
+      direction: 'DESC',
+    });
   });
 });

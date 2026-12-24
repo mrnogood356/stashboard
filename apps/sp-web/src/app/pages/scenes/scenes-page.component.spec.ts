@@ -248,6 +248,11 @@ describe('ScenesPageComponent', () => {
     ]);
     // Trending is the page's default; ThePornDB lists it newest first.
     expect(page.sortValue()).toBe('Newest first');
+    // And asks for that, so the list is the order the label says.
+    const feed = TestBed.inject(DiscoverService).getScenesFeed as unknown as ReturnType<
+      typeof vi.fn
+    >;
+    expect(feed.mock.lastCall?.slice(2, 4)).toEqual(['DATE', 'DESC']);
   });
 
   it('offers the stash-box catalogs Most popular and the length orders too', async () => {

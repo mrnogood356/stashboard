@@ -987,8 +987,9 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
         nextPage,
         PerformerPageComponent.SCENES_PAGE_SIZE,
         {
-          sort: this.sceneSort(),
-          direction: this.sceneSortDirection(),
+          // The order shown: ThePornDB lists one it can't do newest first.
+          sort: this.shownSort().sort,
+          direction: this.shownSort().direction,
           studioIds: this.selectedStudiosIds(),
           tagIds: this.selectedTags().map((tag) => tag.id),
           onlyFavoriteStudios: this.onlyFavoriteStudios(),

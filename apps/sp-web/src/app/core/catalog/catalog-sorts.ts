@@ -59,3 +59,17 @@ export function performerSortChoicesFor<S extends string>(
     ? choices.filter((choice) => THEPORNDB_PERFORMER_SORTS.has(choice.sort))
     : [...choices];
 }
+
+/**
+ * The performer order a list is really in: on ThePornDB, one it can't do
+ * (Most popular, from a link made on another catalog) is by name.
+ */
+export function shownPerformerSort<S extends string>(
+  catalog: string | null,
+  sort: S,
+  direction: 'ASC' | 'DESC',
+): { sort: S | 'NAME'; direction: 'ASC' | 'DESC' } {
+  return catalog === 'THEPORNDB' && !THEPORNDB_PERFORMER_SORTS.has(sort)
+    ? { sort: 'NAME', direction: 'ASC' }
+    : { sort, direction };
+}

@@ -318,7 +318,17 @@ describe('ThePornDB catalog (REST)', () => {
       sort: 'DURATION',
       direction: 'ASC',
     });
-    expect(asked().at(-1)?.searchParams.get('orderBy')).toBe('duration_asc');
+    const shortest = asked().at(-1)!.searchParams;
+    expect(shortest.get('orderBy')).toBe('duration_asc');
+    // ThePornDB keeps a missing length as 0: shortest starts at a real one.
+    expect(shortest.get('duration')).toBe('30');
+    expect(shortest.get('duration_operation')).toBe('>=');
+    // Longest needs no such floor: the missing ones are last already.
+    expect(
+      asked()
+        .filter((url) => url.searchParams.get('orderBy') === 'duration_desc')
+        .every((url) => !url.searchParams.has('duration')),
+    ).toBe(true);
   });
 
   it('pages deep into the merged scenes of many studios, leaving none out', async () => {

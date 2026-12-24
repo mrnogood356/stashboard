@@ -36,7 +36,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { LibraryPerformer, LibraryService } from '../../core/api/library.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
-import { performerSortChoicesFor } from '../../core/catalog/catalog-sorts';
+import { performerSortChoicesFor, shownPerformerSort } from '../../core/catalog/catalog-sorts';
 import {
   PerformerFeedItem,
   PerformerGender,
@@ -174,15 +174,23 @@ export class PerformersPageComponent implements OnInit, AfterViewInit, OnDestroy
       ),
     ),
   );
-  protected readonly sortValue = computed(() =>
-    sortChoiceLabel(
-      PerformersPageComponent.SORT_CHOICES,
+  /** The order the list is really in (ThePornDB lists one it can't do by name). */
+  private readonly shownSort = computed(() =>
+    shownPerformerSort(
+      this.catalogBrowse.currentCatalog(),
       this.selectedSort(),
       this.selectedDirection(),
     ),
   );
+  protected readonly sortValue = computed(() =>
+    sortChoiceLabel(
+      PerformersPageComponent.SORT_CHOICES,
+      this.shownSort().sort,
+      this.shownSort().direction,
+    ),
+  );
   protected readonly sortPicked = computed(() => [
-    sortChoiceId(this.selectedSort(), this.selectedDirection()),
+    sortChoiceId(this.shownSort().sort, this.shownSort().direction),
   ]);
   protected readonly genderChoices: FilterOption[] = PerformersPageComponent.GENDER_OPTIONS.filter(
     (option) => option.value !== 'NONE',
@@ -456,8 +464,9 @@ export class PerformersPageComponent implements OnInit, AfterViewInit, OnDestroy
       .getPerformersFeed(nextPage, PerformersPageComponent.PAGE_SIZE, {
         name: this.normalizedNameFilter(),
         gender: this.selectedGenderFilter(),
-        sort: this.selectedSort(),
-        direction: this.selectedDirection(),
+        // The order shown: ThePornDB lists one it can't do by name.
+        sort: this.shownSort().sort,
+        direction: this.shownSort().direction,
         favoritesOnly: this.favoritesOnly(),
       })
       .pipe(

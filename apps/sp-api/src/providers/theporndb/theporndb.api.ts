@@ -825,6 +825,7 @@ export class ThePornDbApi {
     const today = this.today();
     params.date = today;
     params.date_operation = '<=';
+    skipMissingLengths(params);
     const listing = await this.sceneList(
       config,
       '/movies',
@@ -885,6 +886,7 @@ export class ThePornDbApi {
       params.date = this.today();
       params.date_operation = '<=';
     }
+    skipMissingLengths(params);
   }
 
   /** Also leaves out future-dated rows the date filter let through. */
@@ -1719,6 +1721,18 @@ function sceneOrder(
 }
 
 /** Sorts rows as ThePornDB's `orderBy` does, for merging lists. */
+/**
+ * Shortest first starts at a real length: ThePornDB keeps a missing one as 0
+ * (or a few seconds), so the list would open on page after page of them.
+ * Its duration filter takes an operation, though its docs don't say so.
+ */
+function skipMissingLengths(params: QueryParams): void {
+  if (params.orderBy === 'duration_asc' && params.duration === undefined) {
+    params.duration = MIN_REAL_DURATION_SECONDS;
+    params.duration_operation = '>=';
+  }
+}
+
 function rowOrder(orderBy: string): (a: Row, b: Row) => number {
   if (orderBy.startsWith('duration_')) {
     // Longest first (duration_desc) or shortest; one without a length last.

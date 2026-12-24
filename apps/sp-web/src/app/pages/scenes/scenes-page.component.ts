@@ -824,8 +824,9 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
       .getScenesFeed(
         nextPage,
         ScenesPageComponent.PAGE_SIZE,
-        this.selectedSort(),
-        this.selectedDirection(),
+        // The order shown: ThePornDB lists one it can't do newest first.
+        this.shownSort().sort,
+        this.shownSort().direction,
         this.selectedTagIds(),
         this.selectedTagMode(),
         this.selectedFavoritesFilter(),
