@@ -168,12 +168,16 @@ export function matchRelease(
     ),
   ];
   const code = codeWords(scene.code);
+  // "Scene 2", "Ep 14": the number names it ("ep" and "14" are too short to
+  // be title words, so it's looked for on its own).
+  const numbered = sceneNumber(scene.title ?? '');
   if (
     !studio &&
     !date &&
     performers.length === 0 &&
     titleWords.length === 0 &&
-    !code
+    !code &&
+    !numbered
   ) {
     return null;
   }
@@ -226,8 +230,9 @@ export function matchRelease(
   // Enough of the title, and of it more than filler ("big", "anal"); a title
   // of filler only counts in full, and three words or more.
   // "Scene 2", "Episode 14": the number names it, so the same number in
-  // the release is the title, and another number never is.
-  const numbered = sceneNumber(scene.title ?? '');
+  // the release is the title, and another number never is. With its
+  // performers known it also takes one of them, or the studio: every movie
+  // has a "Scene 1", several out on the same day.
   const numberedHit = numbered ? numberIn(releaseWords, numbered.marker) : null;
   const titleMatch = numbered
     ? numberedHit === numbered.number &&
@@ -261,8 +266,15 @@ export function matchRelease(
   // out several a day. A performer and the studio say whose scene, not
   // which: they made many there. The title names the scene; a performer
   // does on the day.
+  // Another number is another scene of the same movie, however much else
+  // fits (its performers, on the day).
+  const otherNumber =
+    numbered !== null &&
+    numberedHit !== null &&
+    numberedHit !== numbered.number;
   const namesScene =
-    (titleMatch && count >= 2) || (performerHits > 0 && dateMatch);
+    !otherNumber &&
+    ((titleMatch && count >= 2) || (performerHits > 0 && dateMatch));
   const strength: ReleaseMatchStrength =
     dateConflict || studioConflict
       ? 'weak'
@@ -300,9 +312,10 @@ function sceneNumber(title: string): { marker: string; number: number } | null {
   ) {
     return { marker: NUMBER_MARKERS[parts[0]], number: Number(parts[1]) };
   }
-  // Written together: "Scene1", "E03".
-  const joined = /^([a-z]+)(\d{1,4})$/.exec(parts.join(''));
-  return joined && NUMBER_MARKERS[joined[1]] && parts.length <= 2
+  // Written together: "Scene1", "E03" (one word: "Scene1-2" isn't 12).
+  const joined =
+    parts.length === 1 ? /^([a-z]+)(\d{1,4})$/.exec(parts[0]) : null;
+  return joined && NUMBER_MARKERS[joined[1]]
     ? { marker: NUMBER_MARKERS[joined[1]], number: Number(joined[2]) }
     : null;
 }
@@ -318,7 +331,13 @@ function numberIn(releaseWords: string[], marker: string): number | null {
       return Number(joined[2]);
     }
     const next = releaseWords[index + 1];
-    if (NUMBER_MARKERS[word] === marker && next && /^\d{1,4}$/.test(next)) {
+    if (
+      NUMBER_MARKERS[word] === marker &&
+      next &&
+      /^\d{1,4}$/.test(next) &&
+      // "…Scene.24.03.15…": that's the date, not scene 24.
+      datesIn(releaseWords.slice(index + 1, index + 4)).length === 0
+    ) {
       return Number(next);
     }
   }

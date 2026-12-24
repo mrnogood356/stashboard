@@ -350,6 +350,53 @@ describe('matchRelease', () => {
     );
   });
 
+  it('keeps another scene number partial even with the performer on the day', () => {
+    expect(
+      matchRelease('Some.Movie.24.03.15.Mia.Malkova.Scene.2.XXX', {
+        title: 'Scene 1',
+        studio: null,
+        releaseDate: '2024-03-15',
+        performers: ['Mia Malkova'],
+      })?.strength,
+    ).toBe('partial');
+  });
+
+  it('doesn’t read a hyphenated title or a date as a scene number', () => {
+    const scene = {
+      title: 'Scene1-2',
+      studio: null,
+      releaseDate: null,
+      performers: ['Mia Malkova'],
+    };
+    expect(matchRelease('Mia.Malkova.Scene12.XXX', scene)?.strength).toBe(
+      'partial',
+    );
+    // The date's year isn't scene 24; the real number is still read.
+    expect(
+      matchRelease('Some.Scene.24.03.15.Mia.Malkova', {
+        ...scene,
+        title: 'Scene 24',
+      })?.strength,
+    ).toBe('partial');
+    expect(
+      matchRelease('Some.Movie.Scene.2.26.10.21.Mia.Malkova', {
+        ...scene,
+        title: 'Scene 2',
+      })?.strength,
+    ).toBe('strong');
+  });
+
+  it('looks for a short numbered title with nothing else to go on', () => {
+    expect(
+      matchRelease('Some.Movie.Ep.14.XXX', {
+        title: 'Ep 14',
+        studio: null,
+        releaseDate: null,
+        performers: [],
+      }),
+    ).not.toBeNull();
+  });
+
   it('wants all of the title when none of its performers is named', () => {
     expect(
       matchRelease(
