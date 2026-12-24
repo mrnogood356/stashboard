@@ -128,4 +128,59 @@ describe('Home rows: backing up and restoring (Postgres)', () => {
     ).rejects.toThrow('There’s no Home row “NOT_A_ROW”');
     expect(await layout(fresh())).toEqual(before);
   });
+
+  it('checks a backup without changing anything, as the row form and Customize would', async () => {
+    const service = fresh();
+    const file = await service.exportForBackup();
+    const builtIn = file.rows.find((row) => row.key)!;
+    const custom = {
+      key: null,
+      source: 'STASHDB' as const,
+      title: 'A'.repeat(300),
+      enabled: true,
+      config: { sort: 'DATE', direction: 'DESC', limit: 12 },
+    };
+
+    // A long name is fine: Home keeps names of any length.
+    expect(service.checkBackup({ rows: [builtIn, custom] })).toBeNull();
+    expect(service.checkBackup({ rows: [builtIn, builtIn] })).toMatch(
+      /is in it twice/,
+    );
+    expect(
+      service.checkBackup({
+        rows: [{ ...custom, config: { ...custom.config, tagIds: 'tag-1' } }],
+      }),
+    ).toMatch(/tagIds that isn’t a list/);
+    // Nothing was written by checking.
+    expect(await prisma.homeRail.count({ where: { kind: 'CUSTOM' } })).toBe(0);
+  });
+
+  it('drops a sort the row can’t use, and keeps one it can', async () => {
+    const service = fresh();
+    const file = await service.exportForBackup();
+    const watching = file.rows.find((row) => row.key === 'CONTINUE_WATCHING')!;
+
+    await fresh().restoreFromBackup({
+      rows: [
+        ...file.rows.filter((row) => row !== watching),
+        { ...watching, display: { sort: 'TRENDING' } },
+        {
+          key: null,
+          source: 'STASHDB',
+          title: 'Mine',
+          enabled: true,
+          config: { sort: 'DATE', direction: 'DESC', limit: 12 },
+          display: { sort: 'TITLE' },
+        },
+      ],
+    });
+
+    const rails = await fresh().getRails();
+    expect(
+      rails.find((rail) => rail.key === 'CONTINUE_WATCHING')?.display.sort,
+    ).toBeNull();
+    expect(rails.find((rail) => rail.kind === 'CUSTOM')?.display.sort).toBe(
+      'TITLE',
+    );
+  });
 });

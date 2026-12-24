@@ -13,11 +13,15 @@ import {
 } from 'class-validator';
 import { HomeRailSource } from '@prisma/client';
 
+/** The most Home rows you can add; past this, Add row is refused. */
+export const MAX_HOME_ROWS = 500;
+
 /**
- * The most Home rows there can be. Adding rows stops here, so every backup
- * holds all of them and can be restored.
+ * The most a backup holds: well above what Home allows, so a layout from
+ * before that limit, or a few over it (two adds at once, a ready-made row
+ * turned on), still restores. Only a file that can't be real is refused.
  */
-export const MAX_BACKUP_HOME_ROWS = 500;
+export const MAX_BACKUP_HOME_ROWS = 5000;
 
 /** One Home row in a settings backup, in the order Home shows them. */
 export class HomeRowBackupItemDto {
@@ -30,14 +34,13 @@ export class HomeRowBackupItemDto {
   @IsIn([HomeRailSource.STASH, HomeRailSource.STASHDB])
   source!: HomeRailSource;
 
+  // No length limit: Home keeps a name of any length, so its backup must too.
   @IsString()
   @IsNotEmpty()
-  @MaxLength(200)
   title!: string;
 
   @IsOptional()
   @IsString()
-  @MaxLength(500)
   subtitle?: string | null;
 
   @IsBoolean()

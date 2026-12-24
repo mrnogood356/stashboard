@@ -71,7 +71,7 @@ import {
 } from './dto/home-rail.dto';
 import { UpdateHomeRailsDto } from './dto/update-home-rails.dto';
 import {
-  MAX_BACKUP_HOME_ROWS,
+  MAX_HOME_ROWS,
   type HomeRowBackupItemDto,
 } from './dto/home-rows-backup.dto';
 import {
@@ -410,10 +410,9 @@ export class HomeService {
   async createRail(payload: CreateHomeRailDto): Promise<HomeRailDto> {
     await this.ensureUserFacingRailsReady();
     this.ensureSupportedCustomRailSource(payload.source);
-    // A backup holds this many; one with more couldn't be restored.
-    if ((await this.prisma.homeRail.count()) >= MAX_BACKUP_HOME_ROWS) {
+    if ((await this.prisma.homeRail.count()) >= MAX_HOME_ROWS) {
       throw new BadRequestException(
-        `Home can have up to ${MAX_BACKUP_HOME_ROWS} rows. Delete one first.`,
+        `Home can have up to ${MAX_HOME_ROWS} rows. Delete one first.`,
       );
     }
     const lastRail = await this.prisma.homeRail.findFirst({
@@ -504,19 +503,39 @@ export class HomeService {
   }
 
   /**
-   * Puts back the Home rows a backup has, in its order: built-in rows on or
-   * off as it says, ready-made and your own rows as it has them (yours
-   * replaced by its), each looking as it did. Built-in rows the backup
-   * doesn't know (added in a later update) keep their place after its rows.
-   * Everything is checked before anything changes.
+   * Why a backup's Home rows can't be restored, or null when they can.
+   * Changes nothing, so a restore can refuse the whole file before any
+   * section is saved.
    */
-  async restoreFromBackup(values: {
-    rows: HomeRowBackupItemDto[];
-  }): Promise<void> {
-    await this.ensureUserFacingRailsReady();
+  checkBackup(values: { rows: HomeRowBackupItemDto[] }): string | null {
+    try {
+      this.planRestore(values.rows);
+      return null;
+    } catch (error) {
+      if (error instanceof BadRequestException) {
+        return error.message;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Each backup row as it will be saved, checked as the row form and
+   * Customize check them. Throws on a row this version doesn't have, one
+   * listed twice, or lists that aren't lists; a sort the row doesn't offer
+   * is dropped, so it uses its own.
+   */
+  private planRestore(rows: HomeRowBackupItemDto[]) {
     const keys = new Set<string>();
-    const plan = values.rows.map((row) => {
+    return rows.map((row) => {
       const key = row.key?.trim() || null;
+      let entry: {
+        row: HomeRowBackupItemDto;
+        key: HomeRailKey | null;
+        stock: (typeof STOCK_HOME_ROWS)[number] | null;
+        config?: HomeRailSceneConfigDto;
+        sortRow: { key: HomeRailKey | null; source: string; config: unknown };
+      };
       if (key) {
         if (keys.has(key)) {
           throw new BadRequestException(`The row “${key}” is in it twice.`);
@@ -529,23 +548,102 @@ export class HomeService {
             `There’s no Home row “${key}” in this version.`,
           );
         }
-        return { row, key: (builtIn ?? stock)!.key, stock: stock ?? null };
-      }
-      this.ensureSupportedCustomRailSource(row.source);
-      return {
-        row,
-        key: null,
-        stock: null,
-        config: this.normalizeSceneRailConfig(
+        entry = {
+          row,
+          key: (builtIn ?? stock)!.key,
+          stock: stock ?? null,
+          sortRow: builtIn
+            ? {
+                key: builtIn.key,
+                source: builtIn.source,
+                config: builtIn.config,
+              }
+            : {
+                key: stock!.key,
+                source: HomeRailSource.STASH,
+                config: LIBRARY_ROW_CONFIG,
+              },
+        };
+      } else {
+        this.ensureSupportedCustomRailSource(row.source);
+        const given = row.config ?? {};
+        for (const list of [
+          'tagIds',
+          'tagNames',
+          'studioIds',
+          'studioNames',
+        ] as const) {
+          const value = given[list];
+          if (
+            value !== undefined &&
+            value !== null &&
+            !(
+              Array.isArray(value) &&
+              value.every((item) => typeof item === 'string')
+            )
+          ) {
+            throw new BadRequestException(
+              `The row “${row.title}” has a ${list} that isn’t a list of names.`,
+            );
+          }
+        }
+        const config = this.normalizeSceneRailConfig(
           row.source as HomeRailDtoSource,
-          row.config ?? {},
-        ),
+          given,
+        );
+        entry = {
+          row,
+          key: null,
+          stock: null,
+          config,
+          sortRow: { key: null, source: row.source, config },
+        };
+      }
+      return {
+        ...entry,
+        display: this.restoredDisplay(row.display, entry.sortRow),
       };
     });
-    const displayOf = (display: unknown) =>
-      display
-        ? (readRowDisplay(display) as unknown as Prisma.InputJsonValue)
-        : Prisma.DbNull;
+  }
+
+  /** A backup row's looks, without a sort the row can't use. */
+  private restoredDisplay(
+    display: unknown,
+    row: { key: HomeRailKey | null; source: string; config: unknown },
+  ): Prisma.InputJsonValue | typeof Prisma.DbNull {
+    if (!display) {
+      return Prisma.DbNull;
+    }
+    const read = readRowDisplay(display);
+    if (read.sort) {
+      const choices = rowSortChoices(
+        row as unknown as Parameters<typeof rowSortChoices>[0],
+      );
+      if (
+        read.sort === choices.defaultSort ||
+        !choices.options.some((option) => option.value === read.sort)
+      ) {
+        read.sort = null;
+      }
+    }
+    return read as unknown as Prisma.InputJsonValue;
+  }
+
+  /**
+   * Puts back the Home rows a backup has, in its order: built-in rows on or
+   * off as it says, ready-made and your own rows as it has them (yours
+   * replaced by its), each looking as it did. Built-in rows the backup
+   * doesn't know (added in a later update) keep their place after its rows.
+   * Everything is checked before anything changes.
+   */
+  async restoreFromBackup(values: {
+    rows: HomeRowBackupItemDto[];
+  }): Promise<void> {
+    await this.ensureUserFacingRailsReady();
+    const plan = this.planRestore(values.rows);
+    const keys = new Set(
+      plan.flatMap((entry) => (entry.key ? [entry.key as string] : [])),
+    );
 
     await this.prisma.$transaction(async (tx) => {
       // Yours, and ready-made rows the backup doesn't have, go; its own
@@ -565,8 +663,7 @@ export class HomeService {
         },
       });
       for (const [index, entry] of plan.entries()) {
-        const { row } = entry;
-        const display = displayOf(row.display);
+        const { row, display } = entry;
         if (entry.key && !entry.stock) {
           await tx.homeRail.update({
             where: { key: entry.key },

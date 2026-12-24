@@ -87,6 +87,11 @@ interface Section<T extends object = object> {
   /** Fields where null is a setting ("no limit"), kept as such. */
   nullableFields?: readonly string[];
   read(): Promise<Values>;
+  /**
+   * What the DTO can't see (one value against another, a row this version
+   * doesn't have), checked before any section is saved; null when fine.
+   */
+  check?(values: T): string | null;
   /** Saves values the DTO's checks have passed. */
   write(values: T): Promise<unknown>;
 }
@@ -349,6 +354,10 @@ export class BackupService {
           'timeZone',
         ],
         read: async () => ({ ...(await findMissing.getSettings()) }),
+        check: ({ minGb, maxGb }) =>
+          minGb && maxGb && minGb > maxGb
+            ? 'The smallest size is bigger than the largest.'
+            : null,
         write: (values) => findMissing.saveSettings(values),
       }),
       defineSection({
@@ -365,6 +374,7 @@ export class BackupService {
         dto: HomeRowsBackupDto,
         fields: ['rows'],
         read: async () => ({ ...(await home.exportForBackup()) }),
+        check: (values) => home.checkBackup(values),
         write: (values) => home.restoreFromBackup(values),
       }),
     ];
@@ -437,6 +447,11 @@ export class BackupService {
       const checked = await check(section.dto, values);
       if (typeof checked === 'string') {
         problems.push(`${section.label}: ${checked}`);
+        continue;
+      }
+      const problem = section.check?.(checked);
+      if (problem) {
+        problems.push(`${section.label}: ${problem}`);
         continue;
       }
       plan.push({ section, values: checked });

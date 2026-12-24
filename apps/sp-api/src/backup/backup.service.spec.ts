@@ -250,6 +250,7 @@ function setup() {
         },
       ],
     }),
+    checkBackup: jest.fn().mockReturnValue(null),
     restoreFromBackup: jest.fn(),
   };
 
@@ -601,6 +602,32 @@ describe('BackupService', () => {
     await expect(restoring).rejects.toThrow(/“PLEX” isn’t a known service/);
     expect(appearance.update).not.toHaveBeenCalled();
     expect(integrations.testIntegration).not.toHaveBeenCalled();
+  });
+
+  it('refuses a size range or Home rows that can’t be saved before saving anything', async () => {
+    const { service, appearance, findMissing, home } = setup();
+    home.checkBackup.mockReturnValueOnce(
+      'There’s no Home row “NOT_A_ROW” in this version.',
+    );
+
+    const restoring = service.restore({
+      format: 'stashboard-settings',
+      formatVersion: 1,
+      settings: {
+        appearance: { darkTheme: 'oled' },
+        findMissing: { minGb: 8, maxGb: 3 },
+        homeRows: { rows: [] },
+      },
+    });
+
+    await expect(restoring).rejects.toThrow(/Nothing was restored/);
+    await expect(restoring).rejects.toThrow(
+      /Find missing: The smallest size is bigger than the largest/,
+    );
+    await expect(restoring).rejects.toThrow(/Home rows: There’s no Home row/);
+    expect(appearance.update).not.toHaveBeenCalled();
+    expect(findMissing.saveSettings).not.toHaveBeenCalled();
+    expect(home.restoreFromBackup).not.toHaveBeenCalled();
   });
 
   it('refuses files that aren’t backups, or come from a newer version', async () => {
