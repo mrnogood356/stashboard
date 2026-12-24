@@ -1,4 +1,4 @@
-import { confirmedAtOf } from './library-confirmed.util';
+import { readSyncConfirmations } from './library-confirmed.util';
 import { libraryChanges } from '../library-changes/library-changes';
 import { NotificationsService } from '../notifications/notifications.service';
 import {
@@ -1521,16 +1521,6 @@ describe('IndexingService', () => {
         createMany: jest.Mock;
       };
 
-      // When it read the requests: its confirmation mustn't be later.
-      let readAt = 0;
-      const readRequests = prisma.request.findMany as unknown as jest.Mock;
-      const read = readRequests.getMockImplementation()!;
-      readRequests.mockImplementation(async (...args: unknown[]) => {
-        readAt = Date.now();
-        return read(...args);
-      });
-      const before = Date.now();
-
       await syncRequestRows(service(prisma));
 
       const written = [
@@ -1556,16 +1546,62 @@ describe('IndexingService', () => {
         INDEXING_JOB_NAMES.REQUEST_ROWS,
         expect.objectContaining({ processedCount: 3, updatedCount: 3 }),
       );
-      const [, recorded] = recordSuccessMock.mock.calls.find(
-        ([jobName]) => jobName === INDEXING_JOB_NAMES.REQUEST_ROWS,
-      ) as [string, { finishedAt: Date; durationMs: number }];
-      const confirmedAt = confirmedAtOf({
-        lastSuccessAt: recorded.finishedAt,
-        lastDurationMs: recorded.durationMs,
-        lastProcessedCount: 3,
-      })!.getTime();
-      expect(confirmedAt).toBeGreaterThanOrEqual(before);
-      expect(confirmedAt).toBeLessThanOrEqual(readAt);
+    });
+
+    it('vouches for the rows from when it read the requests', async () => {
+      const readAt = new Date('2026-03-27T12:00:00.000Z');
+      jest.useFakeTimers({
+        now: readAt,
+        doNotFake: ['nextTick', 'setImmediate'],
+      });
+      try {
+        const { prisma } = createPrismaMock({
+          requestRows: [
+            { stashId: 'scene-a', status: RequestStatus.REQUESTED, updatedAt },
+          ],
+        });
+        // The run takes 5 seconds after reading the requests.
+        const readRequests = prisma.request.findMany as unknown as jest.Mock;
+        const read = readRequests.getMockImplementation()!;
+        readRequests.mockImplementation(async (...args: unknown[]) => {
+          const rows = await read(...args);
+          jest.setSystemTime(readAt.getTime() + 5_000);
+          return rows;
+        });
+        // Saved as SyncStateService saves it, after a 2-second pause.
+        let saved: Record<string, unknown> | null = null;
+        recordSuccessMock.mockImplementation(
+          async (
+            jobName: string,
+            input: {
+              processedCount: number;
+              durationMs: number;
+              finishedAt?: Date;
+            },
+          ) => {
+            jest.setSystemTime(Date.now() + 2_000);
+            if (jobName === INDEXING_JOB_NAMES.REQUEST_ROWS) {
+              saved = {
+                jobName,
+                lastSuccessAt: input.finishedAt ?? new Date(),
+                lastDurationMs: input.durationMs,
+                lastProcessedCount: input.processedCount,
+              };
+            }
+          },
+        );
+
+        await syncRequestRows(service(prisma));
+
+        const confirmations = await readSyncConfirmations({
+          syncState: {
+            findMany: async () => (saved ? [saved] : []),
+          },
+        } as unknown as Parameters<typeof readSyncConfirmations>[0]);
+        expect(confirmations.requests).toEqual(readAt);
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it('counts a request it left alone as checked by that run', () => {
