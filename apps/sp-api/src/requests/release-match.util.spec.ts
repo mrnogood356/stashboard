@@ -322,6 +322,34 @@ describe('matchRelease', () => {
     ).toBe('partial');
   });
 
+  it('takes the same scene number for the title, written any way', () => {
+    const scene = {
+      title: 'Scene 100',
+      studio: null,
+      releaseDate: null,
+      performers: ['Mia Malkova'],
+    };
+    expect(matchRelease('Mia.Malkova.Scene.100.XXX', scene)?.strength).toBe(
+      'strong',
+    );
+    expect(
+      matchRelease('Some.Movie.Scene.01.Mia.Malkova.XXX', {
+        ...scene,
+        title: 'Scene 1',
+      })?.strength,
+    ).toBe('strong');
+    expect(
+      matchRelease('Some.Movie.Scene1.Mia.Malkova.XXX', {
+        ...scene,
+        title: 'Scene 1',
+      })?.strength,
+    ).toBe('strong');
+    // Another number is another scene, however much else fits.
+    expect(matchRelease('Mia.Malkova.Scene.200.XXX', scene)?.strength).toBe(
+      'partial',
+    );
+  });
+
   it('wants all of the title when none of its performers is named', () => {
     expect(
       matchRelease(

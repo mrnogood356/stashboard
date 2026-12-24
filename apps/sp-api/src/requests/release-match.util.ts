@@ -225,13 +225,19 @@ export function matchRelease(
   const allOfTitle = titleWords.length > 0 && titleHits === titleWords.length;
   // Enough of the title, and of it more than filler ("big", "anal"); a title
   // of filler only counts in full, and three words or more.
-  const titleMatch =
-    titleWords.length > 0 &&
-    titleHits / titleWords.length >= (titleWords.length <= 2 ? 1 : 0.6) &&
-    (tellingHits > 0 || (allOfTitle && titleWords.length >= 3)) &&
-    // Its performers are known and none is named (or only the studio's
-    // own): only all of the title.
-    (performerHits > 0 || performers.length === 0 || allOfTitle);
+  // "Scene 2", "Episode 14": the number names it, so the same number in
+  // the release is the title, and another number never is.
+  const numbered = sceneNumber(scene.title ?? '');
+  const numberedHit = numbered ? numberIn(releaseWords, numbered.marker) : null;
+  const titleMatch = numbered
+    ? numberedHit === numbered.number &&
+      (performerHits > 0 || performers.length === 0 || studioMatch)
+    : titleWords.length > 0 &&
+      titleHits / titleWords.length >= (titleWords.length <= 2 ? 1 : 0.6) &&
+      (tellingHits > 0 || (allOfTitle && titleWords.length >= 3)) &&
+      // Its performers are known and none is named (or only the studio's
+      // own): only all of the title.
+      (performerHits > 0 || performers.length === 0 || allOfTitle);
   if (titleMatch) {
     matched.push('title');
   }
@@ -267,6 +273,56 @@ export function matchRelease(
           : 'weak';
 
   return { strength, matched };
+}
+
+/** Words that number a scene in its movie or series, as titles write them. */
+const NUMBER_MARKERS: Record<string, string> = {
+  scene: 'scene',
+  sc: 'scene',
+  episode: 'episode',
+  ep: 'episode',
+  e: 'episode',
+  clip: 'clip',
+  part: 'part',
+  pt: 'part',
+};
+
+/**
+ * A title that's only a numbered part, like "Scene 1" or "Episode 14":
+ * which kind and the number. Null for any other title.
+ */
+function sceneNumber(title: string): { marker: string; number: number } | null {
+  const parts = words(title);
+  if (
+    parts.length === 2 &&
+    NUMBER_MARKERS[parts[0]] &&
+    /^\d{1,4}$/.test(parts[1])
+  ) {
+    return { marker: NUMBER_MARKERS[parts[0]], number: Number(parts[1]) };
+  }
+  // Written together: "Scene1", "E03".
+  const joined = /^([a-z]+)(\d{1,4})$/.exec(parts.join(''));
+  return joined && NUMBER_MARKERS[joined[1]] && parts.length <= 2
+    ? { marker: NUMBER_MARKERS[joined[1]], number: Number(joined[2]) }
+    : null;
+}
+
+/**
+ * The number after the same kind of marker in the release name
+ * ("…Scene.2…", "…Scene2…", "…E02…"), or null when it has none.
+ */
+function numberIn(releaseWords: string[], marker: string): number | null {
+  for (const [index, word] of releaseWords.entries()) {
+    const joined = /^([a-z]+)(\d{1,4})$/.exec(word);
+    if (joined && NUMBER_MARKERS[joined[1]] === marker) {
+      return Number(joined[2]);
+    }
+    const next = releaseWords[index + 1];
+    if (NUMBER_MARKERS[word] === marker && next && /^\d{1,4}$/.test(next)) {
+      return Number(next);
+    }
+  }
+  return null;
 }
 
 /** Best match first; releases we couldn't check go with the strong ones. */
