@@ -43,6 +43,7 @@ describe('ReleasePickerComponent', () => {
         .mockReturnValue(of({ releases: [release('p', { indexer: 'NZBgeek' })], queries: [] })),
       grabProwlarr: vi.fn().mockReturnValue(of({ accepted: true, sentTo: 'sabnzbd' })),
       ownedCopies: vi.fn().mockReturnValue(of({ copies: [] })),
+      prowlarrIndexers: vi.fn().mockReturnValue(of([])),
     };
     await TestBed.configureTestingModule({
       imports: [ReleasePickerComponent],
@@ -65,7 +66,7 @@ describe('ReleasePickerComponent', () => {
     fallback.click();
     fixture.detectChanges();
 
-    expect(api.searchProwlarr).toHaveBeenCalledWith('abc', 'STASHDB', '');
+    expect(api.searchProwlarr).toHaveBeenCalledWith('abc', 'STASHDB', '', []);
     expect(root.textContent).toContain('Find downloads');
     expect(root.textContent).toContain('Release p');
     (root.querySelector('.btn.download') as HTMLButtonElement).click();
@@ -390,6 +391,7 @@ describe('ReleasePickerComponent', () => {
             useValue: {
               ownedCopies: vi.fn().mockReturnValue(of({ copies: [] })),
               prowlarrStatus: noProwlarr,
+              prowlarrIndexers: vi.fn().mockReturnValue(of([])),
               ...api,
             },
           },
@@ -437,7 +439,7 @@ describe('ReleasePickerComponent', () => {
       };
       const { fixture, root, notifications, grabbed } = await renderProwlarr(api);
 
-      expect(api.searchProwlarr).toHaveBeenCalledWith('fans-1', 'FANSDB', '');
+      expect(api.searchProwlarr).toHaveBeenCalledWith('fans-1', 'FANSDB', '', []);
       expect(api.search).not.toHaveBeenCalled();
       expect(root.querySelector('h2')?.textContent).toContain('Find downloads');
       expect(root.textContent).toContain('Good match');
@@ -488,6 +490,71 @@ describe('ReleasePickerComponent', () => {
       expect(root.textContent).toContain(
         'Your download client couldn’t download this before: RAR files failed to verify.',
       );
+    });
+
+    it('searches every indexer first, then only the ones you tick', async () => {
+      const api = {
+        search: vi.fn(),
+        searchProwlarr: vi.fn().mockReturnValue(
+          of({
+            releases: [
+              prowlarrRelease('a', { indexerId: 2, indexer: 'NZBgeek', protocol: 'usenet' }),
+              prowlarrRelease('b', { indexerId: 2, indexer: 'NZBgeek', protocol: 'usenet' }),
+            ],
+            queries: ['Jane Doe'],
+          }),
+        ),
+        grabProwlarr: vi.fn(),
+        prowlarrIndexers: vi.fn().mockReturnValue(
+          of([
+            { id: 9, name: 'althub', protocol: 'usenet' },
+            { id: 2, name: 'NZBgeek', protocol: 'usenet' },
+            { id: 4, name: 'Tracker', protocol: 'torrent' },
+          ]),
+        ),
+      };
+      const { fixture, root } = await renderProwlarr(api);
+      expect(api.searchProwlarr).toHaveBeenLastCalledWith('fans-1', 'FANSDB', '', []);
+      const list = root.querySelector('[data-testid="release-indexers"]') as HTMLDetailsElement;
+      expect(list.querySelector('summary')?.textContent).toContain('All indexers');
+      expect(list.textContent).toContain('Usenet');
+      expect(list.textContent).toContain('Torrent');
+      // How many releases each found in this search.
+      const geek = Array.from(list.querySelectorAll('label.indexer')).find((label) =>
+        label.textContent?.includes('NZBgeek'),
+      )!;
+      expect(geek.textContent).toContain('(2)');
+
+      list.open = true;
+      list.dispatchEvent(new Event('toggle'));
+      (geek.querySelector('input') as HTMLInputElement).click();
+      fixture.detectChanges();
+      expect(list.querySelector('summary')?.textContent).toContain('NZBgeek');
+      expect(api.searchProwlarr).toHaveBeenCalledTimes(1);
+
+      list.open = false;
+      list.dispatchEvent(new Event('toggle'));
+      fixture.detectChanges();
+      expect(api.searchProwlarr).toHaveBeenCalledTimes(2);
+      expect(api.searchProwlarr).toHaveBeenLastCalledWith('fans-1', 'FANSDB', '', [2]);
+    });
+
+    it('offers no seeders order when every release is usenet', async () => {
+      const api = {
+        search: vi.fn(),
+        searchProwlarr: vi.fn().mockReturnValue(
+          of({
+            releases: [prowlarrRelease('a', { protocol: 'usenet', seeders: null })],
+          }),
+        ),
+        grabProwlarr: vi.fn(),
+      };
+      const { root } = await renderProwlarr(api);
+      const options = Array.from(root.querySelectorAll('[data-testid="release-sort"] option')).map(
+        (option) => option.textContent?.trim(),
+      );
+      expect(options).toContain('Newest');
+      expect(options).not.toContain('Most seeders');
     });
 
     it('keeps one that failed before last, whatever the order picked', async () => {
@@ -592,7 +659,12 @@ describe('ReleasePickerComponent', () => {
       input.form!.dispatchEvent(new Event('submit'));
       fixture.detectChanges();
 
-      expect(api.searchProwlarr).toHaveBeenLastCalledWith('fans-1', 'FANSDB', 'onlyfans jane doe');
+      expect(api.searchProwlarr).toHaveBeenLastCalledWith(
+        'fans-1',
+        'FANSDB',
+        'onlyfans jane doe',
+        [],
+      );
       // A typed search shows weak matches too: the scene's details missed them.
       expect(root.textContent).toContain('OnlyFans.Jane.Doe.Clip');
       expect(root.textContent).toContain('Use the scene’s details again');

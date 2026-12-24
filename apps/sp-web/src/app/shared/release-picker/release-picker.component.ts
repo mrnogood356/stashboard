@@ -15,6 +15,7 @@ import { Observable, Subscription, map } from 'rxjs';
 import { OwnedCopy } from '../../core/api/discover.types';
 import { CatalogProviderType } from '../../core/api/integrations.types';
 import {
+  ProwlarrIndexer,
   ReleaseSearchResult,
   ReleasesApiService,
   WhisparrRelease,
@@ -128,7 +129,58 @@ export class ReleasePickerComponent implements OnChanges, OnDestroy {
   @Output() readonly closed = new EventEmitter<void>();
   @Output() readonly grabbed = new EventEmitter<WhisparrRelease>();
 
-  protected readonly sorts = SORTS;
+  /** The orders that mean something here: seeders only when a release has some (usenet has none). */
+  protected readonly sorts = computed(() =>
+    this.releases().some((release) => release.seeders !== null)
+      ? SORTS
+      : SORTS.filter((option) => option.id !== 'seeders'),
+  );
+  /** The order picked, or best match when it isn't offered for these releases. */
+  protected readonly activeSort = computed(() => {
+    const sort = this.sort();
+    return this.sorts().some((option) => option.id === sort) ? sort : 'best';
+  });
+  /** Prowlarr's indexers, once asked for; null until then or when they couldn't be read. */
+  protected readonly indexers = signal<ProwlarrIndexer[] | null>(null);
+  /** The indexers to search; none picked is every one. */
+  protected readonly pickedIndexers = signal<number[]>([]);
+  /** What the list held when it was opened, to search again only when it changed. */
+  private indexersWhenOpened: string | null = null;
+  /** The indexers by protocol, as Prowlarr groups them, with how many releases each found. */
+  protected readonly indexerGroups = computed(() => {
+    const found = new Map<number, number>();
+    for (const release of this.releases()) {
+      found.set(release.indexerId, (found.get(release.indexerId) ?? 0) + 1);
+    }
+    const groups: Array<{
+      label: string;
+      indexers: Array<ProwlarrIndexer & { found: number }>;
+    }> = [];
+    for (const [protocol, label] of [
+      ['usenet', 'Usenet'],
+      ['torrent', 'Torrent'],
+      [null, 'Other'],
+    ] as const) {
+      const indexers = (this.indexers() ?? [])
+        .filter((indexer) => indexer.protocol === protocol)
+        .map((indexer) => ({ ...indexer, found: found.get(indexer.id) ?? 0 }));
+      if (indexers.length > 0) {
+        groups.push({ label, indexers });
+      }
+    }
+    return groups;
+  });
+  /** "All indexers", the one picked, or how many. */
+  protected readonly indexerSummary = computed(() => {
+    const picked = this.pickedIndexers();
+    if (picked.length === 0) {
+      return 'All indexers';
+    }
+    if (picked.length === 1) {
+      return this.indexers()?.find((indexer) => indexer.id === picked[0])?.name ?? '1 indexer';
+    }
+    return `${picked.length} indexers`;
+  });
   /** Where this search goes: what was asked for, or Prowlarr after Whisparr found nothing. */
   private readonly activeSource = signal<ReleaseSource>('whisparr');
   /** Whether Prowlarr can be offered when Whisparr finds nothing. */
@@ -188,18 +240,21 @@ export class ReleasePickerComponent implements OnChanges, OnDestroy {
           return terms.every((term) => name.includes(term));
         })
       : this.unfiltered();
-    return sortReleases(list, this.sort());
+    return sortReleases(list, this.activeSort());
   });
   protected readonly selectedRelease = computed(
     () => this.releases().find((release) => key(release) === this.selected()) ?? null,
   );
 
   private subscription: Subscription | null = null;
+  private indexersSubscription: Subscription | null = null;
   private ownedSubscription: Subscription | null = null;
 
   ngOnChanges(changes: SimpleChanges): void {
     if ((changes['open'] || changes['stashId']) && this.open && this.stashId) {
       this.typedQuery.set('');
+      // Every indexer first; picking some is up to you.
+      this.pickedIndexers.set([]);
       this.activeSource.set(this.source);
       if (this.source === 'whisparr') {
         this.releaseSearch.checkProwlarr();
@@ -223,6 +278,7 @@ export class ReleasePickerComponent implements OnChanges, OnDestroy {
   ngOnDestroy(): void {
     this.subscription?.unsubscribe();
     this.ownedSubscription?.unsubscribe();
+    this.indexersSubscription?.unsubscribe();
   }
 
   protected downloadAnyway(): void {
@@ -257,6 +313,9 @@ export class ReleasePickerComponent implements OnChanges, OnDestroy {
     this.filterText.set('');
     // Your own words find what the scene's details didn't: show everything.
     this.showWeak.set(!!this.typedQuery());
+    if (this.viaProwlarr()) {
+      this.loadIndexers();
+    }
     this.subscription = this.runSearch(this.stashId).subscribe({
       next: (result) => {
         this.loading.set(false);
@@ -277,9 +336,55 @@ export class ReleasePickerComponent implements OnChanges, OnDestroy {
     });
   }
 
+  /** Read once: the indexers don't change while the sheet is open. */
+  private loadIndexers(): void {
+    if (this.indexers() !== null || this.indexersSubscription) {
+      return;
+    }
+    this.indexersSubscription = this.api.prowlarrIndexers().subscribe({
+      next: (indexers) => {
+        this.indexersSubscription = null;
+        this.indexers.set(indexers);
+      },
+      // Without the list, every indexer is searched, as before.
+      error: () => {
+        this.indexersSubscription = null;
+      },
+    });
+  }
+
+  protected isPicked(id: number): boolean {
+    return this.pickedIndexers().includes(id);
+  }
+
+  protected toggleIndexer(id: number): void {
+    const picked = this.pickedIndexers();
+    this.pickedIndexers.set(
+      picked.includes(id) ? picked.filter((value) => value !== id) : [...picked, id],
+    );
+  }
+
+  protected pickAllIndexers(): void {
+    this.pickedIndexers.set([]);
+  }
+
+  /** Searches again when the list closes with other indexers picked than when it opened. */
+  protected onIndexersToggled(event: Event): void {
+    const open = (event.target as HTMLDetailsElement).open;
+    const now = [...this.pickedIndexers()].sort((a, b) => a - b).join(',');
+    if (open) {
+      this.indexersWhenOpened = now;
+      return;
+    }
+    if (this.indexersWhenOpened !== null && this.indexersWhenOpened !== now) {
+      this.search();
+    }
+    this.indexersWhenOpened = null;
+  }
+
   protected pickSort(event: Event): void {
     const value = (event.target as HTMLSelectElement).value;
-    const picked = SORTS.find((option) => option.id === value);
+    const picked = this.sorts().find((option) => option.id === value);
     if (picked) {
       this.sort.set(picked.id);
     }
@@ -390,7 +495,12 @@ export class ReleasePickerComponent implements OnChanges, OnDestroy {
       );
     }
     return this.viaProwlarr()
-      ? this.api.searchProwlarr(stashId, this.provider ?? 'STASHDB', this.typedQuery())
+      ? this.api.searchProwlarr(
+          stashId,
+          this.provider ?? 'STASHDB',
+          this.typedQuery(),
+          this.pickedIndexers(),
+        )
       : this.api.search(stashId);
   }
 

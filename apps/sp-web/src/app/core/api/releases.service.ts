@@ -57,6 +57,13 @@ export interface ProwlarrRelease {
   failedBefore?: string;
 }
 
+/** An indexer turned on in Prowlarr, for searching only some. */
+export interface ProwlarrIndexer {
+  id: number;
+  name: string;
+  protocol: 'torrent' | 'usenet' | null;
+}
+
 /**
  * Where a Find downloads grab went: Prowlarr's client, or Stashboard's own
  * download client (Finished downloads; "sabnzbd" for SABnzbd or NZBGet).
@@ -121,14 +128,23 @@ export class ReleasesApiService {
     provider: CatalogProviderType,
     /** Your own words, searched as typed. */
     query?: string,
+    /** Only these indexers; every one when empty. */
+    indexerIds: readonly number[] = [],
   ): Observable<ReleaseSearchResult> {
+    const params: Record<string, string> = { provider };
+    if (query?.trim()) {
+      params['q'] = query.trim();
+    }
+    if (indexerIds.length > 0) {
+      params['indexerIds'] = indexerIds.join(',');
+    }
     return this.http
       .get<{
         releases: ProwlarrRelease[];
         queries: string[];
         notice?: string;
       }>(`/api/downloads/scenes/${encodeURIComponent(sceneId)}/releases`, {
-        params: query?.trim() ? { provider, q: query.trim() } : { provider },
+        params,
       })
       .pipe(
         map((result) => ({
@@ -137,6 +153,11 @@ export class ReleasesApiService {
           ...(result.notice ? { notice: result.notice } : {}),
         })),
       );
+  }
+
+  /** Prowlarr's indexers turned on, by name. */
+  prowlarrIndexers(): Observable<ProwlarrIndexer[]> {
+    return this.http.get<ProwlarrIndexer[]>('/api/downloads/indexers');
   }
 
   grabProwlarr(

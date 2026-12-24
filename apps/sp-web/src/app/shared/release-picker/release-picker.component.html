@@ -31,6 +31,41 @@
       </label>
       <button type="submit" class="search-button" [disabled]="loading()">Search</button>
     </form>
+    @if (viaProwlarr() && indexerGroups().length > 0) {
+      <details class="indexers" data-testid="release-indexers" (toggle)="onIndexersToggled($event)">
+        <summary>
+          <span class="indexers-label">Indexers</span>
+          <span class="indexers-value">{{ indexerSummary() }}</span>
+          <i class="pi pi-chevron-down" aria-hidden="true"></i>
+        </summary>
+        <div class="indexers-panel">
+          <label class="indexer all">
+            <input
+              type="checkbox"
+              [checked]="pickedIndexers().length === 0"
+              [disabled]="pickedIndexers().length === 0"
+              (change)="pickAllIndexers()"
+            />
+            <span>All indexers</span>
+          </label>
+          @for (group of indexerGroups(); track group.label) {
+            <p class="indexer-group">{{ group.label }}</p>
+            @for (indexer of group.indexers; track indexer.id) {
+              <label class="indexer">
+                <input
+                  type="checkbox"
+                  [checked]="isPicked(indexer.id)"
+                  (change)="toggleIndexer(indexer.id)"
+                />
+                <span>{{ indexer.name }}</span>
+                <span class="indexer-found">({{ indexer.found }})</span>
+              </label>
+            }
+          }
+          <p class="indexers-hint">Searches again when you close this list.</p>
+        </div>
+      </details>
+    }
     @if (queries().length && !loading()) {
       <p class="searched-for">
         Searched for {{ queries().join(', ') }}.
@@ -62,11 +97,11 @@
           name="releaseSort"
           aria-label="Sort releases"
           data-testid="release-sort"
-          [value]="sort()"
+          [value]="activeSort()"
           (change)="pickSort($event)"
         >
-          @for (option of sorts; track option.id) {
-            <option [value]="option.id" [selected]="sort() === option.id">
+          @for (option of sorts(); track option.id) {
+            <option [value]="option.id" [selected]="activeSort() === option.id">
               {{ option.label }}
             </option>
           }
