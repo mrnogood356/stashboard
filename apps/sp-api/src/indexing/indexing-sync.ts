@@ -102,6 +102,7 @@ export abstract class IndexingSync extends IndexingCore {
           stashId: result.stashId,
           whisparrMovieId: result.movie.movieId,
           whisparrHasFile: result.movie.hasFile,
+          whisparrMonitored: result.movie.monitored ?? null,
           whisparrQueuePosition: result.movie.hasFile ? null : undefined,
           whisparrQueueStatus: result.movie.hasFile ? null : undefined,
           whisparrQueueState: result.movie.hasFile ? null : undefined,
@@ -328,6 +329,7 @@ export abstract class IndexingSync extends IndexingCore {
         stashId: true,
         whisparrMovieId: true,
         whisparrHasFile: true,
+        whisparrMonitored: true,
       },
     });
     const linkedByStashId = new Map(
@@ -344,7 +346,8 @@ export abstract class IndexingSync extends IndexingCore {
       if (
         known &&
         known.whisparrMovieId === movie.movieId &&
-        known.whisparrHasFile === movie.hasFile
+        known.whisparrHasFile === movie.hasFile &&
+        (known.whisparrMonitored ?? null) === (movie.monitored ?? null)
       ) {
         continue;
       }
@@ -352,6 +355,7 @@ export abstract class IndexingSync extends IndexingCore {
         stashId: movie.stashId,
         whisparrMovieId: movie.movieId,
         whisparrHasFile: movie.hasFile,
+        whisparrMonitored: movie.monitored ?? null,
         whisparrLastSyncedAt: now,
         lastSyncedAt: now,
       });
@@ -375,6 +379,7 @@ export abstract class IndexingSync extends IndexingCore {
         stashId: row.stashId,
         whisparrMovieId: null,
         whisparrHasFile: null,
+        whisparrMonitored: null,
         whisparrQueuePosition: null,
         whisparrQueueStatus: null,
         whisparrQueueState: null,

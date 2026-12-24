@@ -143,6 +143,24 @@ describe('SceneEvidenceService', () => {
     );
   });
 
+  it('says why an unmonitored scene isn’t looked for', async () => {
+    prisma.sceneIndex.findUnique.mockResolvedValue(
+      indexRow({
+        whisparrHasFile: false,
+        computedLifecycle: SceneLifecycle.UNMONITORED,
+      }),
+    );
+
+    const result = await service.forCatalogScene('sdb-1');
+
+    expect(section(result, 'status')?.summary).toBe(
+      'Whisparr has the scene but isn’t monitoring it, so nothing searches for it. Request it again, or monitor it in Whisparr.',
+    );
+    expect(lines(section(result, 'status'))).toEqual(
+      expect.arrayContaining(['Status: In Whisparr, not monitored']),
+    );
+  });
+
   it('gathers every section for a catalog scene', async () => {
     const result = await service.forCatalogScene(' sdb-1 ');
 

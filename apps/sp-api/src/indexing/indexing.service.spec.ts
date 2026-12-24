@@ -1283,6 +1283,46 @@ describe('IndexingService', () => {
     );
   });
 
+  it('marks a scene Whisparr stopped monitoring as unmonitored, and back when it monitors again', async () => {
+    const { prisma, sceneIndexStore } = createPrismaMock({
+      sceneIndexRows: [
+        buildSceneIndexRow({
+          stashId: 'scene-1',
+          whisparrMovieId: 22,
+          whisparrHasFile: false,
+          whisparrMonitored: true,
+        }),
+      ],
+    });
+    const service = new IndexingService(
+      prisma,
+      integrationsService,
+      catalogProviderService,
+      whisparrAdapter,
+      stashAdapter,
+      stashdbAdapter,
+      syncStateService,
+    );
+
+    getMovieSnapshotMock.mockResolvedValue([
+      { movieId: 22, stashId: 'scene-1', hasFile: false, monitored: false },
+    ]);
+    await service.syncWhisparrMovies('test', true);
+    expect(sceneIndexStore.get('scene-1')).toMatchObject({
+      whisparrMonitored: false,
+      computedLifecycle: 'UNMONITORED',
+    });
+
+    getMovieSnapshotMock.mockResolvedValue([
+      { movieId: 22, stashId: 'scene-1', hasFile: false, monitored: true },
+    ]);
+    await service.syncWhisparrMovies('test', true);
+    expect(sceneIndexStore.get('scene-1')).toMatchObject({
+      whisparrMonitored: true,
+      computedLifecycle: 'REQUESTED',
+    });
+  });
+
   it('counts a scene linked to a Whisparr movie as checked by the last Whisparr sync', async () => {
     const hoursAgo = new Date(Date.now() - 3 * 60 * 60_000);
     const { prisma } = createPrismaMock({

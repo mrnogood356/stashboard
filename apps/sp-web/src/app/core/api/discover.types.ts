@@ -1,7 +1,14 @@
 import { CatalogProviderType } from './integrations.types';
 
 export type SceneStatusState =
-  'NOT_REQUESTED' | 'REQUESTED' | 'DOWNLOADING' | 'IMPORT_PENDING' | 'AVAILABLE' | 'FAILED';
+  | 'NOT_REQUESTED'
+  | 'REQUESTED'
+  /** In Whisparr without a file, but not monitored: ignored until you request it. */
+  | 'UNMONITORED'
+  | 'DOWNLOADING'
+  | 'IMPORT_PENDING'
+  | 'AVAILABLE'
+  | 'FAILED';
 
 export interface SceneStatus {
   state: SceneStatusState;
@@ -10,7 +17,7 @@ export interface SceneStatus {
 }
 
 export function isSceneStatusRequestable(status: Pick<SceneStatus, 'state'>): boolean {
-  return status.state === 'NOT_REQUESTED';
+  return status.state === 'NOT_REQUESTED' || status.state === 'UNMONITORED';
 }
 
 export interface DiscoverItem {

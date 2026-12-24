@@ -220,7 +220,29 @@ export function buildTimeline(
   };
   Object.assign(drafts, librarySteps(facts, drafts, route));
   const steps = trim(ROUTE_STEPS[route], drafts);
+  if (isSetAside(facts, steps)) {
+    // Nothing comes next while Whisparr isn't monitoring it.
+    return {
+      ...base,
+      now: 'Not monitored in Whisparr',
+      steps: steps.filter((step) => step.status !== 'next'),
+    };
+  }
   return { ...base, now: nowLine(steps), steps };
+}
+
+const UNMONITORED_DETAIL =
+  'Whisparr isn’t monitoring it, so nothing looks for a release. Request it again to start looking.';
+
+/** Unmonitored in Whisparr and nothing grabbed: it's waiting on no one. */
+function isSetAside(facts: TimelineFacts, steps: TimelineStep[]): boolean {
+  return (
+    facts.row?.computedLifecycle === SceneLifecycle.UNMONITORED &&
+    steps.some(
+      (step) => step.step === 'searching' && step.status === 'skipped',
+    ) &&
+    !steps.some((step) => step.status === 'current' || step.status === 'failed')
+  );
 }
 
 function routeOf(facts: TimelineFacts): TimelineRoute | null {
@@ -353,14 +375,17 @@ function whisparrSteps(facts: TimelineFacts, now: Date): Drafts {
   const grabbed = grab || inQueue || downloaded || failedNow || queueFailed;
   drafts.searching = grabbed
     ? { status: 'done', at: iso(requestedAt) }
-    : (unknownStep ??
-      (queueKnown || row
-        ? {
-            status: 'current',
-            detail: 'Whisparr is looking for a release.',
-            action: { kind: 'pick-release', label: 'Pick a release' },
-          }
-        : { status: null }));
+    : row?.computedLifecycle === SceneLifecycle.UNMONITORED
+      ? // Set aside in Whisparr: nothing is looking, so no Pick a release.
+        { status: 'skipped', detail: UNMONITORED_DETAIL }
+      : (unknownStep ??
+        (queueKnown || row
+          ? {
+              status: 'current',
+              detail: 'Whisparr is looking for a release.',
+              action: { kind: 'pick-release', label: 'Pick a release' },
+            }
+          : { status: null }));
 
   drafts.grabbed = grab
     ? {

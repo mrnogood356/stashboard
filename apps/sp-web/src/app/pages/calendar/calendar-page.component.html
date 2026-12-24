@@ -185,6 +185,9 @@
                   </span>
                 </div>
                 <div class="release-action">
+                  @if (scene.status.state === 'UNMONITORED') {
+                    <app-scene-status-badge [status]="scene.status" />
+                  }
                   @if (scene.requestable) {
                     <button type="button" class="request-button" (click)="openRequest(scene)">
                       Request

@@ -47,6 +47,8 @@ export function stagesForStatus(state: SceneStatusState, queueState?: string | n
       return buildStages(/^import\s*(blocked|failed)$/i.test(queueState?.trim() ?? '') ? 2 : 1, {
         failed: true,
       });
+    // Not on its way at all: Whisparr isn't looking for it.
+    case 'UNMONITORED':
     case 'NOT_REQUESTED':
     default:
       return buildStages(-1);

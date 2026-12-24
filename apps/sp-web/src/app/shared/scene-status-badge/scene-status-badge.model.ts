@@ -6,6 +6,8 @@ export function sceneStatusBadgeLabel(status: SceneStatusLike): string {
   switch (status.state) {
     case 'REQUESTED':
       return 'Wanted';
+    case 'UNMONITORED':
+      return 'Unmonitored';
     case 'DOWNLOADING':
       return 'Downloading';
     case 'IMPORT_PENDING':
@@ -32,6 +34,8 @@ export function sceneStatusBadgeModifier(status: SceneStatusLike): string {
   switch (status.state) {
     case 'REQUESTED':
       return 'requested';
+    case 'UNMONITORED':
+      return 'unmonitored';
     case 'DOWNLOADING':
       return 'downloading';
     case 'IMPORT_PENDING':
@@ -50,6 +54,8 @@ export function sceneStatusIconClass(status: SceneStatusLike): string {
   switch (status.state) {
     case 'REQUESTED':
       return 'pi pi-bookmark';
+    case 'UNMONITORED':
+      return 'pi pi-eye-slash';
     case 'DOWNLOADING':
       return 'pi pi-spinner pi-spin';
     case 'IMPORT_PENDING':

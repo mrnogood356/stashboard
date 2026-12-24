@@ -409,12 +409,17 @@
       @if (scene.status.state !== 'NOT_REQUESTED') {
         <section class="section lifecycle-section app-section-panel" data-testid="scene-progress">
           <h2>Where it is</h2>
-          <app-stage-track
-            [stages]="sceneStages(scene)"
-            [label]="scene.title"
-            testId="scene-stage-track"
-          />
-          <p class="overview-text">{{ lifecycleSummary(scene) }}</p>
+          <!-- Set aside, it isn't moving through the steps: just why. -->
+          @if (scene.status.state !== 'UNMONITORED') {
+            <app-stage-track
+              [stages]="sceneStages(scene)"
+              [label]="scene.title"
+              testId="scene-stage-track"
+            />
+          }
+          <p class="overview-text" data-testid="scene-lifecycle-summary">
+            {{ lifecycleSummary(scene) }}
+          </p>
         </section>
       }
 

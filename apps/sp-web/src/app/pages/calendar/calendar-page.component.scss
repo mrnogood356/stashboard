@@ -516,3 +516,10 @@
     text-underline-offset: 2px;
   }
 }
+
+// "Unmonitored" beside its Request button, on one line.
+.release-action {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}

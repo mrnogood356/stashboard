@@ -78,6 +78,8 @@ model SceneIndex {
   duration               Int?
   whisparrMovieId        Int?
   whisparrHasFile        Boolean?
+  /// Whisparr looks for it; false is kept but ignored (its back catalog).
+  whisparrMonitored      Boolean?
   whisparrQueuePosition  Int?
   whisparrQueueStatus    String?
   whisparrQueueState     String?
@@ -223,6 +225,8 @@ enum RequestStatus {
 enum SceneLifecycle {
   NOT_REQUESTED
   REQUESTED
+  /// In Whisparr without a file, but not monitored: it won't be looked for.
+  UNMONITORED
   DOWNLOADING
   IMPORT_PENDING
   AVAILABLE

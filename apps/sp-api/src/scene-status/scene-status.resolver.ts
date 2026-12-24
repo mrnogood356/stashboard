@@ -5,6 +5,8 @@ export interface WhisparrMovieLookup {
   movieId: number;
   stashId: string;
   hasFile: boolean;
+  /** False when Whisparr has it but won't look for it; unknown counts as monitored. */
+  monitored?: boolean | null;
 }
 
 export interface WhisparrQueueSnapshotItem {
@@ -62,6 +64,12 @@ export function resolveSceneStatus(input: {
 
     if (movie.hasFile) {
       return { state: 'IMPORT_PENDING' };
+    }
+
+    // Whisparr has it but isn't looking for it (a studio's back catalog
+    // before its "after" date): not wanted until you request it.
+    if (movie.monitored === false) {
+      return { state: 'UNMONITORED' };
     }
 
     return { state: 'REQUESTED' };
