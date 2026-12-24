@@ -18,6 +18,19 @@ describe('sinceOptionFor', () => {
 });
 
 describe('the start day', () => {
+  // West of UTC, so a UTC day would be the wrong one here (CI runs in UTC).
+  const zone = process.env['TZ'];
+  beforeAll(() => {
+    process.env['TZ'] = 'America/Chicago';
+  });
+  afterAll(() => {
+    if (zone === undefined) {
+      delete process.env['TZ'];
+    } else {
+      process.env['TZ'] = zone;
+    }
+  });
+
   it('is your today, not UTC’s, in the evening', () => {
     // 7 pm on 23 Dec where you are; already 24 Dec by UTC west of it.
     const evening = new Date(2026, 11, 23, 19, 0, 0);
