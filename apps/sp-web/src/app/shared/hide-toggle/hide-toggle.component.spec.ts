@@ -78,8 +78,34 @@ describe('HideToggleComponent', () => {
       .flush({ message: 'down' }, { status: 500, statusText: 'Server Error' });
     fixture.detectChanges();
 
-    expect(notifications.error).toHaveBeenCalled();
+    expect(notifications.error).toHaveBeenCalledWith(
+      'Couldn’t update your hidden list',
+      'Try again.',
+    );
     expect((root.querySelector('button') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('says why when the list is full', async () => {
+    const { fixture, http, notifications, root } = await render();
+    http.expectOne('/api/hidden-content/settings').flush(empty);
+    fixture.detectChanges();
+
+    (root.querySelector('[data-testid="more-studio"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    (root.querySelector('[data-testid="hide-studio"]') as HTMLButtonElement).click();
+    http
+      .expectOne('/api/hidden-content/hide')
+      .flush(
+        { message: "You're already hiding 100 studios, the most there can be." },
+        { status: 400, statusText: 'Bad Request' },
+      );
+    fixture.detectChanges();
+
+    expect(notifications.error).toHaveBeenCalledWith(
+      'Couldn’t update your hidden list',
+      "You're already hiding 100 studios, the most there can be.",
+    );
+    expect(notifications.success).not.toHaveBeenCalled();
   });
 
   it('shows nothing without an id', async () => {
