@@ -36,8 +36,19 @@
   }
 
   @if (data(); as d) {
+    <div class="downloads-toolbar">
+      <app-status-chips
+        label="Show"
+        testId="downloads-chip"
+        [chips]="chips()"
+        [selected]="section()"
+        (picked)="pickSection($any($event))"
+      />
+      <app-view-switch [view]="view()" (viewChange)="setView($event)" />
+    </div>
+
     <!-- Downloads that may be the wrong scene: shown side by side to check by eye -->
-    @if (toReview().length) {
+    @if (toReview().length && shows('review')) {
       <section
         class="block app-section-panel"
         data-tone="attention"
@@ -201,13 +212,9 @@
 
     <!-- The download client's downloads (SABnzbd or NZBGet) -->
     @let client = d.handoff.downloadClient ?? 'SABnzbd';
-    <section
-      class="block app-section-panel"
-      data-tone="active"
-      aria-labelledby="processing-downloads"
-    >
-      <div class="app-section-head">
-        <div class="app-section-head__copy">
+    @if (shows('active') || shows('finished') || shows('failed')) {
+      <section class="block downloads-block" aria-labelledby="processing-downloads">
+        <div class="downloads-block-head">
           <div class="title-row">
             <h2 id="processing-downloads">{{ client }}</h2>
             @if (d.handoffs.length) {
@@ -216,226 +223,115 @@
           </div>
           <p>Downloads Stashboard sent to {{ client }}, and jobs you added there yourself.</p>
         </div>
-      </div>
 
-      @if (!d.handoff.enabled) {
-        <p class="line">
-          Finished downloads is off, so downloads aren’t sent to {{ client }}.
-          <a routerLink="/settings/integrations">Turn it on in Settings</a>
-        </p>
-      } @else if (!d.handoff.sabnzbdReady) {
-        <p class="line">
-          No download client (SABnzbd or NZBGet) is set up.
-          <a routerLink="/settings/integrations">Set it up in Settings</a>
-        </p>
-      }
-      @if (d.handoff.sabnzbdUnreachable) {
-        <div class="notice" role="status">
-          <i class="pi pi-info-circle" aria-hidden="true"></i>
-          <span>Couldn’t reach {{ client }} just now, so progress isn’t shown.</span>
-        </div>
-      }
+        @if (!d.handoff.enabled) {
+          <p class="line">
+            Finished downloads is off, so downloads aren’t sent to {{ client }}.
+            <a routerLink="/settings/integrations">Turn it on in Settings</a>
+          </p>
+        } @else if (!d.handoff.sabnzbdReady) {
+          <p class="line">
+            No download client (SABnzbd or NZBGet) is set up.
+            <a routerLink="/settings/integrations">Set it up in Settings</a>
+          </p>
+        }
+        @if (d.handoff.sabnzbdUnreachable) {
+          <div class="notice" role="status">
+            <i class="pi pi-info-circle" aria-hidden="true"></i>
+            <span>Couldn’t reach {{ client }} just now, so progress isn’t shown.</span>
+          </div>
+        }
 
-      @if (d.handoffs.length === 0) {
-        <p class="line" data-testid="no-downloads">Nothing downloading right now.</p>
-      } @else {
-        <div class="cards">
-          @for (entry of d.handoffs; track entry.id) {
-            <article class="card" [attr.data-stage]="entry.stage" data-testid="handoff">
-              <div class="card-art" [class.empty]="!entry.scene?.imageUrl">
-                @if (entry.scene?.imageUrl; as image) {
-                  <img [src]="image" alt="" loading="lazy" />
-                }
-              </div>
-              <div class="card-body">
-                <div class="card-top">
-                  <p class="card-meta">
-                    @if (entry.scene?.studio; as studio) {
-                      <span>{{ studio }}</span>
-                    }
-                    @if (entry.source === 'sabnzbd-manual') {
-                      <span class="source-tag" data-testid="added-in-sab"
-                        >Added in {{ client }}</span
-                      >
-                    }
-                    @if (entry.requestedBy === 'find-missing') {
-                      <a
-                        class="source-tag"
-                        routerLink="/tools/find-missing"
-                        data-testid="from-find-missing"
-                        >Found by Find missing</a
-                      >
-                    }
-                  </p>
-                  <span class="pill" [attr.data-stage]="entry.stage">{{
-                    stageLabel(entry.stage)
-                  }}</span>
-                </div>
-                <h3 class="card-title">{{ entry.scene?.title ?? entry.releaseTitle }}</h3>
-                @if (entry.scene && entry.scene.title !== entry.releaseTitle) {
-                  <!-- The download's own name, for finding it in the client: one quiet
-                       line, in full once something went wrong. -->
-                  <p
-                    class="release"
-                    [class.release-full]="entry.stage === 'failed'"
-                    [attr.title]="entry.releaseTitle"
-                  >
-                    {{ entry.releaseTitle }}
-                  </p>
-                }
-                <app-stage-track [stages]="stages(entry)" [label]="entry.releaseTitle" />
-                @if (entry.stage === 'downloading' && entry.progress !== null) {
-                  <div class="progress">
-                    <div
-                      class="bar"
-                      role="progressbar"
-                      [attr.aria-valuenow]="entry.progress"
-                      aria-valuemin="0"
-                      aria-valuemax="100"
-                      [attr.aria-label]="entry.releaseTitle"
-                    >
-                      <span [style.width.%]="entry.progress"></span>
-                    </div>
-                    <span class="meta">{{ progressText(entry.progress, entry.timeLeft) }}</span>
-                  </div>
-                }
-                @if (entry.detail) {
-                  <p class="detail" [class.bad]="entry.stage === 'failed'">{{ entry.detail }}</p>
-                }
-              </div>
-              @if (entry.sceneId || entry.canRetry || entry.canIgnore) {
-                <div class="actions">
+        @if (shows('active')) {
+          <h3 class="sub">On its way</h3>
+          @if (d.handoffs.length === 0) {
+            <p class="line" data-testid="no-downloads">Nothing downloading right now.</p>
+          } @else {
+            <div class="app-media-list" [attr.data-view]="view()" data-testid="active-list">
+              @for (entry of d.handoffs; track entry.id) {
+                <article
+                  class="app-media-card"
+                  [class.is-open]="detailId() === entry.id"
+                  [attr.data-stage]="entry.stage"
+                  data-testid="handoff"
+                >
+                  <ng-container
+                    [ngTemplateOutlet]="handoffCard"
+                    [ngTemplateOutletContext]="{ $implicit: entry, client }"
+                  />
+                </article>
+              }
+            </div>
+          }
+        }
+
+        @if (shownFinished().length) {
+          <h3 class="sub">{{ section() === 'failed' ? 'Failed' : 'Finished' }}</h3>
+          <div class="app-media-list" [attr.data-view]="view()" data-testid="finished-list">
+            @for (entry of shownFinished(); track entry.id) {
+              <article
+                class="app-media-card"
+                [class.is-open]="detailId() === entry.id"
+                [attr.data-stage]="entry.stage"
+                [attr.data-state]="entry.stage === 'failed' ? 'FAILED' : null"
+                data-testid="recent-handoff"
+              >
+                <ng-container
+                  [ngTemplateOutlet]="handoffCard"
+                  [ngTemplateOutletContext]="{ $implicit: entry, client, finished: true }"
+                />
+                <div class="app-media-card__actions app-media-card__actions--always">
                   @if (entry.canRetry) {
                     <button
                       type="button"
                       class="btn small primary"
+                      data-testid="retry-handoff"
                       [disabled]="busy() === entry.id"
                       (click)="retryHandoff(entry)"
                     >
                       Try again
                     </button>
                   }
-                  @if (entry.sceneId) {
-                    <a
-                      class="btn small"
-                      [routerLink]="['/scene', entry.sceneId]"
-                      [queryParams]="{ returnTo: '/processing' }"
-                    >
-                      Scene details
-                    </a>
+                  @if (entry.stage === 'done') {
+                    <ng-container
+                      [ngTemplateOutlet]="findMatch"
+                      [ngTemplateOutletContext]="{
+                        $implicit: entry,
+                        name: entry.scene?.title ?? entry.releaseTitle,
+                      }"
+                    />
                   }
-                  @if (entry.canIgnore) {
+                  @if (entry.canClear) {
                     <button
                       type="button"
                       class="btn small quiet"
+                      data-testid="clear-handoff"
                       [disabled]="busy() === entry.id"
-                      (click)="ignore(entry)"
+                      [attr.aria-label]="'Clear ' + (entry.scene?.title ?? entry.releaseTitle)"
+                      (click)="clearHandoff(entry)"
                     >
-                      Stop watching
+                      Clear
                     </button>
                   }
                 </div>
-              }
-            </article>
-          }
-        </div>
-      }
-
-      @if (d.recentHandoffs.length) {
-        <h3 class="sub">Finished</h3>
-        <ul class="rows">
-          @for (entry of d.recentHandoffs; track entry.id) {
-            <li class="row" [attr.data-stage]="entry.stage" data-testid="recent-handoff">
-              <div class="row-art" [class.empty]="!entry.scene?.imageUrl">
-                @if (entry.scene?.imageUrl; as image) {
-                  <img [src]="image" alt="" loading="lazy" />
-                }
-              </div>
-              <div class="row-copy">
-                <p class="row-title app-break-anywhere">
-                  {{ entry.scene?.title ?? entry.releaseTitle }}
-                </p>
-                <p class="row-meta">
-                  @if (entry.source === 'sabnzbd-manual') {
-                    <span class="source-tag" data-testid="added-in-sab">Added in {{ client }}</span>
-                  }
-                  @if (entry.requestedBy === 'find-missing') {
-                    <a
-                      class="source-tag"
-                      routerLink="/tools/find-missing"
-                      data-testid="from-find-missing"
-                      >Found by Find missing</a
-                    >
-                  }
-                  {{ ago(entry.finishedAt ?? entry.updatedAt) }}
-                </p>
-                @if (entry.stage === 'done' && matchNote(entry.matchedBy); as note) {
-                  <p class="match-tag" [attr.data-tone]="note.tone" data-testid="matched-by">
-                    {{ note.label }}
-                  </p>
-                }
-                @if (entry.verdict === 'different') {
-                  <p class="detail bad" data-testid="wrong-scene">
-                    Not the scene it was grabbed for.
-                    @if (entry.actualTitle) {
-                      The catalog knows it as “{{ entry.actualTitle }}”.
-                    }
-                    The scene you wanted is still wanted.
-                  </p>
-                } @else if (entry.verdict === 'held') {
-                  <p class="detail bad" data-testid="held-download">
-                    May be the wrong scene, so it wasn’t linked: {{ entry.verdictDetail }}
-                  </p>
-                }
-                @if (entry.detail) {
-                  <p class="detail" [class.bad]="entry.stage === 'failed'">{{ entry.detail }}</p>
-                }
-              </div>
-              <div class="row-end">
-                <span class="pill" [attr.data-stage]="entry.stage">{{
-                  stageLabel(entry.stage)
-                }}</span>
-                @if (entry.stage === 'done') {
-                  <ng-container
-                    [ngTemplateOutlet]="findMatch"
-                    [ngTemplateOutletContext]="{
-                      $implicit: entry,
-                      name: entry.scene?.title ?? entry.releaseTitle,
-                    }"
-                  />
-                }
-                @if (entry.canRetry) {
-                  <button
-                    type="button"
-                    class="btn small primary"
-                    [disabled]="busy() === entry.id"
-                    (click)="retryHandoff(entry)"
-                  >
-                    Try again
-                  </button>
-                }
-                @if (entry.canClear) {
-                  <button
-                    type="button"
-                    class="btn small quiet"
-                    data-testid="clear-handoff"
-                    [disabled]="busy() === entry.id"
-                    [attr.aria-label]="'Clear ' + (entry.scene?.title ?? entry.releaseTitle)"
-                    (click)="clearHandoff(entry)"
-                  >
-                    Clear
-                  </button>
-                }
-              </div>
-            </li>
-          }
-        </ul>
-      }
-    </section>
+              </article>
+            }
+          </div>
+        } @else if (section() === 'finished' || section() === 'failed') {
+          <p class="line" data-testid="no-finished">
+            {{
+              section() === 'failed'
+                ? 'Nothing failed in the last few days.'
+                : 'Nothing finished in the last few days.'
+            }}
+          </p>
+        }
+      </section>
+    }
 
     <!-- Whisparr downloads waiting on you -->
     @if (whisparr(); as wh) {
-      @if (wh.items.length || wh.unreachable) {
+      @if ((wh.items.length || wh.unreachable) && shows('failed')) {
         <section
           class="block app-section-panel"
           data-tone="attention"
@@ -521,7 +417,7 @@
     }
 
     <!-- Drop-ins -->
-    @if (watch(); as w) {
+    @if (shows('dropins') ? watch() : null; as w) {
       <section
         class="block app-section-panel"
         [attr.data-tone]="w.state === 'problem' ? 'attention' : w.state === 'off' ? '' : 'pending'"
@@ -752,9 +648,213 @@
       <span>Downloads Whisparr starts are followed on <a routerLink="/wanted">Wanted</a>.</span>
     </p>
   }
+  @if (detailEntry(); as entry) {
+    @let client = data()?.handoff?.downloadClient ?? 'SABnzbd';
+    <app-sheet
+      open
+      placement="side"
+      testId="download-panel"
+      [title]="entry.scene?.title ?? entry.releaseTitle"
+      [subtitle]="entry.scene?.studio ?? null"
+      [artUrl]="entry.scene?.imageUrl ?? null"
+      [busy]="busy() === entry.id"
+      (closed)="closeDetails()"
+    >
+      <div class="panel">
+        @if (entry.scene?.imageUrl; as image) {
+          <div class="panel-hero"><img [src]="image" alt="" /></div>
+        }
+        <div class="panel-status" [attr.data-stage]="entry.stage">
+          <app-status-pill [tone]="stageTone(entry.stage)" [label]="pillLabel(entry)" />
+          @if (entry.detail) {
+            <p class="panel-detail">{{ entry.detail }}</p>
+          }
+          @if (entry.verdictDetail && (entry.verdict === 'different' || entry.verdict === 'held')) {
+            <p class="panel-detail">{{ entry.verdictDetail }}</p>
+          }
+        </div>
+
+        @if (entry.stage === 'downloading' && entry.progress !== null) {
+          <div class="panel-progress">
+            <div
+              class="panel-bar"
+              role="progressbar"
+              [attr.aria-valuenow]="entry.progress"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              [attr.aria-label]="entry.releaseTitle"
+            >
+              <span [style.width.%]="entry.progress"></span>
+            </div>
+            <span>{{ progressText(entry.progress, entry.timeLeft) }}</span>
+          </div>
+        }
+
+        <h3 class="panel-label">Progress</h3>
+        <app-stage-track
+          [stages]="stages(entry)"
+          [label]="entry.releaseTitle"
+          [testId]="'stage-track-' + entry.id"
+        />
+
+        <h3 class="panel-label">Release</h3>
+        <dl class="panel-facts">
+          <dt>Name</dt>
+          <dd class="app-break-anywhere" data-testid="panel-release">{{ entry.releaseTitle }}</dd>
+          <dt>Client</dt>
+          <dd>
+            {{ client }}{{ entry.source === 'sabnzbd-manual' ? ' · added there by hand' : '' }}
+          </dd>
+          @if (entry.requestedBy === 'find-missing') {
+            <dt>Found by</dt>
+            <dd><a routerLink="/tools/find-missing">Find missing</a></dd>
+          }
+          <dt>{{ entry.finishedAt ? 'Finished' : 'Started' }}</dt>
+          <dd>{{ ago(entry.finishedAt ?? entry.createdAt) }}</dd>
+          @if (entry.finalPath) {
+            <dt>File</dt>
+            <dd class="app-break-anywhere">{{ entry.finalPath }}</dd>
+          }
+        </dl>
+
+        <div class="panel-actions">
+          @if (entry.canRetry) {
+            <button
+              type="button"
+              class="btn primary"
+              data-testid="panel-retry"
+              [disabled]="busy() === entry.id"
+              (click)="retryHandoff(entry)"
+            >
+              Try again
+            </button>
+          }
+          @if (entry.canIgnore) {
+            <button
+              type="button"
+              class="btn quiet"
+              data-testid="panel-ignore"
+              [disabled]="busy() === entry.id"
+              (click)="ignore(entry)"
+            >
+              Stop watching
+            </button>
+          }
+          @if (entry.canClear) {
+            <button
+              type="button"
+              class="btn quiet"
+              data-testid="panel-clear"
+              [disabled]="busy() === entry.id"
+              (click)="clearHandoff(entry)"
+            >
+              Clear
+            </button>
+          }
+        </div>
+        <div class="panel-links">
+          @if (entry.sceneId) {
+            <a
+              [routerLink]="['/scene', entry.sceneId]"
+              [queryParams]="{ returnTo: '/processing' }"
+              data-testid="panel-scene-link"
+              >Scene page <i class="pi pi-arrow-right" aria-hidden="true"></i
+            ></a>
+          }
+          <a routerLink="/wanted">Wanted <i class="pi pi-arrow-right" aria-hidden="true"></i></a>
+        </div>
+      </div>
+    </app-sheet>
+  }
 </main>
 
 <!-- Brought in but not matched: match it by hand, or check the likely match. -->
+<!-- One download as a card: Grid, List or Compact, like Wanted's. -->
+<ng-template #handoffCard let-entry let-client="client" let-finished="finished">
+  <button
+    type="button"
+    class="app-media-card__open"
+    [attr.aria-label]="'Show details for ' + (entry.scene?.title ?? entry.releaseTitle)"
+    [attr.data-testid]="'open-' + entry.id"
+    (click)="openDetails(entry)"
+  ></button>
+  <div class="app-media-card__status">
+    <app-status-pill [tone]="stageTone(entry.stage)" [label]="pillLabel(entry)" />
+  </div>
+  <div class="app-media-card__art">
+    @if (entry.scene?.imageUrl; as image) {
+      <img [src]="image" alt="" loading="lazy" />
+    }
+    <app-status-pill
+      class="app-media-card__pill"
+      overlay
+      [tone]="stageTone(entry.stage)"
+      [label]="pillLabel(entry)"
+    />
+    @if (entry.stage === 'downloading' && entry.progress !== null) {
+      <div
+        class="app-media-card__bar"
+        role="progressbar"
+        [attr.aria-valuenow]="entry.progress"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        [attr.aria-label]="entry.releaseTitle"
+      >
+        <span [style.width.%]="entry.progress"></span>
+      </div>
+    }
+  </div>
+  <div class="app-media-card__body">
+    <h3 class="app-media-card__title card-title">{{ entry.scene?.title ?? entry.releaseTitle }}</h3>
+    <p class="app-media-card__meta card-tags">
+      @if (entry.scene?.studio; as studio) {
+        <span>{{ studio }}</span>
+      }
+      @if (entry.source === 'sabnzbd-manual') {
+        <span class="source-tag" data-testid="added-in-sab">Added in {{ client }}</span>
+      }
+      @if (entry.requestedBy === 'find-missing') {
+        <a class="source-tag" routerLink="/tools/find-missing" data-testid="from-find-missing"
+          >Found by Find missing</a
+        >
+      }
+      @if (finished) {
+        <span>{{ ago(entry.finishedAt ?? entry.updatedAt) }}</span>
+      }
+    </p>
+    @if (entry.stage === 'downloading' && entry.progress !== null) {
+      <p class="app-media-card__line meta">{{ progressText(entry.progress, entry.timeLeft) }}</p>
+    } @else if (entry.verdict === 'different') {
+      <p class="app-media-card__line" data-tone="failed" data-testid="wrong-scene">
+        Not the scene it was grabbed for.
+        @if (entry.actualTitle) {
+          The catalog knows it as “{{ entry.actualTitle }}”.
+        }
+        The scene you wanted is still wanted.
+      </p>
+    } @else if (entry.verdict === 'held') {
+      <p class="app-media-card__line" data-tone="failed" data-testid="held-download">
+        May be the wrong scene, so it wasn’t linked: {{ entry.verdictDetail }}
+      </p>
+    } @else if (entry.detail) {
+      <p
+        class="app-media-card__line detail"
+        [attr.data-tone]="entry.stage === 'failed' ? 'failed' : null"
+      >
+        {{ entry.detail }}
+      </p>
+    } @else if (finished && entry.stage === 'done' && matchNote(entry.matchedBy); as note) {
+      <p
+        class="app-media-card__line match-tag"
+        [attr.data-tone]="note.tone"
+        data-testid="matched-by"
+      >
+        {{ note.label }}
+      </p>
+    }
+  </div>
+</ng-template>
+
 <ng-template #findMatch let-entry let-name="name">
   @if (entry.matchedBy === 'none' && entry.stashSceneId) {
     <a

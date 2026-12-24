@@ -22,6 +22,15 @@ import {
 } from '../../shared/stage-track/stage-track';
 import { StageTrackComponent } from '../../shared/stage-track/stage-track.component';
 import { BrokenImages } from '../../shared/broken-images/broken-images';
+import { SheetComponent } from '../../shared/sheet/sheet.component';
+import { StatusChip, StatusChipsComponent } from '../../shared/status-chips/status-chips.component';
+import { StatusPillComponent, StatusTone } from '../../shared/status-pill/status-pill.component';
+import { ViewSwitchComponent } from '../../shared/view-switch/view-switch.component';
+import { ListView, readListView, saveListView } from '../../shared/view-switch/view-switch';
+import type { HandoffStage } from '../../core/api/download-handoff.service';
+
+/** What the chips show: everything, or one part of the page. */
+export type DownloadsSection = 'all' | 'review' | 'active' | 'failed' | 'finished' | 'dropins';
 
 /** How often the page refreshes while it's on screen. */
 const POLL_MS = 5_000;
@@ -40,7 +49,15 @@ const WATCH_LABELS: Record<DropInWatchStatus['state'], string> = {
  */
 @Component({
   selector: 'app-processing-page',
-  imports: [NgTemplateOutlet, RouterLink, StageTrackComponent],
+  imports: [
+    NgTemplateOutlet,
+    RouterLink,
+    StageTrackComponent,
+    SheetComponent,
+    StatusChipsComponent,
+    StatusPillComponent,
+    ViewSwitchComponent,
+  ],
   templateUrl: './processing-page.component.html',
   styleUrls: ['../tools/tools-shared.scss', './processing-page.component.scss'],
 })
@@ -96,6 +113,120 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
   });
 
   protected readonly watch = computed(() => this.data()?.dropIns.watch ?? null);
+
+  // ---------- chips: everything, or one part ----------
+
+  protected readonly section = signal<DownloadsSection>('all');
+
+  protected shows(part: Exclude<DownloadsSection, 'all'>): boolean {
+    const section = this.section();
+    return section === 'all' || section === part;
+  }
+
+  protected pickSection(section: DownloadsSection): void {
+    this.section.set(section);
+  }
+
+  private readonly failedFinished = computed(
+    () => this.data()?.recentHandoffs.filter((entry) => entry.stage === 'failed') ?? [],
+  );
+
+  /** The finished list under the picked chip: all of it, or failed or done ones. */
+  protected readonly shownFinished = computed(() => {
+    const recent = this.data()?.recentHandoffs ?? [];
+    switch (this.section()) {
+      case 'all':
+        return recent;
+      case 'failed':
+        return this.failedFinished();
+      case 'finished':
+        return recent.filter((entry) => entry.stage !== 'failed');
+      default:
+        return [];
+    }
+  });
+
+  protected readonly chips = computed<StatusChip[]>(() => {
+    const data = this.data();
+    const recent = data?.recentHandoffs ?? [];
+    const failed = this.failedFinished().length + (this.whisparr()?.items.length ?? 0);
+    const dropIns =
+      (data?.dropIns.active.length ?? 0) +
+      (data?.dropIns.watch.settling.length ?? 0) +
+      this.failedDropIns().length;
+    const review = this.toReview().length;
+    const active = data?.handoffs.length ?? 0;
+    return [
+      { id: 'all', label: 'All', count: review + active + recent.length },
+      { id: 'review', label: 'Needs a look', count: review, tone: 'import-pending' },
+      { id: 'active', label: 'Active', count: active, tone: 'downloading' },
+      { id: 'failed', label: 'Failed', count: failed, tone: 'failed' },
+      {
+        id: 'finished',
+        label: 'Finished',
+        count: recent.length - this.failedFinished().length,
+        tone: 'available',
+      },
+      { id: 'dropins', label: 'Drop-in folder', count: dropIns, tone: 'unmonitored' },
+    ];
+  });
+
+  // ---------- Grid, List or Compact ----------
+
+  protected readonly view = signal<ListView>(readListView('downloads'));
+
+  protected setView(view: ListView): void {
+    this.view.set(view);
+    saveListView('downloads', view);
+  }
+
+  // ---------- the side panel ----------
+
+  protected readonly detailId = signal<string | null>(null);
+  /** The download whose panel is open, from the latest refresh. */
+  protected readonly detailEntry = computed(() => {
+    const id = this.detailId();
+    const data = this.data();
+    if (!id || !data) {
+      return null;
+    }
+    return [...data.handoffs, ...data.recentHandoffs].find((entry) => entry.id === id) ?? null;
+  });
+
+  protected openDetails(entry: ProcessingHandoff): void {
+    this.detailId.set(entry.id);
+  }
+
+  protected closeDetails(): void {
+    this.detailId.set(null);
+  }
+
+  /** The same colours as Wanted's: where in the four steps it is. */
+  protected stageTone(stage: HandoffStage): StatusTone {
+    switch (stage) {
+      case 'queued':
+        return 'requested';
+      case 'downloading':
+      case 'unpacking':
+        return 'downloading';
+      case 'moving':
+      case 'linking':
+        return 'import-pending';
+      case 'done':
+        return 'available';
+      case 'failed':
+        return 'failed';
+      default:
+        return 'not-requested';
+    }
+  }
+
+  /** "Downloading 42%", or the stage's name. */
+  protected pillLabel(entry: ProcessingHandoff): string {
+    return entry.stage === 'downloading' && entry.progress !== null
+      ? `Downloading ${percentText(entry.progress)}%`
+      : stageLabel(entry.stage);
+  }
   /** "47% · 8 min left", in the same words as Requests. */
   protected progressText(progress: number | null, timeLeft: string | null): string {
     const parts: string[] = [];

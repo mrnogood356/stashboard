@@ -95,6 +95,24 @@ function processing(overrides: Partial<Processing> = {}): Processing {
   };
 }
 
+/** The side panel moves itself to the end of the page while it's open. */
+async function openPanel(
+  fixture: { detectChanges(): void; whenStable(): Promise<unknown> },
+  id: string,
+): Promise<HTMLElement> {
+  (document.querySelector(`[data-testid="open-${id}"]`) as HTMLButtonElement).click();
+  fixture.detectChanges();
+  await fixture.whenStable();
+  fixture.detectChanges();
+  return document.querySelector('[data-testid="download-panel"]') as HTMLElement;
+}
+
+function steps(panel: Element | null, id: string): (string | null)[] {
+  return [...(panel?.querySelectorAll(`[data-testid="stage-track-${id}"] li`) ?? [])].map((step) =>
+    step.getAttribute('data-state'),
+  );
+}
+
 function text(element: Element | null | undefined): string {
   return element?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
 }
@@ -543,22 +561,24 @@ describe('ProcessingPageComponent', () => {
 
     const item = root.querySelector('[data-testid="handoff"]');
     expect(text(item?.querySelector('.card-title'))).toBe('Jane.Doe.Beach.Day.1080p');
-    expect(text(item?.querySelector('.pill'))).toBe('Downloading');
+    expect(text(item?.querySelector('.app-media-card__pill'))).toBe('Downloading 42%');
     expect(item?.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('42');
     expect(text(item?.querySelector('.meta'))).toBe('42% · 5 min left');
-    // The same four steps as Wanted: one done, Downloading current.
-    const steps = [...(item?.querySelectorAll('.stage-track li') ?? [])].map((step) =>
-      step.getAttribute('data-state'),
-    );
-    expect(steps).toEqual(['done', 'current', 'todo', 'todo']);
 
     const failed = root.querySelector('[data-testid="recent-handoff"]');
     expect(text(failed)).toContain('Out of retention');
-    (failed?.querySelector('button') as HTMLButtonElement).click();
+    (failed?.querySelector('[data-testid="retry-handoff"]') as HTMLButtonElement).click();
     fixture.detectChanges();
     expect(api.retryHandoff).toHaveBeenCalledWith('h2');
 
-    (item?.querySelector('button') as HTMLButtonElement).click();
+    // Its panel: the same four steps as Wanted (one done, Downloading
+    // current), the download's own name, and Stop watching.
+    const panel = await openPanel(fixture, 'h1');
+    expect(steps(panel, 'h1')).toEqual(['done', 'current', 'todo', 'todo']);
+    expect(text(panel.querySelector('[data-testid="panel-release"]'))).toBe(
+      'Jane.Doe.Beach.Day.1080p',
+    );
+    (panel.querySelector('[data-testid="panel-ignore"]') as HTMLButtonElement).click();
     expect(api.ignore).toHaveBeenCalledWith('h1');
   });
 
@@ -646,19 +666,22 @@ describe('ProcessingPageComponent', () => {
     const [manual, sent] = [...root.querySelectorAll('[data-testid="handoff"]')];
     expect(text(manual.querySelector('[data-testid="added-in-sab"]'))).toBe('Added in SABnzbd');
     expect(sent.querySelector('[data-testid="added-in-sab"]')).toBeNull();
-    const steps = [...manual.querySelectorAll('.stage-track li')].map((step) =>
-      step.getAttribute('data-state'),
-    );
-    // Waiting for Stash: the third of the same four steps as Wanted.
-    expect(steps).toEqual(['done', 'done', 'current', 'todo']);
     expect(manual.querySelector('[role="progressbar"]')).toBeNull();
     expect(text(manual)).toContain('identify it');
 
     const failed = root.querySelector('[data-testid="recent-handoff"]');
     expect(text(failed?.querySelector('[data-testid="added-in-sab"]'))).toBe('Added in SABnzbd');
-    (failed?.querySelector('button') as HTMLButtonElement).click();
+    (failed?.querySelector('[data-testid="retry-handoff"]') as HTMLButtonElement).click();
     fixture.detectChanges();
     expect(api.retryHandoff).toHaveBeenCalledWith('m2');
+
+    // Waiting for Stash: the third of the same four steps as Wanted.
+    expect(steps(await openPanel(fixture, 'm1'), 'm1')).toEqual([
+      'done',
+      'done',
+      'current',
+      'todo',
+    ]);
   });
 
   it('says why the drop-in folder isn’t watched, with both paths and a link to settings', async () => {
@@ -854,12 +877,62 @@ describe('processing format', () => {
     );
 
     for (const row of [
-      root.querySelector('[data-testid="added-in-sab"]')?.closest('li'),
+      root.querySelector('[data-testid="added-in-sab"]')?.closest('[data-testid="recent-handoff"]'),
       root.querySelector('[data-testid="drop-in-done"]'),
     ]) {
       expect(text(row)).toContain('3 d ago');
       expect(text(row)).not.toContain('5 min ago');
     }
+  });
+
+  it('shows one part of the page at a time from the chips, with their counts', async () => {
+    const { root, fixture } = await render(
+      processing({
+        handoffs: [handoff()],
+        recentHandoffs: [
+          handoff({ id: 'f1', stage: 'failed', status: 'failed', canRetry: true }),
+          handoff({ id: 'd1', stage: 'done', status: 'imported' }),
+        ],
+      }),
+    );
+    const chip = (id: string) =>
+      root.querySelector(`[data-testid="downloads-chip-${id}"]`) as HTMLButtonElement;
+    const count = (id: string) => text(chip(id)?.querySelector('.count'));
+    expect([count('all'), count('active'), count('failed'), count('finished')]).toEqual([
+      '3',
+      '1',
+      '1',
+      '1',
+    ]);
+
+    chip('failed').click();
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="handoff"]')).toBeNull();
+    expect(
+      [...root.querySelectorAll('[data-testid="recent-handoff"]')].map((row) =>
+        row.getAttribute('data-stage'),
+      ),
+    ).toEqual(['failed']);
+    expect(root.querySelector('[data-testid="watch-card"]')).toBeNull();
+
+    chip('dropins').click();
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="watch-card"]')).not.toBeNull();
+    expect(root.querySelector('#processing-downloads')).toBeNull();
+  });
+
+  it('shows the downloads as Grid, List or Compact, and remembers the pick', async () => {
+    localStorage.removeItem('stashboard.listView.downloads');
+    const { root, fixture } = await render(processing({ handoffs: [handoff()] }));
+    const list = () => root.querySelector('[data-testid="active-list"]');
+    expect(list()?.getAttribute('data-view')).toBe('grid');
+
+    (root.querySelector('[data-testid="view-list"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    expect(list()?.getAttribute('data-view')).toBe('list');
+    expect(localStorage.getItem('stashboard.listView.downloads')).toBe('list');
+    localStorage.removeItem('stashboard.listView.downloads');
   });
 
   it('says how long ago or until', () => {

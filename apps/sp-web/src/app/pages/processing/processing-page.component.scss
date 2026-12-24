@@ -933,3 +933,174 @@ button.review-file {
     padding-block: 0.45rem;
   }
 }
+
+/* ---------- chips, view and the cards (shared .app-media-* styles) ---------- */
+
+.downloads-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.downloads-block {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.downloads-block-head {
+  display: grid;
+  gap: 0.2rem;
+
+  h2 {
+    margin: 0;
+  }
+
+  p {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 0.9rem;
+  }
+}
+
+.downloads-block .sub {
+  margin: 0.4rem 0 0;
+  font-size: 0.95rem;
+}
+
+/* Links on a card sit above the button that opens its panel. */
+.card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+  white-space: normal;
+
+  a {
+    position: relative;
+    z-index: 2;
+  }
+}
+
+.app-media-card .source-tag {
+  font-size: 0.72rem;
+}
+
+/* ---------- the side panel (the same as Wanted's) ---------- */
+
+.panel {
+  display: grid;
+  gap: 0.9rem;
+  padding: 0.25rem 1rem 1.25rem;
+}
+
+.panel-hero {
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+
+  img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+}
+
+.panel-status {
+  display: grid;
+  justify-items: start;
+  gap: 0.45rem;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+
+  &[data-stage='failed'] {
+    border-color: color-mix(in srgb, var(--badge-failed-text) 40%, transparent);
+    background: color-mix(in srgb, var(--badge-failed-text) 10%, var(--surface-1));
+  }
+}
+
+.panel-detail {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.panel-progress {
+  display: grid;
+  gap: 0.3rem;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.panel-bar {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-2);
+
+  span {
+    display: block;
+    height: 100%;
+    background: var(--badge-downloading-text);
+  }
+}
+
+.panel-label {
+  margin: 0 0 -0.4rem;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.panel-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.35rem 0.9rem;
+  margin: 0;
+  font-size: 0.86rem;
+
+  dt {
+    color: var(--text-muted);
+  }
+
+  dd {
+    margin: 0;
+    color: var(--text-secondary);
+  }
+}
+
+.panel-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  gap: 0.5rem;
+
+  .btn {
+    justify-content: center;
+  }
+}
+
+.panel-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.1rem;
+  font-size: 0.88rem;
+
+  a {
+    display: inline-flex;
+    gap: 0.35rem;
+    align-items: center;
+    color: var(--accent-text);
+    text-decoration: none;
+  }
+
+  i {
+    font-size: 0.75rem;
+  }
+}
