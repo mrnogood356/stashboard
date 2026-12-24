@@ -17,6 +17,7 @@ import {
   unknownEnvLogLevels,
 } from './logging/log-levels';
 import { appLogger } from './logging/stashboard-logger';
+import { logUnhandledRejections } from './logging/unhandled-rejections';
 
 async function bootstrap() {
   // LOG_LEVEL, LOG_FORMAT and LOG_FILE; a level saved in Settings → Logs
@@ -79,6 +80,8 @@ async function bootstrap() {
   // already closed (see http-keep-alive.ts).
   keepIdleConnectionsOpen(app.getHttpServer());
   await app.listen(port, host);
+  // From here on, a background failure is logged rather than stopping the server.
+  logUnhandledRejections();
   // Says in the logs when the server stops answering, with what it was doing.
   new StallWatchdog().start();
   // Who holds connections open, so a pile-up that stops new ones shows.
