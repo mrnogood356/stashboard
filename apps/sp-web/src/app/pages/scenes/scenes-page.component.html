@@ -26,6 +26,7 @@
       />
     </div>
     <div class="page-head-compact__actions">
+      <app-view-switch [view]="view()" (viewChange)="setView($event)" />
       <app-catalog-provider-switch />
     </div>
   </header>
@@ -156,7 +157,6 @@
         Clear all
       </button>
     }
-    <app-view-switch class="filter-bar-end" [view]="view()" (viewChange)="setView($event)" />
   </div>
 
   @if (unknownTags().length && !loading()) {
