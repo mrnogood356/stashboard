@@ -119,6 +119,18 @@ describe('AutomationService', () => {
     await expect(service.verifyToken(token)).resolves.toBe(true);
   });
 
+  it('logs and stops, without rejecting, when its settings can’t be read', async () => {
+    // Webhooks and Run now start a run without waiting for it: a rejection
+    // there would be unhandled and stop the server.
+    prisma.libraryAutomationSettings.findUnique.mockRejectedValueOnce(
+      new Error('database went away'),
+    );
+
+    await expect(service.run('webhook')).resolves.toBeUndefined();
+    expect(service.isRunning()).toBe(false);
+    expect(stash.startLibraryTask).not.toHaveBeenCalled();
+  });
+
   it('scans, identifies and generates previews for the new scenes, then refreshes Stashboard', async () => {
     await service.run('manual', ['stashdb-1']);
 

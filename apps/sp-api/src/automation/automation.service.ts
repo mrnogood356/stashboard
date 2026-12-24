@@ -435,10 +435,18 @@ export class AutomationService
     }
     // Claimed before the first await, so two triggers at once can't both start a run.
     this.running = true;
+    // Never rejects: webhooks, Run now and reruns start it without waiting,
+    // and an unhandled rejection would stop the whole server.
     const settings = await this.getSettings().catch((error: unknown) => {
       this.running = false;
-      throw error;
+      this.logger.error(
+        `Library automation (${reason}) couldn't read its settings: ${messageOf(error)}`,
+      );
+      return null;
     });
+    if (!settings) {
+      return;
+    }
     if (!settings.scanOnImport && reason !== 'manual') {
       this.running = false;
       // A Run now that came in meanwhile still runs.
