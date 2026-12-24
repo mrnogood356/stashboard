@@ -85,7 +85,7 @@ export class HomeService {
 }
 
 /** YYYY-MM-DD for the day it is here. */
-export function localDay(date: Date): string {
+export function localDay(date = new Date()): string {
   const pad = (value: number) => String(value).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }

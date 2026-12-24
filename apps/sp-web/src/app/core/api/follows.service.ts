@@ -2,6 +2,10 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { SceneExplorerItem } from './discover.types';
+import { localDay } from './home.service';
+
+/** Today as YYYY-MM-DD where you are (the catalog's dates are plain days). */
+export { localDay };
 
 export type FollowKind = 'PERFORMER' | 'STUDIO';
 export type FollowedSceneState = 'NEW' | 'REQUESTED' | 'DISMISSED' | 'FAILED';
@@ -124,16 +128,6 @@ export const SINCE_OPTIONS = [
   { days: 90, label: '90 days ago' },
   { days: 365, label: 'A year ago' },
 ] as const;
-
-/**
- * Today as YYYY-MM-DD where you are. The catalog's dates are plain days, so
- * "today" is your day: by UTC, an evening in the Americas is already tomorrow,
- * and a follow started then would skip the scenes out today.
- */
-export function localDay(now = new Date()): string {
-  const pad = (value: number) => String(value).padStart(2, '0');
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-}
 
 /** YYYY-MM-DD, `days` before your today. */
 export function sinceDaysAgo(days: number, now = new Date()): string {
