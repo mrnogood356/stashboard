@@ -129,6 +129,24 @@ export class RequestsService {
       whisparrConfig,
     );
     if (existingMovie) {
+      // Whisparr has it but may not be looking for it (a studio or
+      // performer it follows adds scenes unmonitored): asking for it here
+      // is asking Whisparr to look, as the request says.
+      const started: string[] = [];
+      if (!existingMovie.hasFile) {
+        if (dto.monitored && existingMovie.monitored === false) {
+          await this.whisparrAdapter.monitorMovies(whisparrConfig, [
+            existingMovie.movieId,
+          ]);
+          started.push('now monitored');
+        }
+        if (dto.searchForMovie && (dto.monitored || existingMovie.monitored)) {
+          await this.whisparrAdapter.searchMovies(whisparrConfig, [
+            existingMovie.movieId,
+          ]);
+          started.push('searching');
+        }
+      }
       const request = await this.upsertLocalRequestRow(normalizedStashId);
       await this.indexingService.seedRequestedScene({
         stashId: normalizedStashId,
@@ -151,11 +169,19 @@ export class RequestsService {
         'request-existing-movie',
       );
       this.logger.log(
-        `Requested “${title}” (${normalizedStashId}); already in Whisparr (movie ${existingMovie.movieId}).`,
+        `Requested “${title}” (${normalizedStashId}); already in Whisparr (movie ${existingMovie.movieId}${started.length > 0 ? `, ${started.join(', ')}` : ''}).`,
       );
       await this.activity?.record({
         kind: 'request',
         title: `Requested “${title}” (already in Whisparr)`,
+        detail:
+          started.length === 2
+            ? 'Whisparr monitors it now, and is searching for it.'
+            : started[0] === 'now monitored'
+              ? 'Whisparr monitors it now.'
+              : started[0] === 'searching'
+                ? 'Whisparr is searching for it.'
+                : null,
       });
       return {
         accepted: true,

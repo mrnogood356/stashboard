@@ -30,6 +30,8 @@ describe('RequestsService', () => {
   const seedRequestedSceneMock = jest.fn();
   const requestImmediateRefreshMock = jest.fn();
   const searchReleasesMock = jest.fn();
+  const monitorMoviesMock = jest.fn();
+  const searchMoviesMock = jest.fn();
   const findSceneIndexMock = jest.fn();
 
   const indexingService = {
@@ -52,6 +54,8 @@ describe('RequestsService', () => {
     getTags: getTagsMock,
     createMovie: createMovieMock,
     searchReleases: searchReleasesMock,
+    monitorMovies: monitorMoviesMock,
+    searchMovies: searchMoviesMock,
   } as unknown as WhisparrAdapter;
 
   const stashdbAdapter = {
@@ -397,6 +401,44 @@ describe('RequestsService', () => {
       stashId: 'scene-1',
       whisparrMovieId: 999,
     });
+    // Monitored already, and asked to search: Whisparr searches.
+    expect(monitorMoviesMock).not.toHaveBeenCalled();
+    expect(searchMoviesMock).toHaveBeenCalledWith(expect.anything(), [999]);
+  });
+
+  it('has Whisparr monitor and search a scene it has but isn’t looking for', async () => {
+    findMovieByStashIdMock.mockResolvedValue({
+      movieId: 999,
+      stashId: 'scene-1',
+      hasFile: false,
+      monitored: false,
+    });
+    const request = {
+      monitored: true,
+      rootFolderPath: '/media/b',
+      searchForMovie: true,
+      qualityProfileId: 10,
+      tags: [],
+    };
+
+    await service.submitSceneRequest('scene-1', request);
+
+    expect(monitorMoviesMock).toHaveBeenCalledWith(expect.anything(), [999]);
+    expect(searchMoviesMock).toHaveBeenCalledWith(expect.anything(), [999]);
+    expect(createMovieMock).not.toHaveBeenCalled();
+
+    // Already downloaded: nothing to look for.
+    monitorMoviesMock.mockClear();
+    searchMoviesMock.mockClear();
+    findMovieByStashIdMock.mockResolvedValue({
+      movieId: 999,
+      stashId: 'scene-1',
+      hasFile: true,
+      monitored: false,
+    });
+    await service.submitSceneRequest('scene-1', request);
+    expect(monitorMoviesMock).not.toHaveBeenCalled();
+    expect(searchMoviesMock).not.toHaveBeenCalled();
   });
 
   it('throws for missing scene metadata required for provider payload', async () => {
