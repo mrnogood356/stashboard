@@ -205,4 +205,42 @@ describe('Home rows: backing up and restoring (Postgres)', () => {
       file.rows.length + 600,
     );
   }, 60_000);
+
+  it('restores a row with an empty title, as an older Home could save one', async () => {
+    const service = fresh();
+    const file = await service.exportForBackup();
+    const blank = {
+      key: null,
+      source: 'STASHDB' as const,
+      title: '',
+      enabled: true,
+      config: { sort: 'DATE', direction: 'DESC', limit: 12 },
+    };
+
+    expect(service.checkBackup({ rows: [...file.rows, blank] })).toBeNull();
+    await fresh().restoreFromBackup({ rows: [...file.rows, blank] });
+    expect(await prisma.homeRail.count({ where: { kind: 'CUSTOM' } })).toBe(1);
+  });
+
+  it('runs two restores at once one after the other, without doubling your rows', async () => {
+    const service = fresh();
+    const file = await service.exportForBackup();
+    const rows = [
+      ...file.rows,
+      ...['One', 'Two', 'Three'].map((title) => ({
+        key: null,
+        source: 'STASHDB' as const,
+        title,
+        enabled: true,
+        config: { sort: 'DATE', direction: 'DESC', limit: 12 },
+      })),
+    ];
+    await fresh().restoreFromBackup({ rows });
+
+    await Promise.all(
+      Array.from({ length: 4 }, () => fresh().restoreFromBackup({ rows })),
+    );
+
+    expect(await prisma.homeRail.count({ where: { kind: 'CUSTOM' } })).toBe(3);
+  }, 60_000);
 });

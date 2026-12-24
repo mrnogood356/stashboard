@@ -3,7 +3,6 @@ import {
   IsArray,
   IsBoolean,
   IsIn,
-  IsNotEmpty,
   IsObject,
   IsOptional,
   IsString,
@@ -26,9 +25,9 @@ export class HomeRowBackupItemDto {
   @IsIn([HomeRailSource.STASH, HomeRailSource.STASHDB])
   source!: HomeRailSource;
 
-  // No length limit: Home keeps a name of any length, so its backup must too.
+  // No length limit, and empty allowed: Home has kept names of any length,
+  // and an empty one from before titles were trimmed first, so its backup must too.
   @IsString()
-  @IsNotEmpty()
   title!: string;
 
   @IsOptional()

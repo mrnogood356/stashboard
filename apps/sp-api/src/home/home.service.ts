@@ -186,6 +186,9 @@ const QUICK_PICK_SECONDS = 20 * 60;
 /** How far ahead Coming Soon looks. */
 const COMING_SOON_DAYS = 60;
 
+/** The lock a Home rows restore holds (any fixed number; unique to it). */
+const HOME_RESTORE_LOCK = 8_224_001;
+
 /** How long a Home rows restore may take to write. */
 const RESTORE_TRANSACTION_TIMEOUT_MS = 120_000;
 
@@ -650,6 +653,9 @@ export class HomeService {
 
     await this.prisma.$transaction(
       async (tx) => {
+        // One restore at a time: a second waits here, then sees the first's
+        // rows and replaces them, instead of adding its own beside them.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${HOME_RESTORE_LOCK})`;
         // Yours, and ready-made rows the backup doesn't have, go; its own
         // come back below.
         await tx.homeRail.deleteMany({
