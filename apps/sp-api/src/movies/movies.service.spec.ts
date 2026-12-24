@@ -218,8 +218,20 @@ describe('MoviesService', () => {
       ]),
     );
 
+    const record = jest.fn();
+    (service as unknown as { activity: { record: jest.Mock } }).activity = {
+      record,
+    };
+
     const result = await service.submitRequest(MOVIE_ID, request);
 
+    // Said in Activity, as for a new one.
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'request',
+        detail: 'Whisparr monitors it now, and is searching for it.',
+      }),
+    );
     expect(whisparr.createMovie).not.toHaveBeenCalled();
     expect(whisparr.monitorMovies).toHaveBeenCalledWith(whisparrConfig, [41]);
     expect(whisparr.searchMovies).toHaveBeenCalledWith(whisparrConfig, [41]);

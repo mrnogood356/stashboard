@@ -427,6 +427,22 @@ describe('RequestsService', () => {
     expect(searchMoviesMock).toHaveBeenCalledWith(expect.anything(), [999]);
     expect(createMovieMock).not.toHaveBeenCalled();
 
+    // Monitored already, the request leaving monitoring as it is: a search.
+    monitorMoviesMock.mockClear();
+    searchMoviesMock.mockClear();
+    findMovieByStashIdMock.mockResolvedValue({
+      movieId: 999,
+      stashId: 'scene-1',
+      hasFile: false,
+      monitored: true,
+    });
+    await service.submitSceneRequest('scene-1', {
+      ...request,
+      monitored: false,
+    });
+    expect(monitorMoviesMock).not.toHaveBeenCalled();
+    expect(searchMoviesMock).toHaveBeenCalledWith(expect.anything(), [999]);
+
     // Already downloaded: nothing to look for.
     monitorMoviesMock.mockClear();
     searchMoviesMock.mockClear();

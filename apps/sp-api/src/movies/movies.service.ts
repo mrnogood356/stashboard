@@ -140,6 +140,18 @@ export class MoviesService {
       this.logger.log(
         `Requested movie “${movie.title}” (${tpdbId}); already in Whisparr (movie ${existing.movieId}${started.length > 0 ? `, ${started.join(', ')}` : ''}).`,
       );
+      if (started.length > 0) {
+        await this.activity?.record({
+          kind: 'request',
+          title: `Requested movie “${movie.title}” (already in Whisparr)`,
+          detail:
+            started.length === 2
+              ? 'Whisparr monitors it now, and is searching for it.'
+              : started[0] === 'now monitored'
+                ? 'Whisparr monitors it now.'
+                : 'Whisparr is searching for it.',
+        });
+      }
       return {
         accepted: true,
         alreadyExists: true,
