@@ -54,7 +54,7 @@
       <app-filter-chip label="Sort" [value]="sortValue()" neutral testId="performers-sort">
         <ng-template appFilterPanel>
           <app-filter-options
-            [options]="sortChoices"
+            [options]="sortChoices()"
             [selected]="sortPicked()"
             [clearable]="false"
             testId="performers-sort-option"

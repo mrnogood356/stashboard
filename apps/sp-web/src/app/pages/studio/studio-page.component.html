@@ -275,7 +275,7 @@
         <app-filter-chip label="Sort" [value]="sortValue()" neutral testId="studio-sort">
           <ng-template appFilterPanel>
             <app-filter-options
-              [options]="sortOptions"
+              [options]="sortOptions()"
               [selected]="sortPicked()"
               [clearable]="false"
               (changed)="onSortPicked($event)"
