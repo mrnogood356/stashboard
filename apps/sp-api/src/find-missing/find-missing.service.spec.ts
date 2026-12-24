@@ -499,6 +499,98 @@ describe('FindMissingService', () => {
     expect(downloads.searchReleases).not.toHaveBeenCalled();
   });
 
+  it('searches one scene now from Wanted, not waiting for its turn', async () => {
+    const { service, prisma, downloads, attempts } = setup({
+      wants: [{ provider: 'FANSDB', sceneId: 'f1', title: 'Fans Scene' }],
+    });
+    // The schedule just searched: its next slot isn't due yet.
+    await service.tick(false);
+    downloads.searchReleases.mockClear();
+
+    const status = await service.searchScene('f1');
+
+    expect(downloads.searchReleases).toHaveBeenCalledTimes(1);
+    expect(downloads.searchReleases).toHaveBeenCalledWith('f1', 'FANSDB');
+    expect(attempts.get('f1')).toMatchObject({ outcome: 'found' });
+    expect(status.notice ?? null).toBeNull();
+
+    // One with a download on its way isn't searched again.
+    // Only the "on its way" question (scene ids alone) answers with it.
+    prisma.downloadHandoff.findMany.mockImplementation(
+      (args?: { select?: Record<string, boolean> }) =>
+        Promise.resolve(
+          args?.select && Object.keys(args.select).join() === 'sceneId'
+            ? [{ sceneId: 'f1' }]
+            : [],
+        ),
+    );
+    downloads.searchReleases.mockClear();
+    await expect(service.searchScene('f1')).resolves.toMatchObject({
+      notice: 'A download for it is already on its way.',
+    });
+    expect(downloads.searchReleases).not.toHaveBeenCalled();
+
+    await expect(service.searchScene('nope')).rejects.toThrow(
+      'isn’t on Wanted',
+    );
+  });
+
+  it('searches every scene from one catalog in turn, and only that catalog', async () => {
+    const { service, prisma, downloads } = setup({
+      wants: [
+        { provider: 'FANSDB', sceneId: 'f1', title: 'Fans One' },
+        { provider: 'THEPORNDB', sceneId: 't1', title: 'Porn DB One' },
+        { provider: 'FANSDB', sceneId: 'f2', title: 'Fans Two' },
+      ],
+    });
+    prisma.sceneIndex.findMany.mockResolvedValue([]);
+
+    const status = await service.searchCatalog('fansdb');
+    expect(status.notice).toBe('Searching 2 scenes, one after another.');
+    // The searches carry on after it answers; it says it's busy meanwhile.
+    for (let turn = 0; turn < 20; turn++) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+
+    expect(downloads.searchReleases.mock.calls).toEqual([
+      ['f1', 'FANSDB'],
+      ['f2', 'FANSDB'],
+    ]);
+    // Done: the schedule (or another Search) can run again.
+    await expect(service.tick(true)).resolves.not.toBe(
+      'Already searching; give it a moment.',
+    );
+    await expect(service.searchCatalog('JAVSTASH')).resolves.toMatchObject({
+      notice: 'Nothing from that catalog is waiting to be searched.',
+    });
+  });
+
+  it('won’t search now while enough of its downloads are on their way', async () => {
+    const { service, downloads } = setup({
+      openHandoffs: 2,
+      wants: [{ provider: 'FANSDB', sceneId: 'f1', title: 'Fans Scene' }],
+      attempts: [
+        {
+          sceneId: 'x',
+          title: 'X',
+          outcome: 'grabbed',
+          handoffId: 'h9',
+          misses: 0,
+          skippedTitles: [],
+          retryAfter: new Date(NOW + DAY),
+          searchedAt: new Date(NOW),
+        },
+      ],
+    });
+    await expect(service.searchScene('f1')).resolves.toMatchObject({
+      notice: expect.stringContaining('still on their way'),
+    });
+    await expect(service.searchCatalog('FANSDB')).resolves.toMatchObject({
+      notice: expect.stringContaining('still on their way'),
+    });
+    expect(downloads.searchReleases).not.toHaveBeenCalled();
+  });
+
   it('skips a scene that already has a download on its way', async () => {
     const { service, prisma, downloads } = setup();
     prisma.downloadHandoff.findMany.mockResolvedValue([{ sceneId: 's1' }]);

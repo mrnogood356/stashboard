@@ -1,3 +1,4 @@
+import { FindMissingApiService, type FindMissing } from '../../core/api/find-missing.service';
 import { SuggestionsApiService } from '../../core/api/suggestions.service';
 import { CatalogWantsComponent } from './catalog-wants/catalog-wants.component';
 import { CatalogWantsApiService, type CatalogWant } from '../../core/api/catalog-wants.service';
@@ -199,6 +200,12 @@ describe('AcquisitionPageComponent', () => {
       ),
       remove: vi.fn(() => of(undefined)),
     };
+    const findMissingApi = {
+      searchScene: vi.fn(() => of({ notice: null } as unknown as FindMissing)),
+      searchCatalog: vi.fn(() =>
+        of({ notice: 'Searching 2 scenes, one after another.' } as unknown as FindMissing),
+      ),
+    };
     const downloadsApi = {
       processing: vi.fn(() =>
         of({
@@ -362,6 +369,7 @@ describe('AcquisitionPageComponent', () => {
         { provide: TimelineApiService, useValue: timelineApi },
         { provide: DownloadHandoffApiService, useValue: downloadsApi },
         { provide: CatalogWantsApiService, useValue: catalogWantsApi },
+        { provide: FindMissingApiService, useValue: findMissingApi },
         { provide: CatalogBrowseService, useValue: catalogBrowseStub },
         {
           provide: AcquisitionService,
@@ -406,6 +414,7 @@ describe('AcquisitionPageComponent', () => {
       notifications,
       timelineApi,
       catalogWantsApi,
+      findMissingApi,
     };
   }
 
@@ -1210,7 +1219,13 @@ describe('AcquisitionPageComponent', () => {
       'Porn DB Scene',
     ]);
     expect(rows[0].querySelector('.title')?.getAttribute('href')).toBe('/scene/f1?provider=FANSDB');
-    expect(rows[0].textContent).toContain('FansDB');
+    // Grouped by catalog, each under its name.
+    expect(root.querySelector('[data-testid="catalog-group-FANSDB"] h4')?.textContent).toContain(
+      'FansDB',
+    );
+    expect(root.querySelector('[data-testid="catalog-group-THEPORNDB"]')?.contains(rows[1])).toBe(
+      true,
+    );
     expect(rows[0].textContent).toContain('Downloading');
     expect(rows[1].textContent).toContain('Waiting to be searched');
 
@@ -1219,6 +1234,58 @@ describe('AcquisitionPageComponent', () => {
 
     expect(catalogWantsApi.remove).toHaveBeenCalledWith('THEPORNDB', 't1');
     expect(root.querySelectorAll('[data-testid="catalog-want-row"]')).toHaveLength(1);
+  });
+
+  it('searches one scene, or a whole catalog, right from its group', async () => {
+    const want = (
+      provider: string,
+      label: string,
+      sceneId: string,
+      state: CatalogWant['state'],
+    ): CatalogWant => ({
+      provider: provider as CatalogWant['provider'],
+      providerLabel: label,
+      sceneId,
+      title: `Scene ${sceneId}`,
+      imageUrl: null,
+      studio: null,
+      releaseDate: null,
+      addedAt: '2026-12-23T00:00:00.000Z',
+      state,
+      detail: null,
+      nextSearchAt: null,
+    });
+    const { fixture, findMissingApi, catalogWantsApi, notifications } = await renderPage({
+      catalogWants: [
+        want('FANSDB', 'FansDB', 'f1', 'searching'),
+        want('FANSDB', 'FansDB', 'f2', 'downloading'),
+        want('THEPORNDB', 'ThePornDB', 't1', 'not-found'),
+      ],
+    });
+    const root = fixture.nativeElement as HTMLElement;
+    expect(
+      [...root.querySelectorAll('[data-testid^="catalog-group-"] h4')].map((h) =>
+        h.textContent?.replace(/\s+/g, ' ').trim(),
+      ),
+    ).toEqual(['FansDB 2', 'ThePornDB 1']);
+    // Nothing to search for one already downloading.
+    expect(root.querySelector('[data-testid="search-want-f2"]')).toBeNull();
+
+    catalogWantsApi.list.mockClear();
+    (root.querySelector('[data-testid="search-want-t1"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(findMissingApi.searchScene).toHaveBeenCalledWith('t1');
+    expect(notifications.success).toHaveBeenCalledWith('Searched', 'Scene t1');
+    // Read again, to show what the search found.
+    expect(catalogWantsApi.list).toHaveBeenCalled();
+
+    (root.querySelector('[data-testid="search-catalog-FANSDB"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(findMissingApi.searchCatalog).toHaveBeenCalledWith('FANSDB');
+    expect(notifications.info).toHaveBeenCalledWith(
+      'FansDB',
+      'Searching 2 scenes, one after another.',
+    );
   });
 
   it('won’t bring back a removed scene from a list read before the removal', async () => {

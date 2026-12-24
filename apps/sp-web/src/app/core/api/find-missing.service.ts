@@ -146,6 +146,22 @@ export class FindMissingApiService {
     return this.http.post<FindMissing>('/api/find-missing/search', {});
   }
 
+  /** Searches one wanted scene now: Wanted's Search button. */
+  searchScene(sceneId: string): Observable<FindMissing> {
+    return this.http.post<FindMissing>(
+      `/api/find-missing/scenes/${encodeURIComponent(sceneId)}/search`,
+      {},
+    );
+  }
+
+  /** Searches every scene wanted from one catalog, one after another. */
+  searchCatalog(provider: string): Observable<FindMissing> {
+    return this.http.post<FindMissing>(
+      `/api/find-missing/catalogs/${encodeURIComponent(provider)}/search`,
+      {},
+    );
+  }
+
   grab(sceneId: string): Observable<FindMissing> {
     return this.http.post<FindMissing>(
       `/api/find-missing/scenes/${encodeURIComponent(sceneId)}/grab`,

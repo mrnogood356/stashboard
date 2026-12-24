@@ -386,6 +386,121 @@ export class FindMissingService {
     return this.status(notice);
   }
 
+  /**
+   * Searches one wanted scene now, from Wanted's Search button: the same
+   * search as the schedule's (the same matches, limits and Grab by itself),
+   * just not waiting for its turn. It doesn't change when the schedule
+   * searches the others.
+   */
+  async searchScene(sceneId: string): Promise<FindMissingDto> {
+    if (this.running) {
+      return this.status('Already searching; give it a moment.');
+    }
+    this.running = true;
+    let notice: string | null;
+    try {
+      notice = await this.cantSearchNow();
+      if (!notice) {
+        const scene = (await this.plan()).find(
+          (planned) => planned.sceneId === sceneId,
+        );
+        if (!scene) {
+          throw new NotFoundException('That scene isn’t on Wanted.');
+        }
+        if (scene.busy) {
+          notice = 'A download for it is already on its way.';
+        } else {
+          await this.searchPlanned(scene);
+        }
+      }
+    } finally {
+      this.running = false;
+    }
+    return this.status(notice);
+  }
+
+  /**
+   * Searches every scene wanted from one catalog (FansDB, say), one after
+   * another, in the background: Wanted's Search all. It stops early when
+   * enough of its downloads are on their way, as the schedule does, and
+   * the schedule carries on searching them afterwards.
+   */
+  async searchCatalog(provider: string): Promise<FindMissingDto> {
+    if (this.running) {
+      return this.status('Already searching; give it a moment.');
+    }
+    this.running = true;
+    // The searches carry on after this answers: they let go when done.
+    let handedOff = false;
+    let notice: string | null;
+    try {
+      notice = await this.cantSearchNow();
+      if (!notice) {
+        const key = provider.trim().toUpperCase();
+        const scenes = (await this.plan()).filter(
+          (planned) => planned.provider === key && !planned.busy,
+        );
+        if (scenes.length === 0) {
+          notice = 'Nothing from that catalog is waiting to be searched.';
+        } else {
+          handedOff = true;
+          void this.searchInTurn(scenes).finally(() => {
+            this.running = false;
+          });
+          notice =
+            scenes.length === 1
+              ? 'Searching it now.'
+              : `Searching ${scenes.length} scenes, one after another.`;
+        }
+      }
+    } finally {
+      if (!handedOff) {
+        this.running = false;
+      }
+    }
+    return this.status(notice);
+  }
+
+  /** Why a search can't run now (setup, or downloads on their way); null when it can. */
+  private async cantSearchNow(): Promise<string | null> {
+    const settings = await this.getSettings();
+    const blocked = await this.blockedBy(settings);
+    if (blocked) {
+      return blocked;
+    }
+    const onTheWay = await this.onTheWay();
+    return onTheWay >= settings.maxOnTheWay
+      ? `${onTheWay} of its downloads are still on their way; search again once they’re in.`
+      : null;
+  }
+
+  /** Searches scenes in turn, stopping once enough downloads are on their way. */
+  private async searchInTurn(scenes: PlannedScene[]): Promise<void> {
+    for (const scene of scenes) {
+      try {
+        const settings = await this.getSettings();
+        if ((await this.onTheWay()) >= settings.maxOnTheWay) {
+          return;
+        }
+        await this.searchPlanned(scene);
+      } catch (error) {
+        this.logger.warn(
+          `Find missing: searching ${scene.title} failed: ${messageOf(error)}`,
+        );
+      }
+    }
+  }
+
+  private async searchPlanned(scene: PlannedScene): Promise<void> {
+    this.lastSearchAt = this.now();
+    this.current = pictureOf(scene);
+    try {
+      await this.searchOne(scene);
+    } finally {
+      this.current = null;
+    }
+  }
+
   /** Grabs the match listed for a scene. */
   async grab(sceneId: string): Promise<FindMissingDto> {
     // Held before anything is read, and by Skip too: one or the other.

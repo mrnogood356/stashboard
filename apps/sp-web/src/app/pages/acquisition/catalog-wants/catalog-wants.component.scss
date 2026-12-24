@@ -89,7 +89,7 @@ h3 {
     grid-template-columns: 5rem minmax(0, 1fr);
   }
 
-  .remove {
+  .row-actions {
     grid-column: 2;
     justify-self: start;
   }
@@ -98,4 +98,51 @@ h3 {
 .error {
   margin: 0;
   color: var(--text-muted);
+}
+
+/* One catalog's scenes: its name, its count and Search all. */
+.group {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.group + .group {
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--separator);
+}
+
+.group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+
+  h4 {
+    margin: 0;
+    font-size: 0.95rem;
+    font-weight: 650;
+  }
+
+  .count {
+    color: var(--text-muted);
+    font-size: 0.85rem;
+    font-weight: 500;
+  }
+}
+
+.search-all {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+
+  i {
+    font-size: 0.8rem;
+  }
+}
+
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
 }

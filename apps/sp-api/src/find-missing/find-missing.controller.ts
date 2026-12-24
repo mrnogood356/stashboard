@@ -130,6 +130,20 @@ export class FindMissingController {
     return this.findMissing.searchNow();
   }
 
+  /** Searches one wanted scene now: Wanted's Search button. */
+  @Post('scenes/:sceneId/search')
+  @HttpCode(200)
+  searchScene(@Param('sceneId') sceneId: string): Promise<FindMissingDto> {
+    return this.findMissing.searchScene(sceneId);
+  }
+
+  /** Searches a catalog's wanted scenes one after another: Search all. */
+  @Post('catalogs/:provider/search')
+  @HttpCode(200)
+  searchCatalog(@Param('provider') provider: string): Promise<FindMissingDto> {
+    return this.findMissing.searchCatalog(provider);
+  }
+
   /** Grabs the match listed for a scene. */
   @Post('scenes/:sceneId/grab')
   @HttpCode(200)

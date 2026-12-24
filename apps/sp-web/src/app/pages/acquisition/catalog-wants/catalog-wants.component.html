@@ -22,52 +22,83 @@
         </div>
         <p>
           Whisparr can’t search for these, so
-          <a routerLink="/tools/find-missing">Find missing</a> searches Prowlarr for them. Each
-          leaves this list once it’s in your library.
+          <a routerLink="/tools/find-missing">Find missing</a> keeps searching Prowlarr for them by
+          itself. Search one now, or a whole catalog. Each leaves this list once it’s in your
+          library.
         </p>
       </div>
     </div>
 
-    <ul class="list">
-      @for (want of shown(); track keyOf(want)) {
-        <li class="row" data-testid="catalog-want-row">
-          <a
-            class="picture"
-            [routerLink]="['/scene', want.sceneId]"
-            [queryParams]="{ provider: want.provider }"
-            tabindex="-1"
-            aria-hidden="true"
-          >
-            @if (want.imageUrl) {
-              <img [src]="want.imageUrl" alt="" loading="lazy" />
-            }
-          </a>
-          <div class="copy">
-            <a
-              class="title"
-              [routerLink]="['/scene', want.sceneId]"
-              [queryParams]="{ provider: want.provider }"
-              >{{ want.title }}</a
-            >
-            <span class="meta">
-              {{ want.providerLabel }}
-              @if (want.studio) {
-                · {{ want.studio }}
-              }
-            </span>
-            <span class="state" [attr.data-state]="want.state">{{ stateText(want) }}</span>
-          </div>
+    @for (group of groups(); track group.provider) {
+      <div class="group" [attr.data-testid]="'catalog-group-' + group.provider">
+        <div class="group-head">
+          <h4>
+            {{ group.label }} <span class="count">{{ group.wants.length }}</span>
+          </h4>
           <button
             type="button"
-            class="app-btn remove"
-            [disabled]="removing().has(keyOf(want))"
-            [attr.aria-label]="'Remove ' + want.title + ' from Wanted'"
-            (click)="remove(want)"
+            class="app-btn search-all"
+            [attr.data-testid]="'search-catalog-' + group.provider"
+            [disabled]="searching().has('catalog:' + group.provider)"
+            (click)="searchCatalog(group)"
           >
-            Remove
+            <i class="pi pi-search" aria-hidden="true"></i>
+            {{ searching().has('catalog:' + group.provider) ? 'Searching…' : 'Search all' }}
           </button>
-        </li>
-      }
-    </ul>
+        </div>
+        <ul class="list">
+          @for (want of group.wants; track keyOf(want)) {
+            <li class="row" data-testid="catalog-want-row">
+              <a
+                class="picture"
+                [routerLink]="['/scene', want.sceneId]"
+                [queryParams]="{ provider: want.provider }"
+                tabindex="-1"
+                aria-hidden="true"
+              >
+                @if (want.imageUrl) {
+                  <img [src]="want.imageUrl" alt="" loading="lazy" />
+                }
+              </a>
+              <div class="copy">
+                <a
+                  class="title"
+                  [routerLink]="['/scene', want.sceneId]"
+                  [queryParams]="{ provider: want.provider }"
+                  >{{ want.title }}</a
+                >
+                @if (want.studio) {
+                  <span class="meta">{{ want.studio }}</span>
+                }
+                <span class="state" [attr.data-state]="want.state">{{ stateText(want) }}</span>
+              </div>
+              <div class="row-actions">
+                @if (want.state !== 'downloading') {
+                  <button
+                    type="button"
+                    class="app-btn search"
+                    [attr.data-testid]="'search-want-' + want.sceneId"
+                    [disabled]="searching().has(keyOf(want))"
+                    [attr.aria-label]="'Search for ' + want.title + ' now'"
+                    (click)="searchOne(want)"
+                  >
+                    {{ searching().has(keyOf(want)) ? 'Searching…' : 'Search' }}
+                  </button>
+                }
+                <button
+                  type="button"
+                  class="app-btn remove"
+                  [disabled]="removing().has(keyOf(want))"
+                  [attr.aria-label]="'Remove ' + want.title + ' from Wanted'"
+                  (click)="remove(want)"
+                >
+                  Remove
+                </button>
+              </div>
+            </li>
+          }
+        </ul>
+      </div>
+    }
   </section>
 }
