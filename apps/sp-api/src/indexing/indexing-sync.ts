@@ -1058,12 +1058,15 @@ export abstract class IndexingSync extends IndexingCore {
       const orphaned = await this.withSceneIndexWriteBarrier(() =>
         this.clearOrphanedRequestRowsHoldingBarrier(),
       );
+      // One clock reading for both, so finish minus duration is the start.
+      const finishedAt = new Date();
       await this.syncStateService.recordSuccess(
         INDEXING_JOB_NAMES.REQUEST_ROWS,
         {
           processedCount: requestRows.length,
           updatedCount: changedRows.length + orphaned,
-          durationMs: Date.now() - startedAt,
+          durationMs: finishedAt.getTime() - startedAt,
+          finishedAt,
           runReason: 'request-sync',
         },
       );

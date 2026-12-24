@@ -1,3 +1,4 @@
+import { confirmedAtOf } from './library-confirmed.util';
 import { libraryChanges } from '../library-changes/library-changes';
 import { NotificationsService } from '../notifications/notifications.service';
 import {
@@ -1520,6 +1521,16 @@ describe('IndexingService', () => {
         createMany: jest.Mock;
       };
 
+      // When it read the requests: its confirmation mustn't be later.
+      let readAt = 0;
+      const readRequests = prisma.request.findMany as unknown as jest.Mock;
+      const read = readRequests.getMockImplementation()!;
+      readRequests.mockImplementation(async (...args: unknown[]) => {
+        readAt = Date.now();
+        return read(...args);
+      });
+      const before = Date.now();
+
       await syncRequestRows(service(prisma));
 
       const written = [
@@ -1543,12 +1554,18 @@ describe('IndexingService', () => {
       // How long it took, so its confirmation is the time it read the requests.
       expect(recordSuccessMock).toHaveBeenCalledWith(
         INDEXING_JOB_NAMES.REQUEST_ROWS,
-        expect.objectContaining({
-          processedCount: 3,
-          updatedCount: 3,
-          durationMs: expect.any(Number),
-        }),
+        expect.objectContaining({ processedCount: 3, updatedCount: 3 }),
       );
+      const [, recorded] = recordSuccessMock.mock.calls.find(
+        ([jobName]) => jobName === INDEXING_JOB_NAMES.REQUEST_ROWS,
+      ) as [string, { finishedAt: Date; durationMs: number }];
+      const confirmedAt = confirmedAtOf({
+        lastSuccessAt: recorded.finishedAt,
+        lastDurationMs: recorded.durationMs,
+        lastProcessedCount: 3,
+      })!.getTime();
+      expect(confirmedAt).toBeGreaterThanOrEqual(before);
+      expect(confirmedAt).toBeLessThanOrEqual(readAt);
     });
 
     it('counts a request it left alone as checked by that run', () => {
