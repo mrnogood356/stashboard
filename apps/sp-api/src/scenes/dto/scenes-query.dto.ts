@@ -16,6 +16,8 @@ export const SCENE_FEED_SORT_VALUES = [
   'TITLE',
   'CREATED_AT',
   'UPDATED_AT',
+  'POPULARITY',
+  'DURATION',
 ] as const;
 
 export type SceneFeedSort = (typeof SCENE_FEED_SORT_VALUES)[number];

@@ -60,7 +60,8 @@ export interface ScenesFeedResponse {
   uncheckedTags?: string[];
 }
 
-export type SceneFeedSort = 'DATE' | 'TRENDING' | 'TITLE' | 'CREATED_AT' | 'UPDATED_AT';
+export type SceneFeedSort =
+  'DATE' | 'TRENDING' | 'TITLE' | 'CREATED_AT' | 'UPDATED_AT' | 'POPULARITY' | 'DURATION';
 export type SortDirection = 'ASC' | 'DESC';
 
 export type SceneTagMatchMode = 'OR' | 'AND';
@@ -255,7 +256,8 @@ export type PerformerSort =
   | 'DEBUT'
   | 'LAST_SCENE'
   | 'CREATED_AT'
-  | 'UPDATED_AT';
+  | 'UPDATED_AT'
+  | 'POPULARITY';
 
 export type PerformerGender =
   | 'MALE'

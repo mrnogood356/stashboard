@@ -276,6 +276,61 @@ describe('ThePornDB catalog (REST)', () => {
     ]);
   });
 
+  it('lists the longest scenes first, merging studios by length too', async () => {
+    const OTHER_SITE = '41307411-6255-4a6e-b119-23f2261284bc';
+    routes[`/sites/${SITE_ID}`] = () =>
+      json({ data: { uuid: SITE_ID, id: 6046, name: 'Taboo Heat' } });
+    routes[`/sites/${OTHER_SITE}`] = () =>
+      json({ data: { uuid: OTHER_SITE, id: 7000, name: 'Other' } });
+    const scene = (n: number, duration: number | null) =>
+      sceneRow({ id: `00000000-0000-4000-8000-00000000000${n}`, duration });
+    routes['/scenes'] = (url) =>
+      url.searchParams.get('site_id') === '6046'
+        ? json(page([scene(1, 3600), scene(2, 1200)]))
+        : json(page([scene(3, 2400), scene(4, null)]));
+
+    const longest = await adapter.getScenesBySort({
+      ...tpdb,
+      page: 1,
+      perPage: 4,
+      sort: 'DURATION',
+      direction: 'DESC',
+      studioIds: [SITE_ID, OTHER_SITE],
+    });
+
+    expect(
+      asked()
+        .filter((url) => url.pathname === '/scenes')
+        .map((url) => url.searchParams.get('orderBy')),
+    ).toEqual(['duration_desc', 'duration_desc']);
+    // Merged by length; one without a length last.
+    expect(longest.scenes.map((item) => item.duration)).toEqual([
+      3600,
+      2400,
+      1200,
+      null,
+    ]);
+
+    await adapter.getScenesBySort({
+      ...tpdb,
+      page: 1,
+      perPage: 4,
+      sort: 'DURATION',
+      direction: 'ASC',
+    });
+    const shortest = asked().at(-1)!.searchParams;
+    expect(shortest.get('orderBy')).toBe('duration_asc');
+    // ThePornDB keeps a missing length as 0: shortest starts at a real one.
+    expect(shortest.get('duration')).toBe('30');
+    expect(shortest.get('duration_operation')).toBe('>=');
+    // Longest needs no such floor: the missing ones are last already.
+    expect(
+      asked()
+        .filter((url) => url.searchParams.get('orderBy') === 'duration_desc')
+        .every((url) => !url.searchParams.has('duration')),
+    ).toBe(true);
+  });
+
   it('pages deep into the merged scenes of many studios, leaving none out', async () => {
     // Six studios, each with 30 scenes (two of ThePornDB's pages), dated so
     // that their lists interleave.

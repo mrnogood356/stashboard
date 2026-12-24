@@ -20,6 +20,7 @@ export const PERFORMER_SORT_VALUES = [
   'LAST_SCENE',
   'CREATED_AT',
   'UPDATED_AT',
+  'POPULARITY',
 ] as const;
 export type PerformerSort = (typeof PERFORMER_SORT_VALUES)[number];
 export const SORT_DIRECTION_VALUES = ['ASC', 'DESC'] as const;

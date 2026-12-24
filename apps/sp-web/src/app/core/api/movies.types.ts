@@ -6,7 +6,7 @@ export type MovieWhisparrState = 'NONE' | 'WANTED' | 'IN_LIBRARY';
 /** Whether Whisparr could be asked; movies show no state when it couldn't. */
 export type MovieWhisparrStatus = 'OK' | 'OFF' | 'UNAVAILABLE';
 
-export type MovieSort = 'DATE' | 'CREATED_AT';
+export type MovieSort = 'DATE' | 'CREATED_AT' | 'DURATION';
 
 /** A full movie from ThePornDB (issue #193). */
 export interface MovieItem {
