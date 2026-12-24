@@ -16,6 +16,8 @@ export const PERFORMER_SCENES_SORT_VALUES = [
   'TRENDING',
   'CREATED_AT',
   'UPDATED_AT',
+  'POPULARITY',
+  'DURATION',
 ] as const;
 
 export type PerformerScenesSort = (typeof PERFORMER_SCENES_SORT_VALUES)[number];

@@ -1,3 +1,4 @@
+import { jobHeartbeats } from '../about/job-heartbeats';
 import * as os from 'node:os';
 import type { IndexingService } from '../indexing/indexing.service';
 import type { OrganizerService } from '../organizer/organizer.service';
@@ -117,6 +118,30 @@ describe('AutomationService', () => {
     const fresh = await service.regenerateToken();
     const token = fresh.webhookPath.split('/').pop() ?? '';
     await expect(service.verifyToken(token)).resolves.toBe(true);
+  });
+
+  it('logs and stops, without rejecting, when its settings can’t be read', async () => {
+    // Webhooks and Run now start a run without waiting for it: a rejection
+    // there would be unhandled and stop the server.
+    prisma.libraryAutomationSettings.findUnique.mockRejectedValueOnce(
+      new Error('database went away'),
+    );
+
+    await expect(service.run('webhook')).resolves.toBeUndefined();
+    expect(service.isRunning()).toBe(false);
+    expect(stash.startLibraryTask).not.toHaveBeenCalled();
+  });
+
+  it('marks folder watching failed when a run it started can’t read the settings', async () => {
+    jobHeartbeats.record('folder-watch', 'ok', 'Watching 1 folder.');
+    prisma.libraryAutomationSettings.findUnique.mockRejectedValueOnce(
+      new Error('database went away'),
+    );
+
+    await service.run('files');
+    expect(jobHeartbeats.get('folder-watch')).toMatchObject({
+      status: 'failed',
+    });
   });
 
   it('scans, identifies and generates previews for the new scenes, then refreshes Stashboard', async () => {

@@ -4,6 +4,7 @@ import { CanActivateFn, Router } from '@angular/router';
 import { of } from 'rxjs';
 import { catchError, map } from 'rxjs/operators';
 import { SetupService } from '../api/setup.service';
+import { loginUrl } from '../auth/login-return';
 import { isUnreachableError, unreachableUrl } from '../network/unreachable';
 
 export const requireSetupCompleteGuard: CanActivateFn = (_route, state) => {
@@ -17,7 +18,7 @@ export const requireSetupCompleteGuard: CanActivateFn = (_route, state) => {
     catchError((error: unknown) =>
       of(
         error instanceof HttpErrorResponse && error.status === 401
-          ? router.createUrlTree(['/login'])
+          ? loginUrl(router, state.url)
           : isUnreachableError(error)
             ? unreachableUrl(router, state.url)
             : router.createUrlTree(['/setup']),

@@ -1,5 +1,5 @@
 import { Component, Input, OnChanges, inject, signal } from '@angular/core';
-import { Follow, FollowKind, FollowsApiService } from '../../core/api/follows.service';
+import { Follow, FollowKind, FollowsApiService, localDay } from '../../core/api/follows.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import { FollowSheetComponent } from '../follow-sheet/follow-sheet.component';
 
@@ -174,7 +174,14 @@ export class FollowButtonComponent implements OnChanges {
     const generation = this.generation;
     this.busy.set(true);
     this.api
-      .follow({ kind: this.kind, entityId: id, name, imageUrl: this.imageUrl ?? null })
+      .follow({
+        kind: this.kind,
+        entityId: id,
+        name,
+        imageUrl: this.imageUrl ?? null,
+        // From your today, not the server's (UTC).
+        since: localDay(),
+      })
       .subscribe({
         next: (follow) => {
           // This page shows someone else now: theirs isn't this follow.

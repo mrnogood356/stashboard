@@ -19,6 +19,8 @@ export interface WhisparrMovieLookupResult {
   movieId: number;
   stashId: string;
   hasFile: boolean;
+  /** False when Whisparr has it but won't look for it; left out when unknown. */
+  monitored?: boolean;
 }
 
 export interface WhisparrQueueSnapshotItem {
@@ -1213,6 +1215,25 @@ export class WhisparrAdapter {
     });
   }
 
+  /** Has Whisparr monitor these scenes, so its searches and RSS look for them. */
+  async monitorMovies(
+    config: WhisparrAdapterBaseConfig,
+    movieIds: number[],
+  ): Promise<void> {
+    if (movieIds.length === 0) {
+      return;
+    }
+    await this.trackRuntimeHealth(async () => {
+      const parsed = new URL(config.baseUrl);
+      parsed.pathname = `${parsed.pathname.replace(/\/+$/, '')}/api/v3/movie/editor`;
+      parsed.search = '';
+      await this.fetchJsonPayload(parsed.toString(), config, {
+        method: 'PUT',
+        body: { movieIds, monitored: true },
+      });
+    });
+  }
+
   /**
    * Sets one scene's exact folder in Whisparr. With moveFiles, Whisparr moves
    * the folder's contents there itself (like editing the path in Whisparr and
@@ -1684,6 +1705,7 @@ export class WhisparrAdapter {
       movieId,
       stashId,
       hasFile: (entry as Record<string, unknown>).hasFile === true,
+      monitored: (entry as Record<string, unknown>).monitored !== false,
     };
   }
 

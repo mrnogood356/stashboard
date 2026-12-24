@@ -129,6 +129,24 @@ export class RequestsService {
       whisparrConfig,
     );
     if (existingMovie) {
+      // Whisparr has it but may not be looking for it (a studio or
+      // performer it follows adds scenes unmonitored): asking for it here
+      // is asking Whisparr to look, as the request says.
+      const started: string[] = [];
+      if (!existingMovie.hasFile) {
+        if (dto.monitored && existingMovie.monitored === false) {
+          await this.whisparrAdapter.monitorMovies(whisparrConfig, [
+            existingMovie.movieId,
+          ]);
+          started.push('now monitored');
+        }
+        if (dto.searchForMovie && (dto.monitored || existingMovie.monitored)) {
+          await this.whisparrAdapter.searchMovies(whisparrConfig, [
+            existingMovie.movieId,
+          ]);
+          started.push('searching');
+        }
+      }
       const request = await this.upsertLocalRequestRow(normalizedStashId);
       await this.indexingService.seedRequestedScene({
         stashId: normalizedStashId,
@@ -146,16 +164,21 @@ export class RequestsService {
         whisparrMovieId: existingMovie.movieId,
         whisparrHasFile: existingMovie.hasFile,
       });
-      void this.indexingService.requestImmediateRefresh(
-        [normalizedStashId],
-        'request-existing-movie',
-      );
+      this.refreshSoon(normalizedStashId, 'request-existing-movie');
       this.logger.log(
-        `Requested “${title}” (${normalizedStashId}); already in Whisparr (movie ${existingMovie.movieId}).`,
+        `Requested “${title}” (${normalizedStashId}); already in Whisparr (movie ${existingMovie.movieId}${started.length > 0 ? `, ${started.join(', ')}` : ''}).`,
       );
       await this.activity?.record({
         kind: 'request',
         title: `Requested “${title}” (already in Whisparr)`,
+        detail:
+          started.length === 2
+            ? 'Whisparr monitors it now, and is searching for it.'
+            : started[0] === 'now monitored'
+              ? 'Whisparr monitors it now.'
+              : started[0] === 'searching'
+                ? 'Whisparr is searching for it.'
+                : null,
       });
       return {
         accepted: true,
@@ -203,10 +226,7 @@ export class RequestsService {
       whisparrMovieId: createdMovie.movieId ?? undefined,
       whisparrHasFile: false,
     });
-    void this.indexingService.requestImmediateRefresh(
-      [normalizedStashId],
-      'request-submitted',
-    );
+    this.refreshSoon(normalizedStashId, 'request-submitted');
     this.logger.log(
       `Requested “${title}” in Whisparr (movie ${createdMovie.movieId ?? 'unknown'}, scene ${normalizedStashId}${dto.searchForMovie ? ', searching' : ''}).`,
     );
@@ -422,6 +442,21 @@ export class RequestsService {
     };
   }
 
+  /**
+   * Brings the scene's row up to date in the background. Its failure is only
+   * logged: the request itself went through, and an unhandled rejection
+   * would stop the whole server.
+   */
+  private refreshSoon(stashId: string, reason: string): void {
+    void this.indexingService
+      .requestImmediateRefresh([stashId], reason)
+      .catch((error: unknown) =>
+        this.logger.warn(
+          `Refreshing scene ${stashId} after ${reason} failed: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      );
+  }
+
   /** Downloads the chosen release. */
   async grabRelease(
     stashId: string,
@@ -437,10 +472,7 @@ export class RequestsService {
       `Sent release to Whisparr for scene ${normalizedStashId} (movie ${movieId}, indexer ${release.indexerId}).`,
     );
     await this.upsertLocalRequestRow(normalizedStashId);
-    void this.indexingService.requestImmediateRefresh(
-      [normalizedStashId],
-      'release-grabbed',
-    );
+    this.refreshSoon(normalizedStashId, 'release-grabbed');
     await this.noteGrab(normalizedStashId);
     return { accepted: true };
   }

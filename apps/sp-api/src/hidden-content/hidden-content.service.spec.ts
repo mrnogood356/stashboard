@@ -19,6 +19,25 @@ describe('HiddenContentService', () => {
     } as unknown as PrismaService);
   });
 
+  it('refuses to hide one more performer once the list is full, instead of dropping it', async () => {
+    const performers = Array.from({ length: 100 }, (_, index) => ({
+      id: `p-${index}`,
+      name: `Performer ${index}`,
+    }));
+    row = { words: [], tags: [], studios: [], performers, hideOwned: false };
+
+    await expect(
+      service.hideItem('performer', { id: 'p-new', name: 'New' }),
+    ).rejects.toThrow(
+      "You're already hiding 100 performers, the most there can be. Stop hiding one in Settings → Hidden first.",
+    );
+    expect(upsert).not.toHaveBeenCalled();
+    // One already on the list is still fine.
+    await expect(
+      service.hideItem('performer', { id: 'p-5', name: 'Performer 5' }),
+    ).resolves.toMatchObject({ performers: performers });
+  });
+
   it('hides nothing until something is saved', async () => {
     await expect(service.getSettings()).resolves.toEqual({
       words: [],

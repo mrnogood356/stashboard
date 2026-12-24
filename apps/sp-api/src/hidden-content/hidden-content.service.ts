@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -88,6 +88,13 @@ export class HiddenContentService {
       if (current[list].some((entry) => entry.id === item.id.trim())) {
         this.logger.debug(`Hidden content: ${kind} ${item.id} already hidden.`);
         return current;
+      }
+      // The list keeps the first HIDDEN_ITEMS_MAX, so this one would be
+      // dropped while the page said it was hidden.
+      if (current[list].length >= HIDDEN_ITEMS_MAX) {
+        throw new BadRequestException(
+          `You're already hiding ${HIDDEN_ITEMS_MAX} ${list}, the most there can be. Stop hiding one in Settings → Hidden first.`,
+        );
       }
       const saved = await this.write({
         ...current,

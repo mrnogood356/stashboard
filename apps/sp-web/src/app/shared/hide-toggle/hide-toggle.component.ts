@@ -255,9 +255,14 @@ export class HideToggleComponent implements OnInit {
             : 'Its scenes are left out of catalog lists. Settings → Hidden can undo this.',
         );
       },
-      error: () => {
+      error: (error: { status?: number; error?: { message?: string | string[] } }) => {
         this.busy.set(false);
-        this.notifications.error(`Couldn’t update your hidden list`, 'Try again.');
+        // A full list says so; anything else is worth another try.
+        const message = error?.status === 400 ? error.error?.message : undefined;
+        this.notifications.error(
+          `Couldn’t update your hidden list`,
+          (Array.isArray(message) ? message[0] : message) ?? 'Try again.',
+        );
       },
     });
   }
