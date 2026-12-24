@@ -513,9 +513,9 @@ describe('ReleasePickerComponent', () => {
         grabProwlarr: vi.fn(),
       };
       const { fixture, root } = await renderProwlarr(api);
-      Array.from(root.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
-        .find((tab) => tab.textContent?.includes('Biggest'))!
-        .click();
+      const sort = root.querySelector('[data-testid="release-sort"]') as HTMLSelectElement;
+      sort.value = 'size-desc';
+      sort.dispatchEvent(new Event('change'));
       fixture.detectChanges();
       const titles = Array.from(root.querySelectorAll('.release-title')).map((title) =>
         title.textContent?.trim(),

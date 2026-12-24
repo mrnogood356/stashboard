@@ -56,19 +56,22 @@
 
   @if (!showOwnedWarning() && !loading() && !error() && releases().length > 0) {
     <div class="toolbar">
-      <div class="app-tabs" role="tablist" aria-label="Sort releases">
-        @for (option of sorts; track option.id) {
-          <button
-            type="button"
-            role="tab"
-            [attr.aria-selected]="sort() === option.id"
-            [class.active]="sort() === option.id"
-            (click)="sort.set(option.id)"
-          >
-            {{ option.label }}
-          </button>
-        }
-      </div>
+      <label class="sort">
+        <span>Sort</span>
+        <select
+          name="releaseSort"
+          aria-label="Sort releases"
+          data-testid="release-sort"
+          [value]="sort()"
+          (change)="pickSort($event)"
+        >
+          @for (option of sorts; track option.id) {
+            <option [value]="option.id" [selected]="sort() === option.id">
+              {{ option.label }}
+            </option>
+          }
+        </select>
+      </label>
       @if (skippedCount() > 0) {
         <button
           type="button"

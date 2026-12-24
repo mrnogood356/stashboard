@@ -26,7 +26,8 @@ import { ReleaseSearchService } from '../../core/releases/release-search.service
 import { SheetComponent } from '../sheet/sheet.component';
 import { OwnedCopiesWarningComponent } from '../owned-copies-warning/owned-copies-warning.component';
 
-export type ReleaseSort = 'best' | 'size-desc' | 'size-asc' | 'seeders';
+export type ReleaseSort =
+  'best' | 'newest' | 'oldest' | 'size-desc' | 'size-asc' | 'seeders' | 'indexer' | 'title';
 
 /**
  * Where releases come from: Whisparr for its own scenes, Prowlarr for any
@@ -37,11 +38,62 @@ export type ReleaseSort = 'best' | 'size-desc' | 'size-asc' | 'seeders';
 export type ReleaseSource = 'whisparr' | 'prowlarr' | 'replacement';
 
 const SORTS: Array<{ id: ReleaseSort; label: string }> = [
-  { id: 'best', label: 'Best' },
-  { id: 'seeders', label: 'Seeders' },
+  { id: 'best', label: 'Best match' },
+  { id: 'newest', label: 'Newest' },
+  { id: 'oldest', label: 'Oldest' },
   { id: 'size-desc', label: 'Biggest' },
   { id: 'size-asc', label: 'Smallest' },
+  { id: 'seeders', label: 'Most seeders' },
+  { id: 'indexer', label: 'Indexer (A–Z)' },
+  { id: 'title', label: 'Name (A–Z)' },
 ];
+
+/**
+ * The releases in this order. One that failed before would fail again, so
+ * it goes last whatever the order; so does one missing what's sorted on (a
+ * usenet release has no seeders). Ties keep the best-match order.
+ */
+export function sortReleases(list: WhisparrRelease[], sort: ReleaseSort): WhisparrRelease[] {
+  if (sort === 'best') {
+    return list;
+  }
+  const byText = (pick: (release: WhisparrRelease) => string | null) => {
+    const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+    return (left: WhisparrRelease, right: WhisparrRelease) => {
+      const a = pick(left)?.trim() || null;
+      const b = pick(right)?.trim() || null;
+      return a === null || b === null ? missingLast(a, b) : collator.compare(a, b);
+    };
+  };
+  const byNumber = (pick: (release: WhisparrRelease) => number | null, descending: boolean) => {
+    return (left: WhisparrRelease, right: WhisparrRelease) => {
+      const a = pick(left);
+      const b = pick(right);
+      if (a === null || b === null) {
+        return missingLast(a, b);
+      }
+      return descending ? b - a : a - b;
+    };
+  };
+  const compare = {
+    newest: byNumber((release) => release.ageHours, false),
+    oldest: byNumber((release) => release.ageHours, true),
+    'size-desc': byNumber((release) => release.size, true),
+    'size-asc': byNumber((release) => release.size, false),
+    seeders: byNumber((release) => release.seeders, true),
+    indexer: byText((release) => release.indexer),
+    title: byText((release) => release.title),
+  }[sort];
+  return [...list].sort(
+    (left, right) =>
+      Number(!!left.failedBefore) - Number(!!right.failedBefore) || compare(left, right),
+  );
+}
+
+/** Whichever side is missing goes after the other. */
+function missingLast(left: unknown, right: unknown): number {
+  return Number(left === null) - Number(right === null);
+}
 
 /**
  * "Pick a release": Whisparr's interactive search as a sheet. Shows every
@@ -136,22 +188,7 @@ export class ReleasePickerComponent implements OnChanges, OnDestroy {
           return terms.every((term) => name.includes(term));
         })
       : this.unfiltered();
-    const sort = this.sort();
-    if (sort === 'best') {
-      return list;
-    }
-    return [...list].sort((left, right) => {
-      // One that failed before would fail again: last, whatever the order.
-      const failed = Number(!!left.failedBefore) - Number(!!right.failedBefore);
-      if (failed !== 0) {
-        return failed;
-      }
-      if (sort === 'seeders') {
-        return (right.seeders ?? -1) - (left.seeders ?? -1);
-      }
-      const diff = (left.size ?? 0) - (right.size ?? 0);
-      return sort === 'size-asc' ? diff : -diff;
-    });
+    return sortReleases(list, this.sort());
   });
   protected readonly selectedRelease = computed(
     () => this.releases().find((release) => key(release) === this.selected()) ?? null,
@@ -238,6 +275,14 @@ export class ReleasePickerComponent implements OnChanges, OnDestroy {
         );
       },
     });
+  }
+
+  protected pickSort(event: Event): void {
+    const value = (event.target as HTMLSelectElement).value;
+    const picked = SORTS.find((option) => option.id === value);
+    if (picked) {
+      this.sort.set(picked.id);
+    }
   }
 
   protected close(): void {
