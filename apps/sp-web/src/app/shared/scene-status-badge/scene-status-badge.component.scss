@@ -75,6 +75,12 @@
   color: #fff;
 }
 
+/* Set aside: light enough to read on the dark glass, quieter than the rest. */
+.icon.unmonitored {
+  border: 1px dashed rgb(255 255 255 / 45%);
+  color: #d1d1d6;
+}
+
 .icon.requested {
   color: #64b0ff;
 }

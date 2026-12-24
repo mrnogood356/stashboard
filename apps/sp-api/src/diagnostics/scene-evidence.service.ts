@@ -283,6 +283,8 @@ function lifecycleReason(row: SceneIndex): string {
       return row.whisparrMovieId !== null
         ? `Whisparr has the scene but no file yet${row.whisparrQueueStatus ? `; it’s in the download queue${queueNote(row)}` : ', and nothing in its download queue. It’s waiting for a release'}.`
         : 'Requested, but Whisparr doesn’t list it (yet).';
+    case SceneLifecycle.UNMONITORED:
+      return 'Whisparr has the scene but isn’t monitoring it, so nothing searches for it. Request it again, or monitor it in Whisparr.';
     default:
       return 'Not in Whisparr and not in your Stash library.';
   }

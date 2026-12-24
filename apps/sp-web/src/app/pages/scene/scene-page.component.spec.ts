@@ -221,6 +221,17 @@ describe('ScenePageComponent', () => {
     expect(fresh.fixture.nativeElement.querySelector('[data-testid="scene-progress"]')).toBeNull();
   });
 
+  it('says why an unmonitored scene isn’t looked for, without the steps', async () => {
+    const { fixture } = await renderScene(buildScene({ status: { state: 'UNMONITORED' } }));
+    const root = fixture.nativeElement as HTMLElement;
+
+    expect(root.querySelector('[data-testid="scene-progress"]')).not.toBeNull();
+    expect(root.querySelector('[data-testid="scene-stage-track"]')).toBeNull();
+    expect(root.querySelector('[data-testid="scene-lifecycle-summary"]')?.textContent).toContain(
+      'not monitored, so nothing looks for it',
+    );
+  });
+
   it('has a collapsed “Status details” panel for the catalog scene', async () => {
     const { fixture, diagnosticsApi } = await renderScene(buildScene());
     const root = fixture.nativeElement as HTMLElement;
