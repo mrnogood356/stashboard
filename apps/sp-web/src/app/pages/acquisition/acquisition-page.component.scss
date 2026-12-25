@@ -1084,7 +1084,12 @@ button.primary-link {
 }
 
 /* Only Compact has room for the one-word status; Cards show the steps. */
-.compact-status {
+.card-status {
+  flex: 0 0 auto;
+  font-size: 0.76rem;
+}
+
+.compact-detail {
   display: none;
 }
 
@@ -1138,27 +1143,11 @@ button.primary-link {
     align-items: baseline;
   }
 
-  .compact-status {
+  .compact-detail {
     display: inline;
     color: var(--text-secondary);
     font-size: 0.76rem;
     font-weight: 650;
-
-    &[data-state='FAILED'] {
-      color: var(--acquisition-attention-copy);
-    }
-
-    &[data-state='DOWNLOADING'] {
-      color: var(--badge-downloading-text);
-    }
-
-    &[data-state='IMPORT_PENDING'] {
-      color: var(--badge-import-pending-text);
-    }
-
-    &[data-state='REQUESTED'] {
-      color: var(--badge-requested-text);
-    }
   }
 
   // The button clips and shortens the title, not the heading around it, so

@@ -1382,6 +1382,11 @@ describe('AcquisitionPageComponent', () => {
     ).toEqual(['FansDB 2', 'ThePornDB 1']);
     // Nothing to search for one already downloading.
     expect(root.querySelector('[data-testid="search-want-f2"]')).toBeNull();
+    // The same dot and label as everywhere else.
+    const wantBadge = (id: string) =>
+      root.querySelector(`[data-testid="want-status-${id}"] .badge`)?.textContent?.trim();
+    expect(wantBadge('f2')).toBe('Downloading');
+    expect(wantBadge('t1')).toBe('Wanted');
 
     catalogWantsApi.list.mockClear();
     (root.querySelector('[data-testid="search-want-t1"]') as HTMLButtonElement).click();
@@ -1767,12 +1772,11 @@ describe('AcquisitionPageComponent', () => {
 
     expect(list()?.classList).toContain('is-compact');
     expect(localStorage.getItem('stashboard.wanted.compact')).toBe('1');
-    expect(root.querySelector('[data-testid="compact-status-scene-failed"]')?.textContent).toBe(
-      'Failed',
-    );
-    expect(root.querySelector('[data-testid="compact-status-scene-requested"]')?.textContent).toBe(
-      'Wanted',
-    );
+    // The same dot and label as Browse, Library and Downloads.
+    const badge = (id: string) => root.querySelector(`[data-testid="card-status-${id}"] .badge`);
+    expect(badge('scene-failed')?.textContent?.trim()).toBe('Failed');
+    expect(badge('scene-failed')?.classList).toContain('failed');
+    expect(badge('scene-requested')?.textContent?.trim()).toBe('Wanted');
     localStorage.removeItem('stashboard.wanted.compact');
   });
 
@@ -1793,11 +1797,16 @@ describe('AcquisitionPageComponent', () => {
     });
     const root = fixture.nativeElement as HTMLElement;
     const status = (id: string) =>
-      root.querySelector(`[data-testid="compact-status-${id}"]`)?.textContent?.trim();
+      root.querySelector(`[data-testid="card-status-${id}"] .badge`)?.textContent?.trim();
+    const detail = (id: string) =>
+      root.querySelector(`[data-testid="compact-detail-${id}"]`)?.textContent?.trim();
 
     // In the library already: waiting for Stash, not "Downloading".
     expect(status('scene-linking')).toBe('Waiting for Stash');
-    expect(status('scene-queued')).toBe('Queued');
+    expect(detail('scene-linking')).toBeUndefined();
+    // Sent but not started: downloading, queued.
+    expect(status('scene-queued')).toBe('Downloading');
+    expect(detail('scene-queued')).toBe('Queued');
     // Downloads have no panel to open, so they keep their progress and buttons.
     expect(
       root.querySelector('[data-testid="handoff-section"] .acquisition-list')?.classList,
@@ -1826,10 +1835,10 @@ describe('AcquisitionPageComponent', () => {
       },
     });
     const root = fixture.nativeElement as HTMLElement;
-    const status = (id: string) =>
-      root.querySelector(`[data-testid="compact-status-${id}"]`)?.textContent?.trim();
-    expect(status('scene-done')).toBe('Downloaded');
-    expect(status('scene-unpacking')).toBe('Unpacking');
+    const detail = (id: string) =>
+      root.querySelector(`[data-testid="compact-detail-${id}"]`)?.textContent?.trim();
+    expect(detail('scene-done')).toBe('Downloaded');
+    expect(detail('scene-unpacking')).toBe('Unpacking');
     localStorage.removeItem('stashboard.wanted.compact');
   });
 
