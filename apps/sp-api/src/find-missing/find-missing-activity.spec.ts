@@ -34,20 +34,20 @@ describe('grabStateOf', () => {
     // A delete still being finished already counts as wrong.
     [{ verdict: 'held', reviewAnswer: 'wrong-delete' }, 'wrong-scene'],
   ])('%j is %s', (overrides, state) => {
-    expect(grabStateOf(row(overrides) as never)).toBe(state);
+    expect(grabStateOf(row(overrides))).toBe(state);
   });
 });
 
 describe('grabNeedsCheck', () => {
   it('is true only for an unanswered doubtful download that came in', () => {
-    expect(grabNeedsCheck(row({ verdict: 'held' }) as never)).toBe(true);
+    expect(grabNeedsCheck(row({ verdict: 'held' }))).toBe(true);
     expect(
-      grabNeedsCheck(row({ verdict: 'held', reviewedAt: new Date() }) as never),
+      grabNeedsCheck(row({ verdict: 'held', reviewedAt: new Date() })),
     ).toBe(false);
-    expect(grabNeedsCheck(row() as never)).toBe(false);
-    expect(
-      grabNeedsCheck(row({ status: 'sent', verdict: 'held' }) as never),
-    ).toBe(false);
+    expect(grabNeedsCheck(row())).toBe(false);
+    expect(grabNeedsCheck(row({ status: 'sent', verdict: 'held' }))).toBe(
+      false,
+    );
   });
 });
 
@@ -61,10 +61,8 @@ describe('inGrabFilter', () => {
     // Another scene, not yet answered: wrong, and still to look at.
     expect(inGrabFilter(wrong, 'wrong-scene')).toBe(true);
     expect(inGrabFilter(wrong, 'look')).toBe(true);
-    expect(inGrabFilter(row({ status: 'ignored' }) as never, 'failed')).toBe(
-      true,
-    );
-    expect(inGrabFilter(row() as never, 'linked')).toBe(true);
+    expect(inGrabFilter(row({ status: 'ignored' }), 'failed')).toBe(true);
+    expect(inGrabFilter(row(), 'linked')).toBe(true);
   });
 
   it('leaves an answered wrong scene out of Wrong scene, under All', () => {

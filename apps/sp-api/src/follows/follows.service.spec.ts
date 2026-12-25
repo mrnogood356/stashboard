@@ -70,7 +70,7 @@ function fakePrisma() {
       }),
       updateMany: jest.fn(
         ({ where, data }: { where: Where; data: Partial<Follow> }) => {
-          for (const row of follows.filter((f) => matches(f as never, where))) {
+          for (const row of follows.filter((f) => matches(f, where))) {
             Object.assign(row, data);
           }
           return Promise.resolve();
@@ -80,13 +80,13 @@ function fakePrisma() {
       findMany: jest.fn(({ where }: { where?: Where } = {}) =>
         Promise.resolve(
           follows
-            .filter((row) => matches(row as never, where))
+            .filter((row) => matches(row, where))
             .map((row) => ({ ...row })),
         ),
       ),
       findUnique: jest.fn(({ where }: { where: Where }) => {
         const key = where.provider_kind_entityId as Where | undefined;
-        const row = follows.find((f) => matches(f as never, key ?? where));
+        const row = follows.find((f) => matches(f, key ?? where));
         return Promise.resolve(row ? { ...row } : null);
       }),
       upsert: jest.fn(
@@ -100,7 +100,7 @@ function fakePrisma() {
           update: Partial<Follow>;
         }) => {
           const existing = follows.find((row) =>
-            matches(row as never, where.provider_kind_entityId),
+            matches(row, where.provider_kind_entityId),
           );
           if (existing) {
             Object.assign(existing, update);
@@ -140,7 +140,7 @@ function fakePrisma() {
         return Promise.resolve();
       }),
       deleteMany: jest.fn(({ where }: { where: Where }) => {
-        for (const row of follows.filter((f) => matches(f as never, where))) {
+        for (const row of follows.filter((f) => matches(f, where))) {
           follows.splice(follows.indexOf(row), 1);
         }
         return Promise.resolve();
@@ -161,7 +161,7 @@ function fakePrisma() {
         } = {}) =>
           Promise.resolve(
             scenes
-              .filter((row) => matches(row as never, where))
+              .filter((row) => matches(row, where))
               .sort(orderBy ? newestFirst : () => 0)
               .map((row) =>
                 include?.follow || select?.follow
@@ -174,9 +174,7 @@ function fakePrisma() {
           ),
       ),
       findFirst: jest.fn(({ where }: { where: Where }) =>
-        Promise.resolve(
-          scenes.find((row) => matches(row as never, where)) ?? null,
-        ),
+        Promise.resolve(scenes.find((row) => matches(row, where)) ?? null),
       ),
       create: jest.fn(({ data }: { data: Partial<FollowedScene> }) => {
         const row = {
@@ -191,21 +189,21 @@ function fakePrisma() {
       }),
       updateMany: jest.fn(
         ({ where, data }: { where: Where; data: Partial<FollowedScene> }) => {
-          for (const row of scenes.filter((s) => matches(s as never, where))) {
+          for (const row of scenes.filter((s) => matches(s, where))) {
             Object.assign(row, data);
           }
           return Promise.resolve();
         },
       ),
       deleteMany: jest.fn(({ where }: { where: Where }) => {
-        for (const row of scenes.filter((s) => matches(s as never, where))) {
+        for (const row of scenes.filter((s) => matches(s, where))) {
           scenes.splice(scenes.indexOf(row), 1);
         }
         return Promise.resolve();
       }),
       groupBy: jest.fn(({ where }: { where: Where }) => {
         const counts = new Map<string, number>();
-        for (const row of scenes.filter((s) => matches(s as never, where))) {
+        for (const row of scenes.filter((s) => matches(s, where))) {
           counts.set(row.followId, (counts.get(row.followId) ?? 0) + 1);
         }
         return Promise.resolve(

@@ -427,10 +427,7 @@ function createPrismaMock(config: {
   const request = {
     findMany: jest.fn(async (args?: Record<string, unknown>) =>
       requestRows.filter((row) =>
-        matchesWhere(
-          row as unknown as SceneIndexRow,
-          args?.where as Record<string, unknown> | undefined,
-        ),
+        matchesWhere(row, args?.where as Record<string, unknown> | undefined),
       ),
     ),
     count: jest.fn(async () => requestRows.length),
@@ -621,7 +618,7 @@ function createPrismaMock(config: {
       sceneStashAlias: {
         findMany: jest.fn(async (args?: { where?: Record<string, unknown> }) =>
           (config.aliases ?? []).filter((alias) =>
-            matchesWhere(alias as unknown as SceneIndexRow, args?.where),
+            matchesWhere(alias, args?.where),
           ),
         ),
       },

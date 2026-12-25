@@ -199,9 +199,7 @@ describe('DownloadHandoffService', () => {
                 }
                 return (entry[key] ?? null) === value;
               });
-            const hits = rows.filter((entry) =>
-              holds(entry as unknown as Record<string, unknown>, where),
-            );
+            const hits = rows.filter((entry) => holds(entry, where));
             hits.forEach((entry) => Object.assign(entry, data));
             return Promise.resolve({ count: hits.length });
           },
