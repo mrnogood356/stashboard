@@ -4053,6 +4053,43 @@ describe('StashAdapter', () => {
       ).toContain('performerGenders');
     });
 
+    it('keeps the performer genders when asking Stash fails once for another reason', async () => {
+      fetchMock
+        .mockRejectedValueOnce(new Error('socket hang up'))
+        .mockResolvedValueOnce(
+          respond({
+            data: {
+              configuration: {
+                defaults: {
+                  identify: { options: { performerGenders: ['FEMALE'] } },
+                },
+              },
+            },
+          }),
+        );
+
+      await expect(adapter.getIdentifyDefaults(config)).resolves.toEqual(
+        expect.objectContaining({ performerGenders: ['FEMALE'] }),
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      for (const [, init] of fetchMock.mock.calls) {
+        expect(String(JSON.parse(String(init?.body)).query)).toContain(
+          'performerGenders',
+        );
+      }
+    });
+
+    it('gives up, rather than ask with fewer fields, when Stash keeps failing', async () => {
+      fetchMock
+        .mockRejectedValueOnce(new Error('socket hang up'))
+        .mockRejectedValueOnce(new Error('socket hang up'));
+
+      await expect(adapter.getIdentifyDefaults(config)).resolves.toEqual(
+        expect.objectContaining({ performerGenders: null }),
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
     it('reads "Set organized" from the Identify defaults and each source', async () => {
       fetchMock.mockResolvedValueOnce(
         respond({
