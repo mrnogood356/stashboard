@@ -457,10 +457,10 @@ describe('TodoPageComponent', () => {
       failed: [stuck('f1'), stuck('f2')],
       stuckTotal: 3,
     });
-    expect(root.textContent).toContain('1 more on Queue');
+    expect(root.textContent).toContain('1 more on Wanted');
 
     click('[data-testid="todo-search-again"]');
-    expect(root.textContent).toContain('1 more on Queue');
+    expect(root.textContent).toContain('1 more on Wanted');
     expect(acquisition.getScenesFeed).toHaveBeenCalledTimes(1);
 
     acquisition.getScenesFeed.mockReturnValue(of({ items: [stuck('f3')], total: 1 }));
@@ -468,7 +468,7 @@ describe('TodoPageComponent', () => {
 
     expect(acquisition.getScenesFeed).toHaveBeenCalledTimes(2);
     expect(all('[data-testid="todo-stuck-item"]').length).toBe(1);
-    expect(root.textContent).not.toContain('more on Queue');
+    expect(root.textContent).not.toContain('more on Wanted');
   });
 
   it('says what it couldn’t read instead of saying nothing waits', async () => {
@@ -534,7 +534,7 @@ describe('TodoPageComponent', () => {
     expect(changes).toHaveBeenCalled();
   });
 
-  it('keeps the stuck section and its Queue link while the next ones load', async () => {
+  it('keeps the stuck section and its Wanted link while the next ones load', async () => {
     const { click, acquisition, root } = await render({
       failed: [stuck('f1')],
       stuckTotal: 2,
@@ -545,7 +545,7 @@ describe('TodoPageComponent', () => {
     click('[data-testid="todo-search-again"]');
 
     expect(root.querySelector('[data-testid="todo-stuck"]')).not.toBeNull();
-    expect(root.textContent).toContain('1 more on Queue');
+    expect(root.textContent).toContain('1 more on Wanted');
     expect(root.querySelector('[data-testid="todo-empty"]')).toBeNull();
   });
 

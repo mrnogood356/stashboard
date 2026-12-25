@@ -32,6 +32,15 @@ describe('app routes', () => {
     );
   });
 
+  it('sends Find missing’s older addresses to its place under Wanted', () => {
+    const appShellChildren = routes.find((route) => route.path === '')?.children ?? [];
+    for (const old of ['find-missing', 'tools/find-missing']) {
+      expect(appShellChildren.find((route) => route.path === old)?.redirectTo).toBe(
+        'wanted/find-missing',
+      );
+    }
+  });
+
   it('keeps the canonical app-shell routes aligned with the consolidated discovery model', () => {
     const appShellChildren = routes.find((route) => route.path === '')?.children ?? [];
     const paths = appShellChildren.map((route) => route.path);
@@ -55,7 +64,7 @@ describe('app routes', () => {
       'tools/merge',
       'tools/smaller-copies',
       'tools/better-copies',
-      'tools/find-missing',
+      'wanted/find-missing',
       'tools/schedules',
       'tools/duplicates',
       'search',
@@ -71,6 +80,7 @@ describe('app routes', () => {
       'acquisition',
       'processing',
       'find-missing',
+      'tools/find-missing',
       'library/scene/:sceneId',
       'library/performer/:id/all',
       'library/performer/:id',

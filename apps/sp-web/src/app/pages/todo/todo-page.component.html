@@ -158,7 +158,7 @@
         <h2 id="todo-grab">
           Grab or skip <span class="n">{{ count()['grab-or-skip'] }}</span>
         </h2>
-        <a routerLink="/tools/find-missing">Find missing ›</a>
+        <a routerLink="/wanted/find-missing">Find missing ›</a>
       </div>
       <p class="todo-why">Sure matches Find missing found for scenes you want.</p>
       <ul class="todo-list">
@@ -342,7 +342,7 @@
       @if (stuckTotal() > (stuck()?.length ?? 0)) {
         <p class="todo-more">
           <a routerLink="/wanted" [queryParams]="{ lifecycle: 'FAILED' }"
-            >{{ stuckTotal() - (stuck()?.length ?? 0) }} more on Queue ›</a
+            >{{ stuckTotal() - (stuck()?.length ?? 0) }} more on Wanted ›</a
           >
         </p>
       }
