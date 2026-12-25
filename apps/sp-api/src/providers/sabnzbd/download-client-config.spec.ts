@@ -59,9 +59,7 @@ describe('readDownloadClientConfig', () => {
         findUnique: jest.fn().mockRejectedValue(new Error('db down')),
       },
     };
-    await expect(
-      readDownloadClientConfig(failing as never),
-    ).resolves.toBeNull();
+    await expect(readDownloadClientConfig(failing)).resolves.toBeNull();
   });
 
   it('takes no client, not NZBGet, when SABnzbd’s settings can’t be read', async () => {
