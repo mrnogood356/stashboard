@@ -181,6 +181,7 @@ describe('AppLockService', () => {
       // Stopped dead again; this time it carries on scrolling: still here.
       scrollBy(30);
       scrollBy(30);
+      scrollBy(30);
       vi.advanceTimersByTime(100);
       expect(shielded()).toBe(true);
       scrollBy(30);
@@ -210,6 +211,44 @@ describe('AppLockService', () => {
       vi.advanceTimersByTime(100);
       expect(shielded()).toBe(false);
       touch('touchend');
+
+      // Back puts the page where it was in one jump: not a coast.
+      vi.advanceTimersByTime(100);
+      top = 0;
+      scrollBy(0, 200);
+      scrollBy(2500);
+      vi.advanceTimersByTime(100);
+      expect(shielded()).toBe(false);
+      // Even from further down the page it left.
+      top = 0;
+      scrollBy(0, 200);
+      top = 2500;
+      scrollBy(0);
+      vi.advanceTimersByTime(100);
+      expect(shielded()).toBe(false);
+
+      // Covered because the app lost focus: a scroll then doesn't uncover it.
+      top = 3000;
+      scrollBy(30, 200);
+      scrollBy(30);
+      scrollBy(30);
+      window.dispatchEvent(new Event('blur'));
+      vi.advanceTimersByTime(100);
+      expect(shielded()).toBe(true);
+      scrollBy(30);
+      expect(shielded()).toBe(true);
+      // Nor when focus went after the coasting stop had covered it.
+      touch('touchstart');
+      touch('touchend');
+      expect(shielded()).toBe(false);
+      scrollBy(30, 200);
+      scrollBy(30);
+      scrollBy(30);
+      vi.advanceTimersByTime(100);
+      expect(shielded()).toBe(true);
+      window.dispatchEvent(new Event('blur'));
+      scrollBy(30);
+      expect(shielded()).toBe(true);
       list.remove();
     } finally {
       clock.mockRestore();

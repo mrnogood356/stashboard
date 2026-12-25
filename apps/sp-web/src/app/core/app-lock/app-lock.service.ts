@@ -42,6 +42,9 @@ const HOME_SWIPE_STRIP_PX = 24;
  */
 const COAST_STOP_GAP_MS = 60;
 const COAST_STOP_SPEED = 0.6;
+/** Scroll steps further apart than this aren't one movement. */
+const SCROLL_STEP_GAP_MS = 50;
+const COAST_STOP_REASON = 'a coasting scroll stopped suddenly';
 /**
  * How long each unlock try waits for the server. Back from the background,
  * iOS can send the first try down a connection that died meanwhile, which
@@ -222,10 +225,11 @@ export class AppLockService implements OnDestroy {
     const scroller = (target: EventTarget | null): Element | null =>
       target instanceof Element ? target : document.scrollingElement;
     const lowerCoastCover = () => {
-      if (coastCover) {
-        coastCover = false;
+      // Only the cover this put up: not one something else raised meanwhile.
+      if (coastCover && this.raisedBy?.reason === COAST_STOP_REASON) {
         this.lowerShield();
       }
+      coastCover = false;
     };
     const count = (event: Event, change: number) => {
       const touches = (event as TouchEvent).changedTouches;
@@ -245,10 +249,6 @@ export class AppLockService implements OnDestroy {
     const scrolled = (event: Event) => {
       // Scrolling again: still here.
       lowerCoastCover();
-      if (fingers > 0) {
-        last = null;
-        return;
-      }
       const element = scroller(event.target);
       if (!element) {
         return;
@@ -256,25 +256,28 @@ export class AppLockService implements OnDestroy {
       const now = performance.now();
       const position = element.scrollTop;
       const speed =
-        last && last.target === event.target && now > last.at
+        last && last.target === event.target && now > last.at && now - last.at <= SCROLL_STEP_GAP_MS
           ? Math.abs(position - last.position) / (now - last.at)
           : 0;
+      // Two fast steps in a row: Back putting the page where it was (a jump
+      // to the top, then one down to where it was) isn't a coast.
+      const coasting = speed >= COAST_STOP_SPEED && (last?.speed ?? 0) >= COAST_STOP_SPEED;
       last = { target: event.target, position, at: now, speed };
       clearTimeout(quiet);
+      // A finger dragging still counts toward a flick's speed, but a scroll
+      // that stops under a finger is just the finger stopping.
+      if (fingers > 0) {
+        return;
+      }
       quiet = setTimeout(() => {
         const atEnd =
           element.scrollTop <= 0 ||
           element.scrollTop + element.clientHeight >= element.scrollHeight - 1;
         // Coasting into the top or bottom stops it dead too: not a touch.
-        if (
-          fingers === 0 &&
-          last &&
-          last.speed >= COAST_STOP_SPEED &&
-          !atEnd &&
-          document.visibilityState === 'visible'
-        ) {
-          coastCover = true;
-          this.raiseShield('a coasting scroll stopped suddenly');
+        if (fingers === 0 && coasting && !atEnd && document.visibilityState === 'visible') {
+          const alreadyUp = document.documentElement.classList.contains(SHIELD_CLASS);
+          this.raiseShield(COAST_STOP_REASON);
+          coastCover = !alreadyUp;
         }
       }, COAST_STOP_GAP_MS);
     };
@@ -479,9 +482,11 @@ export class AppLockService implements OnDestroy {
     const raised = this.raisedBy;
     const cover = !this.shieldWanted()
       ? ''
-      : raised
-        ? `; cover already up (${raised.reason}, ${Math.round(performance.now() - raised.at)} ms before)`
-        : '; cover not up until now, so the app switcher may show the page';
+      : this.locked()
+        ? '; the lock screen covers the page'
+        : raised
+          ? `; cover already up (${raised.reason}, ${Math.round(performance.now() - raised.at)} ms before)`
+          : '; cover not up until now, so the app switcher may show the page';
     this.raiseShield('leaving');
     this.hiddenAt ??= Date.now();
     const status = this.status();
@@ -697,7 +702,11 @@ export class AppLockService implements OnDestroy {
       return;
     }
     if (this.shieldWanted()) {
-      if (!document.documentElement.classList.contains(SHIELD_CLASS)) {
+      // A cover up for the coasting stop alone becomes the new signal's.
+      if (
+        !document.documentElement.classList.contains(SHIELD_CLASS) ||
+        this.raisedBy?.reason === COAST_STOP_REASON
+      ) {
         this.raisedBy = { reason, at: performance.now() };
       }
       document.documentElement.classList.add(SHIELD_CLASS);
