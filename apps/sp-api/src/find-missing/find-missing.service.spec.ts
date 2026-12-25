@@ -468,6 +468,35 @@ describe('FindMissingService', () => {
     expect((row.retryAfter as Date).getTime()).toBe(NOW + 7 * DAY);
   });
 
+  it('searches the next due scene when the first is being grabbed or skipped', async () => {
+    const { service, downloads } = setup();
+    // s1 is due first, but a Grab or Skip has it right now.
+    (service as unknown as { busy: Set<string> }).busy.add('s1');
+
+    await expect(service.tick(false)).resolves.toBeNull();
+    expect(downloads.searchReleases).toHaveBeenCalledTimes(1);
+    expect(downloads.searchReleases).toHaveBeenCalledWith('s2', 'STASHDB');
+  });
+
+  it('doesn’t use up the schedule’s slot when every due scene is busy', async () => {
+    const { service, downloads, prisma } = setup();
+    prisma.sceneIndex.findMany.mockResolvedValue([
+      { stashId: 's1', title: 'Beach House', duration: 1800 },
+    ]);
+    const busy = (service as unknown as { busy: Set<string> }).busy;
+    busy.add('s1');
+
+    await expect(service.tick(false)).resolves.toBe(
+      'Nothing is due a search right now.',
+    );
+    expect(downloads.searchReleases).not.toHaveBeenCalled();
+
+    // Once it's free, the very next tick searches it: no slot was spent.
+    busy.delete('s1');
+    await expect(service.tick(false)).resolves.toBeNull();
+    expect(downloads.searchReleases).toHaveBeenCalledWith('s1', 'STASHDB');
+  });
+
   it('keeps to the hourly pace unless you tap Search now', async () => {
     const { service, downloads } = setup();
     await service.tick(false);
@@ -635,34 +664,123 @@ describe('FindMissingService', () => {
     },
   );
 
-  it('won’t send by itself a release skipped while its search ran', async () => {
+  it('won’t let a Skip or Grab land while a scene is being searched', async () => {
     const { service, downloads, attempts } = setup({
       settings: { autoGrab: true },
       wants: [{ provider: 'FANSDB', sceneId: 'f1', title: 'Fans Scene' }],
-    });
-    const original = downloads.searchReleases.getMockImplementation();
-    downloads.searchReleases.mockImplementationOnce(
-      async (...args: unknown[]) => {
-        const found = await original!(...args);
-        // Skipped in another tab while this search runs.
-        attempts.set('f1', {
+      attempts: [
+        {
           sceneId: 'f1',
           title: 'Fans Scene',
-          outcome: 'skipped',
-          skippedTitles: found.releases.map((r: { title: string }) =>
-            r.title.toLowerCase(),
-          ),
+          outcome: 'found',
+          releaseTitle: 'Studio.Beach.House.1080p',
+          skippedTitles: [],
           misses: 0,
-          retryAfter: new Date(NOW + DAY),
-          searchedAt: new Date(NOW),
-        });
-        return found;
-      },
-    );
+          retryAfter: new Date(NOW - 1_000),
+          searchedAt: new Date(NOW - DAY),
+        },
+      ],
+    });
+    const original = downloads.searchReleases.getMockImplementation();
+    let skipped: Promise<unknown> = Promise.resolve();
+    let grabbed: Promise<unknown> = Promise.resolve();
+    downloads.searchReleases.mockImplementationOnce((...args: unknown[]) => {
+      // Tapped in another tab while this search runs.
+      // Caught as they happen, and checked once the search is done.
+      skipped = service.skip('f1').then(
+        () => null,
+        (error: Error) => error,
+      );
+      grabbed = service.grab('f1').then(
+        () => null,
+        (error: Error) => error,
+      );
+      return original!(...args);
+    });
 
     await service.searchScene('f1');
 
-    expect(downloads.grabRelease).not.toHaveBeenCalled();
+    expect(String(await skipped)).toContain(
+      'being searched or grabbed right now',
+    );
+    expect(String(await grabbed)).toContain(
+      'being searched, sent or skipped right now',
+    );
+    // The search sent its own match; no Skip was half-written over it.
+    expect(downloads.grabRelease).toHaveBeenCalledTimes(1);
+    expect(attempts.get('f1')).toMatchObject({ outcome: 'grabbed' });
+  });
+
+  it('won’t search a scene while its match is being grabbed', async () => {
+    const { service, downloads } = setup({
+      wants: [{ provider: 'FANSDB', sceneId: 'f1', title: 'Fans Scene' }],
+      attempts: [
+        {
+          sceneId: 'f1',
+          title: 'Fans Scene',
+          outcome: 'found',
+          releaseTitle: 'Studio.Beach.House.1080p',
+          skippedTitles: [],
+          misses: 0,
+          retryAfter: new Date(NOW - 1_000),
+          searchedAt: new Date(NOW - DAY),
+        },
+      ],
+    });
+    const original = downloads.searchReleases.getMockImplementation();
+    let searched: Promise<unknown> = Promise.resolve();
+    downloads.searchReleases.mockImplementationOnce(
+      async (...args: unknown[]) => {
+        // Search tapped while Grab re-checks the release: Grab's check takes
+        // a moment, long enough for the search to reach the scene.
+        searched = service.searchScene('f1').then(
+          () => null,
+          (error: Error) => error,
+        );
+        for (let turn = 0; turn < 30; turn++) {
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+        return original!(...args);
+      },
+    );
+
+    await service.grab('f1');
+
+    expect(String(await searched)).toContain(
+      'being grabbed or skipped right now',
+    );
+    // Only Grab's own check searched; the release was sent once.
+    expect(downloads.searchReleases).toHaveBeenCalledTimes(1);
+    expect(downloads.grabRelease).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes over a scene being grabbed in a Search all, without calling it a failure', async () => {
+    const { service, prisma, downloads } = setup({
+      wants: [
+        { provider: 'FANSDB', sceneId: 'f1', title: 'Fans One' },
+        { provider: 'FANSDB', sceneId: 'f2', title: 'Fans Two' },
+      ],
+    });
+    prisma.sceneIndex.findMany.mockResolvedValue([]);
+    const internals = service as unknown as {
+      busy: Set<string>;
+      logger: { warn: (message: string) => void };
+    };
+    const warn = jest
+      .spyOn(internals.logger, 'warn')
+      .mockImplementation(() => undefined);
+    // f1 is being grabbed while Search all runs.
+    internals.busy.add('f1');
+
+    await service.searchCatalog('FANSDB');
+    for (let turn = 0; turn < 30; turn++) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+
+    expect(downloads.searchReleases.mock.calls.map((call) => call[0])).toEqual([
+      'f2',
+    ]);
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('failed'));
   });
 
   it('checks again before each scene of a Search all', async () => {
@@ -801,7 +919,9 @@ describe('FindMissingService', () => {
     );
     const grabbing = service.grab('s1');
     await new Promise((resolve) => setImmediate(resolve));
-    await expect(service.skip('s1')).rejects.toThrow('being grabbed');
+    await expect(service.skip('s1')).rejects.toThrow(
+      'being searched or grabbed',
+    );
     finish();
     await grabbing;
     expect(downloads.grabRelease).toHaveBeenCalled();
@@ -820,7 +940,9 @@ describe('FindMissingService', () => {
     );
     const skipping = service.skip('s1');
     await new Promise((resolve) => setImmediate(resolve));
-    await expect(service.grab('s1')).rejects.toThrow('being sent or skipped');
+    await expect(service.grab('s1')).rejects.toThrow(
+      'being searched, sent or skipped',
+    );
     finish();
     await skipping;
     expect(downloads.grabRelease).not.toHaveBeenCalled();
