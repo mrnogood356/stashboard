@@ -342,7 +342,7 @@
       @if (stuckTotal() > (stuck()?.length ?? 0)) {
         <p class="todo-more">
           <a routerLink="/wanted" [queryParams]="{ lifecycle: 'FAILED' }"
-            >{{ stuckTotal() - (stuck()?.length ?? 0) }} more on Queue ›</a
+            >{{ stuckTotal() - (stuck()?.length ?? 0) }} more on Wanted ›</a
           >
         </p>
       }

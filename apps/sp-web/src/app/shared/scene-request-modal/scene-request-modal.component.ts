@@ -252,7 +252,7 @@ export class SceneRequestModalComponent implements OnChanges, OnDestroy {
             );
             this.movieAdded.emit(response as SubmitMovieRequestResponse);
           } else {
-            this.notifications.success('Added to Wanted', 'Track progress on Acquisition.');
+            this.notifications.success('Added to Wanted', 'Track its progress on Wanted.');
           }
           this.submitted.emit(currentSceneId);
           this.closed.emit();

@@ -418,7 +418,7 @@ export abstract class IndexingSync extends IndexingCore {
   /**
    * A request is saved only once Whisparr has the scene, so one that Whisparr
    * no longer lists was deleted there. Unless Stash has the scene, its request
-   * goes, or it stays on the Queue as requested with nothing left to remove.
+   * goes, or it stays on Wanted as requested with nothing left to remove.
    * Requests saved after this check began are left for the next one, since
    * Whisparr's list was read before them.
    */

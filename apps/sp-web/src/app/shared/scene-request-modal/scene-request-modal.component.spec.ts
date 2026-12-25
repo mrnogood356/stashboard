@@ -159,7 +159,11 @@ describe('SceneRequestModalComponent', () => {
       qualityProfileId: 3,
       tags: [],
     });
-    expect(notifications.success).toHaveBeenCalled();
+    // Pointing at Wanted, not the page's old name.
+    expect(notifications.success).toHaveBeenCalledWith(
+      'Added to Wanted',
+      'Track its progress on Wanted.',
+    );
   });
 
   it('starts from the default quality profile from Settings, and lets you pick another', async () => {
