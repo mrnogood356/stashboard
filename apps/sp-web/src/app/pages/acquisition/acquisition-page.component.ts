@@ -1,3 +1,5 @@
+import { SceneStatusBadgeComponent } from '../../shared/scene-status-badge/scene-status-badge.component';
+import type { SceneStatus } from '../../core/api/discover.types';
 import { SheetComponent } from '../../shared/sheet/sheet.component';
 import { CatalogWantsComponent } from './catalog-wants/catalog-wants.component';
 import {
@@ -143,6 +145,7 @@ interface AcquisitionPageAlert {
     SceneTimelineComponent,
     YouMayEnjoyComponent,
     SheetComponent,
+    SceneStatusBadgeComponent,
   ],
   templateUrl: './acquisition-page.component.html',
   styleUrl: './acquisition-page.component.scss',
@@ -331,18 +334,34 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
     }
   }
 
-  /** The one word a compact row has room for: where it is. */
-  protected compactStatus(item: AcquisitionSceneItem): string {
+  /**
+   * Where a scene is, for the status dot every list shares. A download ahead
+   * of Whisparr counts: downloading, or already in the library and waiting
+   * for Stash.
+   */
+  protected cardStatus(item: AcquisitionSceneItem): SceneStatus {
+    const stage = this.aheadHandoff(item)?.stage;
+    if (stage === 'moving' || stage === 'linking') {
+      return { state: 'IMPORT_PENDING' };
+    }
+    if (stage) {
+      return { state: 'DOWNLOADING' };
+    }
+    return { state: item.status.state as SceneStatus['state'] };
+  }
+
+  /**
+   * What Compact adds after the dot, where its progress bar is hidden:
+   * queued, how far along, or done in SABnzbd but not yet brought in.
+   */
+  protected compactDetail(item: AcquisitionSceneItem): string | null {
     const handoff = this.aheadHandoff(item);
-    // A download ahead of Whisparr says where it is: queued, downloading, or
-    // already in the library and waiting for Stash.
     if (handoff?.stage === 'queued') {
       return 'Queued';
     }
     if (handoff?.stage === 'moving' || handoff?.stage === 'linking') {
-      return this.filterLabel('IMPORT_PENDING');
+      return null;
     }
-    // Finished in SABnzbd but not yet brought in: say so, not "Downloading 100%".
     if (!handoff && item.download?.after === 'downloaded') {
       return 'Downloaded';
     }
@@ -350,10 +369,9 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
       return 'Unpacking';
     }
     const progress = handoff ? handoff.progress : (item.download?.progress ?? null);
-    if (handoff || item.status.state === 'DOWNLOADING') {
-      return progress !== null ? `Downloading ${percentText(progress)}%` : 'Downloading';
-    }
-    return this.filterLabel(item.status.state as AcquisitionLifecycleFilter);
+    return (handoff || item.status.state === 'DOWNLOADING') && progress !== null
+      ? `${percentText(progress)}%`
+      : null;
   }
 
   // ---------- the side panel ----------

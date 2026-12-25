@@ -1,6 +1,8 @@
 import { Component, Input, OnInit, computed, inject, signal } from '@angular/core';
 import type { Observable } from 'rxjs';
 import { RouterLink } from '@angular/router';
+import { SceneStatusBadgeComponent } from '../../../shared/scene-status-badge/scene-status-badge.component';
+import type { SceneStatus } from '../../../core/api/discover.types';
 import { CatalogWantsApiService, type CatalogWant } from '../../../core/api/catalog-wants.service';
 import type { AcquisitionLifecycleFilter } from '../../../core/api/acquisition.types';
 import { AppNotificationsService } from '../../../core/notifications/app-notifications.service';
@@ -13,7 +15,7 @@ import { FindMissingApiService, type FindMissing } from '../../../core/api/find-
  */
 @Component({
   selector: 'app-catalog-wants',
-  imports: [RouterLink],
+  imports: [RouterLink, SceneStatusBadgeComponent],
   templateUrl: './catalog-wants.component.html',
   styleUrl: './catalog-wants.component.scss',
 })
@@ -158,10 +160,16 @@ export class CatalogWantsComponent implements OnInit {
     return `${want.provider}|${want.sceneId}`;
   }
 
-  protected stateText(want: CatalogWant): string {
+  /** The dot and label every list shares: downloading, or still wanted. */
+  protected badgeStatus(want: CatalogWant): SceneStatus {
+    return { state: want.state === 'downloading' ? 'DOWNLOADING' : 'REQUESTED' };
+  }
+
+  /** What follows the dot for one still wanted: where its search stands. */
+  protected stateDetail(want: CatalogWant): string | null {
     switch (want.state) {
       case 'downloading':
-        return 'Downloading';
+        return null;
       case 'found':
         return 'A match is waiting in Find missing';
       case 'not-found':

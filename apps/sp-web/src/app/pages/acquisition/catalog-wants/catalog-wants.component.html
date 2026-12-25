@@ -70,7 +70,15 @@
                 @if (want.studio) {
                   <span class="meta">{{ want.studio }}</span>
                 }
-                <span class="state" [attr.data-state]="want.state">{{ stateText(want) }}</span>
+                <span class="state" [attr.data-state]="want.state">
+                  <app-scene-status-badge
+                    [status]="badgeStatus(want)"
+                    [attr.data-testid]="'want-status-' + want.sceneId"
+                  />
+                  @if (stateDetail(want); as detail) {
+                    <span class="state-detail">{{ detail }}</span>
+                  }
+                </span>
               </div>
               <div class="row-actions">
                 @if (want.state !== 'downloading') {

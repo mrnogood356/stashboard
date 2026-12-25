@@ -439,12 +439,19 @@
 
                   <div class="card-body">
                     <div class="card-status-row">
-                      <span
-                        class="compact-status"
-                        [attr.data-state]="item.status.state"
-                        [attr.data-testid]="'compact-status-' + item.id"
-                        >{{ compactStatus(item) }}</span
-                      >
+                      <!-- The same dot and label as Browse, Library and Downloads. -->
+                      <app-scene-status-badge
+                        class="card-status"
+                        [status]="cardStatus(item)"
+                        [attr.data-testid]="'card-status-' + item.id"
+                      />
+                      @if (compactDetail(item); as detail) {
+                        <span
+                          class="compact-detail"
+                          [attr.data-testid]="'compact-detail-' + item.id"
+                          >{{ detail }}</span
+                        >
+                      }
                       @if (addedText(item); as added) {
                         <span class="added-at">{{ added }}</span>
                       }
