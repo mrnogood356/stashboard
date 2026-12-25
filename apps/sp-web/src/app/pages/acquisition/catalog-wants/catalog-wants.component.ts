@@ -1,8 +1,10 @@
 import { Component, Input, OnInit, computed, inject, signal } from '@angular/core';
+import type { Observable } from 'rxjs';
 import { RouterLink } from '@angular/router';
 import { CatalogWantsApiService, type CatalogWant } from '../../../core/api/catalog-wants.service';
 import type { AcquisitionLifecycleFilter } from '../../../core/api/acquisition.types';
 import { AppNotificationsService } from '../../../core/notifications/app-notifications.service';
+import { FindMissingApiService, type FindMissing } from '../../../core/api/find-missing.service';
 
 /**
  * Scenes wanted from a catalog Whisparr doesn't know (FansDB, ThePornDB…),
@@ -18,6 +20,7 @@ import { AppNotificationsService } from '../../../core/notifications/app-notific
 export class CatalogWantsComponent implements OnInit {
   private readonly api = inject(CatalogWantsApiService);
   private readonly notifications = inject(AppNotificationsService);
+  private readonly findMissing = inject(FindMissingApiService);
 
   private readonly query = signal('');
   private readonly lifecycle = signal<AcquisitionLifecycleFilter>('ANY');
@@ -57,6 +60,65 @@ export class CatalogWantsComponent implements OnInit {
       );
     });
   });
+
+  /** The shown scenes by catalog (FansDB, ThePornDB…), each catalog's in the list's order. */
+  protected readonly groups = computed(() => {
+    const byProvider = new Map<string, { provider: string; label: string; wants: CatalogWant[] }>();
+    for (const want of this.shown()) {
+      const group = byProvider.get(want.provider) ?? {
+        provider: want.provider,
+        label: want.providerLabel,
+        wants: [],
+      };
+      group.wants.push(want);
+      byProvider.set(want.provider, group);
+    }
+    return [...byProvider.values()];
+  });
+
+  /** Searches on their way: a scene's key, or `catalog:` and the catalog. */
+  protected readonly searching = signal<ReadonlySet<string>>(new Set());
+
+  /** Searches one scene now; Find missing keeps searching the rest by itself. */
+  protected searchOne(want: CatalogWant): void {
+    this.run(this.keyOf(want), this.findMissing.searchScene(want.sceneId), want.title);
+  }
+
+  /** Searches every scene from one catalog, one after another. */
+  protected searchCatalog(group: { provider: string; label: string }): void {
+    this.run(
+      `catalog:${group.provider}`,
+      this.findMissing.searchCatalog(group.provider),
+      group.label,
+    );
+  }
+
+  private run(key: string, request: Observable<FindMissing>, name: string): void {
+    if (this.searching().has(key)) {
+      return;
+    }
+    this.searching.update((keys) => new Set([...keys, key]));
+    const done = () =>
+      this.searching.update((keys) => new Set([...keys].filter((item) => item !== key)));
+    request.subscribe({
+      next: (status) => {
+        done();
+        if (status.notice) {
+          this.notifications.info(name, status.notice);
+        } else {
+          this.notifications.success('Searched', name);
+        }
+        // What the search found (or that it's downloading) shows here.
+        this.refresh();
+      },
+      error: (error: { error?: { message?: string } }) => {
+        done();
+        this.notifications.error('Couldn’t search', error.error?.message ?? 'Try again.');
+        // A failed search is noted on the scene too.
+        this.refresh();
+      },
+    });
+  }
 
   ngOnInit(): void {
     this.refresh();

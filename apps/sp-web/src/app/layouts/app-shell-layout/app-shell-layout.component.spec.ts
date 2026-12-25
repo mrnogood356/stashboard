@@ -267,7 +267,8 @@ describe('AppShellLayoutComponent', () => {
       'Swipe feed',
       'Tools',
       'To do',
-      'Queue',
+      'Wanted',
+      'Downloads',
       'Settings',
     ]);
     // Browse opens on Scenes; People and Studios are its other tabs.
@@ -316,7 +317,7 @@ describe('AppShellLayoutComponent', () => {
 
     expect(desktopSidebar).toBeNull();
     expect(bottomNav).toBeTruthy();
-    expect(bottomNavItems).toEqual(['Home', 'Browse', 'Library', 'To do', 'Queue', 'More']);
+    expect(bottomNavItems).toEqual(['Home', 'Browse', 'Library', 'To do', 'Wanted', 'More']);
 
     moreTrigger?.click();
     fixture.detectChanges();
@@ -332,8 +333,8 @@ describe('AppShellLayoutComponent', () => {
     expect(moreSheet?.textContent).toContain('Following');
     expect(moreSheet?.textContent).toContain('Calendar');
     expect(moreSheet?.textContent).toContain('Search');
-    // Folded into tabs: Downloads under Requests, Performers and Studios under Browse.
-    expect(moreSheet?.textContent).not.toContain('Downloads');
+    // Downloads is here (and a button on Wanted); Performers and Studios are Browse's tabs.
+    expect(moreSheet?.textContent).toContain('Downloads');
     expect(moreSheet?.textContent).not.toContain('Performers');
     expect(moreSheet?.textContent).toContain('Settings');
     expect(moreSheet?.textContent).toContain('Log out');

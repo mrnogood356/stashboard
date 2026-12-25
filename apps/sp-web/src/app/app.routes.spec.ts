@@ -25,6 +25,13 @@ describe('app routes', () => {
     expect(feed?.canActivate).toContain(requireFeedGuard);
   });
 
+  it('sends the old Wanted address to /wanted, its filters with it', () => {
+    const appShellChildren = routes.find((route) => route.path === '')?.children ?? [];
+    expect(appShellChildren.find((route) => route.path === 'acquisition')?.redirectTo).toBe(
+      'wanted',
+    );
+  });
+
   it('keeps the canonical app-shell routes aligned with the consolidated discovery model', () => {
     const appShellChildren = routes.find((route) => route.path === '')?.children ?? [];
     const paths = appShellChildren.map((route) => route.path);
@@ -60,6 +67,7 @@ describe('app routes', () => {
       'you-may-enjoy',
       'following',
       'todo',
+      'wanted',
       'acquisition',
       'processing',
       'find-missing',

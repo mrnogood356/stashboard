@@ -1,4 +1,5 @@
 import {
+  BadGatewayException,
   BadRequestException,
   ConflictException,
   Injectable,
@@ -386,6 +387,156 @@ export class FindMissingService {
     return this.status(notice);
   }
 
+  /**
+   * Searches one wanted scene now, from Wanted's Search button: the same
+   * search as the schedule's (the same matches, limits and Grab by itself),
+   * just not waiting for its turn. It doesn't change when the schedule
+   * searches the others.
+   */
+  async searchScene(sceneId: string): Promise<FindMissingDto> {
+    if (this.running) {
+      return this.status('Already searching; give it a moment.');
+    }
+    this.running = true;
+    let notice: string | null;
+    try {
+      notice = await this.cantSearchNow();
+      if (!notice) {
+        const scene = (await this.plan()).find(
+          (planned) => planned.sceneId === sceneId,
+        );
+        if (!scene) {
+          throw new NotFoundException('That scene isn’t on Wanted.');
+        }
+        if (scene.busy) {
+          notice = 'A download for it is already on its way.';
+        } else {
+          // Only what this search did: nothing is noted for a scene
+          // taken off Wanted meanwhile, so an older result isn't read.
+          notice = (await this.searchPlanned(scene))
+            ? await this.howItWent(sceneId)
+            : 'It isn’t wanted any more, so nothing was searched.';
+        }
+      }
+    } finally {
+      this.running = false;
+    }
+    return this.status(notice);
+  }
+
+  /**
+   * Searches every scene wanted from one catalog (FansDB, say), one after
+   * another, in the background: Wanted's Search all. It stops early when
+   * enough of its downloads are on their way, as the schedule does, and
+   * the schedule carries on searching them afterwards.
+   */
+  async searchCatalog(provider: string): Promise<FindMissingDto> {
+    if (this.running) {
+      return this.status('Already searching; give it a moment.');
+    }
+    this.running = true;
+    // The searches carry on after this answers: they let go when done.
+    let handedOff = false;
+    let notice: string | null;
+    try {
+      notice = await this.cantSearchNow();
+      if (!notice) {
+        const key = provider.trim().toUpperCase();
+        const scenes = (await this.plan()).filter(
+          (planned) => planned.provider === key && !planned.busy,
+        );
+        if (scenes.length === 0) {
+          notice = 'Nothing from that catalog is waiting to be searched.';
+        } else {
+          handedOff = true;
+          void this.searchInTurn(scenes).finally(() => {
+            this.running = false;
+          });
+          notice =
+            scenes.length === 1
+              ? 'Searching it now.'
+              : `Searching ${scenes.length} scenes, one after another.`;
+        }
+      }
+    } finally {
+      if (!handedOff) {
+        this.running = false;
+      }
+    }
+    return this.status(notice);
+  }
+
+  /** Why a search can't run now (setup, or downloads on their way); null when it can. */
+  private async cantSearchNow(): Promise<string | null> {
+    const settings = await this.getSettings();
+    const blocked = await this.blockedBy(settings);
+    if (blocked) {
+      return blocked;
+    }
+    const onTheWay = await this.onTheWay();
+    return onTheWay >= settings.maxOnTheWay
+      ? `${onTheWay} of its downloads are still on their way; search again once they’re in.`
+      : null;
+  }
+
+  /**
+   * What a search from Wanted turned up: an error when the search itself
+   * failed, a notice when it found nothing yet, null when it went fine.
+   */
+  private async howItWent(sceneId: string): Promise<string | null> {
+    const row = await this.prisma.findMissingAttempt.findUnique({
+      where: { sceneId },
+    });
+    if (row?.outcome === 'failed') {
+      throw new BadGatewayException(
+        `The search didn’t work${row.detail ? `: ${row.detail}` : ''}. Find missing tries it again later.`,
+      );
+    }
+    if (row?.outcome === 'none-found') {
+      return 'Nothing found for it yet. Find missing keeps looking.';
+    }
+    return null;
+  }
+
+  /**
+   * Searches scenes in turn. Before each it checks again: it stops once Find
+   * missing is turned off or enough downloads are on their way, and skips a
+   * scene that's on its way already or no longer wanted.
+   */
+  private async searchInTurn(scenes: PlannedScene[]): Promise<void> {
+    for (const scene of scenes) {
+      try {
+        if (await this.cantSearchNow()) {
+          return;
+        }
+        const fresh = (await this.plan()).find(
+          (planned) => planned.sceneId === scene.sceneId,
+        );
+        if (!fresh || fresh.busy) {
+          continue;
+        }
+        await this.searchPlanned(fresh);
+      } catch (error) {
+        this.logger.warn(
+          `Find missing: searching ${scene.title} failed: ${messageOf(error)}`,
+        );
+      }
+    }
+  }
+
+  /**
+   * A search asked for from Wanted. It leaves lastSearchAt alone, so the
+   * schedule's own pacing carries on as if it hadn't happened.
+   */
+  private async searchPlanned(scene: PlannedScene): Promise<boolean> {
+    this.current = pictureOf(scene);
+    try {
+      return await this.searchOne(scene);
+    } finally {
+      this.current = null;
+    }
+  }
+
   /** Grabs the match listed for a scene. */
   async grab(sceneId: string): Promise<FindMissingDto> {
     // Held before anything is read, and by Skip too: one or the other.
@@ -562,7 +713,7 @@ export class FindMissingService {
     sceneId: string;
     title: string;
     provider?: CatalogProviderKey;
-  }): Promise<void> {
+  }): Promise<boolean> {
     const before = await this.prisma.findMissingAttempt.findUnique({
       where: { sceneId: scene.sceneId },
     });
@@ -586,7 +737,14 @@ export class FindMissingService {
         scene.sceneId,
         true,
       );
-      const skipped = new Set(before?.skippedTitles ?? []);
+      // Read again after the search: a Skip made while it ran must count,
+      // or Grab by itself could send the release just skipped.
+      const latest = await this.prisma.findMissingAttempt.findUnique({
+        where: { sceneId: scene.sceneId },
+      });
+      const skipped = new Set(
+        latest?.skippedTitles ?? before?.skippedTitles ?? [],
+      );
       const leaveOut = (candidate: MatchedProwlarrRelease) => {
         const key = releaseKeyOf(candidate.title);
         return failed.has(key) || skipped.has(key);
@@ -595,6 +753,8 @@ export class FindMissingService {
       // it ran count.
       const settings = await this.getSettings();
       const release = pickMissingRelease(found.releases, leaveOut, settings);
+      // Taken off Wanted while it was searched: note nothing (caught below).
+      await this.stillWanted(scene.sceneId);
       if (!release) {
         const wait = waitAfterMisses(misses + 1);
         await this.note(scene.sceneId, {
@@ -608,7 +768,7 @@ export class FindMissingService {
           misses: misses + 1,
           retryAfter: new Date(this.now() + wait),
         });
-        return;
+        return true;
       }
       if (!settings.autoGrab) {
         await this.note(scene.sceneId, {
@@ -623,7 +783,7 @@ export class FindMissingService {
           misses: 0,
           retryAfter: new Date(this.now() + LONG_WAIT),
         });
-        return;
+        return true;
       }
       await this.send(scene.sceneId, scene.title, release, provider, kept);
     } catch (error) {
@@ -636,7 +796,7 @@ export class FindMissingService {
         this.logger.log(
           `Find missing: ${scene.title} isn’t wanted any more; nothing sent.`,
         );
-        return;
+        return false;
       }
       await this.note(scene.sceneId, {
         ...kept,
@@ -647,6 +807,7 @@ export class FindMissingService {
         retryAfter: new Date(this.now() + FAILED_WAIT),
       });
     }
+    return true;
   }
 
   private async send(

@@ -1,3 +1,4 @@
+import { SheetComponent } from '../../shared/sheet/sheet.component';
 import { CatalogWantsComponent } from './catalog-wants/catalog-wants.component';
 import {
   FilterChipComponent,
@@ -7,7 +8,7 @@ import {
   FilterOption,
   FilterOptionsComponent,
 } from '../../shared/filter-bar/filter-options.component';
-import { PageTabsComponent, REQUESTS_TABS } from '../../shared/page-tabs/page-tabs.component';
+import { PageTabsComponent } from '../../shared/page-tabs/page-tabs.component';
 import { failureReason } from './failure-reason';
 import { YouMayEnjoyComponent } from '../../shared/you-may-enjoy/you-may-enjoy.component';
 import { StageTrackComponent } from '../../shared/stage-track/stage-track.component';
@@ -110,6 +111,16 @@ export const ACQUISITION_SORT_OPTIONS: ReadonlyArray<{ value: AcquisitionSort; l
 
 const SEARCH_DEBOUNCE_MS = 300;
 
+const COMPACT_KEY = 'stashboard.wanted.compact';
+
+function readCompact(): boolean {
+  try {
+    return localStorage.getItem(COMPACT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 interface AcquisitionPageAlert {
   eyebrow: string;
   title: string;
@@ -131,18 +142,21 @@ interface AcquisitionPageAlert {
     SelectionBarComponent,
     SceneTimelineComponent,
     YouMayEnjoyComponent,
+    SheetComponent,
   ],
   templateUrl: './acquisition-page.component.html',
   styleUrl: './acquisition-page.component.scss',
 })
 export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestroy {
-  protected readonly pageTabs = REQUESTS_TABS;
+  /** Wanted is a page of its own now, with no tabs. */
+  protected readonly pageTabs = [] as const;
   private static readonly PAGE_SIZE = 24;
   private static readonly EMPTY_COUNTS: AcquisitionCountsByLifecycle = {
     REQUESTED: 0,
     DOWNLOADING: 0,
     IMPORT_PENDING: 0,
     FAILED: 0,
+    UNMONITORED: 0,
     AVAILABLE: 0,
   };
   /** The order the API lists them in (and the Home "Still Waiting" rail shows). */
@@ -265,23 +279,7 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
 
   /** The short timeline for each loaded card, by scene; one request per page of cards. */
   protected readonly timelines = signal<ReadonlyMap<string, SceneTimeline>>(new Map());
-  /** Cards whose whole timeline is open. */
-  protected readonly openTimelines = signal<ReadonlySet<string>>(new Set());
   protected readonly timelineTone = timelineTone;
-
-  protected isTimelineOpen(id: string): boolean {
-    return this.openTimelines().has(id);
-  }
-
-  protected toggleTimeline(id: string): void {
-    const next = new Set(this.openTimelines());
-    if (next.has(id)) {
-      next.delete(id);
-    } else {
-      next.add(id);
-    }
-    this.openTimelines.set(next);
-  }
 
   protected onTimelineAction(item: AcquisitionSceneItem, action: TimelineAction): void {
     if (action.kind === 'pick-release') {
@@ -317,6 +315,122 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
       },
       error: () => undefined,
     });
+  }
+
+  // ---------- Cards or Compact ----------
+
+  /** Compact rows, for running down a long list; remembered on this device. */
+  protected readonly compact = signal(readCompact());
+
+  protected setCompact(on: boolean): void {
+    this.compact.set(on);
+    try {
+      localStorage.setItem(COMPACT_KEY, on ? '1' : '0');
+    } catch {
+      // Private mode or storage full: the choice holds for this visit.
+    }
+  }
+
+  /** The one word a compact row has room for: where it is. */
+  protected compactStatus(item: AcquisitionSceneItem): string {
+    const handoff = this.aheadHandoff(item);
+    // A download ahead of Whisparr says where it is: queued, downloading, or
+    // already in the library and waiting for Stash.
+    if (handoff?.stage === 'queued') {
+      return 'Queued';
+    }
+    if (handoff?.stage === 'moving' || handoff?.stage === 'linking') {
+      return this.filterLabel('IMPORT_PENDING');
+    }
+    // Finished in SABnzbd but not yet brought in: say so, not "Downloading 100%".
+    if (!handoff && item.download?.after === 'downloaded') {
+      return 'Downloaded';
+    }
+    if (!handoff && item.download?.after === 'unpacking') {
+      return 'Unpacking';
+    }
+    const progress = handoff ? handoff.progress : (item.download?.progress ?? null);
+    if (handoff || item.status.state === 'DOWNLOADING') {
+      return progress !== null ? `Downloading ${percentText(progress)}%` : 'Downloading';
+    }
+    return this.filterLabel(item.status.state as AcquisitionLifecycleFilter);
+  }
+
+  // ---------- the side panel ----------
+
+  /** The scene whose panel is open; the card's latest copy fills it. */
+  private readonly detailId = signal<string | null>(null);
+  protected readonly detailItem = computed(() => {
+    const id = this.detailId();
+    return id ? (this.items().find((item) => item.id === id) ?? null) : null;
+  });
+  protected readonly panelBusy = signal(false);
+  protected readonly confirmPanelRemove = signal(false);
+
+  /** A tap on a card: picks it while selecting, else opens its panel. */
+  protected openDetails(item: AcquisitionSceneItem): void {
+    if (this.selecting()) {
+      this.togglePick(item.id);
+      return;
+    }
+    this.confirmPanelRemove.set(false);
+    this.detailId.set(item.id);
+  }
+
+  protected closeDetails(): void {
+    this.detailId.set(null);
+    this.confirmPanelRemove.set(false);
+  }
+
+  /**
+   * The panel's opening line: why it stopped, why it's set aside, or where
+   * it is. None for one waiting on Stash: its own reason follows.
+   */
+  protected panelSummary(item: AcquisitionSceneItem): string | null {
+    const detail = this.operationalDetail(item) ?? (this.lifecycleHelperText(item) || null);
+    if (detail) {
+      return detail;
+    }
+    if (item.status.state === 'UNMONITORED') {
+      return 'Whisparr has this scene but isn’t monitoring it, so it won’t look for a release, and Find missing skips it. Monitor it in Whisparr, or request it again from the scene page, to start looking.';
+    }
+    if (item.status.state === 'IMPORT_PENDING') {
+      return null;
+    }
+    return this.timelines().get(item.id)?.now ?? null;
+  }
+
+  /** Search again, or remove (a second tap), for the scene in the panel. */
+  protected runForItem(action: 'search' | 'remove', item: AcquisitionSceneItem): void {
+    if (this.panelBusy()) {
+      return;
+    }
+    if (action === 'remove' && !this.confirmPanelRemove()) {
+      this.confirmPanelRemove.set(true);
+      return;
+    }
+    this.confirmPanelRemove.set(false);
+    this.panelBusy.set(true);
+    this.acquisitionService
+      .bulk(action, [item.id])
+      .pipe(finalize(() => this.panelBusy.set(false)))
+      .subscribe({
+        next: (result) => {
+          if (result.failed.length) {
+            this.notifications.error('That didn’t work', result.failed[0].reason);
+            return;
+          }
+          if (action === 'search') {
+            this.notifications.success('Searching again', item.title);
+            return;
+          }
+          this.notifications.success('Removed from Whisparr', item.title);
+          this.closeDetails();
+          this.resetFeedAndReload();
+        },
+        error: (error: { error?: { message?: string } }) =>
+          this.notifications.error('That didn’t work', error?.error?.message ?? 'Try again.'),
+      });
   }
 
   // ---------- picking scenes for bulk actions ----------
@@ -452,6 +566,8 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
   protected readonly checkingWaiting = signal(false);
   protected readonly waitingCheck = signal<WaitingCheck | null>(null);
   protected readonly waitingCheckError = signal<string | null>(null);
+  /** A waiting scene's fix that failed, kept with that scene so no other panel shows it. */
+  private readonly waitingFixError = signal<{ sceneId: string; message: string } | null>(null);
   /** Why each scene waits for import, by scene, from the last check. */
   protected readonly waitingReasons = computed(
     () => new Map((this.waitingCheck()?.left ?? []).map((scene) => [scene.stashId, scene])),
@@ -490,14 +606,22 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
     AcquisitionPageComponent.EMPTY_COUNTS,
   );
   protected readonly tabs = computed<AcquisitionTab[]>(() =>
-    (['ANY', 'REQUESTED', 'DOWNLOADING', 'IMPORT_PENDING', 'FAILED', 'AVAILABLE'] as const).map(
-      (lifecycle) => ({
-        lifecycle,
-        label: this.filterLabel(lifecycle),
-        count: this.countForLifecycle(lifecycle),
-        tone: lifecycle === 'ANY' ? 'overview' : this.lifecycleTone(lifecycle),
-      }),
-    ),
+    (
+      [
+        'ANY',
+        'REQUESTED',
+        'DOWNLOADING',
+        'IMPORT_PENDING',
+        'FAILED',
+        'UNMONITORED',
+        'AVAILABLE',
+      ] as const
+    ).map((lifecycle) => ({
+      lifecycle,
+      label: this.filterLabel(lifecycle),
+      count: this.countForLifecycle(lifecycle),
+      tone: lifecycle === 'ANY' ? 'overview' : this.lifecycleTone(lifecycle),
+    })),
   );
   protected readonly visibleSections = computed<AcquisitionSectionView[]>(() => {
     const items = this.items();
@@ -644,6 +768,21 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
     this.releaseSearch.open({ stashId: item.id, title: item.title, source: 'whisparr' });
   }
 
+  /**
+   * What went wrong for a waiting scene's panel: its own fix that failed, or
+   * the check of every waiting scene (which covers this one too).
+   */
+  /** A failed fix for this scene alone (rows for scenes without a card show it too). */
+  protected fixErrorFor(sceneId: string): string | null {
+    const fix = this.waitingFixError();
+    return fix?.sceneId === sceneId ? fix.message : null;
+  }
+
+  protected panelWaitingError(sceneId: string): string | null {
+    const fix = this.waitingFixError();
+    return fix?.sceneId === sceneId ? fix.message : this.waitingCheckError();
+  }
+
   /** Fixes what it can for "waiting for import" and says why the rest wait. */
   protected checkWaiting(): void {
     if (this.checkingWaiting()) {
@@ -671,22 +810,26 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
       return;
     }
     this.checkingWaiting.set(true);
-    this.waitingCheckError.set(null);
+    this.waitingFixError.set(null);
     this.organizerService
       .linkToWaitingScene(stashId)
       .pipe(finalize(() => this.checkingWaiting.set(false)))
       .subscribe({
         next: (result) => {
+          // Each fix ends with a fresh check: an older check's error no longer holds.
+          this.waitingCheckError.set(null);
           this.waitingCheck.set(result);
           this.resetFeedAndReload();
         },
         error: (error: { error?: { message?: unknown } }) => {
           const message = error?.error?.message;
-          this.waitingCheckError.set(
-            typeof message === 'string' && message
-              ? message
-              : 'Couldn’t link it to this scene. Try again.',
-          );
+          this.waitingFixError.set({
+            sceneId: stashId,
+            message:
+              typeof message === 'string' && message
+                ? message
+                : 'Couldn’t link it to this scene. Try again.',
+          });
         },
       });
   }
@@ -707,22 +850,26 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
       return;
     }
     this.checkingWaiting.set(true);
-    this.waitingCheckError.set(null);
+    this.waitingFixError.set(null);
     this.organizerService
       .markSameScene(stashId)
       .pipe(finalize(() => this.checkingWaiting.set(false)))
       .subscribe({
         next: (result) => {
+          // Each fix ends with a fresh check: an older check's error no longer holds.
+          this.waitingCheckError.set(null);
           this.waitingCheck.set(result);
           this.resetFeedAndReload();
         },
         error: (error: { error?: { message?: unknown } }) => {
           const message = error?.error?.message;
-          this.waitingCheckError.set(
-            typeof message === 'string' && message
-              ? message
-              : 'Couldn’t link that scene. Try again.',
-          );
+          this.waitingFixError.set({
+            sceneId: stashId,
+            message:
+              typeof message === 'string' && message
+                ? message
+                : 'Couldn’t link that scene. Try again.',
+          });
         },
       });
   }
@@ -758,6 +905,8 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
         return counts.IMPORT_PENDING;
       case 'FAILED':
         return counts.FAILED;
+      case 'UNMONITORED':
+        return counts.UNMONITORED ?? 0;
       case 'AVAILABLE':
         return counts.AVAILABLE ?? 0;
       case 'ANY':
@@ -938,6 +1087,8 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
         return 'Nothing is downloading right now';
       case 'REQUESTED':
         return 'No queued requests are waiting to start';
+      case 'UNMONITORED':
+        return 'Nothing is set aside';
       case 'AVAILABLE':
         return 'Nothing new in the last two weeks';
       case 'ANY':
@@ -964,6 +1115,8 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
         return 'Nothing is downloading right now.';
       case 'REQUESTED':
         return 'Whisparr is not holding any queued requests that have not started yet.';
+      case 'UNMONITORED':
+        return 'Scenes in Whisparr that aren’t monitored show up here. Whisparr doesn’t look for them, and neither does Find missing.';
       case 'AVAILABLE':
         return 'Wanted scenes show up here for two weeks once they’re in your library.';
       case 'ANY':
@@ -1017,6 +1170,8 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
         return 'Waiting for Stash';
       case 'FAILED':
         return 'Failed';
+      case 'UNMONITORED':
+        return 'Unmonitored';
       case 'AVAILABLE':
         return 'Added';
       case 'ANY':
@@ -1027,6 +1182,8 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
 
   private lifecycleDescription(lifecycle: Exclude<AcquisitionLifecycleFilter, 'ANY'>): string {
     switch (lifecycle) {
+      case 'UNMONITORED':
+        return 'In Whisparr but not monitored, so Whisparr and Find missing leave them alone. Request one again to start looking.';
       case 'AVAILABLE':
         return 'In your library now. From the last two weeks.';
       case 'FAILED':
@@ -1250,6 +1407,7 @@ export class AcquisitionPageComponent implements OnInit, AfterViewInit, OnDestro
         lifecycle === 'DOWNLOADING' ||
         lifecycle === 'IMPORT_PENDING' ||
         lifecycle === 'FAILED' ||
+        lifecycle === 'UNMONITORED' ||
         lifecycle === 'AVAILABLE'
           ? lifecycle
           : 'ANY',

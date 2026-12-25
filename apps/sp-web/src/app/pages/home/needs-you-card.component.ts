@@ -83,7 +83,7 @@ export class NeedsYouCardComponent implements OnInit, OnDestroy {
         icon: 'pi pi-inbox',
         label: 'Waiting for import',
         count: attention.waitingForImport,
-        path: '/acquisition',
+        path: '/wanted',
         queryParams: { lifecycle: 'IMPORT_PENDING' },
       },
       {

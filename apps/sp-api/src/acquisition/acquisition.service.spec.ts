@@ -55,6 +55,7 @@ describe('AcquisitionService', () => {
   const getSceneIndexSummaryMock = jest.fn();
   const sceneIndexFindManyMock = jest.fn();
   const sceneIndexGroupByMock = jest.fn();
+  const sceneIndexCountMock = jest.fn();
   const librarySceneIndexFindManyMock = jest.fn();
   const getQueueDetailsMock = jest.fn();
   const downloadHandoffCountMock = jest.fn();
@@ -94,6 +95,7 @@ describe('AcquisitionService', () => {
     sceneIndex: {
       findMany: sceneIndexFindManyMock,
       groupBy: sceneIndexGroupByMock,
+      count: sceneIndexCountMock,
     },
     librarySceneIndex: {
       findMany: librarySceneIndexFindManyMock,
@@ -118,6 +120,7 @@ describe('AcquisitionService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    sceneIndexCountMock.mockResolvedValue(0);
 
     service = new AcquisitionService(
       indexingService,
@@ -421,6 +424,7 @@ describe('AcquisitionService', () => {
       DOWNLOADING: 1,
       IMPORT_PENDING: 1,
       FAILED: 1,
+      UNMONITORED: 0,
       AVAILABLE: 0,
     });
     expect(result.items.map((item) => item.id)).toEqual([
@@ -602,6 +606,7 @@ describe('AcquisitionService', () => {
       DOWNLOADING: 0,
       IMPORT_PENDING: 0,
       FAILED: 2,
+      UNMONITORED: 0,
       AVAILABLE: 0,
     });
     expect(result.total).toBe(5);
@@ -618,6 +623,61 @@ describe('AcquisitionService', () => {
 
     expect(result.total).toBe(2);
     expect(result.hasMore).toBe(false);
+  });
+
+  it('lists unmonitored scenes on their own, with their count, and leaves them out of All', async () => {
+    sceneIndexFindManyMock.mockResolvedValue([
+      buildIndexedRow({
+        stashId: 'scene-unmonitored',
+        computedLifecycle: 'UNMONITORED',
+      }),
+    ]);
+    sceneIndexCountMock.mockResolvedValue(3);
+
+    const result = await service.getScenesFeed(1, 25, 'UNMONITORED');
+
+    expect(sceneIndexFindManyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { computedLifecycle: 'UNMONITORED' },
+      }),
+    );
+    expect(sceneIndexCountMock).toHaveBeenCalledWith({
+      where: { computedLifecycle: 'UNMONITORED' },
+    });
+    expect(result.total).toBe(3);
+    expect(result.countsByLifecycle.UNMONITORED).toBe(3);
+    expect(result.items[0]?.status).toEqual({ state: 'UNMONITORED' });
+
+    const all = await service.getScenesFeed(1, 25, 'ANY');
+    expect(all.total).toBe(4);
+    expect(sceneIndexFindManyMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: {
+          computedLifecycle: {
+            in: ['REQUESTED', 'DOWNLOADING', 'IMPORT_PENDING', 'FAILED'],
+          },
+        },
+      }),
+    );
+  });
+
+  it('counts unmonitored scenes that match a search', async () => {
+    sceneIndexGroupByMock.mockResolvedValue([]);
+    sceneIndexCountMock.mockResolvedValue(1);
+
+    const result = await service.getScenesFeed(1, 24, 'UNMONITORED', {
+      q: 'lights',
+    });
+
+    expect(sceneIndexCountMock).toHaveBeenCalledWith({
+      where: {
+        AND: [
+          { computedLifecycle: 'UNMONITORED' },
+          expect.objectContaining({ AND: expect.any(Array) }),
+        ],
+      },
+    });
+    expect(result.total).toBe(1);
   });
 
   it('ignores a blank search', async () => {

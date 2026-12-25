@@ -26,7 +26,7 @@ describe('quick search pages', () => {
       '/home',
       '/scenes',
       '/library',
-      '/acquisition',
+      '/wanted',
       '/processing',
       '/settings',
     ]);

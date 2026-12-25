@@ -282,6 +282,9 @@ a {
 }
 
 .card-art-link {
+  padding: 0;
+  border: 0;
+  cursor: pointer;
   border-radius: var(--radius-sm);
   overflow: hidden;
   min-height: 0;
@@ -358,12 +361,23 @@ a {
   font-weight: 600;
 }
 
-.card-title a {
-  text-decoration: none;
+.card-title-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
-.card-title a:hover {
+.card-title-button:hover {
   text-decoration: underline;
+}
+
+.card-title-button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
 }
 
 .helper,
@@ -415,6 +429,14 @@ a {
 .secondary-link:hover,
 .secondary-action:hover {
   transform: none;
+}
+
+button.primary-link {
+  color: inherit;
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
 }
 
 .primary-link {
@@ -629,6 +651,7 @@ a {
   font: inherit;
   font-size: 0.88rem;
   font-weight: 600;
+  text-decoration: none;
   cursor: pointer;
 }
 
@@ -692,19 +715,6 @@ a {
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: pointer;
-
-  i {
-    margin-left: auto;
-    align-self: center;
-    font-size: 0.75rem;
-    color: var(--text-muted);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: 2px;
-  }
 }
 
 .where-now-label {
@@ -724,10 +734,6 @@ a {
   }
 }
 
-.card-timeline {
-  margin-top: 0.35rem;
-}
-
 .card-meta {
   margin: 0;
   font-size: 0.84rem;
@@ -744,7 +750,7 @@ a {
 }
 
 @media (max-width: 640px) {
-  /* The title and picture already open the scene. */
+  /* The title and picture already open the panel. */
   .card-actions .details-link {
     display: none;
   }
@@ -920,5 +926,264 @@ a {
   &:focus-visible {
     text-decoration: underline;
     text-underline-offset: 2px;
+  }
+}
+
+/* ---------- the side panel: everything about one scene ---------- */
+
+.panel {
+  display: grid;
+  gap: 0.9rem;
+  padding: 0.25rem 1rem 1.25rem;
+}
+
+.panel-hero {
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+
+  img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+}
+
+.panel-hero[data-state='UNMONITORED'] img {
+  filter: grayscale(0.85) brightness(0.7);
+}
+
+.panel-status {
+  display: grid;
+  gap: 0.4rem;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+
+  &[data-state='FAILED'] {
+    border-color: color-mix(in srgb, var(--acquisition-attention-copy) 40%, transparent);
+  }
+
+  &[data-state='UNMONITORED'] {
+    border-style: dashed;
+  }
+}
+
+.panel-detail {
+  line-height: 1.45;
+  font-size: 0.9rem;
+}
+
+.panel-error {
+  margin: 0.5rem 0 0;
+  color: var(--acquisition-attention-copy);
+  font-size: 0.86rem;
+}
+
+.panel-raw {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+
+.panel-waiting {
+  display: grid;
+  gap: 0.4rem;
+  font-size: 0.9rem;
+}
+
+.panel-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+  gap: 0.5rem;
+
+  button {
+    justify-content: center;
+    min-height: 2.4rem;
+    font: inherit;
+    font-size: 0.88rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .primary-action {
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: var(--accent);
+    color: var(--accent-contrast, #fff);
+  }
+
+  .danger {
+    color: var(--acquisition-attention-copy);
+  }
+
+  .danger.confirm {
+    background: color-mix(in srgb, var(--acquisition-attention-copy) 16%, transparent);
+  }
+}
+
+.panel-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.1rem;
+  font-size: 0.88rem;
+
+  a {
+    display: inline-flex;
+    gap: 0.35rem;
+    align-items: center;
+    color: var(--accent-text);
+    text-decoration: none;
+  }
+
+  i {
+    font-size: 0.75rem;
+  }
+}
+
+/* ---------- Cards or Compact ---------- */
+
+.view-toggle {
+  display: inline-flex;
+  flex-shrink: 0;
+  padding: 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+
+  button {
+    display: inline-flex;
+    gap: 0.35rem;
+    align-items: center;
+    min-height: 1.9rem;
+    padding: 0.25rem 0.7rem;
+    border: 0;
+    border-radius: 999px;
+    background: none;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 0.82rem;
+    cursor: pointer;
+  }
+
+  button.is-active {
+    background: var(--soft-fill);
+    color: var(--text-primary);
+  }
+
+  button:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+  }
+
+  i {
+    font-size: 0.8rem;
+  }
+}
+
+/* Only Compact has room for the one-word status; Cards show the steps. */
+.compact-status {
+  display: none;
+}
+
+/* Compact: one short row each, the picture small, the panel a tap away. */
+.acquisition-list.is-compact {
+  gap: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+
+  .acquisition-card,
+  .acquisition-card[data-state] {
+    grid-template-columns: 4.5rem minmax(0, 1fr);
+    align-items: center;
+    gap: 0.75rem;
+    row-gap: 0;
+    padding: 0.5rem 0.75rem;
+    border: 0;
+    border-bottom: 1px solid var(--separator);
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .acquisition-card:last-child {
+    border-bottom: 0;
+  }
+
+  .card-art {
+    aspect-ratio: 16 / 10;
+    border-radius: 6px;
+  }
+
+  app-stage-track,
+  .download-progress,
+  .helper,
+  .detail,
+  .where-now,
+  .added-at,
+  .acquisition-card > .card-actions {
+    display: none;
+  }
+
+  .card-body {
+    gap: 0.1rem;
+  }
+
+  .card-status-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.15rem 0.6rem;
+    align-items: baseline;
+  }
+
+  .compact-status {
+    display: inline;
+    color: var(--text-secondary);
+    font-size: 0.76rem;
+    font-weight: 650;
+
+    &[data-state='FAILED'] {
+      color: var(--acquisition-attention-copy);
+    }
+
+    &[data-state='DOWNLOADING'] {
+      color: var(--badge-downloading-text);
+    }
+
+    &[data-state='IMPORT_PENDING'] {
+      color: var(--badge-import-pending-text);
+    }
+
+    &[data-state='REQUESTED'] {
+      color: var(--badge-requested-text);
+    }
+  }
+
+  // The button clips and shortens the title, not the heading around it, so
+  // the button's focus ring isn't cut off.
+  .card-title {
+    min-width: 0;
+    font-size: 0.92rem;
+  }
+
+  .card-title-button {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+}
+
+@media (max-width: 640px) {
+  .view-toggle .label {
+    display: none;
+  }
+
+  .acquisition-list.is-compact .acquisition-card,
+  .acquisition-list.is-compact .acquisition-card[data-state] {
+    grid-template-columns: 3.5rem minmax(0, 1fr);
   }
 }

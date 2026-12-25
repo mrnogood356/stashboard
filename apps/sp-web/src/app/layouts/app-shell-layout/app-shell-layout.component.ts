@@ -73,13 +73,28 @@ const CALENDAR_NAV_ITEM: ShellNavItem = {
   exact: true,
 };
 
-/** Queue: what you asked for (Requests) and what's on its way (Downloads), as two tabs. */
-const ACQUISITION_NAV_ITEM: ShellNavItem = {
-  label: 'Queue',
-  route: '/acquisition',
-  icon: 'pi pi-inbox',
+/** Wanted: everything you asked for, and where each one is. */
+const WANTED_NAV_ITEM: ShellNavItem = {
+  label: 'Wanted',
+  route: '/wanted',
+  icon: 'pi pi-star',
   exact: false,
-  activePrefixes: ['/acquisition', '/processing'],
+  activePrefixes: ['/wanted'],
+};
+
+/** Downloads: what's on its way into the library. */
+const DOWNLOADS_NAV_ITEM: ShellNavItem = {
+  label: 'Downloads',
+  route: '/processing',
+  icon: 'pi pi-download',
+  exact: false,
+  activePrefixes: ['/processing'],
+};
+
+/** The phone's Wanted tab: Downloads opens from it, so it stays lit there too. */
+const MOBILE_WANTED_NAV_ITEM: ShellNavItem = {
+  ...WANTED_NAV_ITEM,
+  activePrefixes: ['/wanted', '/processing'],
 };
 
 /** Browse: Scenes, People and Studios as tabs of one page. */
@@ -185,18 +200,19 @@ const DESKTOP_NAV_GROUPS: readonly ShellNavGroup[] = [
     items: [BROWSE_NAV_ITEM, CALENDAR_NAV_ITEM, FOLLOWING_NAV_ITEM],
   },
   { label: 'Your library', items: [LIBRARY_NAV_ITEM, FEED_NAV_ITEM, TOOLS_NAV_ITEM] },
-  { label: null, items: [TODO_NAV_ITEM, ACQUISITION_NAV_ITEM] },
+  { label: null, items: [TODO_NAV_ITEM, WANTED_NAV_ITEM, DOWNLOADS_NAV_ITEM] },
   { label: null, items: [SETTINGS_NAV_ITEM] },
 ];
 
 // Browse holds search and everything to look through; Library, To do and
-// Queue (Requests and Downloads) are checked often, so they get tabs too.
+// Wanted are checked often, so they get tabs too. Downloads is in More, and
+// a button on Wanted.
 const MOBILE_PRIMARY_NAV_ITEMS: readonly ShellNavItem[] = [
   HOME_NAV_ITEM,
   MOBILE_BROWSE_NAV_ITEM,
   LIBRARY_NAV_ITEM,
   TODO_NAV_ITEM,
-  ACQUISITION_NAV_ITEM,
+  MOBILE_WANTED_NAV_ITEM,
 ];
 
 /** More, on a phone: the rest, in a few short groups. */
@@ -206,7 +222,7 @@ const MOBILE_SECONDARY_NAV_GROUPS: readonly ShellNavGroup[] = [
     label: 'Watching',
     items: [WATCH_LATER_NAV_ITEM, HISTORY_NAV_ITEM, CHAPTERS_NAV_ITEM, FEED_NAV_ITEM],
   },
-  { label: 'Your library', items: [TOOLS_NAV_ITEM] },
+  { label: 'Your library', items: [DOWNLOADS_NAV_ITEM, TOOLS_NAV_ITEM] },
   { label: null, items: [SETTINGS_NAV_ITEM] },
 ];
 

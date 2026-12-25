@@ -1,3 +1,4 @@
+import { FindMissingApiService, type FindMissing } from '../../core/api/find-missing.service';
 import { SuggestionsApiService } from '../../core/api/suggestions.service';
 import { CatalogWantsComponent } from './catalog-wants/catalog-wants.component';
 import { CatalogWantsApiService, type CatalogWant } from '../../core/api/catalog-wants.service';
@@ -199,6 +200,12 @@ describe('AcquisitionPageComponent', () => {
       ),
       remove: vi.fn(() => of(undefined)),
     };
+    const findMissingApi = {
+      searchScene: vi.fn(() => of({ notice: null } as unknown as FindMissing)),
+      searchCatalog: vi.fn(() =>
+        of({ notice: 'Searching 2 scenes, one after another.' } as unknown as FindMissing),
+      ),
+    };
     const downloadsApi = {
       processing: vi.fn(() =>
         of({
@@ -259,6 +266,7 @@ describe('AcquisitionPageComponent', () => {
       REQUESTED:
         options?.responses?.REQUESTED ??
         buildResponse(allResponse.items.filter((item) => item.status.state === 'REQUESTED')),
+      UNMONITORED: options?.responses?.UNMONITORED ?? buildResponse([]),
       AVAILABLE: options?.responses?.AVAILABLE ?? buildResponse([]),
     };
 
@@ -361,6 +369,7 @@ describe('AcquisitionPageComponent', () => {
         { provide: TimelineApiService, useValue: timelineApi },
         { provide: DownloadHandoffApiService, useValue: downloadsApi },
         { provide: CatalogWantsApiService, useValue: catalogWantsApi },
+        { provide: FindMissingApiService, useValue: findMissingApi },
         { provide: CatalogBrowseService, useValue: catalogBrowseStub },
         {
           provide: AcquisitionService,
@@ -405,7 +414,25 @@ describe('AcquisitionPageComponent', () => {
       notifications,
       timelineApi,
       catalogWantsApi,
+      findMissingApi,
     };
+  }
+
+  /** The side panel moves itself to the end of the page while it's open. */
+  function panel(): HTMLElement | null {
+    return document.querySelector<HTMLElement>('[data-testid="wanted-panel"]');
+  }
+
+  /** Taps a card's Details, which opens its side panel. */
+  async function openPanel(
+    fixture: { detectChanges(): void; whenStable(): Promise<unknown> },
+    id: string,
+  ): Promise<HTMLElement> {
+    (document.querySelector(`[data-testid="details-${id}"]`) as HTMLButtonElement).click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    return panel() as HTMLElement;
   }
 
   function stageStates(root: HTMLElement, id: string): string[] {
@@ -413,6 +440,17 @@ describe('AcquisitionPageComponent', () => {
       root.querySelectorAll<HTMLElement>(`[data-testid="stage-track-${id}"] .stage`),
     ).map((stage) => `${stage.textContent?.trim()}:${stage.dataset['state']}`);
   }
+
+  it('is its own page, titled Wanted, with a button to Downloads', async () => {
+    const { fixture } = await renderPage({ responses: { ANY: buildResponse([]) } });
+    const root = fixture.nativeElement as HTMLElement;
+
+    expect(root.querySelector('h1')?.textContent?.trim()).toBe('Wanted');
+    expect(root.querySelector('.page-tab')).toBeNull();
+    expect(root.querySelector('[data-testid="wanted-downloads-link"]')?.getAttribute('href')).toBe(
+      '/processing',
+    );
+  });
 
   it('shows where each request is, with the download’s progress', async () => {
     const items = [
@@ -821,18 +859,17 @@ describe('AcquisitionPageComponent', () => {
       'scene-downloading',
       'scene-requested',
     ]);
-    const line = root.querySelector<HTMLButtonElement>('[data-testid="where-now-scene-failed"]')!;
+    const line = root.querySelector<HTMLElement>('[data-testid="where-now-scene-failed"]')!;
     expect(line.textContent).toContain('Where it is now');
     expect(line.textContent).toContain('Download failed');
     expect(line.getAttribute('data-tone')).toBe('failed');
-    expect(root.querySelector('app-scene-timeline')).toBeNull();
+    expect(document.querySelector('app-scene-timeline')).toBeNull();
 
-    line.click();
-    fixture.detectChanges();
+    // The whole story is in the scene's panel.
+    const sheet = await openPanel(fixture, 'scene-failed');
 
-    expect(line.getAttribute('aria-expanded')).toBe('true');
     expect(timelineApi.scene).toHaveBeenCalledWith('scene-failed');
-    expect(root.querySelector('app-scene-timeline')?.textContent).toContain(
+    expect(sheet.querySelector('app-scene-timeline')?.textContent).toContain(
       'Whisparr says: Unpacking failed',
     );
   });
@@ -888,18 +925,21 @@ describe('AcquisitionPageComponent', () => {
     expect(failedTab?.textContent).toContain('1');
     expect(lifecycleHeadings).toEqual(['Failed', 'Downloading', 'Wanted']);
     // In plain words, with Whisparr's own words beneath.
+    // In plain words on the card; Whisparr's own words and the links in its panel.
     expect(text).toContain(
       'The download stalled: nobody was sending the file. Pick another release.',
     );
-    expect(text).toContain('Whisparr said: The download is stalled with no connections');
-    expect(
-      fixture.nativeElement
-        .querySelector('a[href="http://whisparr.local/movie/failed"]')
-        ?.getAttribute('aria-label'),
-    ).toContain('View in Whisparr');
-    expect(
-      fixture.nativeElement.querySelector('.card-actions a[href*="/scene/scene-failed"]'),
-    ).toBeTruthy();
+    expect(text).not.toContain('Whisparr said:');
+    const sheet = await openPanel(fixture, 'scene-failed');
+    expect(sheet.textContent).toContain(
+      'Whisparr said: The download is stalled with no connections',
+    );
+    expect(sheet.querySelector('[data-testid="panel-whisparr-link"]')?.getAttribute('href')).toBe(
+      'http://whisparr.local/movie/failed',
+    );
+    expect(sheet.querySelector('[data-testid="panel-scene-link"]')?.getAttribute('href')).toContain(
+      '/scene/scene-failed',
+    );
   });
 
   it('says a download Whisparr can’t import has failed, not that the file is coming', async () => {
@@ -944,23 +984,120 @@ describe('AcquisitionPageComponent', () => {
     expect(panel?.textContent).toContain('1 is no longer waiting');
     const card = fixture.nativeElement.querySelector('[data-state="IMPORT_PENDING"]');
     expect(card?.textContent).toContain('different StashDB scene');
-    expect(card?.textContent).toContain('/data/a/a.mp4');
+    // The fixes are in its panel.
+    const sheet = await openPanel(fixture, 'scene-waiting');
+    expect(sheet.textContent).toContain('/data/a/a.mp4');
     // Or it's another scene: match it to this one, or pick another match.
-    expect(card?.querySelector('[data-testid="card-link-here-scene-waiting"]')).not.toBeNull();
-    const pick = Array.from<HTMLAnchorElement>(card?.querySelectorAll('a') ?? []).find((link) =>
+    expect(sheet.querySelector('[data-testid="card-link-here-scene-waiting"]')).not.toBeNull();
+    const pick = Array.from<HTMLAnchorElement>(sheet.querySelectorAll('a')).find((link) =>
       link.textContent?.includes('Pick a different match'),
     );
     expect(pick?.getAttribute('href')).toBe('/tools/match?q=a&scope=all');
 
     (
-      fixture.nativeElement.querySelector(
-        '[data-testid="card-same-scene-scene-waiting"]',
-      ) as HTMLButtonElement
+      sheet.querySelector('[data-testid="card-same-scene-scene-waiting"]') as HTMLButtonElement
     ).click();
     fixture.detectChanges();
 
     expect(organizerService.markSameScene).toHaveBeenCalledWith('scene-waiting');
     expect(fixture.nativeElement.textContent).toContain('Nothing is left waiting.');
+  });
+
+  it('shows in the panel why a waiting scene’s fix didn’t work, and only for that scene', async () => {
+    const waiting = (id: string) =>
+      buildItem({
+        id,
+        title: `Scene ${id}`,
+        status: { state: 'IMPORT_PENDING' },
+        queueStatus: null,
+        queueState: null,
+      });
+    const { fixture, component, organizerService } = await renderPage({
+      responses: { ANY: buildResponse([waiting('scene-waiting'), waiting('scene-other')]) },
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    organizerService.markSameScene.mockReturnValue(
+      throwError(() => ({ error: { message: 'Stash didn’t answer.' } })),
+    );
+    const error = () => panel()?.querySelector('[data-testid="panel-waiting-error"]');
+
+    const sheet = await openPanel(fixture, 'scene-waiting');
+    (
+      sheet.querySelector('[data-testid="card-same-scene-scene-waiting"]') as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    expect(error()?.getAttribute('role')).toBe('alert');
+    expect(error()?.textContent?.trim()).toBe('Stash didn’t answer.');
+
+    // Another scene's panel doesn't show it.
+    await openPanel(fixture, 'scene-other');
+    expect(panel()?.textContent).toContain('Scene scene-other');
+    expect(error()).toBeNull();
+
+    // A check that failed has no reason to show, so its error shows instead.
+    organizerService.checkWaiting.mockReturnValue(throwError(() => new Error('down')));
+    (component as unknown as { checkWaiting(): void }).checkWaiting();
+    fixture.detectChanges();
+    expect(error()?.textContent?.trim()).toBe('Couldn’t check these scenes. Try again.');
+  });
+
+  it('shows a failed fix beside a waiting scene that has no card, and clears an old check error once a fix works', async () => {
+    const { fixture, component, organizerService } = await renderPage({
+      responses: {
+        ANY: buildResponse([
+          buildItem({
+            id: 'scene-waiting',
+            status: { state: 'IMPORT_PENDING' },
+            queueStatus: null,
+            queueState: null,
+          }),
+        ]),
+      },
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    const live = component as unknown as { checkWaiting(): void };
+
+    // A waiting scene the check found that isn't among the cards.
+    organizerService.checkWaiting.mockReturnValue(
+      of({
+        checked: 2,
+        fixed: 0,
+        left: [
+          {
+            stashId: 'scene-hidden',
+            title: 'Hidden Scene',
+            path: '/data/h/h.mp4',
+            linkedTo: 'other-scene',
+            reason: 'Stash links this file to a different StashDB scene.',
+          },
+        ],
+      }),
+    );
+    live.checkWaiting();
+    fixture.detectChanges();
+    organizerService.markSameScene.mockReturnValueOnce(
+      throwError(() => ({ error: { message: 'Stash didn’t answer.' } })),
+    );
+    (root.querySelector('[data-testid="same-scene-scene-hidden"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(
+      root.querySelector('[data-testid="waiting-row-error-scene-hidden"]')?.textContent?.trim(),
+    ).toBe('Stash didn’t answer.');
+
+    // A check fails, then a fix works: its fresh check replaces the old error.
+    organizerService.checkWaiting.mockReturnValue(throwError(() => new Error('down')));
+    live.checkWaiting();
+    fixture.detectChanges();
+    expect(root.textContent).toContain('Couldn’t check these scenes. Try again.');
+    organizerService.markSameScene.mockReturnValue(of({ checked: 1, fixed: 1, left: [] }));
+    (component as unknown as { markSameScene(id: string): void }).markSameScene('scene-waiting');
+    fixture.detectChanges();
+    expect(root.textContent).not.toContain('Couldn’t check these scenes. Try again.');
   });
 
   it('reloads the feed when a lifecycle tab is selected', async () => {
@@ -1190,7 +1327,13 @@ describe('AcquisitionPageComponent', () => {
       'Porn DB Scene',
     ]);
     expect(rows[0].querySelector('.title')?.getAttribute('href')).toBe('/scene/f1?provider=FANSDB');
-    expect(rows[0].textContent).toContain('FansDB');
+    // Grouped by catalog, each under its name.
+    expect(root.querySelector('[data-testid="catalog-group-FANSDB"] h4')?.textContent).toContain(
+      'FansDB',
+    );
+    expect(root.querySelector('[data-testid="catalog-group-THEPORNDB"]')?.contains(rows[1])).toBe(
+      true,
+    );
     expect(rows[0].textContent).toContain('Downloading');
     expect(rows[1].textContent).toContain('Waiting to be searched');
 
@@ -1199,6 +1342,71 @@ describe('AcquisitionPageComponent', () => {
 
     expect(catalogWantsApi.remove).toHaveBeenCalledWith('THEPORNDB', 't1');
     expect(root.querySelectorAll('[data-testid="catalog-want-row"]')).toHaveLength(1);
+  });
+
+  it('searches one scene, or a whole catalog, right from its group', async () => {
+    const want = (
+      provider: string,
+      label: string,
+      sceneId: string,
+      state: CatalogWant['state'],
+    ): CatalogWant => ({
+      provider: provider as CatalogWant['provider'],
+      providerLabel: label,
+      sceneId,
+      title: `Scene ${sceneId}`,
+      imageUrl: null,
+      studio: null,
+      releaseDate: null,
+      addedAt: '2026-12-23T00:00:00.000Z',
+      state,
+      detail: null,
+      nextSearchAt: null,
+    });
+    const { fixture, findMissingApi, catalogWantsApi, notifications } = await renderPage({
+      catalogWants: [
+        want('FANSDB', 'FansDB', 'f1', 'searching'),
+        want('FANSDB', 'FansDB', 'f2', 'downloading'),
+        want('THEPORNDB', 'ThePornDB', 't1', 'not-found'),
+      ],
+    });
+    const root = fixture.nativeElement as HTMLElement;
+    expect(
+      [...root.querySelectorAll('[data-testid^="catalog-group-"] h4')].map((h) =>
+        h.textContent?.replace(/\s+/g, ' ').trim(),
+      ),
+    ).toEqual(['FansDB 2', 'ThePornDB 1']);
+    // Nothing to search for one already downloading.
+    expect(root.querySelector('[data-testid="search-want-f2"]')).toBeNull();
+
+    catalogWantsApi.list.mockClear();
+    (root.querySelector('[data-testid="search-want-t1"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(findMissingApi.searchScene).toHaveBeenCalledWith('t1');
+    expect(notifications.success).toHaveBeenCalledWith('Searched', 'Scene t1');
+    // Read again, to show what the search found.
+    expect(catalogWantsApi.list).toHaveBeenCalled();
+
+    (root.querySelector('[data-testid="search-catalog-FANSDB"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(findMissingApi.searchCatalog).toHaveBeenCalledWith('FANSDB');
+    expect(notifications.info).toHaveBeenCalledWith(
+      'FansDB',
+      'Searching 2 scenes, one after another.',
+    );
+
+    // A search that failed says so, rather than "Searched".
+    notifications.success.mockClear();
+    findMissingApi.searchScene.mockReturnValueOnce(
+      throwError(() => ({ error: { message: 'The search didn’t work: Prowlarr is down.' } })),
+    );
+    (root.querySelector('[data-testid="search-want-t1"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(notifications.error).toHaveBeenCalledWith(
+      'Couldn’t search',
+      'The search didn’t work: Prowlarr is down.',
+    );
+    expect(notifications.success).not.toHaveBeenCalled();
   });
 
   it('won’t bring back a removed scene from a list read before the removal', async () => {
@@ -1443,6 +1651,182 @@ describe('AcquisitionPageComponent', () => {
     expect(sections[0]?.querySelector('h3')?.textContent).toContain('All tracked');
     // The sort menu already says how it's sorted.
     expect(sections[0]?.textContent).not.toContain('Sorted by');
+  });
+
+  it('lists unmonitored scenes under their own tab, and says why instead of the steps', async () => {
+    const unmonitored = buildItem({
+      id: 'scene-unmonitored',
+      title: 'Set Aside',
+      status: { state: 'UNMONITORED' },
+      queueStatus: null,
+      queueState: null,
+    });
+    const { fixture, acquisitionService } = await renderPage({
+      responses: {
+        UNMONITORED: buildResponse([unmonitored], {
+          countsByLifecycle: {
+            REQUESTED: 0,
+            DOWNLOADING: 0,
+            IMPORT_PENDING: 0,
+            FAILED: 0,
+            UNMONITORED: 1,
+          },
+        }),
+      },
+    });
+    const root = fixture.nativeElement as HTMLElement;
+    const tab = () => root.querySelector('[data-testid="lifecycle-tab-UNMONITORED"]');
+    expect(tab()?.textContent).toContain('Unmonitored');
+
+    (tab() as HTMLButtonElement).click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(acquisitionService.getScenesFeed).toHaveBeenLastCalledWith(1, 24, 'UNMONITORED', {
+      q: '',
+      sort: 'status',
+    });
+    expect(tab()?.getAttribute('aria-pressed')).toBe('true');
+    expect(tab()?.textContent).toContain('1');
+    expect(root.textContent).toContain('Set Aside');
+    expect(
+      root.querySelector('[data-testid="unmonitored-scene-unmonitored"]')?.textContent,
+    ).toContain('Not monitored in Whisparr');
+    expect(root.querySelector('[data-testid="stage-track-scene-unmonitored"]')).toBeNull();
+    expect(root.querySelector('[data-testid="pick-release-scene-unmonitored"]')).toBeNull();
+  });
+
+  it('opens a scene’s panel from its picture, title or Details, and searches or removes from there', async () => {
+    const { fixture, acquisitionService, notifications } = await renderPage();
+    const root = fixture.nativeElement as HTMLElement;
+    for (const opener of ['open-art-scene-failed', 'open-title-scene-failed']) {
+      (root.querySelector(`[data-testid="${opener}"]`) as HTMLButtonElement).click();
+      fixture.detectChanges();
+      expect(panel()?.textContent).toContain('Failed Scene');
+      (panel()?.querySelector('button[aria-label="Close"]') as HTMLButtonElement).click();
+      fixture.detectChanges();
+      expect(panel()).toBeNull();
+    }
+
+    const sheet = await openPanel(fixture, 'scene-failed');
+    (sheet.querySelector('[data-testid="panel-search"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(acquisitionService.bulk).toHaveBeenCalledWith('search', ['scene-failed']);
+    expect(notifications.success).toHaveBeenCalledWith('Searching again', 'Failed Scene');
+
+    // Removing asks first.
+    acquisitionService.bulk.mockClear();
+    const remove = () =>
+      panel()?.querySelector('[data-testid="panel-remove"]') as HTMLButtonElement;
+    remove().click();
+    fixture.detectChanges();
+    expect(acquisitionService.bulk).not.toHaveBeenCalled();
+    expect(remove().textContent).toContain('Tap again to remove');
+    acquisitionService.bulk.mockReturnValueOnce(of({ action: 'remove', done: 1, failed: [] }));
+    remove().click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(acquisitionService.bulk).toHaveBeenCalledWith('remove', ['scene-failed']);
+    expect(panel()).toBeNull();
+  });
+
+  it('picks a card instead of opening its panel while selecting', async () => {
+    const { fixture } = await renderPage();
+    const root = fixture.nativeElement as HTMLElement;
+    (
+      Array.from(root.querySelectorAll<HTMLButtonElement>('button')).find(
+        (button) => button.textContent?.trim() === 'Select',
+      ) as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    (root.querySelector('[data-testid="open-title-scene-requested"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(panel()).toBeNull();
+    expect(root.querySelector('.acquisition-card.picked')).not.toBeNull();
+  });
+
+  it('shows Wanted as Cards or Compact rows, and remembers the pick', async () => {
+    localStorage.removeItem('stashboard.wanted.compact');
+    const { fixture } = await renderPage();
+    const root = fixture.nativeElement as HTMLElement;
+    const list = () =>
+      root.querySelector('[data-testid="lifecycle-section-FAILED"] .acquisition-list');
+    expect(list()?.classList).not.toContain('is-compact');
+    expect(root.querySelector('[data-testid="view-cards"]')?.getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+
+    (root.querySelector('[data-testid="view-compact"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    expect(list()?.classList).toContain('is-compact');
+    expect(localStorage.getItem('stashboard.wanted.compact')).toBe('1');
+    expect(root.querySelector('[data-testid="compact-status-scene-failed"]')?.textContent).toBe(
+      'Failed',
+    );
+    expect(root.querySelector('[data-testid="compact-status-scene-requested"]')?.textContent).toBe(
+      'Wanted',
+    );
+    localStorage.removeItem('stashboard.wanted.compact');
+  });
+
+  it('says in Compact where a download ahead of Whisparr is, and keeps downloads as cards', async () => {
+    localStorage.setItem('stashboard.wanted.compact', '1');
+    const { fixture } = await renderPage({
+      responses: {
+        ANY: buildResponse([
+          buildItem({ id: 'scene-linking', status: { state: 'REQUESTED' }, queueState: null }),
+          buildItem({ id: 'scene-queued', status: { state: 'REQUESTED' }, queueState: null }),
+        ]),
+      },
+      handoffs: [
+        handoff({ id: 'h-l', sceneId: 'scene-linking', stage: 'linking' }),
+        handoff({ id: 'h-q', sceneId: 'scene-queued', stage: 'queued' }),
+        handoff({ id: 'h-free', sceneId: 'scene-elsewhere', stage: 'failed', status: 'failed' }),
+      ],
+    });
+    const root = fixture.nativeElement as HTMLElement;
+    const status = (id: string) =>
+      root.querySelector(`[data-testid="compact-status-${id}"]`)?.textContent?.trim();
+
+    // In the library already: waiting for Stash, not "Downloading".
+    expect(status('scene-linking')).toBe('Waiting for Stash');
+    expect(status('scene-queued')).toBe('Queued');
+    // Downloads have no panel to open, so they keep their progress and buttons.
+    expect(
+      root.querySelector('[data-testid="handoff-section"] .acquisition-list')?.classList,
+    ).not.toContain('is-compact');
+    localStorage.removeItem('stashboard.wanted.compact');
+  });
+
+  it('says Downloaded or Unpacking in Compact once SABnzbd is done with it', async () => {
+    localStorage.setItem('stashboard.wanted.compact', '1');
+    const { fixture } = await renderPage({
+      responses: {
+        ANY: buildResponse([
+          buildItem({
+            id: 'scene-done',
+            status: { state: 'DOWNLOADING' },
+            queueState: null,
+            download: { progress: 100, timeLeft: null, after: 'downloaded' },
+          }),
+          buildItem({
+            id: 'scene-unpacking',
+            status: { state: 'DOWNLOADING' },
+            queueState: null,
+            download: { progress: 100, timeLeft: null, after: 'unpacking' },
+          }),
+        ]),
+      },
+    });
+    const root = fixture.nativeElement as HTMLElement;
+    const status = (id: string) =>
+      root.querySelector(`[data-testid="compact-status-${id}"]`)?.textContent?.trim();
+    expect(status('scene-done')).toBe('Downloaded');
+    expect(status('scene-unpacking')).toBe('Unpacking');
+    localStorage.removeItem('stashboard.wanted.compact');
   });
 
   it('reads the sort from the address', async () => {

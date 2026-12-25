@@ -34,12 +34,6 @@ export const BROWSE_TABS: readonly PageTab[] = [
   { label: 'Movies', route: '/movies', testId: 'browse-tab-movies', needsCatalog: 'THEPORNDB' },
 ];
 
-/** Queue: Wanted (what you requested) and the downloads they turn into. */
-export const REQUESTS_TABS: readonly PageTab[] = [
-  { label: 'Wanted', route: '/acquisition', testId: 'requests-tab-requests' },
-  { label: 'Downloads', route: '/processing', testId: 'requests-tab-downloads' },
-];
-
 /**
  * The top of a page made of tabs (Browse, Requests): its title, Search when
  * asked for, and underline tabs that are links, so each keeps its own URL,
