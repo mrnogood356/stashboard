@@ -598,7 +598,7 @@ describe('ProcessingPageComponent', () => {
     const [found, mine] = [...root.querySelectorAll('[data-testid="handoff"]')];
     const tag = found.querySelector('[data-testid="from-find-missing"]');
     expect(text(tag)).toBe('Found by Find missing');
-    expect(tag?.getAttribute('href')).toBe('/tools/find-missing');
+    expect(tag?.getAttribute('href')).toBe('/wanted/find-missing');
     expect(mine.querySelector('[data-testid="from-find-missing"]')).toBeNull();
     const finished = root.querySelector('[data-testid="recent-handoff"]');
     expect(text(finished?.querySelector('[data-testid="from-find-missing"]'))).toBe(

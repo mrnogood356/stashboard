@@ -441,7 +441,7 @@ describe('AcquisitionPageComponent', () => {
     ).map((stage) => `${stage.textContent?.trim()}:${stage.dataset['state']}`);
   }
 
-  it('is its own page, titled Wanted, with a button to Downloads', async () => {
+  it('is its own page, titled Wanted, with buttons to Downloads and Find missing', async () => {
     const { fixture } = await renderPage({ responses: { ANY: buildResponse([]) } });
     const root = fixture.nativeElement as HTMLElement;
 
@@ -450,6 +450,10 @@ describe('AcquisitionPageComponent', () => {
     expect(root.querySelector('[data-testid="wanted-downloads-link"]')?.getAttribute('href')).toBe(
       '/processing',
     );
+    // Find missing, which fills in what Whisparr can't find, is part of Wanted.
+    expect(
+      root.querySelector('[data-testid="wanted-find-missing-link"]')?.getAttribute('href'),
+    ).toBe('/wanted/find-missing');
   });
 
   it('shows where each request is, with the download’s progress', async () => {

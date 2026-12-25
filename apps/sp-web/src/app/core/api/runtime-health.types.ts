@@ -87,7 +87,7 @@ function getDegradedRuntimeServices(
     services.push({
       key: 'WHISPARR',
       label: 'Whisparr',
-      impact: 'Acquisition and status updates may be stale.',
+      impact: 'Wanted and scene statuses may be out of date.',
     });
   }
 
