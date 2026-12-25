@@ -708,10 +708,18 @@ export class FindMissingService {
       if (!next) {
         return 'Nothing is due a search right now.';
       }
+      // The slot counts only once a search takes a scene: if a Grab or Skip
+      // takes it first, the schedule's pace is left as it was.
+      const before = this.lastSearchAt;
       this.lastSearchAt = this.now();
       this.current = pictureOf(next);
       try {
         await this.searchOne(next);
+      } catch (error) {
+        if (error instanceof SceneBusy) {
+          this.lastSearchAt = before;
+        }
+        throw error;
       } finally {
         this.current = null;
       }
@@ -1026,7 +1034,10 @@ export class FindMissingService {
   /** The next wanted scene due a search: never searched first, then the longest due. */
   private async nextDue(): Promise<PlannedScene | null> {
     const now = this.now();
-    const due = (await this.plan()).filter((scene) => isDue(scene, now));
+    // One being grabbed or skipped right now waits; the next due one goes.
+    const due = (await this.plan()).filter(
+      (scene) => isDue(scene, now) && !this.busy.has(scene.sceneId),
+    );
     due.sort((a, b) => a.retryAt - b.retryAt);
     return due[0] ?? null;
   }

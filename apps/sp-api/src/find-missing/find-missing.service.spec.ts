@@ -468,6 +468,35 @@ describe('FindMissingService', () => {
     expect((row.retryAfter as Date).getTime()).toBe(NOW + 7 * DAY);
   });
 
+  it('searches the next due scene when the first is being grabbed or skipped', async () => {
+    const { service, downloads } = setup();
+    // s1 is due first, but a Grab or Skip has it right now.
+    (service as unknown as { busy: Set<string> }).busy.add('s1');
+
+    await expect(service.tick(false)).resolves.toBeNull();
+    expect(downloads.searchReleases).toHaveBeenCalledTimes(1);
+    expect(downloads.searchReleases).toHaveBeenCalledWith('s2', 'STASHDB');
+  });
+
+  it('doesn’t use up the schedule’s slot when every due scene is busy', async () => {
+    const { service, downloads, prisma } = setup();
+    prisma.sceneIndex.findMany.mockResolvedValue([
+      { stashId: 's1', title: 'Beach House', duration: 1800 },
+    ]);
+    const busy = (service as unknown as { busy: Set<string> }).busy;
+    busy.add('s1');
+
+    await expect(service.tick(false)).resolves.toBe(
+      'Nothing is due a search right now.',
+    );
+    expect(downloads.searchReleases).not.toHaveBeenCalled();
+
+    // Once it's free, the very next tick searches it: no slot was spent.
+    busy.delete('s1');
+    await expect(service.tick(false)).resolves.toBeNull();
+    expect(downloads.searchReleases).toHaveBeenCalledWith('s1', 'STASHDB');
+  });
+
   it('keeps to the hourly pace unless you tap Search now', async () => {
     const { service, downloads } = setup();
     await service.tick(false);
