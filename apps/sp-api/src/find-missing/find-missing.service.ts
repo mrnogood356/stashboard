@@ -524,6 +524,10 @@ export class FindMissingService {
         }
         await this.searchPlanned(fresh);
       } catch (error) {
+        // Being grabbed or skipped right now: passed over, not a failure.
+        if (error instanceof SceneBusy) {
+          continue;
+        }
         this.logger.warn(
           `Find missing: searching ${scene.title} failed: ${messageOf(error)}`,
         );

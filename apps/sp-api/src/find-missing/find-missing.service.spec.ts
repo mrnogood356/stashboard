@@ -754,6 +754,35 @@ describe('FindMissingService', () => {
     expect(downloads.grabRelease).toHaveBeenCalledTimes(1);
   });
 
+  it('passes over a scene being grabbed in a Search all, without calling it a failure', async () => {
+    const { service, prisma, downloads } = setup({
+      wants: [
+        { provider: 'FANSDB', sceneId: 'f1', title: 'Fans One' },
+        { provider: 'FANSDB', sceneId: 'f2', title: 'Fans Two' },
+      ],
+    });
+    prisma.sceneIndex.findMany.mockResolvedValue([]);
+    const internals = service as unknown as {
+      busy: Set<string>;
+      logger: { warn: (message: string) => void };
+    };
+    const warn = jest
+      .spyOn(internals.logger, 'warn')
+      .mockImplementation(() => undefined);
+    // f1 is being grabbed while Search all runs.
+    internals.busy.add('f1');
+
+    await service.searchCatalog('FANSDB');
+    for (let turn = 0; turn < 30; turn++) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+
+    expect(downloads.searchReleases.mock.calls.map((call) => call[0])).toEqual([
+      'f2',
+    ]);
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('failed'));
+  });
+
   it('checks again before each scene of a Search all', async () => {
     const { service, prisma, downloads } = setup({
       wants: [
