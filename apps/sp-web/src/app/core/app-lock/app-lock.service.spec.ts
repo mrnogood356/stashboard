@@ -134,6 +134,90 @@ describe('AppLockService', () => {
     userAgent.mockRestore();
   });
 
+  it('covers the screen when a coasting scroll stops dead, as the home swipe does', async () => {
+    const userAgent = vi
+      .spyOn(navigator, 'userAgent', 'get')
+      .mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)');
+    vi.useFakeTimers();
+    let now = 1000;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    try {
+      service.ngOnDestroy();
+      service.start();
+      await load(status({ enabled: false, hideInSwitcher: true }));
+      const shielded = () => document.documentElement.classList.contains('app-shielded');
+      const list = document.createElement('div');
+      let top = 0;
+      Object.defineProperty(list, 'scrollTop', { get: () => top });
+      Object.defineProperty(list, 'clientHeight', { value: 800 });
+      Object.defineProperty(list, 'scrollHeight', { value: 10000 });
+      document.body.append(list);
+      const scrollBy = (pixels: number, ms = 16) => {
+        now += ms;
+        top += pixels;
+        list.dispatchEvent(new Event('scroll'));
+      };
+      const touch = (type: string, clientY = window.innerHeight / 2) => {
+        const event = new Event(type);
+        Object.defineProperty(event, 'changedTouches', { value: [{ identifier: 1, clientY }] });
+        document.dispatchEvent(event);
+      };
+
+      // A flick: the finger lifts and the list coasts on, fast.
+      touch('touchstart');
+      scrollBy(40);
+      touch('touchend');
+      scrollBy(30);
+      scrollBy(30);
+      expect(shielded()).toBe(false);
+      // Then nothing: something stopped it dead.
+      vi.advanceTimersByTime(100);
+      expect(shielded()).toBe(true);
+      // A touch, so still in the app: the cover comes down.
+      touch('touchstart');
+      expect(shielded()).toBe(false);
+      touch('touchend');
+
+      // Stopped dead again; this time it carries on scrolling: still here.
+      scrollBy(30);
+      scrollBy(30);
+      vi.advanceTimersByTime(100);
+      expect(shielded()).toBe(true);
+      scrollBy(30);
+      expect(shielded()).toBe(false);
+      vi.advanceTimersByTime(100);
+
+      // Slowing down on its own to a stop isn't a touch.
+      top = 3000;
+      scrollBy(4);
+      scrollBy(2);
+      scrollBy(1);
+      vi.advanceTimersByTime(100);
+      expect(shielded()).toBe(false);
+
+      // Nor is coasting into the bottom of the list.
+      top = 10000 - 800 - 30;
+      scrollBy(30);
+      scrollBy(30);
+      vi.advanceTimersByTime(100);
+      expect(shielded()).toBe(false);
+
+      // Dragging with the finger down and holding still isn't either.
+      top = 3000;
+      touch('touchstart');
+      scrollBy(30);
+      scrollBy(30);
+      vi.advanceTimersByTime(100);
+      expect(shielded()).toBe(false);
+      touch('touchend');
+      list.remove();
+    } finally {
+      clock.mockRestore();
+      vi.useRealTimers();
+      userAgent.mockRestore();
+    }
+  });
+
   it('covers the screen as soon as a touch starts on the strip where the home swipe begins', async () => {
     const userAgent = vi
       .spyOn(navigator, 'userAgent', 'get')
@@ -287,10 +371,32 @@ describe('AppLockService', () => {
       setVisibility('visible');
       await Promise.resolve();
       expect(traced()).toEqual([
-        'App Lock on the phone: left the app: locked now (lock sent to the server: yes).',
+        'App Lock on the phone: left the app: locked now (lock sent to the server: yes); cover not up until now, so the app switcher may show the page.',
         'App Lock on the phone: back after 12s: locked.',
       ]);
       expect(fetchMock.mock.calls[0][0]).toBe('/api/client-log');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('logs what had covered the screen before the app left', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      vi.setSystemTime(Date.now() + 120_000);
+      await load(status({ enabled: false, hideInSwitcher: true }));
+      window.dispatchEvent(new Event('blur'));
+      setVisibility('hidden');
+      const messages = fetchMock.mock.calls.map(
+        ([, init]) =>
+          (JSON.parse(String((init as RequestInit).body)) as { message: string }).message,
+      );
+      expect(messages).toEqual([
+        expect.stringMatching(
+          /^App Lock on the phone: left the app: App Lock is off; cover already up \(the app lost focus, \d+ ms before\)\.$/,
+        ),
+      ]);
     } finally {
       vi.unstubAllGlobals();
     }

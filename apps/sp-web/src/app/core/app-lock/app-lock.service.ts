@@ -37,6 +37,12 @@ const SHIELD_CLASS = 'app-shielded';
 /** The strip at the bottom of the screen where iOS's home swipe starts. */
 const HOME_SWIPE_STRIP_PX = 24;
 /**
+ * A coasting scroll that goes quiet this long while still this fast (pixels
+ * a millisecond, about 10 a frame) was stopped by a touch, not slowing down.
+ */
+const COAST_STOP_GAP_MS = 60;
+const COAST_STOP_SPEED = 0.6;
+/**
  * How long each unlock try waits for the server. Back from the background,
  * iOS can send the first try down a connection that died meanwhile, which
  * never answers: a short wait, then one more try on a fresh connection.
@@ -50,6 +56,8 @@ const UNLOCK_TRIES_MS = [6_000, 15_000];
  */
 @Injectable({ providedIn: 'root' })
 export class AppLockService implements OnDestroy {
+  /** What put the cover up, and when: logged on leaving, to trace a miss. */
+  private raisedBy: { reason: string; at: number } | null = null;
   /** Previews this paused when it covered the screen, to start again after. */
   private readonly pausedPreviews = new Set<HTMLVideoElement>();
   private readonly http = inject(HttpClient);
@@ -120,7 +128,7 @@ export class AppLockService implements OnDestroy {
     listen(window, 'pagehide', () => this.onBackground());
     // Losing focus is an early signal that the app switcher is opening, so
     // cover the screen right away.
-    listen(window, 'blur', () => this.raiseShield());
+    listen(window, 'blur', () => this.raiseShield('the app lost focus'));
     listen(window, 'focus', onVisible);
     const ios = this.isIos();
     // iOS paints nothing the page changes once it starts leaving, so blur and
@@ -135,7 +143,7 @@ export class AppLockService implements OnDestroy {
     const active = setInterval(() => this.reportActive(), ACTIVE_EVERY_MS);
     this.disposers.push(() => clearInterval(active));
     if (ios) {
-      listen(document, 'touchcancel', () => this.raiseShield());
+      listen(document, 'touchcancel', () => this.raiseShield('iOS took over a touch'));
       // The home swipe starts on the strip at the very bottom of the screen.
       // Waiting for its touch to be cancelled is sometimes too late for the
       // switcher's picture, so a touch there covers the screen at once; one
@@ -156,7 +164,7 @@ export class AppLockService implements OnDestroy {
           : [];
         if (onStrip.length > 0) {
           onStrip.forEach((touch) => stripTouches.add(touch.identifier));
-          this.raiseShield();
+          this.raiseShield('a touch on the home-swipe strip');
         } else if (stripTouches.size === 0) {
           // Any other touch means the app never left: the cover comes down.
           this.lowerShield();
@@ -191,7 +199,98 @@ export class AppLockService implements OnDestroy {
       };
       document.addEventListener('touchcancel', cancelTouch, { passive: true });
       this.disposers.push(() => document.removeEventListener('touchcancel', cancelTouch));
+      this.watchCoastingScrolls();
     }
+  }
+
+  /**
+   * While a scroll is still coasting, iOS doesn't always hand the page the
+   * touch that starts the home swipe in time, so the cover above never goes
+   * up. But that touch stops the scroll dead, and a coasting scroll that
+   * stops while still fast was stopped by a touch (slowing down on its own
+   * ends slowly). So cover the screen then: it's either the home swipe, or
+   * you stopping the scroll, and any touch or scroll after it means you're
+   * still here and takes the cover down again.
+   */
+  private watchCoastingScrolls(): void {
+    // Fingers on the screen, as far as the page has been told.
+    let fingers = 0;
+    let coastCover = false;
+    let last: { target: EventTarget | null; position: number; at: number; speed: number } | null =
+      null;
+    let quiet: ReturnType<typeof setTimeout> | undefined;
+    const scroller = (target: EventTarget | null): Element | null =>
+      target instanceof Element ? target : document.scrollingElement;
+    const lowerCoastCover = () => {
+      if (coastCover) {
+        coastCover = false;
+        this.lowerShield();
+      }
+    };
+    const count = (event: Event, change: number) => {
+      const touches = (event as TouchEvent).changedTouches;
+      fingers = touches ? Math.max(0, fingers + change * touches.length) : 0;
+    };
+    // A touch hands the cover to the touch handling above, which takes it
+    // down, or keeps it up for a touch on the home-swipe strip.
+    const down = (event: Event) => {
+      count(event, 1);
+      last = null;
+      coastCover = false;
+    };
+    const up = (event: Event) => {
+      count(event, -1);
+      coastCover = false;
+    };
+    const scrolled = (event: Event) => {
+      // Scrolling again: still here.
+      lowerCoastCover();
+      if (fingers > 0) {
+        last = null;
+        return;
+      }
+      const element = scroller(event.target);
+      if (!element) {
+        return;
+      }
+      const now = performance.now();
+      const position = element.scrollTop;
+      const speed =
+        last && last.target === event.target && now > last.at
+          ? Math.abs(position - last.position) / (now - last.at)
+          : 0;
+      last = { target: event.target, position, at: now, speed };
+      clearTimeout(quiet);
+      quiet = setTimeout(() => {
+        const atEnd =
+          element.scrollTop <= 0 ||
+          element.scrollTop + element.clientHeight >= element.scrollHeight - 1;
+        // Coasting into the top or bottom stops it dead too: not a touch.
+        if (
+          fingers === 0 &&
+          last &&
+          last.speed >= COAST_STOP_SPEED &&
+          !atEnd &&
+          document.visibilityState === 'visible'
+        ) {
+          coastCover = true;
+          this.raiseShield('a coasting scroll stopped suddenly');
+        }
+      }, COAST_STOP_GAP_MS);
+    };
+    for (const [type, handler] of [
+      ['touchstart', down],
+      ['touchend', up],
+      ['touchcancel', up],
+    ] as const) {
+      document.addEventListener(type, handler, { passive: true });
+      this.disposers.push(() => document.removeEventListener(type, handler));
+    }
+    document.addEventListener('scroll', scrolled, { passive: true, capture: true });
+    this.disposers.push(() => {
+      document.removeEventListener('scroll', scrolled, { capture: true });
+      clearTimeout(quiet);
+    });
   }
 
   ngOnDestroy(): void {
@@ -375,7 +474,15 @@ export class AppLockService implements OnDestroy {
     }
     // Both pagehide and visibilitychange come as the app leaves: once is enough.
     const first = this.hiddenAt === null;
-    this.raiseShield();
+    // Whether the cover was up before iOS took its picture, and why: if the
+    // switcher still shows the app, this says which signal missed.
+    const raised = this.raisedBy;
+    const cover = !this.shieldWanted()
+      ? ''
+      : raised
+        ? `; cover already up (${raised.reason}, ${Math.round(performance.now() - raised.at)} ms before)`
+        : '; cover not up until now, so the app switcher may show the page';
+    this.raiseShield('leaving');
     this.hiddenAt ??= Date.now();
     const status = this.status();
     if (status?.enabled && !this.locked()) {
@@ -390,7 +497,9 @@ export class AppLockService implements OnDestroy {
         // The server's idle timeout still locks it.
       }
       this.lockHere();
-      this.trace(`left the app: locked now (lock sent to the server: ${sent ? 'yes' : 'no'})`);
+      this.trace(
+        `left the app: locked now (lock sent to the server: ${sent ? 'yes' : 'no'})${cover}`,
+      );
     } else if (first) {
       this.trace(
         `left the app: ${
@@ -401,7 +510,7 @@ export class AppLockService implements OnDestroy {
               : this.locked()
                 ? 'already locked'
                 : `locks if away ${status.timeoutSeconds}s or more`
-        }`,
+        }${cover}`,
       );
     }
   }
@@ -583,17 +692,21 @@ export class AppLockService implements OnDestroy {
    * touches on it (a key turning disabled mid-tap), which would leave a blank
    * cover over the keypad.
    */
-  private raiseShield(): void {
+  private raiseShield(reason: string): void {
     if (this.locked()) {
       return;
     }
     if (this.shieldWanted()) {
+      if (!document.documentElement.classList.contains(SHIELD_CLASS)) {
+        this.raisedBy = { reason, at: performance.now() };
+      }
       document.documentElement.classList.add(SHIELD_CLASS);
       this.pausePreviews();
     }
   }
 
   private lowerShield(): void {
+    this.raisedBy = null;
     document.documentElement.classList.remove(SHIELD_CLASS);
     this.resumePreviews();
   }
