@@ -1262,13 +1262,22 @@ export class OrganizerService
           create: identify?.createMissing.studio !== false,
         })
       : null;
-    // Stash's Identify can leave out male performers; matching does the same.
-    const performers =
-      identify?.includeMalePerformers === false
-        ? match.performers.filter(
-            (performer) => performer.gender?.toUpperCase() !== 'MALE',
-          )
-        : match.performers;
+    // Stash's Identify can add only some genders; matching does the same.
+    // As in Stash: its gender list when it has one, else "Include male
+    // performers" off leaves out men, and one with no gender is always kept.
+    const genders = identify?.performerGenders?.length
+      ? new Set(identify.performerGenders)
+      : null;
+    const performers = match.performers.filter((performer) => {
+      const gender = performer.gender?.toUpperCase();
+      if (!gender) {
+        return true;
+      }
+      if (genders) {
+        return genders.has(gender);
+      }
+      return identify?.includeMalePerformers !== false || gender !== 'MALE';
+    });
     const performerIds: string[] = [];
     for (const performer of performers) {
       const id = await this.stash.ensurePerformer(context.config, {

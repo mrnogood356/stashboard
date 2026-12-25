@@ -3217,7 +3217,8 @@ describe('StashAdapter', () => {
                     __typename: 'IdentifyMetadataOptions',
                     setOrganized: true,
                     setCoverImage: null,
-                    includeMalePerformers: false,
+                    includeMalePerformers: null,
+                    performerGenders: ['FEMALE'],
                     fieldOptions: [
                       {
                         __typename: 'IdentifyFieldOptions',
@@ -3258,7 +3259,7 @@ describe('StashAdapter', () => {
           ],
           options: {
             setOrganized: true,
-            includeMalePerformers: false,
+            performerGenders: ['FEMALE'],
             fieldOptions: [{ field: 'title', strategy: 'OVERWRITE' }],
           },
           sceneIDs: ['5'],
@@ -3279,6 +3280,11 @@ describe('StashAdapter', () => {
         )
         .mockResolvedValueOnce(
           gqlError(
+            'Cannot query field "performerGenders" on type "IdentifyMetadataOptions".',
+          ),
+        )
+        .mockResolvedValueOnce(
+          gqlError(
             'Cannot query field "skipMultipleMatches" on type "IdentifyMetadataOptions".',
           ),
         )
@@ -3295,8 +3301,10 @@ describe('StashAdapter', () => {
       await expect(
         adapter.startLibraryTask(config, 'identify', ['5']),
       ).resolves.toBe('44');
+      expect(sentBody(1).query).toContain('performerGenders');
+      expect(sentBody(2).query).not.toContain('performerGenders');
       expect(
-        (sentBody(4).variables['input'] as Record<string, unknown>)['options'],
+        (sentBody(5).variables['input'] as Record<string, unknown>)['options'],
       ).toEqual({
         setOrganized: true,
       });
@@ -4009,10 +4017,40 @@ describe('StashAdapter', () => {
 
       await expect(adapter.getIdentifyDefaults(config)).resolves.toEqual({
         includeMalePerformers: false,
+        performerGenders: null,
         createMissing: { performers: false, studio: true, tags: null },
         setOrganized: null,
         setOrganizedFor: {},
       });
+    });
+
+    it('reads which performer genders Stash’s Identify adds', async () => {
+      fetchMock.mockResolvedValueOnce(
+        respond({
+          data: {
+            configuration: {
+              defaults: {
+                identify: {
+                  options: {
+                    includeMalePerformers: null,
+                    performerGenders: ['FEMALE', 'TRANSGENDER_FEMALE'],
+                  },
+                },
+              },
+            },
+          },
+        }),
+      );
+
+      await expect(adapter.getIdentifyDefaults(config)).resolves.toEqual(
+        expect.objectContaining({
+          includeMalePerformers: null,
+          performerGenders: ['FEMALE', 'TRANSGENDER_FEMALE'],
+        }),
+      );
+      expect(
+        String(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).query),
+      ).toContain('performerGenders');
     });
 
     it('reads "Set organized" from the Identify defaults and each source', async () => {

@@ -54,6 +54,9 @@ const IDENTIFY_OPTION_FIELDS_OLD = `
 const IDENTIFY_OPTION_FIELDS = `${IDENTIFY_OPTION_FIELDS_OLD}
   skipMultipleMatches skipMultipleMatchTag
   skipSingleNamePerformers skipSingleNamePerformerTag`;
+/** Which performers' genders Identify adds: newer Stash only. */
+const IDENTIFY_OPTION_FIELDS_GENDERS = `${IDENTIFY_OPTION_FIELDS}
+  performerGenders`;
 
 /**
  * Saved Identify options as Stash takes them back in metadataIdentify:
@@ -418,7 +421,8 @@ export abstract class StashJobsApi extends StashGraphqlClient {
         // Older Stash lacks some fields: not Stash being unwell.
         false,
       );
-    const payload = ((await ask(IDENTIFY_OPTION_FIELDS)
+    const payload = ((await ask(IDENTIFY_OPTION_FIELDS_GENDERS)
+      .catch(() => ask(IDENTIFY_OPTION_FIELDS))
       .catch(() => ask(IDENTIFY_OPTION_FIELDS_OLD))
       .catch(() => null)) ?? null) as unknown as {
       data?: {
