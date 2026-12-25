@@ -1372,8 +1372,11 @@ app-page-tabs + .page-head-compact {
 }
 
 /* App-switcher privacy cover (see index.html and AppLockService). */
-/* Always laid out and painted, just invisible: showing it is then a cheap
-   visibility flip that iOS can paint before it snapshots the app. */
+/* Painted ahead of time on a layer of its own, just fully transparent:
+   showing it is then only an opacity flip the compositor does by itself,
+   with nothing to draw. That matters while a scroll is still coasting: the
+   phone is busy drawing the page as it moves, and a cover that had to be
+   drawn at that moment could miss the picture iOS takes for the switcher. */
 #privacy-cover {
   position: fixed;
   inset: 0;
@@ -1381,7 +1384,10 @@ app-page-tabs + .page-head-compact {
   display: grid;
   place-items: center;
   background: var(--app-bg);
-  visibility: hidden;
+  opacity: 0;
+  transform: translateZ(0);
+  will-change: opacity;
+  transition: none;
   pointer-events: none;
 }
 
@@ -1390,7 +1396,7 @@ app-page-tabs + .page-head-compact {
 }
 
 html.app-shielded #privacy-cover {
-  visibility: visible;
+  opacity: 1;
   pointer-events: auto;
 }
 
