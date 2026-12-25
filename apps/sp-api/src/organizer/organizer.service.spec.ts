@@ -997,6 +997,60 @@ describe('OrganizerService', () => {
     );
   });
 
+  it('adds only the performer genders Stash’s Identify lists, as Stash does', async () => {
+    stashdb.findScenesByFingerprints.mockResolvedValue([
+      [
+        {
+          ...remote,
+          performers: [
+            ...remote.performers,
+            {
+              id: 'rt',
+              name: 'Tess Poe',
+              as: null,
+              disambiguation: null,
+              gender: 'TRANSGENDER_FEMALE',
+              imageUrl: null,
+            },
+            {
+              id: 'ru',
+              name: 'Sam Moe',
+              as: null,
+              disambiguation: null,
+              gender: null,
+              imageUrl: null,
+            },
+          ],
+        },
+      ],
+    ]);
+    // Saved by a recent Stash: the old switch unset, the list in its place.
+    stash.getIdentifyDefaults.mockResolvedValue({
+      includeMalePerformers: null,
+      performerGenders: ['FEMALE'],
+      createMissing: { performers: null, studio: null, tags: null },
+    });
+    await service.lookup(['7']);
+    await service.apply('7', 's0-remote-1');
+    // One with no gender is kept, as Stash keeps them.
+    expect(
+      stash.ensurePerformer.mock.calls.map(([, performer]) => performer.name),
+    ).toEqual(['Jane Doe', 'Sam Moe']);
+  });
+
+  it('uses Stash’s gender list over the old "Include male performers" switch', async () => {
+    stash.getIdentifyDefaults.mockResolvedValue({
+      includeMalePerformers: false,
+      performerGenders: ['MALE'],
+      createMissing: { performers: null, studio: null, tags: null },
+    });
+    await service.lookup(['7']);
+    await service.apply('7', 's0-remote-1');
+    expect(
+      stash.ensurePerformer.mock.calls.map(([, performer]) => performer.name),
+    ).toEqual(['John Roe']);
+  });
+
   it('marks a matched scene organized when Stash’s Identify does', async () => {
     stash.getIdentifyDefaults.mockResolvedValue({
       includeMalePerformers: null,

@@ -296,6 +296,8 @@ export interface Context {
   /** Stash's own Identify defaults, which matching follows too. */
   identify?: {
     includeMalePerformers: boolean | null;
+    /** Only performers of these genders, when Stash lists any. */
+    performerGenders?: string[] | null;
     createMissing: Record<'performers' | 'studio' | 'tags', boolean | null>;
     /** "Set organized": mark a matched scene organized. */
     setOrganized?: boolean | null;

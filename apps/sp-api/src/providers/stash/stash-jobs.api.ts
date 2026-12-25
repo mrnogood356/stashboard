@@ -54,6 +54,11 @@ const IDENTIFY_OPTION_FIELDS_OLD = `
 const IDENTIFY_OPTION_FIELDS = `${IDENTIFY_OPTION_FIELDS_OLD}
   skipMultipleMatches skipMultipleMatchTag
   skipSingleNamePerformers skipSingleNamePerformerTag`;
+/** Stash's answer when it doesn't have a field: an older Stash. */
+const UNKNOWN_FIELD = /Cannot query field|Unknown field/i;
+/** Which performers' genders Identify adds: newer Stash only. */
+const IDENTIFY_OPTION_FIELDS_GENDERS = `${IDENTIFY_OPTION_FIELDS}
+  performerGenders`;
 
 /**
  * Saved Identify options as Stash takes them back in metadataIdentify:
@@ -418,9 +423,31 @@ export abstract class StashJobsApi extends StashGraphqlClient {
         // Older Stash lacks some fields: not Stash being unwell.
         false,
       );
-    const payload = ((await ask(IDENTIFY_OPTION_FIELDS)
-      .catch(() => ask(IDENTIFY_OPTION_FIELDS_OLD))
-      .catch(() => null)) ?? null) as unknown as {
+    // Fewer fields only when Stash says it doesn't know one: after any other
+    // failure, one more try with the same fields, so a blip doesn't quietly
+    // drop a setting (like the performer genders) Stash does have.
+    const askAll = async (): Promise<unknown> => {
+      for (const fields of [
+        IDENTIFY_OPTION_FIELDS_GENDERS,
+        IDENTIFY_OPTION_FIELDS,
+        IDENTIFY_OPTION_FIELDS_OLD,
+      ]) {
+        for (let attempt = 0; ; attempt++) {
+          try {
+            return await ask(fields);
+          } catch (error) {
+            if (UNKNOWN_FIELD.test(this.errorMessage(error))) {
+              break;
+            }
+            if (attempt > 0) {
+              return null;
+            }
+          }
+        }
+      }
+      return null;
+    };
+    const payload = (await askAll()) as {
       data?: {
         configuration?: {
           defaults?: {

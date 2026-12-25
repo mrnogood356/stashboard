@@ -113,14 +113,16 @@ export abstract class StashOrganizerApi extends StashChecksApi {
   }
 
   /**
-   * The parts of Stash's Identify settings a match should follow: whether to
-   * add male performers, per field (performers, studio, tags) whether to
+   * The parts of Stash's Identify settings a match should follow: which
+   * performers to add (by gender), per field (performers, studio, tags) whether to
    * create ones that don't exist yet, and whether a matched scene is marked
    * organized (by default, or for one source's endpoint). Null where Stash
    * says nothing, and all null when it can't be asked.
    */
   async getIdentifyDefaults(config: StashAdapterBaseConfig): Promise<{
     includeMalePerformers: boolean | null;
+    /** Only performers of these genders, when Stash lists any. */
+    performerGenders: string[] | null;
     createMissing: Record<'performers' | 'studio' | 'tags', boolean | null>;
     setOrganized: boolean | null;
     /** A source's own "Set organized", by its stash-box endpoint. */
@@ -148,8 +150,14 @@ export abstract class StashOrganizerApi extends StashChecksApi {
         setOrganizedFor[source.endpoint] = own;
       }
     }
+    const genders = Array.isArray(options?.['performerGenders'])
+      ? (options['performerGenders'] as unknown[])
+          .filter((gender): gender is string => typeof gender === 'string')
+          .map((gender) => gender.toUpperCase())
+      : [];
     return {
       includeMalePerformers: flag(options?.['includeMalePerformers']),
+      performerGenders: genders.length > 0 ? genders : null,
       createMissing: {
         performers: createFor('performers'),
         studio: createFor('studio'),
