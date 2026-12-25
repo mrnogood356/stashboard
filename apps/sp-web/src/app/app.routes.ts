@@ -168,8 +168,8 @@ export const routes: Routes = [
           ),
       },
       {
-        // Searches Prowlarr for wanted scenes Whisparr hasn't found.
-        path: 'tools/find-missing',
+        // Searches Prowlarr for wanted scenes Whisparr hasn't found: part of Wanted.
+        path: 'wanted/find-missing',
         loadComponent: () =>
           import('./pages/tools/find-missing-page.component').then(
             (m) => m.FindMissingPageComponent,
@@ -260,9 +260,14 @@ export const routes: Routes = [
           ),
       },
       {
-        // Find missing moved from Queue to Tools.
+        // Its older addresses, from Queue and then Library tools.
         path: 'find-missing',
-        redirectTo: 'tools/find-missing',
+        redirectTo: 'wanted/find-missing',
+        pathMatch: 'full',
+      },
+      {
+        path: 'tools/find-missing',
+        redirectTo: 'wanted/find-missing',
         pathMatch: 'full',
       },
       {

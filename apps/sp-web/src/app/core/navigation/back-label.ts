@@ -12,6 +12,7 @@ const BACK_LABELS: ReadonlyArray<readonly [prefix: string, label: string]> = [
   ['/history', 'Back to History'],
   ['/watch-later', 'Back to Watch later'],
   ['/chapters', 'Back to Chapters'],
+  ['/wanted/find-missing', 'Back to Find missing'],
   ['/wanted', 'Back to Wanted'],
   ['/processing', 'Back to Downloads'],
   ['/library/scene/', 'Back to Scene'],
@@ -25,7 +26,6 @@ const BACK_LABELS: ReadonlyArray<readonly [prefix: string, label: string]> = [
   ['/performer/', 'Back to Performer'],
   ['/studios', 'Back to Studios'],
   ['/studio/', 'Back to Studio'],
-  ['/tools/find-missing', 'Back to Find missing'],
   ['/tools', 'Back to Tools'],
 ];
 
