@@ -90,6 +90,9 @@ class NoLongerWanted extends ConflictException {
   }
 }
 
+/** Another search, Grab or Skip is working on this scene right now. */
+class SceneBusy extends ConflictException {}
+
 /** A grab that was sent, but whose record couldn't be written. */
 class GrabbedButNotNoted extends Error {}
 
@@ -202,8 +205,12 @@ export class FindMissingService {
   /** The scene being searched for right now. */
   private current: FindMissingPictureDto | null = null;
   private lastSearchAt: number | null = null;
-  /** Scenes whose match is being sent right now. */
-  private readonly sending = new Set<string>();
+  /**
+   * Scenes being searched, grabbed or skipped right now. One at a time per
+   * scene: a Skip can't land in the middle of a search (and be overwritten,
+   * or its release sent by Grab by itself), nor a Grab in a Skip.
+   */
+  private readonly busy = new Set<string>();
   /** Swapped in tests. */
   now: () => number = Date.now;
 
@@ -539,11 +546,11 @@ export class FindMissingService {
 
   /** Grabs the match listed for a scene. */
   async grab(sceneId: string): Promise<FindMissingDto> {
-    // Held before anything is read, and by Skip too: one or the other.
-    if (this.sending.has(sceneId)) {
-      throw new ConflictException('It’s already being sent or skipped.');
-    }
-    this.sending.add(sceneId);
+    // Held before anything is read, by Skip and searches too: one at a time.
+    this.hold(
+      sceneId,
+      'It’s being searched, sent or skipped right now. Try again in a moment.',
+    );
     try {
       const row = await this.prisma.findMissingAttempt.findUnique({
         where: { sceneId },
@@ -605,24 +612,32 @@ export class FindMissingService {
       await this.send(sceneId, row.title, release, provider);
       return this.status();
     } finally {
-      this.sending.delete(sceneId);
+      this.busy.delete(sceneId);
     }
   }
 
   /** Not this release: left out from now on, and the scene searched again in a week. */
   async skip(sceneId: string): Promise<FindMissingDto> {
-    // Not while it's being grabbed (or skipped): one or the other, held
-    // from before the read until the skip is written.
-    if (this.sending.has(sceneId)) {
-      throw new ConflictException('It’s being grabbed right now.');
-    }
-    this.sending.add(sceneId);
+    // Not while it's being searched or grabbed: held from before the read
+    // until the skip is written.
+    this.hold(
+      sceneId,
+      'It’s being searched or grabbed right now. Try again in a moment.',
+    );
     try {
       await this.skipNow(sceneId);
     } finally {
-      this.sending.delete(sceneId);
+      this.busy.delete(sceneId);
     }
     return this.status();
+  }
+
+  /** Takes the scene for one search, Grab or Skip; throws if another has it. */
+  private hold(sceneId: string, message: string): void {
+    if (this.busy.has(sceneId)) {
+      throw new SceneBusy(message);
+    }
+    this.busy.add(sceneId);
   }
 
   private async skipNow(sceneId: string): Promise<void> {
@@ -702,6 +717,10 @@ export class FindMissingService {
       }
       return null;
     } catch (error) {
+      if (error instanceof SceneBusy) {
+        // Being grabbed or skipped by hand: its turn comes round again.
+        return 'That scene is being grabbed or skipped right now; it’s searched later.';
+      }
       this.logger.warn(`Find missing check failed: ${messageOf(error)}`);
       return `The search failed: ${messageOf(error)}`;
     } finally {
@@ -709,7 +728,27 @@ export class FindMissingService {
     }
   }
 
+  /**
+   * Searches one scene, holding it throughout: from reading what was
+   * skipped, through the search, to noting (or sending) what it found.
+   */
   private async searchOne(scene: {
+    sceneId: string;
+    title: string;
+    provider?: CatalogProviderKey;
+  }): Promise<boolean> {
+    this.hold(
+      scene.sceneId,
+      'It’s being grabbed or skipped right now. Try again in a moment.',
+    );
+    try {
+      return await this.searchHeld(scene);
+    } finally {
+      this.busy.delete(scene.sceneId);
+    }
+  }
+
+  private async searchHeld(scene: {
     sceneId: string;
     title: string;
     provider?: CatalogProviderKey;
@@ -737,14 +776,9 @@ export class FindMissingService {
         scene.sceneId,
         true,
       );
-      // Read again after the search: a Skip made while it ran must count,
-      // or Grab by itself could send the release just skipped.
-      const latest = await this.prisma.findMissingAttempt.findUnique({
-        where: { sceneId: scene.sceneId },
-      });
-      const skipped = new Set(
-        latest?.skippedTitles ?? before?.skippedTitles ?? [],
-      );
+      // No Skip can land while this runs (the scene is held), so what was
+      // skipped is as read before the search.
+      const skipped = new Set(before?.skippedTitles ?? []);
       const leaveOut = (candidate: MatchedProwlarrRelease) => {
         const key = releaseKeyOf(candidate.title);
         return failed.has(key) || skipped.has(key);
