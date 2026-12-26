@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.7.11](https://github.com/mrnogood356/stashboard/compare/v1.7.10...v1.7.11) (2026-12-26)
+
+
+### Features
+
+* Try again on a failed download searches for another release ([2f15037](https://github.com/mrnogood356/stashboard/commit/2f150372ef4ff3ce1eee4a413b9dfe8b708fdffc))
+* Try again on a failed download searches for another release ([5377799](https://github.com/mrnogood356/stashboard/commit/53777990c8b19fd3bdec6bfacb1b609d1c9e5cd9))
+
+
+### Bug Fixes
+
+* Try again goes by its own search's result, and leaves out the failed release ([a84c6e6](https://github.com/mrnogood356/stashboard/commit/a84c6e6f2ee8ab5a771594413569e6d2f667b908))
+* Try again reads Wanted again once it has the search to itself ([2a74b19](https://github.com/mrnogood356/stashboard/commit/2a74b19c3175821fe38522e3f9a636a2efb5b9e2))
+
+
+### Reverts
+
+* undo the last two app-switcher cover changes ([2128cde](https://github.com/mrnogood356/stashboard/commit/2128cde5e027f21accef16af363e6fe3eb4f3032))
+* **web:** undo the last two app-switcher cover changes ([9fe77c9](https://github.com/mrnogood356/stashboard/commit/9fe77c9f888be6bc37f482666ab100efac8afda9))
+
 ## [1.7.10](https://github.com/mrnogood356/stashboard/compare/v1.7.9...v1.7.10) (2026-12-25)
 
 
