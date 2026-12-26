@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.7.11](https://github.com/mrnogood356/stashboard/compare/v1.7.10...v1.7.11) (2026-12-26)
+
+
+### New
+
+* **Try again finds another release.** On Processing, **Try again** on a failed download only watched the same download again, and SABnzbd and NZBGet delete failed downloads, so it rarely helped. Now, if the download is gone and the scene is still on Wanted, it searches for another release, leaving out ones that failed before. With **Grab by itself** on, the best one is sent; otherwise it's listed on Find missing to grab. A message says what it found. ([#241](https://github.com/mrnogood356/stashboard/pull/241))
+
+### Fixed
+
+* **Privacy cover coming up while you use the app.** The two privacy cover changes in 1.7.10 made the app-switcher cover come up while scrolling, or even when tapping a button. They're undone, so the cover works as it did before 1.7.10. ([#243](https://github.com/mrnogood356/stashboard/pull/243))
+
 ## [1.7.10](https://github.com/mrnogood356/stashboard/compare/v1.7.9...v1.7.10) (2026-12-25)
 
 
