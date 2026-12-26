@@ -3,22 +3,13 @@
 ## [1.7.11](https://github.com/mrnogood356/stashboard/compare/v1.7.10...v1.7.11) (2026-12-26)
 
 
-### Features
+### New
 
-* Try again on a failed download searches for another release ([2f15037](https://github.com/mrnogood356/stashboard/commit/2f150372ef4ff3ce1eee4a413b9dfe8b708fdffc))
-* Try again on a failed download searches for another release ([5377799](https://github.com/mrnogood356/stashboard/commit/53777990c8b19fd3bdec6bfacb1b609d1c9e5cd9))
+* **Try again finds another release.** On Processing, **Try again** on a failed download only watched the same download again, and SABnzbd and NZBGet delete failed downloads, so it rarely helped. Now, if the download is gone and the scene is still on Wanted, it searches for another release, leaving out ones that failed before. With **Grab by itself** on, the best one is sent; otherwise it's listed on Find missing to grab. A message says what it found. ([#241](https://github.com/mrnogood356/stashboard/pull/241))
 
+### Fixed
 
-### Bug Fixes
-
-* Try again goes by its own search's result, and leaves out the failed release ([a84c6e6](https://github.com/mrnogood356/stashboard/commit/a84c6e6f2ee8ab5a771594413569e6d2f667b908))
-* Try again reads Wanted again once it has the search to itself ([2a74b19](https://github.com/mrnogood356/stashboard/commit/2a74b19c3175821fe38522e3f9a636a2efb5b9e2))
-
-
-### Reverts
-
-* undo the last two app-switcher cover changes ([2128cde](https://github.com/mrnogood356/stashboard/commit/2128cde5e027f21accef16af363e6fe3eb4f3032))
-* **web:** undo the last two app-switcher cover changes ([9fe77c9](https://github.com/mrnogood356/stashboard/commit/9fe77c9f888be6bc37f482666ab100efac8afda9))
+* **Privacy cover coming up while you use the app.** The two privacy cover changes in 1.7.10 made the app-switcher cover come up while scrolling, or even when tapping a button. They're undone, so the cover works as it did before 1.7.10. ([#243](https://github.com/mrnogood356/stashboard/pull/243))
 
 ## [1.7.10](https://github.com/mrnogood356/stashboard/compare/v1.7.9...v1.7.10) (2026-12-25)
 
