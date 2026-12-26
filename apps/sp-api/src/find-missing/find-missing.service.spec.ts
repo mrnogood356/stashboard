@@ -609,53 +609,99 @@ describe('FindMissingService', () => {
   });
 
   describe('searching again after a failed download (Processing’s Try again)', () => {
-    it('grabs another release and says which', async () => {
+    const wants = [{ provider: 'FANSDB', sceneId: 'f1', title: 'Fans Scene' }];
+
+    it('grabs another release and says which, with the download it sent', async () => {
       const { service, downloads } = setup({
         settings: { autoGrab: true },
-        wants: [{ provider: 'FANSDB', sceneId: 'f1', title: 'Fans Scene' }],
+        wants,
       });
-      await expect(service.searchAgainAfterFailure('f1')).resolves.toBe(
-        `Searched again and grabbed another release: ${release().title}.`,
-      );
+      await expect(
+        service.searchAgainAfterFailure('f1', 'Failed.Release'),
+      ).resolves.toEqual({
+        notice: `Searched again and grabbed another release: ${release().title}.`,
+        handoffId: expect.any(String),
+      });
       expect(downloads.grabRelease).toHaveBeenCalledTimes(1);
     });
 
     it('says what it found, with Grab by itself off', async () => {
       const { service, downloads } = setup({
         settings: { autoGrab: false },
-        wants: [{ provider: 'FANSDB', sceneId: 'f1', title: 'Fans Scene' }],
+        wants,
       });
-      await expect(service.searchAgainAfterFailure('f1')).resolves.toBe(
-        `Searched again and found another release: ${release().title}. Grab it from Find missing.`,
-      );
+      await expect(
+        service.searchAgainAfterFailure('f1', 'Failed.Release'),
+      ).resolves.toEqual({
+        notice: `Searched again and found another release: ${release().title}. Grab it from Find missing.`,
+        handoffId: null,
+      });
       expect(downloads.grabRelease).not.toHaveBeenCalled();
     });
 
-    it('leaves out the release that failed', async () => {
+    it('leaves out releases that failed in the client, and the one retried by name', async () => {
       const failedTitle = release().title;
-      const { service, downloads } = setup({
+      const inClient = setup({
         settings: { autoGrab: true },
-        wants: [{ provider: 'FANSDB', sceneId: 'f1', title: 'Fans Scene' }],
+        wants,
         failed: new Map([[failedTitle.toLowerCase(), 'f1']]),
       });
-      await service.searchAgainAfterFailure('f1');
-      expect(downloads.grabRelease).not.toHaveBeenCalled();
+      await inClient.service.searchAgainAfterFailure('f1', 'Other.Release');
+      expect(inClient.downloads.grabRelease).not.toHaveBeenCalled();
+
+      // Failed after it downloaded (no video in it, say): not on the
+      // failed list, but still not grabbed again.
+      const afterDownload = setup({ settings: { autoGrab: true }, wants });
+      await expect(
+        afterDownload.service.searchAgainAfterFailure('f1', failedTitle),
+      ).resolves.toEqual({
+        notice:
+          'Searched again: no other release found yet. Find missing keeps looking.',
+        handoffId: null,
+      });
+      expect(afterDownload.downloads.grabRelease).not.toHaveBeenCalled();
     });
 
     it('says when it found nothing else', async () => {
-      const { service, downloads } = setup({
-        wants: [{ provider: 'FANSDB', sceneId: 'f1', title: 'Fans Scene' }],
-      });
+      const { service, downloads } = setup({ wants });
       downloads.searchReleases.mockResolvedValueOnce({ releases: [] });
-      await expect(service.searchAgainAfterFailure('f1')).resolves.toBe(
-        'Nothing found for it yet. Find missing keeps looking.',
-      );
+      await expect(
+        service.searchAgainAfterFailure('f1', 'Failed.Release'),
+      ).resolves.toEqual({
+        notice:
+          'Searched again: no other release found yet. Find missing keeps looking.',
+        handoffId: null,
+      });
     });
 
-    it('answers null for a scene that isn’t on Wanted any more', async () => {
-      const { service, downloads } = setup({ wants: [] });
-      await expect(service.searchAgainAfterFailure('f1')).resolves.toBeNull();
-      expect(downloads.searchReleases).not.toHaveBeenCalled();
+    it('answers null for a scene off Wanted, even with Find missing off', async () => {
+      const off = setup({ wants: [], settings: { enabled: false } });
+      await expect(
+        off.service.searchAgainAfterFailure('f1', 'Failed.Release'),
+      ).resolves.toBeNull();
+      expect(off.downloads.searchReleases).not.toHaveBeenCalled();
+
+      // On Wanted: why it can't search is said.
+      const wanted = setup({ wants, settings: { enabled: false } });
+      await expect(
+        wanted.service.searchAgainAfterFailure('f1', 'Failed.Release'),
+      ).resolves.toEqual({ notice: expect.any(String), handoffId: null });
+    });
+
+    it('still names the download it sent when noting it failed', async () => {
+      const { service, prisma } = setup({
+        settings: { autoGrab: true },
+        wants,
+      });
+      prisma.findMissingAttempt.upsert.mockRejectedValueOnce(
+        new Error('database busy'),
+      );
+      await expect(
+        service.searchAgainAfterFailure('f1', 'Failed.Release'),
+      ).resolves.toEqual({
+        notice: expect.stringContaining("couldn't note it: database busy"),
+        handoffId: expect.any(String),
+      });
     });
   });
 

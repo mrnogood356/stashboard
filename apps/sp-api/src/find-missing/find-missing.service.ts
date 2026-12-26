@@ -94,7 +94,30 @@ class NoLongerWanted extends ConflictException {
 class SceneBusy extends ConflictException {}
 
 /** A grab that was sent, but whose record couldn't be written. */
-class GrabbedButNotNoted extends Error {}
+class GrabbedButNotNoted extends Error {
+  constructor(
+    message: string,
+    readonly handoffId: string | null,
+  ) {
+    super(message);
+  }
+}
+
+/** What one search did, for the one that asked: its own result, not a row read later. */
+interface SearchReport {
+  outcome?: 'none-found' | 'found' | 'grabbed' | 'failed';
+  releaseTitle?: string;
+  /** The download it sent, when it sent one. */
+  handoffId?: string | null;
+  /** Why it failed, when it did. */
+  detail?: string;
+}
+
+/** One search's extras: a release to leave out besides failed and skipped ones, and where to say what it did. */
+interface SearchOptions {
+  exclude?: string;
+  report?: SearchReport;
+}
 
 /** Kept on the downloads Find missing grabs. */
 const FIND_MISSING = 'find-missing';
@@ -434,33 +457,71 @@ export class FindMissingService {
   /**
    * Processing's Try again on a download that failed and is gone from the
    * download client: searches its scene again now, as Wanted's Search does,
-   * which leaves out releases that failed before. Null when the scene isn't
-   * on Wanted any more, so there's nothing to search for.
+   * leaving out releases that failed before and, by name, the one being
+   * retried. Says what this search did, and which download it sent if it
+   * sent one. Null when the scene isn't on Wanted any more.
    */
-  async searchAgainAfterFailure(sceneId: string): Promise<string | null> {
-    let notice: string | null | undefined;
+  async searchAgainAfterFailure(
+    sceneId: string,
+    failedTitle: string,
+  ): Promise<{ notice: string; handoffId: string | null } | null> {
+    // Asked first, whatever else stops a search: off Wanted, it's gone.
+    const scene = (await this.plan()).find(
+      (planned) => planned.sceneId === sceneId,
+    );
+    if (!scene) {
+      return null;
+    }
+    const only = (notice: string) => ({ notice, handoffId: null });
+    if (this.running) {
+      return only('Already searching; give it a moment.');
+    }
+    this.running = true;
     try {
-      notice = (await this.searchScene(sceneId)).notice;
-    } catch (error) {
-      if (error instanceof NotFoundException) {
-        return null;
+      const blocked = await this.cantSearchNow();
+      if (blocked) {
+        return only(blocked);
       }
-      throw error;
+      if (scene.busy) {
+        return only('A download for it is already on its way.');
+      }
+      const report: SearchReport = {};
+      try {
+        if (
+          !(await this.searchPlanned(scene, { exclude: failedTitle, report }))
+        ) {
+          return only('It isn’t wanted any more, so nothing was searched.');
+        }
+      } catch (error) {
+        // Sent, but not noted: still sent, so it takes the failed one's place.
+        if (error instanceof GrabbedButNotNoted) {
+          return { notice: error.message, handoffId: error.handoffId };
+        }
+        throw error;
+      }
+      switch (report.outcome) {
+        case 'grabbed':
+          return {
+            notice: `Searched again and grabbed another release: ${report.releaseTitle}.`,
+            handoffId: report.handoffId ?? null,
+          };
+        case 'found':
+          return only(
+            `Searched again and found another release: ${report.releaseTitle}. Grab it from Find missing.`,
+          );
+        case 'none-found':
+          return only(
+            'Searched again: no other release found yet. Find missing keeps looking.',
+          );
+        default:
+          // The search itself failed: said as Wanted's Search says it.
+          throw new BadGatewayException(
+            `The search didn’t work${report.detail ? `: ${report.detail}` : ''}. Find missing tries it again later.`,
+          );
+      }
+    } finally {
+      this.running = false;
     }
-    // Why it didn't search, or that it found nothing: said as it is.
-    if (notice) {
-      return notice;
-    }
-    const row = await this.prisma.findMissingAttempt.findUnique({
-      where: { sceneId },
-    });
-    if (row?.outcome === 'grabbed' && row.releaseTitle) {
-      return `Searched again and grabbed another release: ${row.releaseTitle}.`;
-    }
-    if (row?.outcome === 'found' && row.releaseTitle) {
-      return `Searched again and found another release: ${row.releaseTitle}. Grab it from Find missing.`;
-    }
-    return 'Searched again for another release.';
   }
 
   /**
@@ -571,10 +632,13 @@ export class FindMissingService {
    * A search asked for from Wanted. It leaves lastSearchAt alone, so the
    * schedule's own pacing carries on as if it hadn't happened.
    */
-  private async searchPlanned(scene: PlannedScene): Promise<boolean> {
+  private async searchPlanned(
+    scene: PlannedScene,
+    options: SearchOptions = {},
+  ): Promise<boolean> {
     this.current = pictureOf(scene);
     try {
-      return await this.searchOne(scene);
+      return await this.searchOne(scene, options);
     } finally {
       this.current = null;
     }
@@ -776,27 +840,34 @@ export class FindMissingService {
    * Searches one scene, holding it throughout: from reading what was
    * skipped, through the search, to noting (or sending) what it found.
    */
-  private async searchOne(scene: {
-    sceneId: string;
-    title: string;
-    provider?: CatalogProviderKey;
-  }): Promise<boolean> {
+  private async searchOne(
+    scene: {
+      sceneId: string;
+      title: string;
+      provider?: CatalogProviderKey;
+    },
+    options: SearchOptions = {},
+  ): Promise<boolean> {
     this.hold(
       scene.sceneId,
       'It’s being grabbed or skipped right now. Try again in a moment.',
     );
     try {
-      return await this.searchHeld(scene);
+      return await this.searchHeld(scene, options);
     } finally {
       this.busy.delete(scene.sceneId);
     }
   }
 
-  private async searchHeld(scene: {
-    sceneId: string;
-    title: string;
-    provider?: CatalogProviderKey;
-  }): Promise<boolean> {
+  private async searchHeld(
+    scene: {
+      sceneId: string;
+      title: string;
+      provider?: CatalogProviderKey;
+    },
+    { exclude, report = {} }: SearchOptions = {},
+  ): Promise<boolean> {
+    const excluded = exclude ? releaseKeyOf(exclude) : null;
     const before = await this.prisma.findMissingAttempt.findUnique({
       where: { sceneId: scene.sceneId },
     });
@@ -825,7 +896,7 @@ export class FindMissingService {
       const skipped = new Set(before?.skippedTitles ?? []);
       const leaveOut = (candidate: MatchedProwlarrRelease) => {
         const key = releaseKeyOf(candidate.title);
-        return failed.has(key) || skipped.has(key);
+        return failed.has(key) || skipped.has(key) || key === excluded;
       };
       // Read now, after the search: limits or Grab by itself changed while
       // it ran count.
@@ -846,6 +917,7 @@ export class FindMissingService {
           misses: misses + 1,
           retryAfter: new Date(this.now() + wait),
         });
+        report.outcome = 'none-found';
         return true;
       }
       if (!settings.autoGrab) {
@@ -861,9 +933,19 @@ export class FindMissingService {
           misses: 0,
           retryAfter: new Date(this.now() + LONG_WAIT),
         });
+        report.outcome = 'found';
+        report.releaseTitle = release.title;
         return true;
       }
-      await this.send(scene.sceneId, scene.title, release, provider, kept);
+      report.handoffId = await this.send(
+        scene.sceneId,
+        scene.title,
+        release,
+        provider,
+        kept,
+      );
+      report.outcome = 'grabbed';
+      report.releaseTitle = release.title;
     } catch (error) {
       if (error instanceof GrabbedButNotNoted) {
         throw error;
@@ -884,6 +966,8 @@ export class FindMissingService {
         misses,
         retryAfter: new Date(this.now() + FAILED_WAIT),
       });
+      report.outcome = 'failed';
+      report.detail = messageOf(error).slice(0, 300);
     }
     return true;
   }
@@ -896,7 +980,7 @@ export class FindMissingService {
       ReturnType<CatalogProviderService['getInstanceCatalogProvider']>
     >['providerKey'],
     kept: { provider?: string } = {},
-  ): Promise<void> {
+  ): Promise<string | null> {
     // Read again right before it's sent: it may have been taken off Wanted
     // (or come into the library) while its search ran.
     await this.stillWanted(sceneId);
@@ -941,9 +1025,11 @@ export class FindMissingService {
       // missing asked for it, whatever becomes of the scene meanwhile.
       throw new GrabbedButNotNoted(
         `Grabbed “${release.title}” for ${title}, but couldn't note it: ${messageOf(error)}`,
+        sent.handoffId ?? null,
       );
     }
     this.logger.log(`Find missing: grabbed “${release.title}” for ${title}.`);
+    return sent.handoffId ?? null;
   }
 
   private async note(

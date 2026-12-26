@@ -116,6 +116,8 @@ export class DownloadGone extends ConflictException {
   constructor(
     message: string,
     readonly sceneId: string | null,
+    /** The release that failed: left out of the search for another. */
+    readonly releaseTitle: string,
   ) {
     super(message);
   }
@@ -1020,6 +1022,7 @@ export class DownloadHandoffService {
       throw new DownloadGone(
         `${handoffClientName(row)} doesn’t have this download any more (a failed download is removed there). Find a download for the scene again to grab another release.`,
         row.sceneId,
+        row.releaseTitle,
       );
     }
     this.logger.log(`Trying download “${row.releaseTitle}” again.`);
@@ -1039,32 +1042,20 @@ export class DownloadHandoffService {
     return toDto(updated);
   }
 
-  /** Whether a download for this scene was sent since then. */
-  async sentSince(sceneId: string, since: Date): Promise<boolean> {
-    const count = await this.prisma.downloadHandoff.count({
-      where: { sceneId, createdAt: { gte: since } },
-    });
-    return count > 0;
-  }
-
   /**
    * Whether SABnzbd still lists a download, in its queue or history; true
    * when it can't be asked, so a retry is never refused on a guess.
    */
   private async sabnzbdStillHas(row: DownloadHandoff): Promise<boolean> {
-    const [config, settings] = await Promise.all([
-      this.sabConfig(),
-      this.getSettings(),
-    ]);
+    const config = await this.sabConfig();
     // Only the client that has it can say it's gone.
     if (!config || !ownedBy(row, config)) {
       return true;
     }
     try {
-      const [history, queue] = await Promise.all([
-        this.sabnzbd.history(config, settings.category),
-        this.sabnzbd.queue(config, settings.category),
-      ]);
+      // Asked by its id, not found in the latest page: an old failed job
+      // still listed further back isn't taken for gone.
+      const { history, queue } = await this.sabnzbd.jobs(config, [row.nzoId]);
       return [...history, ...queue].some((item) => item.nzoId === row.nzoId);
     } catch {
       return true;

@@ -31,19 +31,19 @@ export class DownloadRetryController {
       if (!(error instanceof DownloadGone) || !error.sceneId) {
         throw error;
       }
-      const started = new Date();
-      const notice = await this.findMissing.searchAgainAfterFailure(
+      const result = await this.findMissing.searchAgainAfterFailure(
         error.sceneId,
+        error.releaseTitle,
       );
-      if (notice === null) {
+      if (result === null) {
         // Not on Wanted any more: nothing to search for.
         throw error;
       }
-      // Another release is on its way: that one takes this one's place.
-      if (await this.handoff.sentSince(error.sceneId, started)) {
+      // This search sent another release: it takes this one's place.
+      if (result.handoffId) {
         await this.processing.clearHandoffs(id);
       }
-      return { ...(await this.processing.snapshot()), notice };
+      return { ...(await this.processing.snapshot()), notice: result.notice };
     }
   }
 }

@@ -234,6 +234,19 @@ describe('DownloadHandoffService', () => {
       addNzb: jest.fn().mockResolvedValue('SABnzbd_nzo_new'),
       history: jest.fn().mockResolvedValue([]),
       queue: jest.fn().mockResolvedValue([]),
+      // By id, from the same lists: SABnzbd answers for those ids only.
+      jobs: jest.fn(async (_config: unknown, ids: string[]) => {
+        const pick = <T extends { nzoId: string }>(items: T[]) =>
+          items.filter((item) => ids.includes(item.nzoId));
+        return {
+          queue: pick(
+            (await sabnzbd.queue()) as unknown as Array<{ nzoId: string }>,
+          ),
+          history: pick(
+            (await sabnzbd.history()) as unknown as Array<{ nzoId: string }>,
+          ),
+        };
+      }),
       deleteFailed: jest.fn().mockResolvedValue(undefined),
       categoryFolders: jest.fn().mockResolvedValue({
         completed: '/downloads/complete',
@@ -3005,6 +3018,23 @@ describe('DownloadHandoffService', () => {
       );
       expect(row().status).toBe('failed');
       expect(service.watch).not.toHaveBeenCalled();
+    });
+
+    it('asks SABnzbd for the download by its id, not just the latest page', async () => {
+      rows.push(handoff({ id: 'h1', status: 'failed', error: 'Aborted' }));
+      // Too far back for the latest page, but SABnzbd still has it.
+      sabnzbd.history.mockResolvedValue([]);
+      sabnzbd.jobs.mockResolvedValueOnce({
+        queue: [],
+        history: [historyEntry({ status: 'Failed' })],
+      });
+
+      await expect(service.retry('h1')).resolves.toMatchObject({
+        status: 'sent',
+      });
+      expect(sabnzbd.jobs).toHaveBeenCalledWith(expect.anything(), [
+        'SABnzbd_nzo_ours',
+      ]);
     });
 
     it('waits for Stash again for one already moved', async () => {

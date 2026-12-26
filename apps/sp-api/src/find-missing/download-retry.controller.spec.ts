@@ -8,10 +8,7 @@ import { DownloadRetryController } from './download-retry.controller';
 import type { FindMissingService } from './find-missing.service';
 
 describe('DownloadRetryController', () => {
-  const handoff = {
-    retry: jest.fn(),
-    sentSince: jest.fn(),
-  };
+  const handoff = { retry: jest.fn() };
   const processing = {
     snapshot: jest.fn().mockResolvedValue({ handoffs: [] }),
     clearHandoffs: jest.fn().mockResolvedValue(1),
@@ -23,7 +20,11 @@ describe('DownloadRetryController', () => {
     findMissing as unknown as FindMissingService,
   );
   const gone = (sceneId: string | null) =>
-    new DownloadGone('SABnzbd doesn’t have this download any more.', sceneId);
+    new DownloadGone(
+      'SABnzbd doesn’t have this download any more.',
+      sceneId,
+      'Failed.Release',
+    );
 
   beforeEach(() => jest.clearAllMocks());
 
@@ -38,30 +39,34 @@ describe('DownloadRetryController', () => {
 
   it('searches its scene for another release when the client threw it away', async () => {
     handoff.retry.mockRejectedValue(gone('scene-1'));
-    findMissing.searchAgainAfterFailure.mockResolvedValue(
-      'Searched again and grabbed another release: Other.Release.',
-    );
-    handoff.sentSince.mockResolvedValue(true);
+    findMissing.searchAgainAfterFailure.mockResolvedValue({
+      notice: 'Searched again and grabbed another release: Other.Release.',
+      handoffId: 'h9',
+    });
 
     await expect(controller.retryHandoff('h1')).resolves.toEqual({
       handoffs: [],
       notice: 'Searched again and grabbed another release: Other.Release.',
     });
-    expect(findMissing.searchAgainAfterFailure).toHaveBeenCalledWith('scene-1');
-    // The new download takes the failed one's place on the list.
+    // Leaving out the release that failed.
+    expect(findMissing.searchAgainAfterFailure).toHaveBeenCalledWith(
+      'scene-1',
+      'Failed.Release',
+    );
+    // This search's download takes the failed one's place on the list.
     expect(processing.clearHandoffs).toHaveBeenCalledWith('h1');
   });
 
-  it('keeps the failed download listed when nothing new was sent', async () => {
+  it('keeps the failed download listed when this search sent nothing', async () => {
     handoff.retry.mockRejectedValue(gone('scene-1'));
-    findMissing.searchAgainAfterFailure.mockResolvedValue(
-      'Nothing found for it yet. Find missing keeps looking.',
-    );
-    handoff.sentSince.mockResolvedValue(false);
+    findMissing.searchAgainAfterFailure.mockResolvedValue({
+      notice: 'Already searching; give it a moment.',
+      handoffId: null,
+    });
 
     await expect(controller.retryHandoff('h1')).resolves.toEqual(
       expect.objectContaining({
-        notice: 'Nothing found for it yet. Find missing keeps looking.',
+        notice: 'Already searching; give it a moment.',
       }),
     );
     expect(processing.clearHandoffs).not.toHaveBeenCalled();
