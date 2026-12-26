@@ -292,6 +292,8 @@ export interface ProcessingDropInDto extends DownloadDropInDto {
 
 /** Everything moving through Stashboard's download pipeline, in one place. */
 export interface ProcessingDto {
+  /** What an action did, when there's more to say than that it worked. */
+  notice?: string;
   handoff: {
     enabled: boolean;
     sabnzbdReady: boolean;

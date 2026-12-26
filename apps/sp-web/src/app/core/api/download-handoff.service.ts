@@ -225,6 +225,8 @@ export interface ProcessingDropIn extends DownloadDropIn {
 
 /** Everything moving through the download pipeline, in one place. */
 export interface Processing {
+  /** What an action did, when there's more to say than that it worked. */
+  notice?: string;
   handoff: {
     enabled: boolean;
     sabnzbdReady: boolean;

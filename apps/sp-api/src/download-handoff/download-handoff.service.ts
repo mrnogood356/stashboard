@@ -108,6 +108,21 @@ export class StashBusyError extends Error {
     );
   }
 }
+/**
+ * Try again on a failed download its client no longer has: carries the
+ * scene it was for, so a fresh search for another release can follow.
+ */
+export class DownloadGone extends ConflictException {
+  constructor(
+    message: string,
+    readonly sceneId: string | null,
+    /** The release that failed: left out of the search for another. */
+    readonly releaseTitle: string,
+  ) {
+    super(message);
+  }
+}
+
 /** Checks in a row Stash may miss the moved file (or linking may fail) before giving up. */
 const MAX_LINK_ATTEMPTS = 5;
 /** How far apart Stash's clock and ours may be when telling new scenes from old. */
@@ -1004,8 +1019,10 @@ export class DownloadHandoffService {
     const status: HandoffStatus = row.finalPath ? 'completed' : 'sent';
     if (!row.finalPath && !(await this.sabnzbdStillHas(row))) {
       // Failed in SABnzbd, so removed there: watching again finds nothing.
-      throw new ConflictException(
+      throw new DownloadGone(
         `${handoffClientName(row)} doesn’t have this download any more (a failed download is removed there). Find a download for the scene again to grab another release.`,
+        row.sceneId,
+        row.releaseTitle,
       );
     }
     this.logger.log(`Trying download “${row.releaseTitle}” again.`);
@@ -1030,19 +1047,15 @@ export class DownloadHandoffService {
    * when it can't be asked, so a retry is never refused on a guess.
    */
   private async sabnzbdStillHas(row: DownloadHandoff): Promise<boolean> {
-    const [config, settings] = await Promise.all([
-      this.sabConfig(),
-      this.getSettings(),
-    ]);
+    const config = await this.sabConfig();
     // Only the client that has it can say it's gone.
     if (!config || !ownedBy(row, config)) {
       return true;
     }
     try {
-      const [history, queue] = await Promise.all([
-        this.sabnzbd.history(config, settings.category),
-        this.sabnzbd.queue(config, settings.category),
-      ]);
+      // Asked by its id, not found in the latest page: an old failed job
+      // still listed further back isn't taken for gone.
+      const { history, queue } = await this.sabnzbd.jobs(config, [row.nzoId]);
       return [...history, ...queue].some((item) => item.nzoId === row.nzoId);
     } catch {
       return true;
