@@ -12,6 +12,7 @@ import { FindMissingController } from '../find-missing/find-missing.controller';
 import { FindMissingService } from '../find-missing/find-missing.service';
 import { CatalogWantsController } from '../find-missing/catalog-wants.controller';
 import { CatalogWantsService } from '../find-missing/catalog-wants.service';
+import { DownloadRetryController } from '../find-missing/download-retry.controller';
 
 @Module({
   imports: [
@@ -26,6 +27,7 @@ import { CatalogWantsService } from '../find-missing/catalog-wants.service';
     SmallerCopiesController,
     FindMissingController,
     CatalogWantsController,
+    DownloadRetryController,
   ],
   providers: [
     DownloadsService,
