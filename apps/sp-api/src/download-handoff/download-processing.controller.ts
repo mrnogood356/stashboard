@@ -74,13 +74,6 @@ export class DownloadProcessingController {
     return this.processing.snapshot();
   }
 
-  @Post('handoffs/:id/retry')
-  @HttpCode(200)
-  async retryHandoff(@Param('id') id: string) {
-    await this.handoff.retry(id);
-    return this.processing.snapshot();
-  }
-
   /** A frame of a download waiting for your answer, from the file itself. */
   @Get('handoffs/:id/frame')
   async handoffFrame(

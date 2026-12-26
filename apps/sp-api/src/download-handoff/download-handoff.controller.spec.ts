@@ -62,7 +62,7 @@ describe('DownloadHandoffController', () => {
 
   describe('Processing', () => {
     const processing = { snapshot: jest.fn().mockResolvedValue({ ok: 1 }) };
-    const handoff = { retry: jest.fn().mockResolvedValue({}) };
+    const handoff = {};
     const watcher = {
       checkNow: jest.fn().mockResolvedValue({}),
       retry: jest.fn(),
@@ -80,10 +80,7 @@ describe('DownloadHandoffController', () => {
       expect(watcher.checkNow).toHaveBeenCalled();
     });
 
-    it('retries a download or a drop-in', async () => {
-      await processingController.retryHandoff('h1');
-      expect(handoff.retry).toHaveBeenCalledWith('h1');
-
+    it('retries a drop-in', async () => {
       // Forgotten so it's picked up again: looked for straight away.
       watcher.retry.mockResolvedValue(null);
       await processingController.retryDropIn('d1');

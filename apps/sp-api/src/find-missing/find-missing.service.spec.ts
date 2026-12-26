@@ -608,6 +608,57 @@ describe('FindMissingService', () => {
     expect(downloads.searchReleases).toHaveBeenCalledTimes(1);
   });
 
+  describe('searching again after a failed download (Processing’s Try again)', () => {
+    it('grabs another release and says which', async () => {
+      const { service, downloads } = setup({
+        settings: { autoGrab: true },
+        wants: [{ provider: 'FANSDB', sceneId: 'f1', title: 'Fans Scene' }],
+      });
+      await expect(service.searchAgainAfterFailure('f1')).resolves.toBe(
+        `Searched again and grabbed another release: ${release().title}.`,
+      );
+      expect(downloads.grabRelease).toHaveBeenCalledTimes(1);
+    });
+
+    it('says what it found, with Grab by itself off', async () => {
+      const { service, downloads } = setup({
+        settings: { autoGrab: false },
+        wants: [{ provider: 'FANSDB', sceneId: 'f1', title: 'Fans Scene' }],
+      });
+      await expect(service.searchAgainAfterFailure('f1')).resolves.toBe(
+        `Searched again and found another release: ${release().title}. Grab it from Find missing.`,
+      );
+      expect(downloads.grabRelease).not.toHaveBeenCalled();
+    });
+
+    it('leaves out the release that failed', async () => {
+      const failedTitle = release().title;
+      const { service, downloads } = setup({
+        settings: { autoGrab: true },
+        wants: [{ provider: 'FANSDB', sceneId: 'f1', title: 'Fans Scene' }],
+        failed: new Map([[failedTitle.toLowerCase(), 'f1']]),
+      });
+      await service.searchAgainAfterFailure('f1');
+      expect(downloads.grabRelease).not.toHaveBeenCalled();
+    });
+
+    it('says when it found nothing else', async () => {
+      const { service, downloads } = setup({
+        wants: [{ provider: 'FANSDB', sceneId: 'f1', title: 'Fans Scene' }],
+      });
+      downloads.searchReleases.mockResolvedValueOnce({ releases: [] });
+      await expect(service.searchAgainAfterFailure('f1')).resolves.toBe(
+        'Nothing found for it yet. Find missing keeps looking.',
+      );
+    });
+
+    it('answers null for a scene that isn’t on Wanted any more', async () => {
+      const { service, downloads } = setup({ wants: [] });
+      await expect(service.searchAgainAfterFailure('f1')).resolves.toBeNull();
+      expect(downloads.searchReleases).not.toHaveBeenCalled();
+    });
+  });
+
   it('says when a search from Wanted failed, or found nothing', async () => {
     const { service, downloads } = setup({
       wants: [{ provider: 'FANSDB', sceneId: 'f1', title: 'Fans Scene' }],

@@ -562,6 +562,37 @@ describe('ProcessingPageComponent', () => {
     expect(api.ignore).toHaveBeenCalledWith('h1');
   });
 
+  it('says what searching again did when the failed download was gone', async () => {
+    const failed = processing({
+      recentHandoffs: [
+        handoff({
+          id: 'h2',
+          releaseTitle: 'Other.Release',
+          status: 'failed',
+          stage: 'failed',
+          detail: 'SABnzbd couldn’t download it: Repair failed.',
+          progress: null,
+          canRetry: true,
+          canIgnore: false,
+        }),
+      ],
+    });
+    const { root, api, fixture, notifications } = await render(failed);
+    api.retryHandoff.mockReturnValue(
+      of({ ...failed, notice: 'Searched again and grabbed another release: New.Release.' }),
+    );
+    (root.querySelector('[data-testid="recent-handoff"] button') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(notifications.success).toHaveBeenCalledWith(
+      'Searched again and grabbed another release: New.Release.',
+    );
+
+    // Still there to watch again: the usual words.
+    api.retryHandoff.mockReturnValue(of(failed));
+    (root.querySelector('[data-testid="recent-handoff"] button') as HTMLButtonElement).click();
+    expect(notifications.success).toHaveBeenLastCalledWith('Trying “Other.Release” again');
+  });
+
   it('names NZBGet when it is the download client', async () => {
     const { root } = await render(
       processing({

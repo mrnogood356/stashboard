@@ -432,6 +432,38 @@ export class FindMissingService {
   }
 
   /**
+   * Processing's Try again on a download that failed and is gone from the
+   * download client: searches its scene again now, as Wanted's Search does,
+   * which leaves out releases that failed before. Null when the scene isn't
+   * on Wanted any more, so there's nothing to search for.
+   */
+  async searchAgainAfterFailure(sceneId: string): Promise<string | null> {
+    let notice: string | null | undefined;
+    try {
+      notice = (await this.searchScene(sceneId)).notice;
+    } catch (error) {
+      if (error instanceof NotFoundException) {
+        return null;
+      }
+      throw error;
+    }
+    // Why it didn't search, or that it found nothing: said as it is.
+    if (notice) {
+      return notice;
+    }
+    const row = await this.prisma.findMissingAttempt.findUnique({
+      where: { sceneId },
+    });
+    if (row?.outcome === 'grabbed' && row.releaseTitle) {
+      return `Searched again and grabbed another release: ${row.releaseTitle}.`;
+    }
+    if (row?.outcome === 'found' && row.releaseTitle) {
+      return `Searched again and found another release: ${row.releaseTitle}. Grab it from Find missing.`;
+    }
+    return 'Searched again for another release.';
+  }
+
+  /**
    * Searches every scene wanted from one catalog (FansDB, say), one after
    * another, in the background: Wanted's Search all. It stops early when
    * enough of its downloads are on their way, as the schedule does, and

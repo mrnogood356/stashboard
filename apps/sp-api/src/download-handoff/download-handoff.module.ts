@@ -27,6 +27,6 @@ import { DownloadRematchService } from './download-rematch.service';
     DownloadProcessingService,
     DownloadRematchService,
   ],
-  exports: [DownloadHandoffService],
+  exports: [DownloadHandoffService, DownloadProcessingService],
 })
 export class DownloadHandoffModule {}

@@ -150,7 +150,8 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
     this.run(this.api.retryHandoff(entry.id), {
       done: () => this.busy.set(null),
       failed: 'Couldn’t try it again',
-      success: `Trying “${entry.releaseTitle}” again`,
+      // Gone from the download client: what searching again did instead.
+      success: (data) => data.notice ?? `Trying “${entry.releaseTitle}” again`,
     });
   }
 
@@ -331,14 +332,20 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
 
   private run(
     request: Observable<Processing>,
-    options: { done: () => void; failed: string; success?: string },
+    options: {
+      done: () => void;
+      failed: string;
+      success?: string | ((data: Processing) => string);
+    },
   ): void {
     request.subscribe({
       next: (data) => {
         options.done();
         this.apply(data);
         if (options.success) {
-          this.notifications.success(options.success);
+          this.notifications.success(
+            typeof options.success === 'string' ? options.success : options.success(data),
+          );
         }
       },
       error: (error: { error?: { message?: string } }) => {
