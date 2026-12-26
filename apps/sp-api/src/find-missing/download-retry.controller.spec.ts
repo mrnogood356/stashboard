@@ -57,6 +57,21 @@ describe('DownloadRetryController', () => {
     expect(processing.clearHandoffs).toHaveBeenCalledWith('h1');
   });
 
+  it('still says what was sent when clearing the failed row fails', async () => {
+    handoff.retry.mockRejectedValue(gone('scene-1'));
+    findMissing.searchAgainAfterFailure.mockResolvedValue({
+      notice: 'Searched again and grabbed another release: Other.Release.',
+      handoffId: 'h9',
+    });
+    processing.clearHandoffs.mockRejectedValueOnce(new Error('database busy'));
+
+    await expect(controller.retryHandoff('h1')).resolves.toEqual(
+      expect.objectContaining({
+        notice: 'Searched again and grabbed another release: Other.Release.',
+      }),
+    );
+  });
+
   it('keeps the failed download listed when this search sent nothing', async () => {
     handoff.retry.mockRejectedValue(gone('scene-1'));
     findMissing.searchAgainAfterFailure.mockResolvedValue({

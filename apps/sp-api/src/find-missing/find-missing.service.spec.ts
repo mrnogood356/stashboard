@@ -688,6 +688,25 @@ describe('FindMissingService', () => {
       ).resolves.toEqual({ notice: expect.any(String), handoffId: null });
     });
 
+    it('reads Wanted again once it has the search to itself', async () => {
+      const { service, prisma, downloads } = setup({
+        settings: { autoGrab: true },
+        wants,
+      });
+      // Free when first read; a download sent by the schedule's search
+      // that finished just then shows on the second read.
+      prisma.downloadHandoff.findMany
+        .mockResolvedValueOnce([])
+        .mockResolvedValue([{ sceneId: 'f1' }]);
+      await expect(
+        service.searchAgainAfterFailure('f1', 'Failed.Release'),
+      ).resolves.toEqual({
+        notice: 'A download for it is already on its way.',
+        handoffId: null,
+      });
+      expect(downloads.grabRelease).not.toHaveBeenCalled();
+    });
+
     it('still names the download it sent when noting it failed', async () => {
       const { service, prisma } = setup({
         settings: { autoGrab: true },

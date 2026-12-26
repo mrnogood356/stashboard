@@ -482,13 +482,21 @@ export class FindMissingService {
       if (blocked) {
         return only(blocked);
       }
-      if (scene.busy) {
+      // Read again now that no other search can run: one that finished
+      // while Wanted was first read may have sent it a download.
+      const fresh = (await this.plan()).find(
+        (planned) => planned.sceneId === sceneId,
+      );
+      if (!fresh) {
+        return only('It isn’t wanted any more, so nothing was searched.');
+      }
+      if (fresh.busy) {
         return only('A download for it is already on its way.');
       }
       const report: SearchReport = {};
       try {
         if (
-          !(await this.searchPlanned(scene, { exclude: failedTitle, report }))
+          !(await this.searchPlanned(fresh, { exclude: failedTitle, report }))
         ) {
           return only('It isn’t wanted any more, so nothing was searched.');
         }

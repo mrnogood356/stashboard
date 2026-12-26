@@ -1,4 +1,4 @@
-import { Controller, HttpCode, Param, Post } from '@nestjs/common';
+import { Controller, HttpCode, Logger, Param, Post } from '@nestjs/common';
 import {
   DownloadGone,
   DownloadHandoffService,
@@ -13,6 +13,8 @@ import { FindMissingService } from './find-missing.service';
  */
 @Controller('api/downloads/processing')
 export class DownloadRetryController {
+  private readonly logger = new Logger(DownloadRetryController.name);
+
   constructor(
     private readonly handoff: DownloadHandoffService,
     private readonly processing: DownloadProcessingService,
@@ -41,7 +43,14 @@ export class DownloadRetryController {
       }
       // This search sent another release: it takes this one's place.
       if (result.handoffId) {
-        await this.processing.clearHandoffs(id);
+        // Sent either way: a failure here still says what was sent.
+        await this.processing
+          .clearHandoffs(id)
+          .catch((clearError: unknown) =>
+            this.logger.warn(
+              `Couldn’t clear the failed download after sending another: ${clearError instanceof Error ? clearError.message : String(clearError)}`,
+            ),
+          );
       }
       return { ...(await this.processing.snapshot()), notice: result.notice };
     }
