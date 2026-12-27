@@ -1177,8 +1177,18 @@ export class FindMissingService {
     ]);
     const wanted = new Set(wantedIds);
     const attemptOf = new Map(attempts.map((row) => [row.sceneId, row]));
-    for (const row of failed) {
-      const attempt = row.sceneId ? attemptOf.get(row.sceneId) : undefined;
+    // Only each scene's newest failed download: two left on the list (when
+    // clearing the older one failed too) would each take the scene in turn.
+    const newest = [...failed].sort(
+      (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+    );
+    const seen = new Set<string>();
+    for (const row of newest) {
+      if (!row.sceneId || seen.has(row.sceneId)) {
+        continue;
+      }
+      seen.add(row.sceneId);
+      const attempt = attemptOf.get(row.sceneId);
       if (!attempt) {
         continue;
       }
@@ -1208,8 +1218,12 @@ export class FindMissingService {
         data: {
           outcome: 'none-found',
           // Points at the failed download until the next search: that's
-          // what puts the scene first (and keeps it among its downloads).
-          handoffId: row.id,
+          // what puts the scene first. Not for one no longer wanted, which
+          // would jump the queue if it's asked for again some day (its
+          // searchedAt moves on, so it isn't taken up again either).
+          ...(stillWanted
+            ? { handoffId: row.id }
+            : { handoffId: null, searchedAt: new Date(this.now()) }),
           detail: (stillWanted
             ? `${failure}; looking for another release.`
             : `${failure}. It’s no longer wanted, so no other release is looked for.`
@@ -1219,12 +1233,6 @@ export class FindMissingService {
         },
       });
       if (count > 0) {
-        // Read again for the next row of the same scene.
-        attemptOf.set(attempt.sceneId, {
-          ...attempt,
-          handoffId: row.id,
-          outcome: 'none-found',
-        });
         this.logger.log(
           stillWanted
             ? `Find missing: a download for scene ${attempt.sceneId} failed; it's searched again first.`

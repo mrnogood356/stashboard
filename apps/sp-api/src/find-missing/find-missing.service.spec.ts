@@ -652,7 +652,50 @@ describe('FindMissingService', () => {
         outcome: 'none-found',
         detail:
           'The download failed (Aborted). It’s no longer wanted, so no other release is looked for.',
+        // Not first in turn if it's asked for again some day.
+        handoffId: null,
       });
+    });
+
+    it('follows only the newest of two failed downloads left for a scene', async () => {
+      const { service, handoff, prisma, attempts } = setup({
+        attempts: [
+          {
+            ...grabbed,
+            outcome: 'found',
+            handoffId: null,
+            retryAfter: new Date(NOW + DAY),
+          },
+        ],
+      });
+      // Neither grab could be noted, nor the older one cleared.
+      handoff.failedInClient.mockResolvedValue([
+        {
+          id: 'h0',
+          sceneId: 's2',
+          createdAt: new Date(NOW - 5000),
+          error: 'SABnzbd couldn’t download it: Aborted.',
+        },
+        {
+          id: 'h1',
+          sceneId: 's2',
+          createdAt: new Date(NOW - 1000),
+          error: 'SABnzbd couldn’t download it: Out of retention.',
+        },
+      ]);
+      const requeue = () =>
+        (
+          service as unknown as { requeueFailedDownloads: () => Promise<void> }
+        ).requeueFailedDownloads();
+      await requeue();
+      await requeue();
+      expect(attempts.get('s2')).toMatchObject({
+        handoffId: 'h1',
+        detail:
+          'The download failed (Out of retention); looking for another release.',
+      });
+      // Written once, not again on every pass.
+      expect(prisma.findMissingAttempt.updateMany).toHaveBeenCalledTimes(1);
     });
 
     it('leaves a Skip made while it puts the scene back', async () => {
