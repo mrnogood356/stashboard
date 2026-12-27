@@ -294,6 +294,11 @@ export interface ProcessingDropInDto extends DownloadDropInDto {
 export interface ProcessingDto {
   /** What an action did, when there's more to say than that it worked. */
   notice?: string;
+  /**
+   * Try again on a download its client threw away, for a scene not on
+   * Wanted: pick another release for it by hand.
+   */
+  pickRelease?: { sceneId: string; provider: string | null };
   handoff: {
     enabled: boolean;
     sabnzbdReady: boolean;

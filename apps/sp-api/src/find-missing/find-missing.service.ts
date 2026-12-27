@@ -229,6 +229,11 @@ export class FindMissingService {
   private current: FindMissingPictureDto | null = null;
   private lastSearchAt: number | null = null;
   /**
+   * Scenes whose download failed in the download client: searched before
+   * the others due, so another release is on its way soon.
+   */
+  private readonly retryFirst = new Set<string>();
+  /**
    * Scenes being searched, grabbed or skipped right now. One at a time per
    * scene: a Skip can't land in the middle of a search (and be overwritten,
    * or its release sent by Grab by itself), nor a Grab in a Skip.
@@ -790,6 +795,7 @@ export class FindMissingService {
       if (blocked) {
         return blocked;
       }
+      await this.requeueFailedDownloads();
       if (
         !force &&
         !inActiveHours(
@@ -875,6 +881,7 @@ export class FindMissingService {
     },
     { exclude, report = {} }: SearchOptions = {},
   ): Promise<boolean> {
+    this.retryFirst.delete(scene.sceneId);
     const excluded = exclude ? releaseKeyOf(exclude) : null;
     const before = await this.prisma.findMissingAttempt.findUnique({
       where: { sceneId: scene.sceneId },
@@ -1037,6 +1044,17 @@ export class FindMissingService {
       );
     }
     this.logger.log(`Find missing: grabbed “${release.title}” for ${title}.`);
+    if (sent.handoffId) {
+      // Another release is on its way: it takes a failed one's place on
+      // Processing. Not worth failing the grab over.
+      await this.handoff
+        .clearFailedInClientFor(sceneId, sent.handoffId)
+        .catch((error: unknown) =>
+          this.logger.warn(
+            `Find missing: couldn't clear a failed download for ${title}: ${messageOf(error)}`,
+          ),
+        );
+    }
     return sent.handoffId ?? null;
   }
 
@@ -1125,6 +1143,56 @@ export class FindMissingService {
     );
   }
 
+  /**
+   * A download it sent that failed in SABnzbd or NZBGet (which throw it
+   * away) leaves the scene waiting a month for its next search. Due now
+   * instead, and first in turn: that release is left out (it failed), so
+   * the search finds another. One that failed after downloading (no video
+   * in it, say) is left for you to look at.
+   */
+  private async requeueFailedDownloads(): Promise<void> {
+    const failed = await this.handoff.failedInClient(FIND_MISSING);
+    if (failed.length === 0) {
+      return;
+    }
+    const byId = new Map(failed.map((row) => [row.id, row]));
+    const waiting = await this.prisma.findMissingAttempt.findMany({
+      where: { handoffId: { in: [...byId.keys()] }, outcome: 'grabbed' },
+      select: { sceneId: true, handoffId: true },
+    });
+    for (const attempt of waiting) {
+      const row = byId.get(attempt.handoffId ?? '');
+      if (!row) {
+        continue;
+      }
+      const why = row.error?.replace(/^.*?couldn’t download it:\s*/, '').trim();
+      // Only while still the grab noted: a Grab or Skip since is left be.
+      const { count } = await this.prisma.findMissingAttempt.updateMany({
+        where: {
+          sceneId: { in: [attempt.sceneId] },
+          handoffId: attempt.handoffId,
+          outcome: 'grabbed',
+        },
+        data: {
+          outcome: 'none-found',
+          detail:
+            `The download failed${why ? ` (${why.replace(/\.$/, '')})` : ''}; looking for another release.`.slice(
+              0,
+              300,
+            ),
+          misses: 0,
+          retryAfter: new Date(this.now()),
+        },
+      });
+      if (count > 0) {
+        this.retryFirst.add(attempt.sceneId);
+        this.logger.log(
+          `Find missing: a download for scene ${attempt.sceneId} failed; it's searched again first.`,
+        );
+      }
+    }
+  }
+
   /** Why it can't search at all; null when it can. */
   private async blockedBy(
     settings: FindMissingSettings,
@@ -1168,7 +1236,10 @@ export class FindMissingService {
     const due = (await this.plan()).filter(
       (scene) => isDue(scene, now) && !this.busy.has(scene.sceneId),
     );
-    due.sort((a, b) => a.retryAt - b.retryAt);
+    // A failed download's scene first: it was waiting for that download.
+    const first = (scene: PlannedScene) =>
+      this.retryFirst.has(scene.sceneId) ? 0 : 1;
+    due.sort((a, b) => first(a) - first(b) || a.retryAt - b.retryAt);
     return due[0] ?? null;
   }
 

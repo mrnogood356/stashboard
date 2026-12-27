@@ -87,18 +87,31 @@ describe('DownloadRetryController', () => {
     expect(processing.clearHandoffs).not.toHaveBeenCalled();
   });
 
-  it('says it’s gone when its scene isn’t wanted any more, or it had none', async () => {
-    handoff.retry.mockRejectedValue(gone('scene-1'));
-    findMissing.searchAgainAfterFailure.mockResolvedValue(null);
-    await expect(controller.retryHandoff('h1')).rejects.toBeInstanceOf(
-      DownloadGone,
+  it('offers picking another release by hand for a scene off Wanted', async () => {
+    handoff.retry.mockRejectedValue(
+      new DownloadGone(
+        'SABnzbd doesn’t have this download any more (a failed download is removed there).',
+        'scene-1',
+        'Failed.Release',
+        'FANSDB',
+      ),
     );
+    findMissing.searchAgainAfterFailure.mockResolvedValue(null);
+    await expect(controller.retryHandoff('h1')).resolves.toEqual({
+      handoffs: [],
+      notice:
+        'SABnzbd doesn’t have this download any more. Pick another release for the scene.',
+      pickRelease: { sceneId: 'scene-1', provider: 'FANSDB' },
+    });
+    expect(processing.clearHandoffs).not.toHaveBeenCalled();
+  });
 
+  it('says it’s gone when the download had no scene', async () => {
     handoff.retry.mockRejectedValue(gone(null));
     await expect(controller.retryHandoff('h1')).rejects.toBeInstanceOf(
       DownloadGone,
     );
-    expect(findMissing.searchAgainAfterFailure).toHaveBeenCalledTimes(1);
+    expect(findMissing.searchAgainAfterFailure).not.toHaveBeenCalled();
   });
 
   it('passes any other failure on', async () => {

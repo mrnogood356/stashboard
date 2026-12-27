@@ -160,6 +160,8 @@ function setup(
   const handoff = {
     isActive: jest.fn().mockResolvedValue(true),
     failedReleases: jest.fn().mockResolvedValue(options.failed ?? new Map()),
+    failedInClient: jest.fn().mockResolvedValue([]),
+    clearFailedInClientFor: jest.fn().mockResolvedValue(0),
   };
   const catalog = {
     getInstanceCatalogProvider: jest
@@ -495,6 +497,103 @@ describe('FindMissingService', () => {
     busy.delete('s1');
     await expect(service.tick(false)).resolves.toBeNull();
     expect(downloads.searchReleases).toHaveBeenCalledWith('s1', 'STASHDB');
+  });
+
+  describe('a download it sent that failed in the download client', () => {
+    const grabbed = {
+      sceneId: 's2',
+      title: 'Pool Day',
+      outcome: 'grabbed',
+      handoffId: 'h2',
+      releaseTitle: 'Pool.Day.1080p',
+      misses: 0,
+      skippedTitles: [],
+      retryAfter: new Date(NOW + 30 * DAY),
+      searchedAt: new Date(NOW - DAY),
+    };
+
+    it('searches its scene again, before the others due', async () => {
+      const { service, handoff, downloads, attempts } = setup({
+        attempts: [grabbed],
+      });
+      handoff.failedInClient.mockResolvedValue([
+        {
+          id: 'h2',
+          sceneId: 's2',
+          error:
+            'SABnzbd couldn’t download it: Repair failed, not enough repair blocks (2627 short).',
+        },
+      ]);
+
+      await service.tick(true);
+
+      expect(handoff.failedInClient).toHaveBeenCalledWith('find-missing');
+      // s1 was never searched, so it would go first; s2 lost its download.
+      expect(downloads.searchReleases).toHaveBeenCalledTimes(1);
+      expect(downloads.searchReleases).toHaveBeenCalledWith('s2', 'STASHDB');
+      expect(attempts.get('s2')).not.toMatchObject({ outcome: 'grabbed' });
+    });
+
+    it('says why on Find missing until the search runs', async () => {
+      const { service, handoff, attempts, prisma } = setup({
+        settings: { enabled: true, activeFromHour: 0, activeToHour: 0 },
+        attempts: [grabbed],
+      });
+      handoff.failedInClient.mockResolvedValue([
+        {
+          id: 'h2',
+          sceneId: 's2',
+          error: 'NZBGet couldn’t download it: Health 12%.',
+        },
+      ]);
+      // Waiting for the next slot: noted, not searched yet.
+      (service as unknown as { lastSearchAt: number }).lastSearchAt = NOW;
+      await service.tick(false);
+      expect(prisma.findMissingAttempt.updateMany).toHaveBeenCalled();
+      expect(attempts.get('s2')).toMatchObject({
+        outcome: 'none-found',
+        detail:
+          'The download failed (Health 12%); looking for another release.',
+      });
+      expect(
+        (attempts.get('s2')?.retryAfter as Date).getTime(),
+      ).toBeLessThanOrEqual(NOW);
+    });
+
+    it('leaves alone a scene grabbed or skipped since', async () => {
+      const { service, handoff, downloads } = setup({
+        attempts: [{ ...grabbed, handoffId: 'h-newer' }],
+      });
+      handoff.failedInClient.mockResolvedValue([
+        {
+          id: 'h2',
+          sceneId: 's2',
+          error: 'SABnzbd couldn’t download it: Aborted.',
+        },
+      ]);
+      await service.tick(true);
+      // s1, never searched, goes first as usual.
+      expect(downloads.searchReleases).toHaveBeenCalledWith('s1', 'STASHDB');
+    });
+
+    it('takes the failed one off Processing once another release is sent', async () => {
+      const { service, handoff } = setup({
+        settings: { autoGrab: true },
+        attempts: [grabbed],
+      });
+      handoff.failedInClient.mockResolvedValue([
+        {
+          id: 'h2',
+          sceneId: 's2',
+          error: 'SABnzbd couldn’t download it: Aborted.',
+        },
+      ]);
+      await service.tick(true);
+      expect(handoff.clearFailedInClientFor).toHaveBeenCalledWith(
+        's2',
+        expect.any(String),
+      );
+    });
   });
 
   it('keeps to the hourly pace unless you tap Search now', async () => {

@@ -38,8 +38,13 @@ export class DownloadRetryController {
         error.releaseTitle,
       );
       if (result === null) {
-        // Not on Wanted any more: nothing to search for.
-        throw error;
+        // Not on Wanted, so Find missing won't search it: pick another
+        // release by hand instead.
+        return {
+          ...(await this.processing.snapshot()),
+          notice: `${error.message.split(' (')[0]}. Pick another release for the scene.`,
+          pickRelease: { sceneId: error.sceneId, provider: error.provider },
+        };
       }
       // This search sent another release: it takes this one's place.
       if (result.handoffId) {

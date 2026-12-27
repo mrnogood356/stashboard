@@ -10,6 +10,7 @@ import {
   ProcessingHandoff,
   WhisparrImports,
 } from '../../core/api/download-handoff.service';
+import { ReleaseSearchService } from '../../core/releases/release-search.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import { ProcessingPageComponent } from './processing-page.component';
 import { fileSize, relativeTime } from './processing.format';
@@ -123,19 +124,27 @@ async function render(
     reviewHandoff: vi.fn().mockReturnValue(of(processing())),
   };
   const notifications = { success: vi.fn(), error: vi.fn(), info: vi.fn() };
+  const releaseSearch = { open: vi.fn(), grabbed: new Subject<string>() };
   await TestBed.configureTestingModule({
     imports: [ProcessingPageComponent],
     providers: [
       provideRouter([]),
       { provide: DownloadHandoffApiService, useValue: api },
       { provide: AppNotificationsService, useValue: notifications },
+      { provide: ReleaseSearchService, useValue: releaseSearch },
     ],
   }).compileComponents();
   const fixture = TestBed.createComponent(ProcessingPageComponent);
   fixture.detectChanges();
   await fixture.whenStable();
   fixture.detectChanges();
-  return { fixture, root: fixture.nativeElement as HTMLElement, api, notifications };
+  return {
+    fixture,
+    root: fixture.nativeElement as HTMLElement,
+    api,
+    notifications,
+    releaseSearch,
+  };
 }
 
 describe('ProcessingPageComponent', () => {
@@ -591,6 +600,47 @@ describe('ProcessingPageComponent', () => {
     api.retryHandoff.mockReturnValue(of(failed));
     (root.querySelector('[data-testid="recent-handoff"] button') as HTMLButtonElement).click();
     expect(notifications.success).toHaveBeenLastCalledWith('Trying “Other.Release” again');
+  });
+
+  it('opens Find downloads for a failed download’s scene that isn’t on Wanted', async () => {
+    const failed = processing({
+      recentHandoffs: [
+        handoff({
+          id: 'h2',
+          sceneId: 'scene-9',
+          provider: 'FANSDB',
+          releaseTitle: 'Other.Release',
+          status: 'failed',
+          stage: 'failed',
+          detail: 'SABnzbd couldn’t download it: Repair failed.',
+          progress: null,
+          canRetry: true,
+          canIgnore: false,
+        }),
+      ],
+    });
+    const { root, api, fixture, notifications, releaseSearch } = await render(failed);
+    api.retryHandoff.mockReturnValue(
+      of({
+        ...failed,
+        notice: 'SABnzbd doesn’t have this download any more. Pick another release for the scene.',
+        pickRelease: { sceneId: 'scene-9', provider: 'FANSDB' },
+      }),
+    );
+    (root.querySelector('[data-testid="recent-handoff"] button') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(releaseSearch.open).toHaveBeenCalledWith(
+      expect.objectContaining({ stashId: 'scene-9', source: 'prowlarr', provider: 'FANSDB' }),
+    );
+    expect(notifications.success).toHaveBeenCalledWith(
+      'SABnzbd doesn’t have this download any more. Pick another release for the scene.',
+    );
+
+    // Another scene's grab leaves it; this scene's takes its place.
+    releaseSearch.grabbed.next('scene-1');
+    expect(api.clearHandoff).not.toHaveBeenCalled();
+    releaseSearch.grabbed.next('scene-9');
+    expect(api.clearHandoff).toHaveBeenCalledWith('h2');
   });
 
   it('names NZBGet when it is the download client', async () => {
