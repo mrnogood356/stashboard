@@ -58,8 +58,19 @@ export class SettingsLogsPageComponent implements OnInit, OnDestroy {
   private readonly api = inject(LogsApiService);
   private liveTimer: ReturnType<typeof setInterval> | null = null;
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
+  /** A typed search waiting to run, for the template. */
+  protected readonly searchPending = signal(false);
+  /** Load older waits: for the list of these filters, or for a typed search to run. */
+  protected readonly olderBlocked = computed(
+    () => this.loadingOlder() || this.loading() || this.listFailed() || this.searchPending(),
+  );
   private copiedTimer: ReturnType<typeof setTimeout> | null = null;
   private refreshing = false;
+  /**
+   * Bumped each time the list starts over (new filters, cleared): an answer
+   * asked for an earlier list is dropped, not mixed into this one.
+   */
+  private view = 0;
   private readonly onVisibility = () => {
     if (!document.hidden) {
       this.refreshNewest();
@@ -95,6 +106,11 @@ export class SettingsLogsPageComponent implements OnInit, OnDestroy {
   protected readonly loading = signal(false);
   protected readonly loadingOlder = signal(false);
   protected readonly loadError = signal(false);
+  /**
+   * The list for the current filters couldn't be read, so what's shown is
+   * the last filters'. Not set by a failed Clear: the list is still good.
+   */
+  private readonly listFailed = signal(false);
   protected readonly loggingAt = signal<LogLevel | null>(null);
   protected readonly expanded = signal<ReadonlySet<number>>(new Set());
   protected readonly live = signal(true);
@@ -201,7 +217,12 @@ export class SettingsLogsPageComponent implements OnInit, OnDestroy {
     if (this.searchTimer) {
       clearTimeout(this.searchTimer);
     }
-    this.searchTimer = setTimeout(() => this.load(), SEARCH_DELAY_MS);
+    this.searchPending.set(true);
+    this.searchTimer = setTimeout(() => {
+      this.searchTimer = null;
+      this.searchPending.set(false);
+      this.load();
+    }, SEARCH_DELAY_MS);
   }
 
   protected clearFilters(): void {
@@ -220,17 +241,36 @@ export class SettingsLogsPageComponent implements OnInit, OnDestroy {
 
   /** The newest entries for the current filters, from the top again. */
   protected load(): void {
+    const view = ++this.view;
     this.loading.set(true);
     this.loadError.set(false);
+    this.listFailed.set(false);
+    // Older entries for the last filters aren't for this list, and a live
+    // refresh still on its way for them mustn't hold this one's up.
+    this.loadingOlder.set(false);
+    this.refreshing = false;
+    // This load is the newest one, so a search still waiting is done with.
+    if (this.searchTimer) {
+      clearTimeout(this.searchTimer);
+      this.searchTimer = null;
+    }
+    this.searchPending.set(false);
     this.api.list(this.query()).subscribe({
       next: (result) => {
+        if (view !== this.view) {
+          return;
+        }
         this.entries.set(result.entries);
         this.hasMore.set(result.hasMore);
         this.loggingAt.set(result.level);
         this.loading.set(false);
       },
       error: () => {
+        if (view !== this.view) {
+          return;
+        }
         this.loadError.set(true);
+        this.listFailed.set(true);
         this.loading.set(false);
       },
     });
@@ -242,34 +282,58 @@ export class SettingsLogsPageComponent implements OnInit, OnDestroy {
 
   protected loadOlder(): void {
     const oldest = this.entries().at(-1);
-    if (!oldest) {
+    // Not until the list for these filters is in: the oldest entry shown is
+    // still the last filters' until then.
+    // Nor after it failed to load, or while a typed search waits to run:
+    // the list shown is still the last filters'.
+    if (!oldest || this.loadingOlder() || this.loading() || this.listFailed() || this.searchTimer) {
       return;
     }
+    const view = this.view;
     this.loadingOlder.set(true);
     this.api.list({ ...this.query(), before: oldest.id }).subscribe({
       next: (result) => {
+        if (view !== this.view) {
+          return;
+        }
         this.entries.update((entries) => [...entries, ...result.entries]);
         this.hasMore.set(result.hasMore);
         this.loadingOlder.set(false);
       },
-      error: () => this.loadingOlder.set(false),
+      error: () => {
+        if (view === this.view) {
+          this.loadingOlder.set(false);
+        }
+      },
     });
   }
 
   /** Live view: adds what's new since the newest entry shown. Paused while the tab is hidden. */
   protected refreshNewest(): void {
-    if (!this.live() || document.hidden || this.loading() || this.refreshing) {
+    // Nor while a search is still being typed: the list is still the last
+    // search's until it's loaded.
+    if (!this.live() || document.hidden || this.loading() || this.refreshing || this.searchTimer) {
       return;
     }
     this.refreshing = true;
+    const view = this.view;
     this.api.list(this.query()).subscribe({
       next: (result) => {
+        // An earlier list's refresh: the one for this list may be running.
+        if (view !== this.view) {
+          return;
+        }
         this.refreshing = false;
         this.loggingAt.set(result.level);
         const newest = this.entries()[0]?.id ?? 0;
         const fresh = result.entries[0]?.id ?? 0;
         if (fresh < newest) {
-          // Cleared, or Stashboard restarted: start over.
+          // Cleared, or Stashboard restarted: start over, as a new list.
+          this.view++;
+          this.loadingOlder.set(false);
+          // A good list for these filters now, whatever failed before.
+          this.listFailed.set(false);
+          this.loadError.set(false);
           this.entries.set(result.entries);
           this.hasMore.set(result.hasMore);
           return;
@@ -280,7 +344,9 @@ export class SettingsLogsPageComponent implements OnInit, OnDestroy {
         }
       },
       error: () => {
-        this.refreshing = false;
+        if (view === this.view) {
+          this.refreshing = false;
+        }
       },
     });
   }

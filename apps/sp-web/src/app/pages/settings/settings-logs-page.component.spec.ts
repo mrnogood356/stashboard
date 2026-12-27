@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   LogEntry,
@@ -265,6 +265,152 @@ describe('SettingsLogsPageComponent', () => {
     expect(text).toContain('Couldn’t read the log right now.');
     expect(text).toContain('Couldn’t read the log settings right now.');
     expect(text).toContain('Couldn’t list the log files right now.');
+  });
+
+  it('shows the newest filters’ entries, whatever order the answers come in', async () => {
+    const { fixture, api, root } = await render();
+    const shown = () =>
+      Array.from(root.querySelectorAll('.entry')).map((row) => row.textContent ?? '');
+    const levelSelect = root.querySelector<HTMLSelectElement>('.filters select')!;
+    const pick = (level: string) => {
+      levelSelect.value = level;
+      levelSelect.dispatchEvent(new Event('change'));
+    };
+
+    // Warn, then Error straight after: Warn's answer is the slower one.
+    const warn = new Subject<LogsResponse>();
+    const error = new Subject<LogsResponse>();
+    api.list.mockReturnValueOnce(warn).mockReturnValueOnce(error);
+    pick('warn');
+    pick('error');
+    error.next(page([entry(9, { level: 'error', message: 'Only errors' })]));
+    warn.next(page([entry(8, { level: 'warn', message: 'Warnings too' })]));
+    fixture.detectChanges();
+    expect(shown().join()).toContain('Only errors');
+    expect(shown().join()).not.toContain('Warnings too');
+
+    // Older entries asked for under Error, landing after the filter changed.
+    const older = new Subject<LogsResponse>();
+    api.list
+      .mockReturnValueOnce(older)
+      .mockReturnValueOnce(of(page([entry(7, { message: 'Everything' })])));
+    (fixture.componentInstance as unknown as { loadOlder: () => void }).loadOlder();
+    pick('trace');
+    older.next(page([entry(5, { level: 'error', message: 'Old error' })]));
+    fixture.detectChanges();
+    expect(shown().join()).toContain('Everything');
+    expect(shown().join()).not.toContain('Old error');
+  });
+
+  it('waits for the new list before Load older, and while a search is typed', async () => {
+    vi.useFakeTimers();
+    const { fixture, api } = await render(fakeApi());
+    const page_ = fixture.componentInstance as unknown as {
+      loadOlder: () => void;
+      setSearch: (text: string) => void;
+      setMinLevel: (level: string) => void;
+    };
+
+    // A new filter's list still on its way: the oldest entry shown is the
+    // last filter's, so Load older waits.
+    const pending = new Subject<LogsResponse>();
+    api.list.mockReturnValueOnce(pending);
+    page_.setMinLevel('warn');
+    fixture.detectChanges();
+    const calls = api.list.mock.calls.length;
+    page_.loadOlder();
+    expect(api.list.mock.calls.length).toBe(calls);
+    pending.next(page([entry(9, { level: 'warn' })], true));
+
+    // Typed, not yet searched: no live refresh with the half-typed text.
+    page_.setSearch('grab');
+    const before = api.list.mock.calls.length;
+    vi.advanceTimersByTime(200);
+    (fixture.componentInstance as unknown as { refreshNewest: () => void }).refreshNewest();
+    expect(api.list.mock.calls.length).toBe(before);
+  });
+
+  it('won’t page on from the last filters’ list after a failed load, or mid-search', async () => {
+    vi.useFakeTimers();
+    const { fixture, api } = await render(fakeApi());
+    const page_ = fixture.componentInstance as unknown as {
+      loadOlder: () => void;
+      setSearch: (text: string) => void;
+      setMinLevel: (level: string) => void;
+    };
+
+    // The new filter's list couldn't be read: what's shown is the last one's.
+    api.list.mockReturnValueOnce(throwError(() => new Error('down')));
+    page_.setMinLevel('error');
+    let calls = api.list.mock.calls.length;
+    page_.loadOlder();
+    expect(api.list.mock.calls.length).toBe(calls);
+
+    // Loaded again, then a search typed but not run yet.
+    api.list.mockReturnValueOnce(of(page([entry(4)], true)));
+    page_.setMinLevel('trace');
+    page_.setSearch('grab');
+    calls = api.list.mock.calls.length;
+    page_.loadOlder();
+    expect(api.list.mock.calls.length).toBe(calls);
+  });
+
+  it('still pages on after a Clear that failed: the list shown is still good', async () => {
+    const api = fakeApi({
+      list: vi.fn().mockReturnValue(of(page([entry(2), entry(1)], true))),
+      clear: vi.fn().mockReturnValue(throwError(() => new Error('down'))),
+    });
+    const { fixture, root } = await render(api);
+    const clearButton = () => root.querySelector<HTMLButtonElement>('.pill.clear')!;
+    clearButton().click();
+    fixture.detectChanges();
+    clearButton().click();
+    fixture.detectChanges();
+    expect(api.clear).toHaveBeenCalledTimes(1);
+
+    const older = root.querySelector<HTMLButtonElement>('.pill.older')!;
+    expect(older.disabled).toBe(false);
+    api.list.mockReturnValueOnce(of(page([entry(0, { message: 'Older one' })])));
+    const calls = api.list.mock.calls.length;
+    older.click();
+    fixture.detectChanges();
+    expect(api.list.mock.calls.length).toBe(calls + 1);
+    expect(root.textContent).toContain('Older one');
+  });
+
+  it('pages on again once a live refresh brings a good list after a failed load', async () => {
+    const api = fakeApi({ list: vi.fn().mockReturnValue(of(page([entry(5), entry(4)], true))) });
+    const { fixture, root } = await render(api);
+    const component = fixture.componentInstance as unknown as {
+      setMinLevel: (level: string) => void;
+      refreshNewest: () => void;
+    };
+    api.list.mockReturnValueOnce(throwError(() => new Error('down')));
+    component.setMinLevel('warn');
+    fixture.detectChanges();
+    expect(root.querySelector<HTMLButtonElement>('.pill.older')?.disabled).toBe(true);
+
+    // The log started over meanwhile: the live view brings the whole list.
+    api.list.mockReturnValueOnce(of(page([entry(2, { level: 'warn' })], true)));
+    component.refreshNewest();
+    fixture.detectChanges();
+    expect(root.querySelector<HTMLButtonElement>('.pill.older')?.disabled).toBe(false);
+  });
+
+  it('drops an older page asked for before the log was cleared elsewhere', async () => {
+    const { fixture, api, root } = await render(fakeApi());
+    const older = new Subject<LogsResponse>();
+    api.list.mockReturnValueOnce(older);
+    (fixture.componentInstance as unknown as { loadOlder: () => void }).loadOlder();
+
+    // The live refresh finds the log started over (cleared, or a restart).
+    api.list.mockReturnValueOnce(of(page([entry(1, { message: 'Fresh start' })])));
+    (fixture.componentInstance as unknown as { refreshNewest: () => void }).refreshNewest();
+    older.next(page([entry(0, { message: 'From before' })]));
+    fixture.detectChanges();
+    const text = root.textContent ?? '';
+    expect(text).toContain('Fresh start');
+    expect(text).not.toContain('From before');
   });
 
   it('loads older entries', async () => {
