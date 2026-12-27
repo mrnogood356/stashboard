@@ -355,6 +355,26 @@ describe('SettingsLogsPageComponent', () => {
     expect(api.list.mock.calls.length).toBe(calls);
   });
 
+  it('still pages on after a Clear that failed: the list shown is still good', async () => {
+    const api = fakeApi({ clear: vi.fn().mockReturnValue(throwError(() => new Error('down'))) });
+    const { fixture, root } = await render(api);
+    const component = fixture.componentInstance as unknown as {
+      clear: () => void;
+      loadOlder: () => void;
+    };
+    component.clear();
+    component.clear();
+    fixture.detectChanges();
+    expect(api.clear).toHaveBeenCalledTimes(1);
+
+    api.list.mockReturnValueOnce(of(page([entry(0, { message: 'Older one' })])));
+    const calls = api.list.mock.calls.length;
+    component.loadOlder();
+    expect(api.list.mock.calls.length).toBe(calls + 1);
+    fixture.detectChanges();
+    expect(root.textContent).toContain('Older one');
+  });
+
   it('drops an older page asked for before the log was cleared elsewhere', async () => {
     const { fixture, api, root } = await render(fakeApi());
     const older = new Subject<LogsResponse>();

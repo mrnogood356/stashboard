@@ -60,6 +60,10 @@ export class SettingsLogsPageComponent implements OnInit, OnDestroy {
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
   /** A typed search waiting to run, for the template. */
   protected readonly searchPending = signal(false);
+  /** Load older waits: for the list of these filters, or for a typed search to run. */
+  protected readonly olderBlocked = computed(
+    () => this.loadingOlder() || this.loading() || this.listFailed() || this.searchPending(),
+  );
   private copiedTimer: ReturnType<typeof setTimeout> | null = null;
   private refreshing = false;
   /**
@@ -102,6 +106,11 @@ export class SettingsLogsPageComponent implements OnInit, OnDestroy {
   protected readonly loading = signal(false);
   protected readonly loadingOlder = signal(false);
   protected readonly loadError = signal(false);
+  /**
+   * The list for the current filters couldn't be read, so what's shown is
+   * the last filters'. Not set by a failed Clear: the list is still good.
+   */
+  private readonly listFailed = signal(false);
   protected readonly loggingAt = signal<LogLevel | null>(null);
   protected readonly expanded = signal<ReadonlySet<number>>(new Set());
   protected readonly live = signal(true);
@@ -235,6 +244,7 @@ export class SettingsLogsPageComponent implements OnInit, OnDestroy {
     const view = ++this.view;
     this.loading.set(true);
     this.loadError.set(false);
+    this.listFailed.set(false);
     // Older entries for the last filters aren't for this list, and a live
     // refresh still on its way for them mustn't hold this one's up.
     this.loadingOlder.set(false);
@@ -260,6 +270,7 @@ export class SettingsLogsPageComponent implements OnInit, OnDestroy {
           return;
         }
         this.loadError.set(true);
+        this.listFailed.set(true);
         this.loading.set(false);
       },
     });
@@ -275,7 +286,7 @@ export class SettingsLogsPageComponent implements OnInit, OnDestroy {
     // still the last filters' until then.
     // Nor after it failed to load, or while a typed search waits to run:
     // the list shown is still the last filters'.
-    if (!oldest || this.loadingOlder() || this.loading() || this.loadError() || this.searchTimer) {
+    if (!oldest || this.loadingOlder() || this.loading() || this.listFailed() || this.searchTimer) {
       return;
     }
     const view = this.view;

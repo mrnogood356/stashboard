@@ -190,12 +190,7 @@
         }
       </ul>
       @if (hasMore()) {
-        <button
-          type="button"
-          class="pill older"
-          [disabled]="loadingOlder() || loading() || loadError() || searchPending()"
-          (click)="loadOlder()"
-        >
+        <button type="button" class="pill older" [disabled]="olderBlocked()" (click)="loadOlder()">
           {{ loadingOlder() ? 'Loading…' : 'Load older' }}
         </button>
       }
