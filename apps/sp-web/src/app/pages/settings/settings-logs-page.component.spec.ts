@@ -302,6 +302,50 @@ describe('SettingsLogsPageComponent', () => {
     expect(shown().join()).not.toContain('Old error');
   });
 
+  it('waits for the new list before Load older, and while a search is typed', async () => {
+    vi.useFakeTimers();
+    const { fixture, api } = await render(fakeApi());
+    const page_ = fixture.componentInstance as unknown as {
+      loadOlder: () => void;
+      setSearch: (text: string) => void;
+      setMinLevel: (level: string) => void;
+    };
+
+    // A new filter's list still on its way: the oldest entry shown is the
+    // last filter's, so Load older waits.
+    const pending = new Subject<LogsResponse>();
+    api.list.mockReturnValueOnce(pending);
+    page_.setMinLevel('warn');
+    fixture.detectChanges();
+    const calls = api.list.mock.calls.length;
+    page_.loadOlder();
+    expect(api.list.mock.calls.length).toBe(calls);
+    pending.next(page([entry(9, { level: 'warn' })], true));
+
+    // Typed, not yet searched: no live refresh with the half-typed text.
+    page_.setSearch('grab');
+    const before = api.list.mock.calls.length;
+    vi.advanceTimersByTime(200);
+    (fixture.componentInstance as unknown as { refreshNewest: () => void }).refreshNewest();
+    expect(api.list.mock.calls.length).toBe(before);
+  });
+
+  it('drops an older page asked for before the log was cleared elsewhere', async () => {
+    const { fixture, api, root } = await render(fakeApi());
+    const older = new Subject<LogsResponse>();
+    api.list.mockReturnValueOnce(older);
+    (fixture.componentInstance as unknown as { loadOlder: () => void }).loadOlder();
+
+    // The live refresh finds the log started over (cleared, or a restart).
+    api.list.mockReturnValueOnce(of(page([entry(1, { message: 'Fresh start' })])));
+    (fixture.componentInstance as unknown as { refreshNewest: () => void }).refreshNewest();
+    older.next(page([entry(0, { message: 'From before' })]));
+    fixture.detectChanges();
+    const text = root.textContent ?? '';
+    expect(text).toContain('Fresh start');
+    expect(text).not.toContain('From before');
+  });
+
   it('loads older entries', async () => {
     const api = fakeApi({
       list: vi.fn().mockReturnValue(of(page([entry(9), entry(8)], true))),

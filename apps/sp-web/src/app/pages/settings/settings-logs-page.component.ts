@@ -206,7 +206,10 @@ export class SettingsLogsPageComponent implements OnInit, OnDestroy {
     if (this.searchTimer) {
       clearTimeout(this.searchTimer);
     }
-    this.searchTimer = setTimeout(() => this.load(), SEARCH_DELAY_MS);
+    this.searchTimer = setTimeout(() => {
+      this.searchTimer = null;
+      this.load();
+    }, SEARCH_DELAY_MS);
   }
 
   protected clearFilters(): void {
@@ -228,8 +231,15 @@ export class SettingsLogsPageComponent implements OnInit, OnDestroy {
     const view = ++this.view;
     this.loading.set(true);
     this.loadError.set(false);
-    // Older entries for the last filters aren't for this list.
+    // Older entries for the last filters aren't for this list, and a live
+    // refresh still on its way for them mustn't hold this one's up.
     this.loadingOlder.set(false);
+    this.refreshing = false;
+    // This load is the newest one, so a search still waiting is done with.
+    if (this.searchTimer) {
+      clearTimeout(this.searchTimer);
+      this.searchTimer = null;
+    }
     this.api.list(this.query()).subscribe({
       next: (result) => {
         if (view !== this.view) {
@@ -256,7 +266,9 @@ export class SettingsLogsPageComponent implements OnInit, OnDestroy {
 
   protected loadOlder(): void {
     const oldest = this.entries().at(-1);
-    if (!oldest || this.loadingOlder()) {
+    // Not until the list for these filters is in: the oldest entry shown is
+    // still the last filters' until then.
+    if (!oldest || this.loadingOlder() || this.loading()) {
       return;
     }
     const view = this.view;
@@ -280,22 +292,27 @@ export class SettingsLogsPageComponent implements OnInit, OnDestroy {
 
   /** Live view: adds what's new since the newest entry shown. Paused while the tab is hidden. */
   protected refreshNewest(): void {
-    if (!this.live() || document.hidden || this.loading() || this.refreshing) {
+    // Nor while a search is still being typed: the list is still the last
+    // search's until it's loaded.
+    if (!this.live() || document.hidden || this.loading() || this.refreshing || this.searchTimer) {
       return;
     }
     this.refreshing = true;
     const view = this.view;
     this.api.list(this.query()).subscribe({
       next: (result) => {
-        this.refreshing = false;
+        // An earlier list's refresh: the one for this list may be running.
         if (view !== this.view) {
           return;
         }
+        this.refreshing = false;
         this.loggingAt.set(result.level);
         const newest = this.entries()[0]?.id ?? 0;
         const fresh = result.entries[0]?.id ?? 0;
         if (fresh < newest) {
-          // Cleared, or Stashboard restarted: start over.
+          // Cleared, or Stashboard restarted: start over, as a new list.
+          this.view++;
+          this.loadingOlder.set(false);
           this.entries.set(result.entries);
           this.hasMore.set(result.hasMore);
           return;
@@ -306,7 +323,9 @@ export class SettingsLogsPageComponent implements OnInit, OnDestroy {
         }
       },
       error: () => {
-        this.refreshing = false;
+        if (view === this.view) {
+          this.refreshing = false;
+        }
       },
     });
   }
