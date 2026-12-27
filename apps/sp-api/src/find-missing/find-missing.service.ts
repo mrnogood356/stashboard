@@ -1048,6 +1048,14 @@ export class FindMissingService {
         );
     }
     if (noted !== null) {
+      // Another release is on its way: the scene no longer waits first in
+      // turn for the failed one (best effort; the database may be down).
+      await this.prisma.findMissingAttempt
+        .updateMany({
+          where: { sceneId: { in: [sceneId] }, outcome: 'none-found' },
+          data: { handoffId: null },
+        })
+        .catch(() => undefined);
       // Still counted towards the cap: the download itself says Find
       // missing asked for it, whatever becomes of the scene meanwhile.
       throw new GrabbedButNotNoted(

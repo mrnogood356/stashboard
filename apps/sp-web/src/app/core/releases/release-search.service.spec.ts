@@ -27,14 +27,26 @@ describe('ReleaseSearchService', () => {
     expect(onSent).toHaveBeenCalledTimes(1);
   });
 
-  it('forgets it when the picker is closed without sending', () => {
+  it('still runs it when the picker closed while the send was going', () => {
     const search = service();
     const onSent = vi.fn();
     search.open({ stashId: 'scene-9', title: 'Scene', source: 'prowlarr' }, onSent);
-    const session = search.target();
+    const opening = search.target()!;
+    const finish = search.whenSent(opening);
+    search.close(opening);
+    finish();
+    expect(onSent).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes only the opening named, not one opened since', () => {
+    const search = service();
+    search.open({ stashId: 'scene-b', title: 'B', source: 'prowlarr' });
+    const older = search.target()!;
+    search.open({ stashId: 'scene-a', title: 'A', source: 'prowlarr' });
+    search.close(older);
+    expect(search.target()?.stashId).toBe('scene-a');
     search.close();
-    search.done(session);
-    expect(onSent).not.toHaveBeenCalled();
+    expect(search.target()).toBeNull();
   });
 
   it('runs a send’s own opener, not the picker opened since', () => {

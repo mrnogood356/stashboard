@@ -122,16 +122,17 @@ export class ReleasePickerComponent implements OnChanges, OnDestroy {
 
   @Input() open = false;
   @Input() stashId: string | null = null;
-  /** Which opening of the picker this is: named back with each send, as `sent`. */
-  @Input() session: object | null = null;
+  /**
+   * Run once a release is sent, with the one set when that send started:
+   * it runs even if the picker was closed or opened again meanwhile.
+   */
+  @Input() whenSent: (() => void) | null = null;
   @Input() sceneTitle: string | null = null;
   @Input() source: ReleaseSource = 'whisparr';
   /** The catalog the scene is from; Prowlarr searches need it. */
   @Input() provider: CatalogProviderType | null = null;
   @Output() readonly closed = new EventEmitter<void>();
   @Output() readonly grabbed = new EventEmitter<WhisparrRelease>();
-  /** The opening a release was sent from (its `session`), even if the picker moved on since. */
-  @Output() readonly sent = new EventEmitter<object | null>();
 
   /** The orders that mean something here: seeders only when a release has some (usenet has none). */
   protected readonly sorts = computed(() =>
@@ -458,7 +459,7 @@ export class ReleasePickerComponent implements OnChanges, OnDestroy {
     this.grabbing.set(true);
     this.grabbingKey.set(key(release));
     const stashId = this.stashId;
-    const session = this.session;
+    const whenSent = this.whenSent;
     this.runGrab(stashId, release).subscribe({
       next: (result) => {
         this.grabbing.set(false);
@@ -474,11 +475,8 @@ export class ReleasePickerComponent implements OnChanges, OnDestroy {
                 : 'Whisparr sent it to your download client.',
         );
         this.grabbed.emit(release);
-        this.sent.emit(session);
-        // Opened again meanwhile (for another download): that one stays open.
-        if (this.session === session) {
-          this.close();
-        }
+        whenSent?.();
+        this.close();
       },
       error: (error: { error?: { message?: string } }) => {
         this.grabbing.set(false);

@@ -24,10 +24,12 @@ export class ReleaseSearchService {
   private prowlarrAsked = false;
   /**
    * What each opener asked to run once a release is sent from its picker,
-   * by opening (the target it set): a send finishing after the picker was
-   * opened again, even for the same scene, runs its own.
+   * by opening (the target it set). Held weakly: an opening nothing refers
+   * to any more (closed, or replaced, with no send on its way) is let go.
    */
-  private readonly onSent = new Map<object, () => void>();
+  private readonly onSent = new WeakMap<object, () => void>();
+  /** The same function for an opening each time the host asks. */
+  private readonly sendDone = new WeakMap<object, () => void>();
   /** A release was sent to download: lists showing that scene can refresh. */
   readonly grabbed = new Subject<string>();
 
@@ -55,29 +57,38 @@ export class ReleaseSearchService {
     }
   }
 
-  close(): void {
-    const target = this.target();
-    this.target.set(null);
-    if (target) {
-      this.onSent.delete(target);
+  /** Closes `opening` (the one showing when none is named); a later one stays open. */
+  close(opening?: ReleaseSearchTarget): void {
+    if (!opening || this.target() === opening) {
+      this.target.set(null);
     }
   }
 
   /**
-   * Called by the picker once a release was sent from `session` (the target
-   * it was opened with, which may no longer be the one showing).
+   * What the picker for `opening` runs once a release is sent from it:
+   * handed over when the send starts, so it runs even if the picker was
+   * closed, or opened again, before the send finished.
    */
-  done(session: object | null): void {
-    const target = session as ReleaseSearchTarget | null;
-    if (!target) {
+  whenSent(opening: ReleaseSearchTarget): () => void {
+    let run = this.sendDone.get(opening);
+    if (!run) {
+      run = () => this.done(opening);
+      this.sendDone.set(opening, run);
+    }
+    return run;
+  }
+
+  /** A release was sent from `opening`'s picker. */
+  done(opening: ReleaseSearchTarget | null): void {
+    if (!opening) {
       return;
     }
-    if (this.target() === target) {
+    if (this.target() === opening) {
       this.target.set(null);
     }
-    const onSent = this.onSent.get(target);
-    this.onSent.delete(target);
+    const onSent = this.onSent.get(opening);
+    this.onSent.delete(opening);
     onSent?.();
-    this.grabbed.next(target.stashId);
+    this.grabbed.next(opening.stashId);
   }
 }

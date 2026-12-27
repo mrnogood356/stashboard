@@ -220,7 +220,7 @@ describe('ReleasePickerComponent', () => {
     expect(grabbed).toHaveBeenCalled();
   });
 
-  it('names the opening a release was sent from, even after the picker was opened again', async () => {
+  it('runs the send’s own whenSent, even if it changed or the picker closed meanwhile', async () => {
     const sending = new Subject<{ accepted: boolean }>();
     await TestBed.configureTestingModule({
       imports: [ReleasePickerComponent],
@@ -238,13 +238,10 @@ describe('ReleasePickerComponent', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(ReleasePickerComponent);
-    const sent = vi.fn();
-    const closed = vi.fn();
-    fixture.componentInstance.sent.subscribe(sent);
-    fixture.componentInstance.closed.subscribe(closed);
-    const first = { opening: 1 };
+    const first = vi.fn();
+    const second = vi.fn();
     fixture.componentRef.setInput('stashId', 'scene-a');
-    fixture.componentRef.setInput('session', first);
+    fixture.componentRef.setInput('whenSent', first);
     fixture.componentRef.setInput('open', true);
     fixture.detectChanges();
     const root = document.body;
@@ -252,14 +249,15 @@ describe('ReleasePickerComponent', () => {
     fixture.detectChanges();
     (root.querySelector('.foot button') as HTMLButtonElement).click();
 
-    // Opened again (for the same scene) while that send is still going.
-    fixture.componentRef.setInput('session', { opening: 2 });
+    // Given another while the send is going, then closed before it's done.
+    fixture.componentRef.setInput('whenSent', second);
     fixture.detectChanges();
+    fixture.destroy();
     sending.next({ accepted: true });
     sending.complete();
 
-    expect(sent).toHaveBeenCalledWith(first);
-    expect(closed).not.toHaveBeenCalled();
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).not.toHaveBeenCalled();
   });
 
   it('says why a search came back empty when Whisparr knows', async () => {

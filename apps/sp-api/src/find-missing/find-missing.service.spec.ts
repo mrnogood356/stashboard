@@ -754,9 +754,12 @@ describe('FindMissingService', () => {
       );
       await service.tick(true);
       expect(handoff.clearFailedInClientFor).toHaveBeenCalledWith('s2', 'h1');
-      // Still the old one noted. When the new one (h1) fails too, the
-      // scene is put back to search for it.
-      expect(attempts.get('s2')).toMatchObject({ handoffId: 'h2' });
+      // Not first in turn any more (another release is on its way); when
+      // the new one (h1) fails too, the scene is put back to search for it.
+      expect(attempts.get('s2')).toMatchObject({
+        outcome: 'none-found',
+        handoffId: null,
+      });
       handoff.failedInClient.mockResolvedValue([
         {
           id: 'h1',
