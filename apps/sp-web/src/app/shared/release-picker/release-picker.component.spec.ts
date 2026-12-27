@@ -220,8 +220,8 @@ describe('ReleasePickerComponent', () => {
     expect(grabbed).toHaveBeenCalled();
   });
 
-  it('names the scene a release was sent for, even after the picker moved to another', async () => {
-    const sent = new Subject<{ accepted: boolean }>();
+  it('names the opening a release was sent from, even after the picker was opened again', async () => {
+    const sending = new Subject<{ accepted: boolean }>();
     await TestBed.configureTestingModule({
       imports: [ReleasePickerComponent],
       providers: [
@@ -231,18 +231,20 @@ describe('ReleasePickerComponent', () => {
             ownedCopies: vi.fn().mockReturnValue(of({ copies: [] })),
             prowlarrStatus: noProwlarr,
             search: vi.fn().mockReturnValue(of({ movieId: 1, releases: [release('a')] })),
-            grab: vi.fn().mockReturnValue(sent),
+            grab: vi.fn().mockReturnValue(sending),
           },
         },
         { provide: AppNotificationsService, useValue: { success: vi.fn(), error: vi.fn() } },
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(ReleasePickerComponent);
-    const grabbedFor = vi.fn();
+    const sent = vi.fn();
     const closed = vi.fn();
-    fixture.componentInstance.grabbedFor.subscribe(grabbedFor);
+    fixture.componentInstance.sent.subscribe(sent);
     fixture.componentInstance.closed.subscribe(closed);
-    fixture.componentRef.setInput('stashId', 'scene-b');
+    const first = { opening: 1 };
+    fixture.componentRef.setInput('stashId', 'scene-a');
+    fixture.componentRef.setInput('session', first);
     fixture.componentRef.setInput('open', true);
     fixture.detectChanges();
     const root = document.body;
@@ -250,13 +252,13 @@ describe('ReleasePickerComponent', () => {
     fixture.detectChanges();
     (root.querySelector('.foot button') as HTMLButtonElement).click();
 
-    // Another scene's picker opens while that send is still going.
-    fixture.componentRef.setInput('stashId', 'scene-a');
+    // Opened again (for the same scene) while that send is still going.
+    fixture.componentRef.setInput('session', { opening: 2 });
     fixture.detectChanges();
-    sent.next({ accepted: true });
-    sent.complete();
+    sending.next({ accepted: true });
+    sending.complete();
 
-    expect(grabbedFor).toHaveBeenCalledWith('scene-b');
+    expect(sent).toHaveBeenCalledWith(first);
     expect(closed).not.toHaveBeenCalled();
   });
 

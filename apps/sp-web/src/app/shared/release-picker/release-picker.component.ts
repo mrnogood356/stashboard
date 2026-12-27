@@ -122,14 +122,16 @@ export class ReleasePickerComponent implements OnChanges, OnDestroy {
 
   @Input() open = false;
   @Input() stashId: string | null = null;
+  /** Which opening of the picker this is: named back with each send, as `sent`. */
+  @Input() session: object | null = null;
   @Input() sceneTitle: string | null = null;
   @Input() source: ReleaseSource = 'whisparr';
   /** The catalog the scene is from; Prowlarr searches need it. */
   @Input() provider: CatalogProviderType | null = null;
   @Output() readonly closed = new EventEmitter<void>();
   @Output() readonly grabbed = new EventEmitter<WhisparrRelease>();
-  /** The scene a release was sent for: the one it was sent for, even if the picker moved on since. */
-  @Output() readonly grabbedFor = new EventEmitter<string>();
+  /** The opening a release was sent from (its `session`), even if the picker moved on since. */
+  @Output() readonly sent = new EventEmitter<object | null>();
 
   /** The orders that mean something here: seeders only when a release has some (usenet has none). */
   protected readonly sorts = computed(() =>
@@ -456,6 +458,7 @@ export class ReleasePickerComponent implements OnChanges, OnDestroy {
     this.grabbing.set(true);
     this.grabbingKey.set(key(release));
     const stashId = this.stashId;
+    const session = this.session;
     this.runGrab(stashId, release).subscribe({
       next: (result) => {
         this.grabbing.set(false);
@@ -471,9 +474,9 @@ export class ReleasePickerComponent implements OnChanges, OnDestroy {
                 : 'Whisparr sent it to your download client.',
         );
         this.grabbed.emit(release);
-        this.grabbedFor.emit(stashId);
-        // Moved on to another scene meanwhile: that one stays open.
-        if (this.stashId === stashId) {
+        this.sent.emit(session);
+        // Opened again meanwhile (for another download): that one stays open.
+        if (this.session === session) {
           this.close();
         }
       },

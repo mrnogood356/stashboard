@@ -267,7 +267,7 @@ describe('SmallerCopiesPageComponent', () => {
     expect(search.target()).toEqual({ stashId: '6', title: 'Hill', source: 'replacement' });
 
     api.status.mockClear();
-    search.done('6');
+    search.done(search.target());
     fixture.detectChanges();
     expect(api.status).toHaveBeenCalledTimes(1);
   });

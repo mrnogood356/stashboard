@@ -17,12 +17,13 @@ describe('ReleaseSearchService', () => {
     const grabbed = vi.fn();
     search.grabbed.subscribe(grabbed);
     search.open({ stashId: 'scene-9', title: 'Scene', source: 'prowlarr' }, onSent);
-    search.done('scene-9');
+    search.done(search.target());
     expect(onSent).toHaveBeenCalledTimes(1);
     expect(grabbed).toHaveBeenCalledWith('scene-9');
+    expect(search.target()).toBeNull();
     // Only that picker's: the next one opened without it doesn't run it.
-    search.open({ stashId: 'scene-1', title: 'Other', source: 'prowlarr' });
-    search.done('scene-1');
+    search.open({ stashId: 'scene-9', title: 'Scene', source: 'prowlarr' });
+    search.done(search.target());
     expect(onSent).toHaveBeenCalledTimes(1);
   });
 
@@ -30,8 +31,9 @@ describe('ReleaseSearchService', () => {
     const search = service();
     const onSent = vi.fn();
     search.open({ stashId: 'scene-9', title: 'Scene', source: 'prowlarr' }, onSent);
+    const session = search.target();
     search.close();
-    search.done('scene-9');
+    search.done(session);
     expect(onSent).not.toHaveBeenCalled();
   });
 
@@ -40,15 +42,32 @@ describe('ReleaseSearchService', () => {
     const forA = vi.fn();
     const forB = vi.fn();
     search.open({ stashId: 'scene-b', title: 'B', source: 'prowlarr' }, forB);
+    const sendingB = search.target();
     // A's Try again answers while B's release is being sent.
     search.open({ stashId: 'scene-a', title: 'A', source: 'prowlarr' }, forA);
-    search.done('scene-b');
+    search.done(sendingB);
     expect(forB).toHaveBeenCalledTimes(1);
     expect(forA).not.toHaveBeenCalled();
     // A's picker is still open, and still runs A's when it sends.
     expect(search.target()?.stashId).toBe('scene-a');
-    search.done('scene-a');
+    search.done(search.target());
     expect(forA).toHaveBeenCalledTimes(1);
     expect(search.target()).toBeNull();
+  });
+
+  it('keeps two openings for the same scene apart', () => {
+    const search = service();
+    const forFirst = vi.fn();
+    const forSecond = vi.fn();
+    // Two failed downloads of one scene, both tried again.
+    search.open({ stashId: 'scene-a', title: 'A', source: 'prowlarr' }, forFirst);
+    const first = search.target();
+    search.open({ stashId: 'scene-a', title: 'A', source: 'prowlarr' }, forSecond);
+    search.done(first);
+    expect(forFirst).toHaveBeenCalledTimes(1);
+    expect(forSecond).not.toHaveBeenCalled();
+    expect(search.target()).not.toBeNull();
+    search.done(search.target());
+    expect(forSecond).toHaveBeenCalledTimes(1);
   });
 });

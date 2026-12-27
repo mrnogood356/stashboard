@@ -16,8 +16,9 @@ import { ReleasePickerComponent } from './release-picker.component';
           [sceneTitle]="target.title"
           [source]="target.source"
           [provider]="target.provider ?? null"
+          [session]="target"
           (closed)="search.close()"
-          (grabbedFor)="search.done($event)"
+          (sent)="search.done($event)"
         />
       }
     }

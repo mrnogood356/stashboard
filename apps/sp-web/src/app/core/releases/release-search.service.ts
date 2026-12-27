@@ -23,10 +23,11 @@ export class ReleaseSearchService {
   readonly prowlarrReady = signal<boolean | null>(null);
   private prowlarrAsked = false;
   /**
-   * What each opener asked to run once a release is sent for its scene,
-   * by scene: a send finishing after another picker opened runs its own.
+   * What each opener asked to run once a release is sent from its picker,
+   * by opening (the target it set): a send finishing after the picker was
+   * opened again, even for the same scene, runs its own.
    */
-  private readonly onSent = new Map<string, () => void>();
+  private readonly onSent = new Map<object, () => void>();
   /** A release was sent to download: lists showing that scene can refresh. */
   readonly grabbed = new Subject<string>();
 
@@ -47,11 +48,10 @@ export class ReleaseSearchService {
    * by then: it belongs to the picker, not to the page that opened it.
    */
   open(target: ReleaseSearchTarget, onSent?: () => void): void {
-    this.target.set(target);
+    const opened = { ...target };
+    this.target.set(opened);
     if (onSent) {
-      this.onSent.set(target.stashId, onSent);
-    } else {
-      this.onSent.delete(target.stashId);
+      this.onSent.set(opened, onSent);
     }
   }
 
@@ -59,21 +59,25 @@ export class ReleaseSearchService {
     const target = this.target();
     this.target.set(null);
     if (target) {
-      this.onSent.delete(target.stashId);
+      this.onSent.delete(target);
     }
   }
 
   /**
-   * Called by the picker once a release was sent for `stashId` (the scene it
-   * was sent for, which another picker opened since may not show).
+   * Called by the picker once a release was sent from `session` (the target
+   * it was opened with, which may no longer be the one showing).
    */
-  done(stashId: string): void {
-    if (this.target()?.stashId === stashId) {
+  done(session: object | null): void {
+    const target = session as ReleaseSearchTarget | null;
+    if (!target) {
+      return;
+    }
+    if (this.target() === target) {
       this.target.set(null);
     }
-    const onSent = this.onSent.get(stashId);
-    this.onSent.delete(stashId);
+    const onSent = this.onSent.get(target);
+    this.onSent.delete(target);
     onSent?.();
-    this.grabbed.next(stashId);
+    this.grabbed.next(target.stashId);
   }
 }
