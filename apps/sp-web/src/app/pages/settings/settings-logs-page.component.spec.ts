@@ -356,23 +356,45 @@ describe('SettingsLogsPageComponent', () => {
   });
 
   it('still pages on after a Clear that failed: the list shown is still good', async () => {
-    const api = fakeApi({ clear: vi.fn().mockReturnValue(throwError(() => new Error('down'))) });
+    const api = fakeApi({
+      list: vi.fn().mockReturnValue(of(page([entry(2), entry(1)], true))),
+      clear: vi.fn().mockReturnValue(throwError(() => new Error('down'))),
+    });
     const { fixture, root } = await render(api);
-    const component = fixture.componentInstance as unknown as {
-      clear: () => void;
-      loadOlder: () => void;
-    };
-    component.clear();
-    component.clear();
+    const clearButton = () => root.querySelector<HTMLButtonElement>('.pill.clear')!;
+    clearButton().click();
+    fixture.detectChanges();
+    clearButton().click();
     fixture.detectChanges();
     expect(api.clear).toHaveBeenCalledTimes(1);
 
+    const older = root.querySelector<HTMLButtonElement>('.pill.older')!;
+    expect(older.disabled).toBe(false);
     api.list.mockReturnValueOnce(of(page([entry(0, { message: 'Older one' })])));
     const calls = api.list.mock.calls.length;
-    component.loadOlder();
-    expect(api.list.mock.calls.length).toBe(calls + 1);
+    older.click();
     fixture.detectChanges();
+    expect(api.list.mock.calls.length).toBe(calls + 1);
     expect(root.textContent).toContain('Older one');
+  });
+
+  it('pages on again once a live refresh brings a good list after a failed load', async () => {
+    const api = fakeApi({ list: vi.fn().mockReturnValue(of(page([entry(5), entry(4)], true))) });
+    const { fixture, root } = await render(api);
+    const component = fixture.componentInstance as unknown as {
+      setMinLevel: (level: string) => void;
+      refreshNewest: () => void;
+    };
+    api.list.mockReturnValueOnce(throwError(() => new Error('down')));
+    component.setMinLevel('warn');
+    fixture.detectChanges();
+    expect(root.querySelector<HTMLButtonElement>('.pill.older')?.disabled).toBe(true);
+
+    // The log started over meanwhile: the live view brings the whole list.
+    api.list.mockReturnValueOnce(of(page([entry(2, { level: 'warn' })], true)));
+    component.refreshNewest();
+    fixture.detectChanges();
+    expect(root.querySelector<HTMLButtonElement>('.pill.older')?.disabled).toBe(false);
   });
 
   it('drops an older page asked for before the log was cleared elsewhere', async () => {

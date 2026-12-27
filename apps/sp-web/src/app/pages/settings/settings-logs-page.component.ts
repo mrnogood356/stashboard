@@ -331,6 +331,9 @@ export class SettingsLogsPageComponent implements OnInit, OnDestroy {
           // Cleared, or Stashboard restarted: start over, as a new list.
           this.view++;
           this.loadingOlder.set(false);
+          // A good list for these filters now, whatever failed before.
+          this.listFailed.set(false);
+          this.loadError.set(false);
           this.entries.set(result.entries);
           this.hasMore.set(result.hasMore);
           return;
