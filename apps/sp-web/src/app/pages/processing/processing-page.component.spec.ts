@@ -631,15 +631,17 @@ describe('ProcessingPageComponent', () => {
     fixture.detectChanges();
     expect(releaseSearch.open).toHaveBeenCalledWith(
       expect.objectContaining({ stashId: 'scene-9', source: 'prowlarr', provider: 'FANSDB' }),
+      expect.any(Function),
     );
     expect(notifications.success).toHaveBeenCalledWith(
       'SABnzbd doesn’t have this download any more. Pick another release for the scene.',
     );
 
-    // Another scene's grab leaves it; this scene's takes its place.
-    releaseSearch.grabbed.next('scene-1');
+    // A release sent from that picker takes its place, even after you've
+    // left the page.
     expect(api.clearHandoff).not.toHaveBeenCalled();
-    releaseSearch.grabbed.next('scene-9');
+    fixture.destroy();
+    (releaseSearch.open.mock.calls[0][1] as () => void)();
     expect(api.clearHandoff).toHaveBeenCalledWith('h2');
   });
 

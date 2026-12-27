@@ -105,7 +105,7 @@ function setup(
           where: {
             sceneId: { in: string[] };
             outcome?: string;
-            handoffId?: string;
+            handoffId?: string | null;
             searchedAt?: { lte: Date };
           };
           data: Record<string, unknown>;
@@ -115,7 +115,8 @@ function setup(
             if (
               row &&
               (!where.outcome || row.outcome === where.outcome) &&
-              (!where.handoffId || row.handoffId === where.handoffId) &&
+              (where.handoffId === undefined ||
+                (row.handoffId ?? null) === where.handoffId) &&
               (!where.searchedAt ||
                 (row.searchedAt as Date).getTime() <=
                   where.searchedAt.lte.getTime())
@@ -651,6 +652,46 @@ describe('FindMissingService', () => {
         outcome: 'none-found',
         detail:
           'The download failed (Aborted). It’s no longer wanted, so no other release is looked for.',
+      });
+    });
+
+    it('leaves a Skip made while it puts the scene back', async () => {
+      const { service, handoff, prisma, attempts } = setup({
+        attempts: [
+          {
+            ...grabbed,
+            outcome: 'found',
+            handoffId: null,
+            retryAfter: new Date(NOW + DAY),
+          },
+        ],
+      });
+      // A grab of it that couldn't be noted (h1), then failed.
+      handoff.failedInClient.mockResolvedValue([
+        {
+          id: 'h1',
+          sceneId: 's2',
+          createdAt: new Date(NOW - 1000),
+          error: 'SABnzbd couldn’t download it: Aborted.',
+        },
+      ]);
+      const write =
+        prisma.findMissingAttempt.updateMany.getMockImplementation()!;
+      prisma.findMissingAttempt.updateMany.mockImplementationOnce((args) => {
+        // Skipped between the read and the write: searchedAt unchanged.
+        attempts.set('s2', {
+          ...attempts.get('s2'),
+          outcome: 'skipped',
+          retryAfter: new Date(NOW + 7 * DAY),
+        });
+        return write(args);
+      });
+      await (
+        service as unknown as { requeueFailedDownloads: () => Promise<void> }
+      ).requeueFailedDownloads();
+      expect(attempts.get('s2')).toMatchObject({
+        outcome: 'skipped',
+        retryAfter: new Date(NOW + 7 * DAY),
       });
     });
 

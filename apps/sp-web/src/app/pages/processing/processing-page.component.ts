@@ -52,9 +52,6 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
   private readonly api = inject(DownloadHandoffApiService);
   private readonly notifications = inject(AppNotificationsService);
   private readonly releaseSearch = inject(ReleaseSearchService);
-  /** The failed download Find downloads was opened for: cleared once another release is sent. */
-  private pickingFor: { handoffId: string; sceneId: string } | null = null;
-  private grabbedSubscription: Subscription | null = null;
   private readonly document = inject(DOCUMENT);
   /** Arriving from the Organizer's "Stuck in Whisparr's import": go to that list once it's there. */
   private scrollToWhisparr =
@@ -131,25 +128,11 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
   ngOnInit(): void {
     this.document.addEventListener('visibilitychange', this.visibilityHandler);
     this.refresh();
-    // Another release sent for a failed download's scene: it takes that
-    // download's place on the list.
-    this.grabbedSubscription = this.releaseSearch.grabbed.subscribe((sceneId) => {
-      const picking = this.pickingFor;
-      if (picking?.sceneId !== sceneId) {
-        return;
-      }
-      this.pickingFor = null;
-      this.api.clearHandoff(picking.handoffId).subscribe({
-        next: (data) => this.apply(data),
-        error: () => undefined,
-      });
-    });
   }
 
   ngOnDestroy(): void {
     this.destroyed = true;
     this.document.removeEventListener('visibilitychange', this.visibilityHandler);
-    this.grabbedSubscription?.unsubscribe();
     this.stop();
   }
 
@@ -172,18 +155,33 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
       // Gone from the download client: what searching again did instead,
       // or Find downloads for a scene Find missing won't search.
       success: (data) => {
-        // Not once you've left the page: nothing here would clear the row.
+        // Not once you've left the page. Once open, it's the picker's: the
+        // failed row is cleared when a release is sent, wherever you are.
         if (data.pickRelease && !this.destroyed) {
-          this.pickingFor = { handoffId: entry.id, sceneId: data.pickRelease.sceneId };
-          this.releaseSearch.open({
-            stashId: data.pickRelease.sceneId,
-            title: entry.scene?.title ?? entry.releaseTitle,
-            source: 'prowlarr',
-            provider: data.pickRelease.provider,
-          });
+          this.releaseSearch.open(
+            {
+              stashId: data.pickRelease.sceneId,
+              title: entry.scene?.title ?? entry.releaseTitle,
+              source: 'prowlarr',
+              provider: data.pickRelease.provider,
+            },
+            () => this.clearAfterPick(entry.id),
+          );
         }
         return data.notice ?? `Trying “${entry.releaseTitle}” again`;
       },
+    });
+  }
+
+  /** Another release was sent for a failed download's scene: it takes that download's place. */
+  private clearAfterPick(handoffId: string): void {
+    this.api.clearHandoff(handoffId).subscribe({
+      next: (data) => {
+        if (!this.destroyed) {
+          this.apply(data);
+        }
+      },
+      error: () => undefined,
     });
   }
 

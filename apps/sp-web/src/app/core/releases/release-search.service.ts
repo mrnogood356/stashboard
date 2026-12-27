@@ -22,6 +22,8 @@ export class ReleaseSearchService {
   /** Whether Prowlarr is set up, so lists can offer Find downloads; null until known. */
   readonly prowlarrReady = signal<boolean | null>(null);
   private prowlarrAsked = false;
+  /** Run once a release is sent from the picker that's open now. */
+  private onSent: (() => void) | null = null;
   /** A release was sent to download: lists showing that scene can refresh. */
   readonly grabbed = new Subject<string>();
 
@@ -37,19 +39,28 @@ export class ReleaseSearchService {
     });
   }
 
-  open(target: ReleaseSearchTarget): void {
+  /**
+   * `onSent` runs once a release is sent from this picker, wherever you are
+   * by then: it belongs to the picker, not to the page that opened it.
+   */
+  open(target: ReleaseSearchTarget, onSent?: () => void): void {
     this.target.set(target);
+    this.onSent = onSent ?? null;
   }
 
   close(): void {
     this.target.set(null);
+    this.onSent = null;
   }
 
   /** Called by the picker once a release was sent to download. */
   done(): void {
     const target = this.target();
+    const onSent = this.onSent;
     this.target.set(null);
+    this.onSent = null;
     if (target) {
+      onSent?.();
       this.grabbed.next(target.stashId);
     }
   }

@@ -1190,7 +1190,12 @@ export class FindMissingService {
           : attempt.handoffId !== row.id &&
               attempt.outcome !== 'skipped' &&
               attempt.searchedAt.getTime() <= row.createdAt.getTime()
-            ? { searchedAt: { lte: row.createdAt } }
+            ? {
+                // As read: a Skip since (which keeps searchedAt) matches none.
+                searchedAt: { lte: row.createdAt },
+                outcome: attempt.outcome,
+                handoffId: attempt.handoffId,
+              }
             : null;
       if (!where) {
         continue;
