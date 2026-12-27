@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   LogEntry,
@@ -265,6 +265,41 @@ describe('SettingsLogsPageComponent', () => {
     expect(text).toContain('Couldn’t read the log right now.');
     expect(text).toContain('Couldn’t read the log settings right now.');
     expect(text).toContain('Couldn’t list the log files right now.');
+  });
+
+  it('shows the newest filters’ entries, whatever order the answers come in', async () => {
+    const { fixture, api, root } = await render();
+    const shown = () =>
+      Array.from(root.querySelectorAll('.entry')).map((row) => row.textContent ?? '');
+    const levelSelect = root.querySelector<HTMLSelectElement>('.filters select')!;
+    const pick = (level: string) => {
+      levelSelect.value = level;
+      levelSelect.dispatchEvent(new Event('change'));
+    };
+
+    // Warn, then Error straight after: Warn's answer is the slower one.
+    const warn = new Subject<LogsResponse>();
+    const error = new Subject<LogsResponse>();
+    api.list.mockReturnValueOnce(warn).mockReturnValueOnce(error);
+    pick('warn');
+    pick('error');
+    error.next(page([entry(9, { level: 'error', message: 'Only errors' })]));
+    warn.next(page([entry(8, { level: 'warn', message: 'Warnings too' })]));
+    fixture.detectChanges();
+    expect(shown().join()).toContain('Only errors');
+    expect(shown().join()).not.toContain('Warnings too');
+
+    // Older entries asked for under Error, landing after the filter changed.
+    const older = new Subject<LogsResponse>();
+    api.list
+      .mockReturnValueOnce(older)
+      .mockReturnValueOnce(of(page([entry(7, { message: 'Everything' })])));
+    (fixture.componentInstance as unknown as { loadOlder: () => void }).loadOlder();
+    pick('trace');
+    older.next(page([entry(5, { level: 'error', message: 'Old error' })]));
+    fixture.detectChanges();
+    expect(shown().join()).toContain('Everything');
+    expect(shown().join()).not.toContain('Old error');
   });
 
   it('loads older entries', async () => {

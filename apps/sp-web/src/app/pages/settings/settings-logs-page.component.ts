@@ -60,6 +60,11 @@ export class SettingsLogsPageComponent implements OnInit, OnDestroy {
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
   private copiedTimer: ReturnType<typeof setTimeout> | null = null;
   private refreshing = false;
+  /**
+   * Bumped each time the list starts over (new filters, cleared): an answer
+   * asked for an earlier list is dropped, not mixed into this one.
+   */
+  private view = 0;
   private readonly onVisibility = () => {
     if (!document.hidden) {
       this.refreshNewest();
@@ -220,16 +225,25 @@ export class SettingsLogsPageComponent implements OnInit, OnDestroy {
 
   /** The newest entries for the current filters, from the top again. */
   protected load(): void {
+    const view = ++this.view;
     this.loading.set(true);
     this.loadError.set(false);
+    // Older entries for the last filters aren't for this list.
+    this.loadingOlder.set(false);
     this.api.list(this.query()).subscribe({
       next: (result) => {
+        if (view !== this.view) {
+          return;
+        }
         this.entries.set(result.entries);
         this.hasMore.set(result.hasMore);
         this.loggingAt.set(result.level);
         this.loading.set(false);
       },
       error: () => {
+        if (view !== this.view) {
+          return;
+        }
         this.loadError.set(true);
         this.loading.set(false);
       },
@@ -242,17 +256,25 @@ export class SettingsLogsPageComponent implements OnInit, OnDestroy {
 
   protected loadOlder(): void {
     const oldest = this.entries().at(-1);
-    if (!oldest) {
+    if (!oldest || this.loadingOlder()) {
       return;
     }
+    const view = this.view;
     this.loadingOlder.set(true);
     this.api.list({ ...this.query(), before: oldest.id }).subscribe({
       next: (result) => {
+        if (view !== this.view) {
+          return;
+        }
         this.entries.update((entries) => [...entries, ...result.entries]);
         this.hasMore.set(result.hasMore);
         this.loadingOlder.set(false);
       },
-      error: () => this.loadingOlder.set(false),
+      error: () => {
+        if (view === this.view) {
+          this.loadingOlder.set(false);
+        }
+      },
     });
   }
 
@@ -262,9 +284,13 @@ export class SettingsLogsPageComponent implements OnInit, OnDestroy {
       return;
     }
     this.refreshing = true;
+    const view = this.view;
     this.api.list(this.query()).subscribe({
       next: (result) => {
         this.refreshing = false;
+        if (view !== this.view) {
+          return;
+        }
         this.loggingAt.set(result.level);
         const newest = this.entries()[0]?.id ?? 0;
         const fresh = result.entries[0]?.id ?? 0;
