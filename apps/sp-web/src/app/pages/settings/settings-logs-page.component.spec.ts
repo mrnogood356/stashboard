@@ -330,6 +330,31 @@ describe('SettingsLogsPageComponent', () => {
     expect(api.list.mock.calls.length).toBe(before);
   });
 
+  it('won’t page on from the last filters’ list after a failed load, or mid-search', async () => {
+    vi.useFakeTimers();
+    const { fixture, api } = await render(fakeApi());
+    const page_ = fixture.componentInstance as unknown as {
+      loadOlder: () => void;
+      setSearch: (text: string) => void;
+      setMinLevel: (level: string) => void;
+    };
+
+    // The new filter's list couldn't be read: what's shown is the last one's.
+    api.list.mockReturnValueOnce(throwError(() => new Error('down')));
+    page_.setMinLevel('error');
+    let calls = api.list.mock.calls.length;
+    page_.loadOlder();
+    expect(api.list.mock.calls.length).toBe(calls);
+
+    // Loaded again, then a search typed but not run yet.
+    api.list.mockReturnValueOnce(of(page([entry(4)], true)));
+    page_.setMinLevel('trace');
+    page_.setSearch('grab');
+    calls = api.list.mock.calls.length;
+    page_.loadOlder();
+    expect(api.list.mock.calls.length).toBe(calls);
+  });
+
   it('drops an older page asked for before the log was cleared elsewhere', async () => {
     const { fixture, api, root } = await render(fakeApi());
     const older = new Subject<LogsResponse>();

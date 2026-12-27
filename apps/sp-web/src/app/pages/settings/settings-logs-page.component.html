@@ -193,7 +193,7 @@
         <button
           type="button"
           class="pill older"
-          [disabled]="loadingOlder() || loading()"
+          [disabled]="loadingOlder() || loading() || loadError() || searchPending()"
           (click)="loadOlder()"
         >
           {{ loadingOlder() ? 'Loading…' : 'Load older' }}

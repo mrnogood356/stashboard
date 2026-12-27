@@ -58,6 +58,8 @@ export class SettingsLogsPageComponent implements OnInit, OnDestroy {
   private readonly api = inject(LogsApiService);
   private liveTimer: ReturnType<typeof setInterval> | null = null;
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
+  /** A typed search waiting to run, for the template. */
+  protected readonly searchPending = signal(false);
   private copiedTimer: ReturnType<typeof setTimeout> | null = null;
   private refreshing = false;
   /**
@@ -206,8 +208,10 @@ export class SettingsLogsPageComponent implements OnInit, OnDestroy {
     if (this.searchTimer) {
       clearTimeout(this.searchTimer);
     }
+    this.searchPending.set(true);
     this.searchTimer = setTimeout(() => {
       this.searchTimer = null;
+      this.searchPending.set(false);
       this.load();
     }, SEARCH_DELAY_MS);
   }
@@ -240,6 +244,7 @@ export class SettingsLogsPageComponent implements OnInit, OnDestroy {
       clearTimeout(this.searchTimer);
       this.searchTimer = null;
     }
+    this.searchPending.set(false);
     this.api.list(this.query()).subscribe({
       next: (result) => {
         if (view !== this.view) {
@@ -268,7 +273,9 @@ export class SettingsLogsPageComponent implements OnInit, OnDestroy {
     const oldest = this.entries().at(-1);
     // Not until the list for these filters is in: the oldest entry shown is
     // still the last filters' until then.
-    if (!oldest || this.loadingOlder() || this.loading()) {
+    // Nor after it failed to load, or while a typed search waits to run:
+    // the list shown is still the last filters'.
+    if (!oldest || this.loadingOlder() || this.loading() || this.loadError() || this.searchTimer) {
       return;
     }
     const view = this.view;
