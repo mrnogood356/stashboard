@@ -17,7 +17,7 @@ import { ReleasePickerComponent } from './release-picker.component';
           [source]="target.source"
           [provider]="target.provider ?? null"
           (closed)="search.close()"
-          (grabbed)="search.done()"
+          (grabbedFor)="search.done($event)"
         />
       }
     }

@@ -22,8 +22,11 @@ export class ReleaseSearchService {
   /** Whether Prowlarr is set up, so lists can offer Find downloads; null until known. */
   readonly prowlarrReady = signal<boolean | null>(null);
   private prowlarrAsked = false;
-  /** Run once a release is sent from the picker that's open now. */
-  private onSent: (() => void) | null = null;
+  /**
+   * What each opener asked to run once a release is sent for its scene,
+   * by scene: a send finishing after another picker opened runs its own.
+   */
+  private readonly onSent = new Map<string, () => void>();
   /** A release was sent to download: lists showing that scene can refresh. */
   readonly grabbed = new Subject<string>();
 
@@ -45,23 +48,32 @@ export class ReleaseSearchService {
    */
   open(target: ReleaseSearchTarget, onSent?: () => void): void {
     this.target.set(target);
-    this.onSent = onSent ?? null;
+    if (onSent) {
+      this.onSent.set(target.stashId, onSent);
+    } else {
+      this.onSent.delete(target.stashId);
+    }
   }
 
   close(): void {
+    const target = this.target();
     this.target.set(null);
-    this.onSent = null;
+    if (target) {
+      this.onSent.delete(target.stashId);
+    }
   }
 
-  /** Called by the picker once a release was sent to download. */
-  done(): void {
-    const target = this.target();
-    const onSent = this.onSent;
-    this.target.set(null);
-    this.onSent = null;
-    if (target) {
-      onSent?.();
-      this.grabbed.next(target.stashId);
+  /**
+   * Called by the picker once a release was sent for `stashId` (the scene it
+   * was sent for, which another picker opened since may not show).
+   */
+  done(stashId: string): void {
+    if (this.target()?.stashId === stashId) {
+      this.target.set(null);
     }
+    const onSent = this.onSent.get(stashId);
+    this.onSent.delete(stashId);
+    onSent?.();
+    this.grabbed.next(stashId);
   }
 }

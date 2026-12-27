@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReleasesApiService } from '../../core/api/releases.service';
 import { SmallerCopiesApiService } from '../../core/api/smaller-copies.service';
@@ -218,6 +218,46 @@ describe('ReleasePickerComponent', () => {
       expect.objectContaining({ guid: 'a', indexerId: 1 }),
     );
     expect(grabbed).toHaveBeenCalled();
+  });
+
+  it('names the scene a release was sent for, even after the picker moved to another', async () => {
+    const sent = new Subject<{ accepted: boolean }>();
+    await TestBed.configureTestingModule({
+      imports: [ReleasePickerComponent],
+      providers: [
+        {
+          provide: ReleasesApiService,
+          useValue: {
+            ownedCopies: vi.fn().mockReturnValue(of({ copies: [] })),
+            prowlarrStatus: noProwlarr,
+            search: vi.fn().mockReturnValue(of({ movieId: 1, releases: [release('a')] })),
+            grab: vi.fn().mockReturnValue(sent),
+          },
+        },
+        { provide: AppNotificationsService, useValue: { success: vi.fn(), error: vi.fn() } },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(ReleasePickerComponent);
+    const grabbedFor = vi.fn();
+    const closed = vi.fn();
+    fixture.componentInstance.grabbedFor.subscribe(grabbedFor);
+    fixture.componentInstance.closed.subscribe(closed);
+    fixture.componentRef.setInput('stashId', 'scene-b');
+    fixture.componentRef.setInput('open', true);
+    fixture.detectChanges();
+    const root = document.body;
+    (root.querySelector('.release') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    (root.querySelector('.foot button') as HTMLButtonElement).click();
+
+    // Another scene's picker opens while that send is still going.
+    fixture.componentRef.setInput('stashId', 'scene-a');
+    fixture.detectChanges();
+    sent.next({ accepted: true });
+    sent.complete();
+
+    expect(grabbedFor).toHaveBeenCalledWith('scene-b');
+    expect(closed).not.toHaveBeenCalled();
   });
 
   it('says why a search came back empty when Whisparr knows', async () => {
