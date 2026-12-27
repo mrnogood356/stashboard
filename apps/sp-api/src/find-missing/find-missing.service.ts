@@ -795,7 +795,12 @@ export class FindMissingService {
       if (blocked) {
         return blocked;
       }
-      await this.requeueFailedDownloads();
+      // Not worth missing this turn's search over: it's tried again next tick.
+      await this.requeueFailedDownloads().catch((error: unknown) =>
+        this.logger.warn(
+          `Find missing: couldn't check for failed downloads: ${messageOf(error)}`,
+        ),
+      );
       if (
         !force &&
         !inActiveHours(

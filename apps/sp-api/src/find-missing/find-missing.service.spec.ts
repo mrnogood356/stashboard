@@ -698,6 +698,13 @@ describe('FindMissingService', () => {
       expect(prisma.findMissingAttempt.updateMany).toHaveBeenCalledTimes(1);
     });
 
+    it('still searches when checking for failed downloads fails', async () => {
+      const { service, handoff, downloads } = setup();
+      handoff.failedInClient.mockRejectedValue(new Error('database busy'));
+      await service.tick(true);
+      expect(downloads.searchReleases).toHaveBeenCalledWith('s1', 'STASHDB');
+    });
+
     it('leaves a Skip made while it puts the scene back', async () => {
       const { service, handoff, prisma, attempts } = setup({
         attempts: [
