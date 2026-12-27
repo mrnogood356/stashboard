@@ -210,6 +210,11 @@ interface PlannedScene {
   busy: boolean;
   /** When it may be searched again; 0 when never searched. */
   retryAt: number;
+  /**
+   * A download it sent for it failed in the download client and it hasn't
+   * been searched since: searched before the others due.
+   */
+  retryFirst: boolean;
 }
 
 /**
@@ -228,11 +233,6 @@ export class FindMissingService {
   /** The scene being searched for right now. */
   private current: FindMissingPictureDto | null = null;
   private lastSearchAt: number | null = null;
-  /**
-   * Scenes whose download failed in the download client: searched before
-   * the others due, so another release is on its way soon.
-   */
-  private readonly retryFirst = new Set<string>();
   /**
    * Scenes being searched, grabbed or skipped right now. One at a time per
    * scene: a Skip can't land in the middle of a search (and be overwritten,
@@ -366,7 +366,7 @@ export class FindMissingService {
           state,
           // By when each is searched next (due: the search's own order);
           // ones on their way in the order they were asked for.
-          order: state === 'on-the-way' ? order : scene.retryAt,
+          order: state === 'on-the-way' ? order : dueRank(scene),
           scene,
           last,
         };
@@ -881,7 +881,6 @@ export class FindMissingService {
     },
     { exclude, report = {} }: SearchOptions = {},
   ): Promise<boolean> {
-    this.retryFirst.delete(scene.sceneId);
     const excluded = exclude ? releaseKeyOf(exclude) : null;
     const before = await this.prisma.findMissingAttempt.findUnique({
       where: { sceneId: scene.sceneId },
@@ -1033,20 +1032,13 @@ export class FindMissingService {
       misses: 0,
       retryAfter: new Date(this.now() + LONG_WAIT),
     });
-    try {
-      await record;
-    } catch (error) {
-      // Still counted towards the cap: the download itself says Find
-      // missing asked for it, whatever becomes of the scene meanwhile.
-      throw new GrabbedButNotNoted(
-        `Grabbed “${release.title}” for ${title}, but couldn't note it: ${messageOf(error)}`,
-        sent.handoffId ?? null,
-      );
-    }
-    this.logger.log(`Find missing: grabbed “${release.title}” for ${title}.`);
+    const noted = await record.then(
+      () => null,
+      (error: unknown) => error,
+    );
     if (sent.handoffId) {
-      // Another release is on its way: it takes a failed one's place on
-      // Processing. Not worth failing the grab over.
+      // Another release is on its way (noted or not): it takes a failed
+      // one's place on Processing. Not worth failing the grab over.
       await this.handoff
         .clearFailedInClientFor(sceneId, sent.handoffId)
         .catch((error: unknown) =>
@@ -1055,6 +1047,15 @@ export class FindMissingService {
           ),
         );
     }
+    if (noted !== null) {
+      // Still counted towards the cap: the download itself says Find
+      // missing asked for it, whatever becomes of the scene meanwhile.
+      throw new GrabbedButNotNoted(
+        `Grabbed “${release.title}” for ${title}, but couldn't note it: ${messageOf(noted)}`,
+        sent.handoffId ?? null,
+      );
+    }
+    this.logger.log(`Find missing: grabbed “${release.title}” for ${title}.`);
     return sent.handoffId ?? null;
   }
 
@@ -1155,39 +1156,74 @@ export class FindMissingService {
     if (failed.length === 0) {
       return;
     }
-    const byId = new Map(failed.map((row) => [row.id, row]));
-    const waiting = await this.prisma.findMissingAttempt.findMany({
-      where: { handoffId: { in: [...byId.keys()] }, outcome: 'grabbed' },
-      select: { sceneId: true, handoffId: true },
-    });
-    for (const attempt of waiting) {
-      const row = byId.get(attempt.handoffId ?? '');
-      if (!row) {
+    const sceneIds = [
+      ...new Set(
+        failed
+          .map((row) => row.sceneId)
+          .filter((id): id is string => id !== null),
+      ),
+    ];
+    const [attempts, wantedIds] = await Promise.all([
+      this.prisma.findMissingAttempt.findMany({
+        where: { sceneId: { in: sceneIds } },
+        select: {
+          sceneId: true,
+          handoffId: true,
+          outcome: true,
+          searchedAt: true,
+        },
+      }),
+      this.wantedIds(),
+    ]);
+    const wanted = new Set(wantedIds);
+    const attemptOf = new Map(attempts.map((row) => [row.sceneId, row]));
+    for (const row of failed) {
+      const attempt = row.sceneId ? attemptOf.get(row.sceneId) : undefined;
+      if (!attempt) {
+        continue;
+      }
+      // The grab noted for it; or, when noting it failed, nothing noted for
+      // the scene since it was sent (a Grab or Skip since is left be).
+      const where =
+        attempt.handoffId === row.id && attempt.outcome === 'grabbed'
+          ? { handoffId: row.id, outcome: 'grabbed' }
+          : attempt.handoffId !== row.id &&
+              attempt.outcome !== 'skipped' &&
+              attempt.searchedAt.getTime() <= row.createdAt.getTime()
+            ? { searchedAt: { lte: row.createdAt } }
+            : null;
+      if (!where) {
         continue;
       }
       const why = row.error?.replace(/^.*?couldn’t download it:\s*/, '').trim();
-      // Only while still the grab noted: a Grab or Skip since is left be.
+      const failure = `The download failed${why ? ` (${why.replace(/\.$/, '')})` : ''}`;
+      const stillWanted = wanted.has(attempt.sceneId);
       const { count } = await this.prisma.findMissingAttempt.updateMany({
-        where: {
-          sceneId: { in: [attempt.sceneId] },
-          handoffId: attempt.handoffId,
-          outcome: 'grabbed',
-        },
+        where: { sceneId: { in: [attempt.sceneId] }, ...where },
         data: {
           outcome: 'none-found',
-          detail:
-            `The download failed${why ? ` (${why.replace(/\.$/, '')})` : ''}; looking for another release.`.slice(
-              0,
-              300,
-            ),
+          // Points at the failed download until the next search: that's
+          // what puts the scene first (and keeps it among its downloads).
+          handoffId: row.id,
+          detail: (stillWanted
+            ? `${failure}; looking for another release.`
+            : `${failure}. It’s no longer wanted, so no other release is looked for.`
+          ).slice(0, 300),
           misses: 0,
           retryAfter: new Date(this.now()),
         },
       });
       if (count > 0) {
-        this.retryFirst.add(attempt.sceneId);
+        // Read again for the next row of the same scene.
+        attemptOf.set(attempt.sceneId, {
+          ...attempt,
+          handoffId: row.id,
+          outcome: 'none-found',
+        });
         this.logger.log(
-          `Find missing: a download for scene ${attempt.sceneId} failed; it's searched again first.`,
+          stillWanted
+            ? `Find missing: a download for scene ${attempt.sceneId} failed; it's searched again first.`
+            : `Find missing: a download for scene ${attempt.sceneId} failed; it's no longer wanted.`,
         );
       }
     }
@@ -1236,10 +1272,7 @@ export class FindMissingService {
     const due = (await this.plan()).filter(
       (scene) => isDue(scene, now) && !this.busy.has(scene.sceneId),
     );
-    // A failed download's scene first: it was waiting for that download.
-    const first = (scene: PlannedScene) =>
-      this.retryFirst.has(scene.sceneId) ? 0 : 1;
-    due.sort((a, b) => first(a) - first(b) || a.retryAt - b.retryAt);
+    due.sort((a, b) => dueRank(a) - dueRank(b));
     return due[0] ?? null;
   }
 
@@ -1273,7 +1306,12 @@ export class FindMissingService {
     const [attempts, sent] = await Promise.all([
       this.prisma.findMissingAttempt.findMany({
         where: { sceneId: { in: ids } },
-        select: { sceneId: true, retryAfter: true },
+        select: {
+          sceneId: true,
+          retryAfter: true,
+          outcome: true,
+          handoffId: true,
+        },
       }),
       this.prisma.downloadHandoff.findMany({
         where: { sceneId: { in: ids }, status: { in: OPEN_HANDOFF_STATUSES } },
@@ -1284,6 +1322,13 @@ export class FindMissingService {
     const retryAt = new Map(
       attempts.map((row) => [row.sceneId, row.retryAfter.getTime()]),
     );
+    // Put back to search by a failed download (which it still points at),
+    // and not searched since: every search writes its own outcome over it.
+    const retryFirst = new Set(
+      attempts
+        .filter((row) => row.outcome === 'none-found' && row.handoffId)
+        .map((row) => row.sceneId),
+    );
     return [
       ...scenes.map((scene) => ({
         sceneId: scene.stashId,
@@ -1293,6 +1338,7 @@ export class FindMissingService {
         releaseDate: scene.releaseDate ?? null,
         busy: busy.has(scene.stashId),
         retryAt: retryAt.get(scene.stashId) ?? 0,
+        retryFirst: retryFirst.has(scene.stashId),
       })),
       ...others.map((want) => ({
         sceneId: want.sceneId,
@@ -1303,6 +1349,7 @@ export class FindMissingService {
         releaseDate: want.releaseDate,
         busy: busy.has(want.sceneId),
         retryAt: retryAt.get(want.sceneId) ?? 0,
+        retryFirst: retryFirst.has(want.sceneId),
       })),
     ];
   }
@@ -1645,6 +1692,18 @@ function noMatchDetail(
 function isDue(scene: PlannedScene, now: number): boolean {
   return !scene.busy && scene.retryAt <= now;
 }
+
+/**
+ * The order due scenes are searched in, and listed in: a failed download's
+ * scene first (it was waiting for that download), then never searched, then
+ * the longest due.
+ */
+function dueRank(scene: PlannedScene): number {
+  return scene.retryFirst ? scene.retryAt - RETRY_FIRST_LEAD : scene.retryAt;
+}
+
+/** Ahead of any time a scene can be due at. */
+const RETRY_FIRST_LEAD = 1e15;
 
 function pictureOf(scene: PlannedScene): FindMissingPictureDto {
   return {

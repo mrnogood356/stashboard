@@ -102,12 +102,24 @@ function setup(
           where,
           data,
         }: {
-          where: { sceneId: { in: string[] }; outcome?: string };
+          where: {
+            sceneId: { in: string[] };
+            outcome?: string;
+            handoffId?: string;
+            searchedAt?: { lte: Date };
+          };
           data: Record<string, unknown>;
         }) => {
           for (const id of where.sceneId.in) {
             const row = attempts.get(id);
-            if (row && (!where.outcome || row.outcome === where.outcome)) {
+            if (
+              row &&
+              (!where.outcome || row.outcome === where.outcome) &&
+              (!where.handoffId || row.handoffId === where.handoffId) &&
+              (!where.searchedAt ||
+                (row.searchedAt as Date).getTime() <=
+                  where.searchedAt.lte.getTime())
+            ) {
               attempts.set(id, { ...row, ...data });
             }
           }
@@ -520,6 +532,7 @@ describe('FindMissingService', () => {
         {
           id: 'h2',
           sceneId: 's2',
+          createdAt: new Date(NOW - 2 * DAY),
           error:
             'SABnzbd couldn’t download it: Repair failed, not enough repair blocks (2627 short).',
         },
@@ -543,6 +556,7 @@ describe('FindMissingService', () => {
         {
           id: 'h2',
           sceneId: 's2',
+          createdAt: new Date(NOW - 2 * DAY),
           error: 'NZBGet couldn’t download it: Health 12%.',
         },
       ]);
@@ -568,6 +582,7 @@ describe('FindMissingService', () => {
         {
           id: 'h2',
           sceneId: 's2',
+          createdAt: new Date(NOW - 2 * DAY),
           error: 'SABnzbd couldn’t download it: Aborted.',
         },
       ]);
@@ -585,6 +600,7 @@ describe('FindMissingService', () => {
         {
           id: 'h2',
           sceneId: 's2',
+          createdAt: new Date(NOW - 2 * DAY),
           error: 'SABnzbd couldn’t download it: Aborted.',
         },
       ]);
@@ -593,6 +609,86 @@ describe('FindMissingService', () => {
         's2',
         expect.any(String),
       );
+    });
+
+    it('keeps its scene first after a restart, until it’s searched', async () => {
+      // Put back to search before the restart: only the database knows.
+      const { service, downloads } = setup({
+        attempts: [
+          {
+            ...grabbed,
+            outcome: 'none-found',
+            retryAfter: new Date(NOW - 1000),
+          },
+        ],
+      });
+      const status = await service.status();
+      expect(status.queue[0]).toMatchObject({ sceneId: 's2', state: 'due' });
+      await service.tick(true);
+      expect(downloads.searchReleases).toHaveBeenCalledWith('s2', 'STASHDB');
+      // Searched: s1 (never searched) is next.
+      await service.tick(true);
+      expect(downloads.searchReleases).toHaveBeenLastCalledWith(
+        's1',
+        'STASHDB',
+      );
+    });
+
+    it('says so when its scene is no longer wanted', async () => {
+      const { service, handoff, attempts } = setup({
+        attempts: [{ ...grabbed, sceneId: 's3', handoffId: 'h3' }],
+      });
+      handoff.failedInClient.mockResolvedValue([
+        {
+          id: 'h3',
+          sceneId: 's3',
+          createdAt: new Date(NOW - 2 * DAY),
+          error: 'SABnzbd couldn’t download it: Aborted.',
+        },
+      ]);
+      await service.tick(true);
+      expect(attempts.get('s3')).toMatchObject({
+        outcome: 'none-found',
+        detail:
+          'The download failed (Aborted). It’s no longer wanted, so no other release is looked for.',
+      });
+    });
+
+    it('takes the failed one off, and follows the new one, when noting the grab fails', async () => {
+      const { service, handoff, prisma, attempts } = setup({
+        settings: { autoGrab: true },
+        attempts: [
+          {
+            ...grabbed,
+            outcome: 'none-found',
+            retryAfter: new Date(NOW - 1000),
+          },
+        ],
+      });
+      prisma.findMissingAttempt.upsert.mockRejectedValueOnce(
+        new Error('database busy'),
+      );
+      await service.tick(true);
+      expect(handoff.clearFailedInClientFor).toHaveBeenCalledWith('s2', 'h1');
+      // Still the old one noted. When the new one (h1) fails too, the
+      // scene is put back to search for it.
+      expect(attempts.get('s2')).toMatchObject({ handoffId: 'h2' });
+      handoff.failedInClient.mockResolvedValue([
+        {
+          id: 'h1',
+          sceneId: 's2',
+          createdAt: new Date(NOW - 1000),
+          error: 'SABnzbd couldn’t download it: Aborted.',
+        },
+      ]);
+      await (
+        service as unknown as { requeueFailedDownloads: () => Promise<void> }
+      ).requeueFailedDownloads();
+      expect(attempts.get('s2')).toMatchObject({
+        outcome: 'none-found',
+        handoffId: 'h1',
+        detail: 'The download failed (Aborted); looking for another release.',
+      });
     });
   });
 

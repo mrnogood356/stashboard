@@ -1050,10 +1050,13 @@ export class DownloadHandoffService {
    * (not after), still on the list: Find missing looks for another release
    * for each.
    */
-  async failedInClient(
-    requestedBy: string,
-  ): Promise<
-    Array<{ id: string; sceneId: string | null; error: string | null }>
+  async failedInClient(requestedBy: string): Promise<
+    Array<{
+      id: string;
+      sceneId: string | null;
+      error: string | null;
+      createdAt: Date;
+    }>
   > {
     return this.prisma.downloadHandoff.findMany({
       where: {
@@ -1065,7 +1068,7 @@ export class DownloadHandoffService {
           { error: { startsWith: NZBGET_DOWNLOAD_FAILED } },
         ],
       },
-      select: { id: true, sceneId: true, error: true },
+      select: { id: true, sceneId: true, error: true, createdAt: true },
     });
   }
 

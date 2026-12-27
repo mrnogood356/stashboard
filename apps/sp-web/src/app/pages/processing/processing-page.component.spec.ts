@@ -643,6 +643,32 @@ describe('ProcessingPageComponent', () => {
     expect(api.clearHandoff).toHaveBeenCalledWith('h2');
   });
 
+  it('doesn’t open Find downloads once you’ve left the page', async () => {
+    const failed = processing({
+      recentHandoffs: [
+        handoff({
+          id: 'h2',
+          sceneId: 'scene-9',
+          releaseTitle: 'Other.Release',
+          status: 'failed',
+          stage: 'failed',
+          detail: 'SABnzbd couldn’t download it: Repair failed.',
+          progress: null,
+          canRetry: true,
+          canIgnore: false,
+        }),
+      ],
+    });
+    const { root, api, fixture, releaseSearch } = await render(failed);
+    const answer = new Subject<Processing>();
+    api.retryHandoff.mockReturnValue(answer);
+    (root.querySelector('[data-testid="recent-handoff"] button') as HTMLButtonElement).click();
+    fixture.destroy();
+    answer.next({ ...failed, pickRelease: { sceneId: 'scene-9', provider: null } });
+    answer.complete();
+    expect(releaseSearch.open).not.toHaveBeenCalled();
+  });
+
   it('names NZBGet when it is the download client', async () => {
     const { root } = await render(
       processing({

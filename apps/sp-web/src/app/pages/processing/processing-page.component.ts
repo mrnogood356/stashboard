@@ -172,7 +172,8 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
       // Gone from the download client: what searching again did instead,
       // or Find downloads for a scene Find missing won't search.
       success: (data) => {
-        if (data.pickRelease) {
+        // Not once you've left the page: nothing here would clear the row.
+        if (data.pickRelease && !this.destroyed) {
           this.pickingFor = { handoffId: entry.id, sceneId: data.pickRelease.sceneId };
           this.releaseSearch.open({
             stashId: data.pickRelease.sceneId,
