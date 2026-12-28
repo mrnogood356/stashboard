@@ -189,7 +189,12 @@ export class DownloadProcessingService {
           },
         }),
       )
-      .catch(() => 0);
+      .catch((error: unknown) => {
+        this.logger.debug(
+          `Couldn’t count downloads the client couldn’t download: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        return 0;
+      });
     const since = now - PROBLEM_WINDOW_MS;
     const recentFailures =
       recentHandoffs.filter(

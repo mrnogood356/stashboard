@@ -354,6 +354,10 @@ describe('DownloadProcessingService', () => {
         status: 'failed',
         clearedAt: null,
         sceneId: { not: null },
+        OR: [
+          { error: { startsWith: 'SABnzbd couldn’t download it:' } },
+          { error: { startsWith: 'NZBGet couldn’t download it:' } },
+        ],
       }),
     });
   });

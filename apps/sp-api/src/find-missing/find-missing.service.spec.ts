@@ -817,6 +817,34 @@ describe('FindMissingService', () => {
       expect(attempts.get('s1')).toBeUndefined();
     });
 
+    it('takes the mark back when a release was sent by hand meanwhile', async () => {
+      const { service, handoff, prisma, attempts } = setup({
+        attempts: [{ ...grabbed, outcome: 'none-found', handoffId: null }],
+      });
+      handoff.failedInClient.mockResolvedValue([
+        {
+          id: 'h9',
+          sceneId: 's2',
+          createdAt: new Date(NOW - DAY),
+          error: 'SABnzbd couldn’t download it: Aborted.',
+        },
+      ]);
+      // Nothing on its way when read; sent by hand just after.
+      prisma.downloadHandoff.count
+        .mockResolvedValueOnce(0)
+        .mockResolvedValue(1);
+
+      const status = await service.searchFailedAgain();
+
+      expect(status.notice).toBe(
+        'No failed download’s scene is waiting to be searched again.',
+      );
+      expect(attempts.get('s2')).toMatchObject({
+        handoffId: null,
+        detail: 'Another release for it is on its way.',
+      });
+    });
+
     it('doesn’t list a download grabbed by hand among its own grabs', async () => {
       const { service, handoff, prisma } = setup({
         attempts: [{ ...grabbed, outcome: 'none-found', handoffId: null }],

@@ -723,6 +723,29 @@ export class FindMissingService {
       },
       update: data,
     });
+    // A release sent by hand (which doesn't take the hold) between the
+    // read and the write: it isn't waiting any more. Taken back only while
+    // the mark is still this one.
+    const sentSince = await this.prisma.downloadHandoff.count({
+      where: {
+        sceneId: scene.sceneId,
+        status: { in: OPEN_HANDOFF_STATUSES },
+      },
+    });
+    if (sentSince > 0) {
+      await this.prisma.findMissingAttempt.updateMany({
+        where: {
+          sceneId: { in: [scene.sceneId] },
+          handoffId: row.id,
+          outcome: 'none-found',
+        },
+        data: {
+          handoffId: null,
+          detail: 'Another release for it is on its way.',
+        },
+      });
+      return false;
+    }
     return true;
   }
 
