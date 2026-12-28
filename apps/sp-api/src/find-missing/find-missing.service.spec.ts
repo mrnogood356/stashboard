@@ -561,8 +561,9 @@ describe('FindMissingService', () => {
           error: 'NZBGet couldn’t download it: Health 12%.',
         },
       ]);
-      // Waiting for the next slot: noted, not searched yet.
-      (service as unknown as { lastSearchAt: number }).lastSearchAt = NOW;
+      // Waiting while its other downloads are on their way: noted, not
+      // searched yet.
+      prisma.downloadHandoff.count.mockResolvedValue(99);
       await service.tick(false);
       expect(prisma.findMissingAttempt.updateMany).toHaveBeenCalled();
       expect(attempts.get('s2')).toMatchObject({
@@ -696,6 +697,28 @@ describe('FindMissingService', () => {
       });
       // Written once, not again on every pass.
       expect(prisma.findMissingAttempt.updateMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('searches for another release right away, not at the next slot', async () => {
+      const { service, handoff, downloads } = setup({ attempts: [grabbed] });
+      // A search just ran: a new one would wait for the next slot.
+      (service as unknown as { lastSearchAt: number }).lastSearchAt = NOW;
+      handoff.failedInClient.mockResolvedValue([
+        {
+          id: 'h2',
+          sceneId: 's2',
+          createdAt: new Date(NOW - 2 * DAY),
+          error: 'SABnzbd couldn’t download it: Aborted.',
+        },
+      ]);
+      await expect(service.tick(false)).resolves.toBeNull();
+      expect(downloads.searchReleases).toHaveBeenCalledWith('s2', 'STASHDB');
+      // Only that one: a scene not waiting for a failed download still waits.
+      downloads.searchReleases.mockClear();
+      await expect(service.tick(false)).resolves.toBe(
+        'Waiting for the next search slot.',
+      );
+      expect(downloads.searchReleases).not.toHaveBeenCalled();
     });
 
     it('still searches when checking for failed downloads fails', async () => {

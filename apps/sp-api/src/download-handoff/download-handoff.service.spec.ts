@@ -3020,6 +3020,28 @@ describe('DownloadHandoffService', () => {
       expect(service.watch).not.toHaveBeenCalled();
     });
 
+    it('says to find another release when SABnzbd couldn’t download it, though its history still lists it', async () => {
+      rows.push(
+        handoff({
+          id: 'h1',
+          status: 'failed',
+          error:
+            'SABnzbd couldn’t download it: Aborted, unwanted extension detected.',
+        }),
+      );
+      // SABnzbd keeps failed jobs: watching again would only fail again.
+      sabnzbd.jobs.mockResolvedValue({
+        queue: [],
+        history: [historyEntry({ status: 'Failed' })],
+      });
+
+      await expect(service.retry('h1')).rejects.toThrow(
+        'SABnzbd couldn’t download this release (Aborted, unwanted extension detected), so trying it again would fail the same way.',
+      );
+      expect(row().status).toBe('failed');
+      expect(service.watch).not.toHaveBeenCalled();
+    });
+
     it('asks SABnzbd for the download by its id, not just the latest page', async () => {
       rows.push(handoff({ id: 'h1', status: 'failed', error: 'Aborted' }));
       // Too far back for the latest page, but SABnzbd still has it.
