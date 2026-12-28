@@ -883,6 +883,39 @@ describe('FindMissingService', () => {
       });
     });
 
+    it('doesn’t put a scene first for a failure a later download superseded', async () => {
+      const { service, handoff, prisma, attempts } = setup({
+        attempts: [{ ...grabbed, outcome: 'none-found', handoffId: null }],
+      });
+      handoff.failedInClient.mockResolvedValue([
+        {
+          id: 'h2',
+          sceneId: 's2',
+          createdAt: new Date(NOW - DAY),
+          error: 'SABnzbd couldn’t download it: Aborted.',
+        },
+      ]);
+      // h3 came later and finished (it failed after downloading, say).
+      prisma.downloadHandoff.findMany.mockImplementation(
+        (args?: { select?: Record<string, boolean> }) =>
+          Promise.resolve(
+            args?.select?.id
+              ? [
+                  { sceneId: 's2', id: 'h3', createdAt: new Date(NOW - 500) },
+                  { sceneId: 's2', id: 'h2', createdAt: new Date(NOW - DAY) },
+                ]
+              : [],
+          ),
+      );
+
+      const status = await service.searchFailedAgain();
+
+      expect(status.notice).toBe(
+        'No failed download’s scene is waiting to be searched again.',
+      );
+      expect(attempts.get('s2')).toMatchObject({ handoffId: null });
+    });
+
     it('doesn’t list a download grabbed by hand among its own grabs', async () => {
       const { service, handoff, prisma } = setup({
         attempts: [{ ...grabbed, outcome: 'none-found', handoffId: null }],

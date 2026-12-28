@@ -695,6 +695,14 @@ export class FindMissingService {
     if (open > 0 || attempt?.outcome === 'found') {
       return false;
     }
+    // Another download for it went out after this one failed (and finished
+    // some other way): this failure isn't what the scene is waiting on.
+    const superseded = await this.supersededMarks([
+      { sceneId: scene.sceneId, handoffId: row.id },
+    ]);
+    if (superseded.size > 0) {
+      return false;
+    }
     const why = row.error
       ?.replace(/^.*?couldn’t download it:\s*/, '')
       .trim()
