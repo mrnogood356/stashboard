@@ -158,4 +158,15 @@ describe('PageTabsComponent', () => {
     fixture.detectChanges();
     expect(input.value).toBe('beach');
   });
+
+  it('keeps words still being typed when only another filter changes', async () => {
+    const { input, type, fixture } = await renderFixture();
+    const router = TestBed.inject(Router);
+    await router.navigateByUrl('/?q=golden');
+    fixture.detectChanges();
+    type('golden villa');
+    await router.navigateByUrl('/?q=golden&lib=1');
+    fixture.detectChanges();
+    expect(input.value).toBe('golden villa');
+  });
 });

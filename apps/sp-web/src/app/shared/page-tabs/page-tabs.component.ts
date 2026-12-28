@@ -136,6 +136,8 @@ export class PageTabsComponent implements OnInit {
    * links carry these, so switching tabs mid-typing keeps them.
    */
   protected readonly draft = signal('');
+  /** The words in the address last time it changed; null before the first. */
+  private urlWords: string | null = null;
 
   ngOnInit(): void {
     if (this.allTabs().some((tab) => tab.needsCatalog)) {
@@ -143,6 +145,11 @@ export class PageTabsComponent implements OnInit {
     }
     this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
       const words = params.get('q') ?? '';
+      // Only another filter changed: what's being typed is left be.
+      if (words === this.urlWords) {
+        return;
+      }
+      this.urlWords = words;
       this.draft.set(words);
       // The box already says it (maybe with a space typed after): left as
       // typed, or the space would vanish once the search runs.
