@@ -1086,6 +1086,8 @@ export class DownloadHandoffService {
         ],
       },
       select: { id: true, sceneId: true, error: true, createdAt: true },
+      // Newest first, ties by id: the order Find missing reads them in.
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
   }
 

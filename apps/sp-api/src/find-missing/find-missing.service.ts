@@ -623,9 +623,7 @@ export class FindMissingService {
       this.plan(),
     ]);
     const wanted = new Map(plan.map((scene) => [scene.sceneId, scene]));
-    const newest = [...failed].sort(
-      (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
-    );
+    const newest = [...failed].sort(newestDownloadFirst);
     const seen = new Set<string>();
     let queued = 0;
     let notWanted = 0;
@@ -1348,9 +1346,7 @@ export class FindMissingService {
     const attemptOf = new Map(attempts.map((row) => [row.sceneId, row]));
     // Only each scene's newest failed download: two left on the list (when
     // clearing the older one failed too) would each take the scene in turn.
-    const newest = [...failed].sort(
-      (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
-    );
+    const newest = [...failed].sort(newestDownloadFirst);
     const seen = new Set<string>();
     for (const row of newest) {
       if (!row.sceneId || seen.has(row.sceneId)) {
@@ -1938,6 +1934,20 @@ function noMatchDetail(
     .filter((value): value is number => value !== null)
     .map((value) => `${value.toFixed(1)} GB`);
   return `${head}, ${sure.length} sure, but none within ${sizeRule(limits)}${sizes.length > 0 ? `: ${[...new Set(sizes)].join(', ')}` : ', and their size isn’t known'}).`;
+}
+
+/**
+ * Newest first, then by id: the same order the newest-download check reads
+ * them in, so two sent at the same moment are taken the same way by both.
+ */
+function newestDownloadFirst(
+  a: { id: string; createdAt: Date },
+  b: { id: string; createdAt: Date },
+): number {
+  return (
+    b.createdAt.getTime() - a.createdAt.getTime() ||
+    (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
+  );
 }
 
 /** Due a search: no download on its way for it, and its wait over. */
