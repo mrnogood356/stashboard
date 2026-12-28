@@ -144,6 +144,13 @@ export class FindMissingController {
     return this.findMissing.searchCatalog(provider);
   }
 
+  /** Searches every failed download's scene again: Processing's Search again for all. */
+  @Post('failed/search')
+  @HttpCode(200)
+  searchFailed(): Promise<FindMissingDto> {
+    return this.findMissing.searchFailedAgain();
+  }
+
   /** Grabs the match listed for a scene. */
   @Post('scenes/:sceneId/grab')
   @HttpCode(200)

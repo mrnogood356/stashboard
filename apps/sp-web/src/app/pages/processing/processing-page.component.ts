@@ -14,6 +14,7 @@ import {
   WhisparrImports,
 } from '../../core/api/download-handoff.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
+import { FindMissingApiService } from '../../core/api/find-missing.service';
 import { ReleaseSearchService } from '../../core/releases/release-search.service';
 import { clockTime, fileSize, matchNote, relativeTime, stageLabel } from './processing.format';
 import {
@@ -52,6 +53,9 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
   private readonly api = inject(DownloadHandoffApiService);
   private readonly notifications = inject(AppNotificationsService);
   private readonly releaseSearch = inject(ReleaseSearchService);
+  private readonly findMissing = inject(FindMissingApiService);
+  /** Search again for all is asking. */
+  protected readonly searchingFailed = signal(false);
   private readonly document = inject(DOCUMENT);
   /** Arriving from the Organizer's "Stuck in Whisparr's import": go to that list once it's there. */
   private scrollToWhisparr =
@@ -118,6 +122,22 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
     const watch = this.watch();
     return watch ? WATCH_LABELS[watch.state] : '';
   });
+  /**
+   * Downloads SABnzbd or NZBGet couldn't download, counted by the server
+   * (listed here or not): what Search again for all failed covers.
+   */
+  protected readonly clientFailed = computed(() => this.data()?.clientFailed ?? 0);
+  /**
+   * When the server couldn't count them: offered anyway while a failure the
+   * client couldn't download is listed here (the count left out).
+   */
+  protected readonly clientFailedUncounted = computed(
+    () =>
+      this.data()?.clientFailed === null &&
+      (this.data()?.recentHandoffs ?? []).some(
+        (entry) => entry.stage === 'failed' && /couldn’t download it:/.test(entry.detail ?? ''),
+      ),
+  );
   protected readonly failedDropIns = computed(
     () => this.data()?.dropIns.recent.filter((entry) => entry.status === 'failed') ?? [],
   );
@@ -144,6 +164,27 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
     this.run(this.api.checkDropIns(), {
       done: () => this.checking.set(false),
       failed: 'Couldn’t check the folder',
+    });
+  }
+
+  /** Every failed download's scene still wanted goes first in Find missing, for another release. */
+  protected searchAllFailed(): void {
+    if (this.searchingFailed()) {
+      return;
+    }
+    this.searchingFailed.set(true);
+    this.findMissing.searchFailed().subscribe({
+      next: (status) => {
+        this.searchingFailed.set(false);
+        this.notifications.success(status.notice ?? 'Searching them again.');
+      },
+      error: (error: { error?: { message?: string } }) => {
+        this.searchingFailed.set(false);
+        this.notifications.error(
+          'Couldn’t search them again',
+          error?.error?.message ?? 'Try again.',
+        );
+      },
     });
   }
 

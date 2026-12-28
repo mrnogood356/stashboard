@@ -612,6 +612,150 @@ export class FindMissingService {
   }
 
   /**
+   * Every download that failed in SABnzbd or NZBGet and is still listed,
+   * whoever grabbed it: its scene, when still wanted, is put first in turn
+   * and searched for another release (the failed ones left out), one a
+   * tick. Scenes no longer wanted, or with a download on its way, are left.
+   */
+  async searchFailedAgain(): Promise<FindMissingDto> {
+    const [failed, plan] = await Promise.all([
+      this.handoff.failedInClient(),
+      this.plan(),
+    ]);
+    const wanted = new Map(plan.map((scene) => [scene.sceneId, scene]));
+    const newest = [...failed].sort(newestDownloadFirst);
+    const seen = new Set<string>();
+    let queued = 0;
+    let notWanted = 0;
+    for (const row of newest) {
+      if (!row.sceneId || seen.has(row.sceneId)) {
+        continue;
+      }
+      seen.add(row.sceneId);
+      const scene = wanted.get(row.sceneId);
+      if (!scene) {
+        notWanted += 1;
+        continue;
+      }
+      // Another release is already on its way, or it's being searched,
+      // grabbed or skipped right now: left as it is.
+      if (scene.busy || this.busy.has(scene.sceneId)) {
+        continue;
+      }
+      // Held while it's written, as a search, Grab or Skip holds it.
+      this.busy.add(scene.sceneId);
+      try {
+        if (await this.queueFailedScene(scene, row)) {
+          queued += 1;
+        }
+      } finally {
+        this.busy.delete(scene.sceneId);
+      }
+    }
+    const settings = await this.getSettings();
+    const blocked = await this.blockedBy(settings);
+    const parts = [
+      queued > 0
+        ? `${queued} scene${queued === 1 ? '' : 's'} whose download failed ${queued === 1 ? 'is' : 'are'} searched again first, one a minute${blocked ? `, once Find missing can run (${blocked.replace(/\.$/, '')})` : ''}.`
+        : 'No failed download’s scene is waiting to be searched again.',
+      notWanted > 0
+        ? `${notWanted} ${notWanted === 1 ? 'isn’t' : 'aren’t'} on Wanted, so ${notWanted === 1 ? 'it was' : 'they were'} left; use Try again to pick a release.`
+        : '',
+    ];
+    if (queued > 0) {
+      this.logger.log(
+        `Find missing: ${queued} scenes whose download failed are searched again first.`,
+      );
+    }
+    return this.status(parts.filter(Boolean).join(' '));
+  }
+
+  /**
+   * Puts one failed download's scene first in turn, read again under its
+   * hold: left as it is when a download for it went out meanwhile, or a
+   * match is waiting for you. True when it was put first.
+   */
+  private async queueFailedScene(
+    scene: PlannedScene,
+    row: { id: string; error: string | null },
+  ): Promise<boolean> {
+    const [open, attempt] = await Promise.all([
+      this.prisma.downloadHandoff.count({
+        where: {
+          sceneId: scene.sceneId,
+          status: { in: OPEN_HANDOFF_STATUSES },
+        },
+      }),
+      this.prisma.findMissingAttempt.findUnique({
+        where: { sceneId: scene.sceneId },
+      }),
+    ]);
+    if (open > 0 || attempt?.outcome === 'found') {
+      return false;
+    }
+    // Another download for it went out after this one failed (and finished
+    // some other way): this failure isn't what the scene is waiting on.
+    const superseded = await this.supersededMarks([
+      { sceneId: scene.sceneId, handoffId: row.id },
+    ]);
+    if (superseded.size > 0) {
+      return false;
+    }
+    const why = row.error
+      ?.replace(/^.*?couldn’t download it:\s*/, '')
+      .trim()
+      .replace(/\.$/, '');
+    const data = {
+      outcome: 'none-found',
+      detail:
+        `The download failed${why ? ` (${why})` : ''}; looking for another release.`.slice(
+          0,
+          300,
+        ),
+      // Points at the failed download until the next search: that's what
+      // puts the scene first.
+      handoffId: row.id,
+      misses: 0,
+      retryAfter: new Date(this.now()),
+    };
+    await this.prisma.findMissingAttempt.upsert({
+      where: { sceneId: scene.sceneId },
+      create: {
+        sceneId: scene.sceneId,
+        title: scene.title,
+        ...(scene.provider ? { provider: scene.provider } : {}),
+        searchedAt: new Date(this.now()),
+        ...data,
+      },
+      update: data,
+    });
+    // A release sent by hand (which doesn't take the hold) between the
+    // read and the write: it isn't waiting any more. Taken back only while
+    // the mark is still this one.
+    const sentSince = await this.prisma.downloadHandoff.count({
+      where: {
+        sceneId: scene.sceneId,
+        status: { in: OPEN_HANDOFF_STATUSES },
+      },
+    });
+    if (sentSince > 0) {
+      await this.prisma.findMissingAttempt.updateMany({
+        where: {
+          sceneId: { in: [scene.sceneId] },
+          handoffId: row.id,
+          outcome: 'none-found',
+        },
+        data: {
+          handoffId: null,
+          detail: 'Another release for it is on its way.',
+        },
+      });
+      return false;
+    }
+    return true;
+  }
+
+  /**
    * Searches scenes in turn. Before each it checks again: it stops once Find
    * missing is turned off or enough downloads are on their way, and skips a
    * scene that's on its way already or no longer wanted.
@@ -791,6 +935,12 @@ export class FindMissingService {
     this.running = true;
     try {
       const settings = await this.getSettings();
+      // Even while it can't search: a stale mark would say a search is coming.
+      await this.clearSupersededMarks().catch((error: unknown) =>
+        this.logger.warn(
+          `Find missing: couldn't tidy failed-download marks: ${messageOf(error)}`,
+        ),
+      );
       const blocked = await this.blockedBy(settings);
       if (blocked) {
         return blocked;
@@ -1196,15 +1346,21 @@ export class FindMissingService {
     const attemptOf = new Map(attempts.map((row) => [row.sceneId, row]));
     // Only each scene's newest failed download: two left on the list (when
     // clearing the older one failed too) would each take the scene in turn.
-    const newest = [...failed].sort(
-      (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
-    );
+    const newest = [...failed].sort(newestDownloadFirst);
     const seen = new Set<string>();
+    const picked: Array<(typeof failed)[number] & { sceneId: string }> = [];
     for (const row of newest) {
-      if (!row.sceneId || seen.has(row.sceneId)) {
-        continue;
+      if (row.sceneId && !seen.has(row.sceneId)) {
+        seen.add(row.sceneId);
+        picked.push({ ...row, sceneId: row.sceneId });
       }
-      seen.add(row.sceneId);
+    }
+    // Scenes sent another download since the failed one (by hand, say, or
+    // by Search again for all failed): that one's mark isn't taken back.
+    const superseded = await this.supersededMarks(
+      picked.map((row) => ({ sceneId: row.sceneId, handoffId: row.id })),
+    );
+    for (const row of picked) {
       const attempt = attemptOf.get(row.sceneId);
       if (!attempt) {
         continue;
@@ -1215,6 +1371,7 @@ export class FindMissingService {
         attempt.handoffId === row.id && attempt.outcome === 'grabbed'
           ? { handoffId: row.id, outcome: 'grabbed' }
           : attempt.handoffId !== row.id &&
+              !superseded.has(row.sceneId) &&
               attempt.outcome !== 'skipped' &&
               attempt.searchedAt.getTime() <= row.createdAt.getTime()
             ? {
@@ -1256,6 +1413,67 @@ export class FindMissingService {
             : `Find missing: a download for scene ${attempt.sceneId} failed; it's no longer wanted.`,
         );
       }
+    }
+  }
+
+  /**
+   * Scenes marked to search first for a failed download where another
+   * download went out since (by hand, by Whisparr, or by a later search):
+   * the failed one is no longer the scene's newest.
+   */
+  private async supersededMarks(
+    marked: Array<{ sceneId: string; handoffId: string | null }>,
+  ): Promise<Set<string>> {
+    if (marked.length === 0) {
+      return new Set();
+    }
+    const rows = await this.prisma.downloadHandoff.findMany({
+      where: { sceneId: { in: marked.map((row) => row.sceneId) } },
+      select: { sceneId: true, id: true, createdAt: true },
+      // The same order every time, even for two sent at the same moment.
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+    const newest = new Map<string, string>();
+    for (const row of rows) {
+      if (row.sceneId && !newest.has(row.sceneId)) {
+        newest.set(row.sceneId, row.id);
+      }
+    }
+    return new Set(
+      marked
+        .filter((row) => {
+          const latest = newest.get(row.sceneId);
+          return latest !== undefined && latest !== row.handoffId;
+        })
+        .map((row) => row.sceneId),
+    );
+  }
+
+  /** Takes back marks another download superseded, so the page doesn't say a search is coming. */
+  private async clearSupersededMarks(): Promise<void> {
+    const marked = (
+      await this.prisma.findMissingAttempt.findMany({
+        where: { outcome: 'none-found', handoffId: { not: null } },
+        select: { sceneId: true, handoffId: true, outcome: true },
+      })
+    ).filter((row) => row.outcome === 'none-found' && row.handoffId);
+    const superseded = await this.supersededMarks(marked);
+    for (const row of marked) {
+      if (!superseded.has(row.sceneId)) {
+        continue;
+      }
+      // Only while still this mark: a search or Grab since is left be.
+      await this.prisma.findMissingAttempt.updateMany({
+        where: {
+          sceneId: { in: [row.sceneId] },
+          handoffId: row.handoffId,
+          outcome: 'none-found',
+        },
+        data: {
+          handoffId: null,
+          detail: 'Another release for it was sent.',
+        },
+      });
     }
   }
 
@@ -1354,9 +1572,14 @@ export class FindMissingService {
     );
     // Put back to search by a failed download (which it still points at),
     // and not searched since: every search writes its own outcome over it.
+    // Not once another download for it went out since (sent by hand, say).
+    const marked = attempts.filter(
+      (row) => row.outcome === 'none-found' && row.handoffId,
+    );
+    const superseded = await this.supersededMarks(marked);
     const retryFirst = new Set(
-      attempts
-        .filter((row) => row.outcome === 'none-found' && row.handoffId)
+      marked
+        .filter((row) => !superseded.has(row.sceneId))
         .map((row) => row.sceneId),
     );
     return [
@@ -1396,7 +1619,9 @@ export class FindMissingService {
     after: string | null;
   }> {
     const noted = await this.prisma.findMissingAttempt.findMany({
-      where: { handoffId: { not: null } },
+      // Its own grabs: a failed download put first in turn points at one
+      // it may not have sent (grabbed by hand, say).
+      where: { handoffId: { not: null }, outcome: 'grabbed' },
       select: { handoffId: true },
     });
     const ids = noted
@@ -1459,7 +1684,9 @@ export class FindMissingService {
     after: string | null,
   ): Promise<{ grabs: FindMissingGrabDto[]; next: string | null }> {
     const noted = await this.prisma.findMissingAttempt.findMany({
-      where: { handoffId: { not: null } },
+      // Its own grabs: a failed download put first in turn points at one
+      // it may not have sent (grabbed by hand, say).
+      where: { handoffId: { not: null }, outcome: 'grabbed' },
       select: { handoffId: true },
     });
     const mine = mineWhere(
@@ -1716,6 +1943,20 @@ function noMatchDetail(
     .filter((value): value is number => value !== null)
     .map((value) => `${value.toFixed(1)} GB`);
   return `${head}, ${sure.length} sure, but none within ${sizeRule(limits)}${sizes.length > 0 ? `: ${[...new Set(sizes)].join(', ')}` : ', and their size isn’t known'}).`;
+}
+
+/**
+ * Newest first, then by id: the same order the newest-download check reads
+ * them in, so two sent at the same moment are taken the same way by both.
+ */
+function newestDownloadFirst(
+  a: { id: string; createdAt: Date },
+  b: { id: string; createdAt: Date },
+): number {
+  return (
+    b.createdAt.getTime() - a.createdAt.getTime() ||
+    (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
+  );
 }
 
 /** Due a search: no download on its way for it, and its wait over. */

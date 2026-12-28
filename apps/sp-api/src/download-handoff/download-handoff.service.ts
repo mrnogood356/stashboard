@@ -1064,7 +1064,10 @@ export class DownloadHandoffService {
    * (not after), still on the list: Find missing looks for another release
    * for each.
    */
-  async failedInClient(requestedBy: string): Promise<
+  async failedInClient(
+    /** Only those asked for by it; every one when left out. */
+    requestedBy?: string,
+  ): Promise<
     Array<{
       id: string;
       sceneId: string | null;
@@ -1083,6 +1086,8 @@ export class DownloadHandoffService {
         ],
       },
       select: { id: true, sceneId: true, error: true, createdAt: true },
+      // Newest first, ties by id: the order Find missing reads them in.
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
   }
 

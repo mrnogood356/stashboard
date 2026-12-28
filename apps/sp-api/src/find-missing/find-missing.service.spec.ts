@@ -39,6 +39,17 @@ function settings(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** As the database would: newest first when the query asks for it. */
+function newestFirst<T extends { createdAt: Date }>(
+  orderBy: unknown,
+  rows: T[],
+): T[] {
+  const asked = Array.isArray(orderBy) ? orderBy[0] : orderBy;
+  return (asked as { createdAt?: string } | undefined)?.createdAt === 'desc'
+    ? [...rows].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+    : rows;
+}
+
 function setup(
   options: {
     settings?: Record<string, unknown>;
@@ -131,12 +142,17 @@ function setup(
         ({
           where,
           create,
+          update,
         }: {
           where: { sceneId: string };
           create: Record<string, unknown>;
+          update: Record<string, unknown>;
         }) => {
-          attempts.set(where.sceneId, create);
-          return Promise.resolve(create);
+          // As Prisma does: an existing row takes `update`, a new one `create`.
+          const existing = attempts.get(where.sceneId);
+          const row = existing ? { ...existing, ...update } : create;
+          attempts.set(where.sceneId, row);
+          return Promise.resolve(row);
         },
       ),
       update: jest.fn(
@@ -721,6 +737,263 @@ describe('FindMissingService', () => {
       expect(downloads.searchReleases).not.toHaveBeenCalled();
     });
 
+    it('puts every failed download’s wanted scene first, whoever grabbed it', async () => {
+      const { service, handoff, downloads, attempts } = setup({
+        attempts: [
+          {
+            ...grabbed,
+            outcome: 'none-found',
+            handoffId: null,
+            // Not due for a while.
+            retryAfter: new Date(NOW + DAY),
+          },
+        ],
+      });
+      handoff.failedInClient.mockResolvedValue([
+        {
+          // Grabbed by hand: Find missing didn't send it.
+          id: 'h9',
+          sceneId: 's2',
+          createdAt: new Date(NOW - DAY),
+          error:
+            'SABnzbd couldn’t download it: Aborted, unwanted extension detected.',
+        },
+        {
+          id: 'h10',
+          sceneId: 'gone',
+          createdAt: new Date(NOW - DAY),
+          error: 'SABnzbd couldn’t download it: Aborted.',
+        },
+      ]);
+
+      const status = await service.searchFailedAgain();
+
+      expect(handoff.failedInClient).toHaveBeenCalledWith();
+      expect(status.notice).toBe(
+        '1 scene whose download failed is searched again first, one a minute. 1 isn’t on Wanted, so it was left; use Try again to pick a release.',
+      );
+      expect(attempts.get('s2')).toMatchObject({
+        outcome: 'none-found',
+        handoffId: 'h9',
+        detail:
+          'The download failed (Aborted, unwanted extension detected); looking for another release.',
+      });
+      // First, and without waiting for the next slot.
+      (service as unknown as { lastSearchAt: number }).lastSearchAt = NOW;
+      handoff.failedInClient.mockResolvedValue([]);
+      await service.tick(false);
+      expect(downloads.searchReleases).toHaveBeenCalledWith('s2', 'STASHDB');
+    });
+
+    it('leaves a scene with a match waiting, or a download on its way', async () => {
+      const { service, handoff, prisma, attempts } = setup({
+        attempts: [
+          {
+            ...grabbed,
+            outcome: 'found',
+            handoffId: null,
+            releaseTitle: 'Pool.Day.2160p',
+          },
+        ],
+      });
+      handoff.failedInClient.mockResolvedValue([
+        {
+          id: 'h9',
+          sceneId: 's2',
+          createdAt: new Date(NOW - DAY),
+          error: 'SABnzbd couldn’t download it: Aborted.',
+        },
+        {
+          id: 'h11',
+          sceneId: 's1',
+          createdAt: new Date(NOW - DAY),
+          error: 'SABnzbd couldn’t download it: Aborted.',
+        },
+      ]);
+      // s1's replacement went out after the list was read.
+      prisma.downloadHandoff.count.mockImplementation(
+        (args?: { where?: { sceneId?: string } }) =>
+          Promise.resolve(args?.where?.sceneId === 's1' ? 1 : 0),
+      );
+
+      const status = await service.searchFailedAgain();
+
+      expect(status.notice).toBe(
+        'No failed download’s scene is waiting to be searched again.',
+      );
+      expect(attempts.get('s2')).toMatchObject({
+        outcome: 'found',
+        releaseTitle: 'Pool.Day.2160p',
+      });
+      expect(attempts.get('s1')).toBeUndefined();
+    });
+
+    it('takes the mark back when a release was sent by hand meanwhile', async () => {
+      const { service, handoff, prisma, attempts } = setup({
+        attempts: [{ ...grabbed, outcome: 'none-found', handoffId: null }],
+      });
+      handoff.failedInClient.mockResolvedValue([
+        {
+          id: 'h9',
+          sceneId: 's2',
+          createdAt: new Date(NOW - DAY),
+          error: 'SABnzbd couldn’t download it: Aborted.',
+        },
+      ]);
+      // Nothing on its way when read; sent by hand just after.
+      prisma.downloadHandoff.count
+        .mockResolvedValueOnce(0)
+        .mockResolvedValue(1);
+
+      const status = await service.searchFailedAgain();
+
+      expect(status.notice).toBe(
+        'No failed download’s scene is waiting to be searched again.',
+      );
+      expect(attempts.get('s2')).toMatchObject({
+        handoffId: null,
+        detail: 'Another release for it is on its way.',
+      });
+    });
+
+    it('lets go of the mark once another download for the scene was sent later', async () => {
+      const { service, prisma, downloads, attempts } = setup({
+        attempts: [
+          {
+            ...grabbed,
+            outcome: 'none-found',
+            handoffId: 'h2',
+            retryAfter: new Date(NOW - 1000),
+            detail:
+              'The download failed (Aborted); looking for another release.',
+          },
+        ],
+      });
+      // h3, sent by hand after h2 failed, is the scene's newest download.
+      prisma.downloadHandoff.findMany.mockImplementation(
+        (args?: { select?: Record<string, boolean>; orderBy?: unknown }) =>
+          Promise.resolve(
+            args?.select?.id
+              ? newestFirst(args.orderBy, [
+                  // Oldest first: the query's own order puts h3 first.
+                  { sceneId: 's2', id: 'h2', createdAt: new Date(NOW - DAY) },
+                  { sceneId: 's2', id: 'h3', createdAt: new Date(NOW - 500) },
+                ])
+              : [],
+          ),
+      );
+      (service as unknown as { lastSearchAt: number }).lastSearchAt = NOW;
+
+      // Not first in turn: a normal scene waits for its slot, so nothing goes.
+      await expect(service.tick(false)).resolves.toBe(
+        'Waiting for the next search slot.',
+      );
+      expect(downloads.searchReleases).not.toHaveBeenCalled();
+      expect(attempts.get('s2')).toMatchObject({
+        handoffId: null,
+        detail: 'Another release for it was sent.',
+      });
+    });
+
+    it('doesn’t put a scene first for a failure a later download superseded', async () => {
+      const { service, handoff, prisma, attempts } = setup({
+        attempts: [{ ...grabbed, outcome: 'none-found', handoffId: null }],
+      });
+      handoff.failedInClient.mockResolvedValue([
+        {
+          id: 'h2',
+          sceneId: 's2',
+          createdAt: new Date(NOW - DAY),
+          error: 'SABnzbd couldn’t download it: Aborted.',
+        },
+      ]);
+      // h3 came later and finished (it failed after downloading, say).
+      prisma.downloadHandoff.findMany.mockImplementation(
+        (args?: { select?: Record<string, boolean>; orderBy?: unknown }) =>
+          Promise.resolve(
+            args?.select?.id
+              ? newestFirst(args.orderBy, [
+                  // Oldest first: the query's own order puts h3 first.
+                  { sceneId: 's2', id: 'h2', createdAt: new Date(NOW - DAY) },
+                  { sceneId: 's2', id: 'h3', createdAt: new Date(NOW - 500) },
+                ])
+              : [],
+          ),
+      );
+
+      const status = await service.searchFailedAgain();
+
+      expect(status.notice).toBe(
+        'No failed download’s scene is waiting to be searched again.',
+      );
+      expect(attempts.get('s2')).toMatchObject({ handoffId: null });
+    });
+
+    it('takes two failures sent at the same moment in the newest-download order', async () => {
+      const { service, handoff, prisma, attempts } = setup({
+        attempts: [{ ...grabbed, outcome: 'none-found', handoffId: null }],
+      });
+      const at = new Date(NOW - DAY);
+      // Read back lower id first; the newest-download check prefers the higher.
+      handoff.failedInClient.mockResolvedValue([
+        {
+          id: 'h-a',
+          sceneId: 's2',
+          createdAt: at,
+          error: 'SABnzbd couldn’t download it: Aborted.',
+        },
+        {
+          id: 'h-b',
+          sceneId: 's2',
+          createdAt: at,
+          error: 'SABnzbd couldn’t download it: Aborted.',
+        },
+      ]);
+      prisma.downloadHandoff.findMany.mockImplementation(
+        (args?: { select?: Record<string, boolean> }) =>
+          Promise.resolve(
+            args?.select?.id
+              ? [
+                  { sceneId: 's2', id: 'h-b', createdAt: at },
+                  { sceneId: 's2', id: 'h-a', createdAt: at },
+                ]
+              : [],
+          ),
+      );
+
+      const status = await service.searchFailedAgain();
+
+      expect(status.notice).toContain('1 scene whose download failed');
+      expect(attempts.get('s2')).toMatchObject({ handoffId: 'h-b' });
+    });
+
+    it('doesn’t list a download grabbed by hand among its own grabs', async () => {
+      const { service, handoff, prisma } = setup({
+        attempts: [{ ...grabbed, outcome: 'none-found', handoffId: null }],
+      });
+      handoff.failedInClient.mockResolvedValue([
+        {
+          id: 'h9',
+          sceneId: 's2',
+          createdAt: new Date(NOW - DAY),
+          error: 'SABnzbd couldn’t download it: Aborted.',
+        },
+      ]);
+      await service.searchFailedAgain();
+      prisma.findMissingAttempt.findMany.mockClear();
+      await service.status();
+      // Every read of the downloads it noted keeps to its own grabs.
+      const unscoped = prisma.findMissingAttempt.findMany.mock.calls.filter(
+        ([args]) => {
+          const where = (
+            args as { where?: { handoffId?: unknown; outcome?: unknown } }
+          )?.where;
+          return !!where?.handoffId && where.outcome !== 'grabbed';
+        },
+      );
+      expect(unscoped).toEqual([]);
+    });
+
     it('still searches when checking for failed downloads fails', async () => {
       const { service, handoff, downloads } = setup();
       handoff.failedInClient.mockRejectedValue(new Error('database busy'));
@@ -765,6 +1038,48 @@ describe('FindMissingService', () => {
       expect(attempts.get('s2')).toMatchObject({
         outcome: 'skipped',
         retryAfter: new Date(NOW + 7 * DAY),
+      });
+    });
+
+    it('leaves a newer failure’s mark when an older grab it couldn’t note fails', async () => {
+      const { service, handoff, prisma, attempts } = setup({
+        attempts: [
+          {
+            ...grabbed,
+            // Marked by Search again for all failed, for h2 (sent by hand).
+            outcome: 'none-found',
+            handoffId: 'h2',
+            retryAfter: new Date(NOW - 1000),
+            searchedAt: new Date(NOW - 2 * DAY),
+          },
+        ],
+      });
+      // An older Find missing grab (h1) that couldn't be noted, failed too.
+      handoff.failedInClient.mockResolvedValue([
+        {
+          id: 'h1',
+          sceneId: 's2',
+          createdAt: new Date(NOW - DAY),
+          error: 'SABnzbd couldn’t download it: Aborted.',
+        },
+      ]);
+      prisma.downloadHandoff.findMany.mockImplementation(
+        (args?: { select?: Record<string, boolean>; orderBy?: unknown }) =>
+          Promise.resolve(
+            args?.select?.id
+              ? newestFirst(args.orderBy, [
+                  { sceneId: 's2', id: 'h1', createdAt: new Date(NOW - DAY) },
+                  { sceneId: 's2', id: 'h2', createdAt: new Date(NOW - 1000) },
+                ])
+              : [],
+          ),
+      );
+      await (
+        service as unknown as { requeueFailedDownloads: () => Promise<void> }
+      ).requeueFailedDownloads();
+      expect(attempts.get('s2')).toMatchObject({
+        outcome: 'none-found',
+        handoffId: 'h2',
       });
     });
 

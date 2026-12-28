@@ -336,6 +336,48 @@ describe('DownloadProcessingService', () => {
     return { service, sabnzbd, prisma, handoffService };
   }
 
+  it('counts every failed download the client couldn’t download, listed or not', async () => {
+    const { service, prisma } = setup({
+      open: [],
+      done: [],
+      pending: [],
+      placed: [],
+      recent: [],
+    });
+    const count = jest.fn().mockResolvedValue(14);
+    (prisma.downloadHandoff as Record<string, unknown>).count = count;
+    await expect(service.snapshot()).resolves.toMatchObject({
+      clientFailed: 14,
+    });
+    expect(count).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        status: 'failed',
+        clearedAt: null,
+        sceneId: { not: null },
+        OR: [
+          { error: { startsWith: 'SABnzbd couldn’t download it:' } },
+          { error: { startsWith: 'NZBGet couldn’t download it:' } },
+        ],
+      }),
+    });
+  });
+
+  it('says the failed count is unknown when it couldn’t be read', async () => {
+    const { service, prisma } = setup({
+      open: [],
+      done: [],
+      pending: [],
+      placed: [],
+      recent: [],
+    });
+    (prisma.downloadHandoff as Record<string, unknown>).count = jest
+      .fn()
+      .mockRejectedValue(new Error('database busy'));
+    await expect(service.snapshot()).resolves.toMatchObject({
+      clientFailed: null,
+    });
+  });
+
   it('lists finished ones by when they came in, not when a later look touched them', async () => {
     const cameIn = new Date('2026-10-18T08:00:00Z');
     const { service, prisma } = setup({
