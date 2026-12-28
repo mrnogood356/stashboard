@@ -11,6 +11,7 @@ import {
   WhisparrImports,
 } from '../../core/api/download-handoff.service';
 import { ReleaseSearchService } from '../../core/releases/release-search.service';
+import { FindMissingApiService } from '../../core/api/find-missing.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import { ProcessingPageComponent } from './processing-page.component';
 import { fileSize, relativeTime } from './processing.format';
@@ -125,6 +126,13 @@ async function render(
   };
   const notifications = { success: vi.fn(), error: vi.fn(), info: vi.fn() };
   const releaseSearch = { open: vi.fn(), grabbed: new Subject<string>() };
+  const findMissing = {
+    searchFailed: vi
+      .fn()
+      .mockReturnValue(
+        of({ notice: '1 scene whose download failed is searched again first, one a minute.' }),
+      ),
+  };
   await TestBed.configureTestingModule({
     imports: [ProcessingPageComponent],
     providers: [
@@ -132,6 +140,7 @@ async function render(
       { provide: DownloadHandoffApiService, useValue: api },
       { provide: AppNotificationsService, useValue: notifications },
       { provide: ReleaseSearchService, useValue: releaseSearch },
+      { provide: FindMissingApiService, useValue: findMissing },
     ],
   }).compileComponents();
   const fixture = TestBed.createComponent(ProcessingPageComponent);
@@ -144,6 +153,7 @@ async function render(
     api,
     notifications,
     releaseSearch,
+    findMissing,
   };
 }
 
@@ -669,6 +679,36 @@ describe('ProcessingPageComponent', () => {
     answer.next({ ...failed, pickRelease: { sceneId: 'scene-9', provider: null } });
     answer.complete();
     expect(releaseSearch.open).not.toHaveBeenCalled();
+  });
+
+  it('searches every failed download’s scene again from one button', async () => {
+    const failed = (id: string, detail: string) =>
+      handoff({
+        id,
+        status: 'failed',
+        stage: 'failed',
+        detail,
+        progress: null,
+        canRetry: true,
+        canIgnore: false,
+      });
+    // Only downloads the client couldn't download offer it.
+    const none = await render(
+      processing({ recentHandoffs: [failed('h1', 'Moved, but linking it failed.')] }),
+    );
+    expect(none.root.querySelector('[data-testid="search-all-failed"]')).toBeNull();
+    TestBed.resetTestingModule();
+
+    const { root, findMissing, notifications } = await render(
+      processing({
+        recentHandoffs: [failed('h2', 'SABnzbd couldn’t download it: Repair failed.')],
+      }),
+    );
+    (root.querySelector('[data-testid="search-all-failed"]') as HTMLButtonElement).click();
+    expect(findMissing.searchFailed).toHaveBeenCalled();
+    expect(notifications.success).toHaveBeenCalledWith(
+      '1 scene whose download failed is searched again first, one a minute.',
+    );
   });
 
   it('names NZBGet when it is the download client', async () => {

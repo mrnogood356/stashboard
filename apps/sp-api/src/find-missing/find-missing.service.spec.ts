@@ -721,6 +721,54 @@ describe('FindMissingService', () => {
       expect(downloads.searchReleases).not.toHaveBeenCalled();
     });
 
+    it('puts every failed download’s wanted scene first, whoever grabbed it', async () => {
+      const { service, handoff, downloads, attempts } = setup({
+        attempts: [
+          {
+            ...grabbed,
+            outcome: 'none-found',
+            handoffId: null,
+            // Not due for a while.
+            retryAfter: new Date(NOW + DAY),
+          },
+        ],
+      });
+      handoff.failedInClient.mockResolvedValue([
+        {
+          // Grabbed by hand: Find missing didn't send it.
+          id: 'h9',
+          sceneId: 's2',
+          createdAt: new Date(NOW - DAY),
+          error:
+            'SABnzbd couldn’t download it: Aborted, unwanted extension detected.',
+        },
+        {
+          id: 'h10',
+          sceneId: 'gone',
+          createdAt: new Date(NOW - DAY),
+          error: 'SABnzbd couldn’t download it: Aborted.',
+        },
+      ]);
+
+      const status = await service.searchFailedAgain();
+
+      expect(handoff.failedInClient).toHaveBeenCalledWith();
+      expect(status.notice).toBe(
+        '1 scene whose download failed is searched again first, one a minute. 1 isn’t on Wanted, so it was left; use Try again to pick a release.',
+      );
+      expect(attempts.get('s2')).toMatchObject({
+        outcome: 'none-found',
+        handoffId: 'h9',
+        detail:
+          'The download failed (Aborted, unwanted extension detected); looking for another release.',
+      });
+      // First, and without waiting for the next slot.
+      (service as unknown as { lastSearchAt: number }).lastSearchAt = NOW;
+      handoff.failedInClient.mockResolvedValue([]);
+      await service.tick(false);
+      expect(downloads.searchReleases).toHaveBeenCalledWith('s2', 'STASHDB');
+    });
+
     it('still searches when checking for failed downloads fails', async () => {
       const { service, handoff, downloads } = setup();
       handoff.failedInClient.mockRejectedValue(new Error('database busy'));

@@ -1064,7 +1064,10 @@ export class DownloadHandoffService {
    * (not after), still on the list: Find missing looks for another release
    * for each.
    */
-  async failedInClient(requestedBy: string): Promise<
+  async failedInClient(
+    /** Only those asked for by it; every one when left out. */
+    requestedBy?: string,
+  ): Promise<
     Array<{
       id: string;
       sceneId: string | null;

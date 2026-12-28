@@ -612,6 +612,87 @@ export class FindMissingService {
   }
 
   /**
+   * Every download that failed in SABnzbd or NZBGet and is still listed,
+   * whoever grabbed it: its scene, when still wanted, is put first in turn
+   * and searched for another release (the failed ones left out), one a
+   * tick. Scenes no longer wanted, or with a download on its way, are left.
+   */
+  async searchFailedAgain(): Promise<FindMissingDto> {
+    const [failed, plan] = await Promise.all([
+      this.handoff.failedInClient(),
+      this.plan(),
+    ]);
+    const wanted = new Map(plan.map((scene) => [scene.sceneId, scene]));
+    const newest = [...failed].sort(
+      (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+    );
+    const seen = new Set<string>();
+    let queued = 0;
+    let notWanted = 0;
+    for (const row of newest) {
+      if (!row.sceneId || seen.has(row.sceneId)) {
+        continue;
+      }
+      seen.add(row.sceneId);
+      const scene = wanted.get(row.sceneId);
+      if (!scene) {
+        notWanted += 1;
+        continue;
+      }
+      // Another release is already on its way, or it's being grabbed or
+      // skipped right now: left as it is.
+      if (scene.busy || this.busy.has(scene.sceneId)) {
+        continue;
+      }
+      const why = row.error
+        ?.replace(/^.*?couldn’t download it:\s*/, '')
+        .trim()
+        .replace(/\.$/, '');
+      const data = {
+        outcome: 'none-found',
+        detail:
+          `The download failed${why ? ` (${why})` : ''}; looking for another release.`.slice(
+            0,
+            300,
+          ),
+        // Points at the failed download until the next search: that's what
+        // puts the scene first.
+        handoffId: row.id,
+        misses: 0,
+        retryAfter: new Date(this.now()),
+      };
+      await this.prisma.findMissingAttempt.upsert({
+        where: { sceneId: scene.sceneId },
+        create: {
+          sceneId: scene.sceneId,
+          title: scene.title,
+          ...(scene.provider ? { provider: scene.provider } : {}),
+          searchedAt: new Date(this.now()),
+          ...data,
+        },
+        update: data,
+      });
+      queued += 1;
+    }
+    const settings = await this.getSettings();
+    const blocked = await this.blockedBy(settings);
+    const parts = [
+      queued > 0
+        ? `${queued} scene${queued === 1 ? '' : 's'} whose download failed ${queued === 1 ? 'is' : 'are'} searched again first, one a minute${blocked ? `, once Find missing can run (${blocked.replace(/\.$/, '')})` : ''}.`
+        : 'No failed download’s scene is waiting to be searched again.',
+      notWanted > 0
+        ? `${notWanted} ${notWanted === 1 ? 'isn’t' : 'aren’t'} on Wanted, so ${notWanted === 1 ? 'it was' : 'they were'} left; use Try again to pick a release.`
+        : '',
+    ];
+    if (queued > 0) {
+      this.logger.log(
+        `Find missing: ${queued} scenes whose download failed are searched again first.`,
+      );
+    }
+    return this.status(parts.filter(Boolean).join(' '));
+  }
+
+  /**
    * Searches scenes in turn. Before each it checks again: it stops once Find
    * missing is turned off or enough downloads are on their way, and skips a
    * scene that's on its way already or no longer wanted.

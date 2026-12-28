@@ -335,7 +335,20 @@
       }
 
       @if (d.recentHandoffs.length) {
-        <h3 class="sub">Finished</h3>
+        <div class="sub-head">
+          <h3 class="sub">Finished</h3>
+          @if (clientFailed() > 0) {
+            <button
+              type="button"
+              class="btn small"
+              data-testid="search-all-failed"
+              [disabled]="searchingFailed()"
+              (click)="searchAllFailed()"
+            >
+              Search again for all failed
+            </button>
+          }
+        </div>
         <ul class="rows">
           @for (entry of d.recentHandoffs; track entry.id) {
             <li class="row" [attr.data-stage]="entry.stage" data-testid="recent-handoff">

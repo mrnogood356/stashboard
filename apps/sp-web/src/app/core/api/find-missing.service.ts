@@ -154,6 +154,11 @@ export class FindMissingApiService {
     );
   }
 
+  /** Puts every failed download's wanted scene first, to search for another release. */
+  searchFailed(): Observable<FindMissing> {
+    return this.http.post<FindMissing>('/api/find-missing/failed/search', {});
+  }
+
   /** Searches every scene wanted from one catalog, one after another. */
   searchCatalog(provider: string): Observable<FindMissing> {
     return this.http.post<FindMissing>(
