@@ -3,39 +3,15 @@
 ## [1.7.12](https://github.com/mrnogood356/stashboard/compare/v1.7.11...v1.7.12) (2026-12-28)
 
 
-### Features
+### New
 
-* failed downloads look for another release by themselves ([cfc56c9](https://github.com/mrnogood356/stashboard/commit/cfc56c9499d12115ffed0aa1f395b842edd6e30f))
-* failed downloads look for another release by themselves ([bc38e22](https://github.com/mrnogood356/stashboard/commit/bc38e22fd23e4259ad5a9997a90822e0a8825441))
-* search every failed download's scene again from Processing ([9998d66](https://github.com/mrnogood356/stashboard/commit/9998d66bddabfad314946edf4992b3bb71d27dad))
-* search every failed download's scene again from Processing ([5c509a0](https://github.com/mrnogood356/stashboard/commit/5c509a05692291da66067b93b6277f91cf8371b5))
+* **Failed downloads look for another release by themselves.** When a download Find missing sent fails in SABnzbd or NZBGet, its scene is searched again on the next check, instead of waiting 30 days. Releases that already failed are left out, and with **Grab by itself** on, the best other one is sent. Once another is on its way, the failed download comes off Processing. ([#246](https://github.com/mrnogood356/stashboard/pull/246), [#247](https://github.com/mrnogood356/stashboard/pull/247))
+* **Search again for all failed.** Processing's Finished list has a button to search again for every failed download whose scene is on Wanted, whoever grabbed it. They're searched one a minute, leaving out releases that already failed. ([#248](https://github.com/mrnogood356/stashboard/pull/248))
 
+### Fixed
 
-### Bug Fixes
-
-* don't count a superseded failure as searched again first ([cb96f8e](https://github.com/mrnogood356/stashboard/commit/cb96f8ea390ae8c815f4452a42bffb98cf9bb989))
-* follow only a scene's newest failed download, and drop priority off Wanted ([9219851](https://github.com/mrnogood356/stashboard/commit/9219851e39dafd634995baba848cf85bd515d76a))
-* guard Search again for all failed, and show what it covers ([cbb3703](https://github.com/mrnogood356/stashboard/commit/cbb3703dd3dce0bb50b6ef54d5d7fced93ba2ad2))
-* keep a failed download's retry priority and tidy its edge cases ([360cbe5](https://github.com/mrnogood356/stashboard/commit/360cbe55d863f773fd8a2f14946fb715c056d958))
-* keep a newer failure's mark when an older grab fails ([b6d0d00](https://github.com/mrnogood356/stashboard/commit/b6d0d000bba8be6eb707ae581fa39cc185e56e56))
-* keep a picker send's cleanup alive past closing, and let go of stale ones ([b5386be](https://github.com/mrnogood356/stashboard/commit/b5386bedea029ffecde1245dadd0635e91713b25))
-* keep a Skip, and the picker's cleanup, through failed-download races ([0e46909](https://github.com/mrnogood356/stashboard/commit/0e46909055e48e34a77f0d37341a994740e2a661))
-* keep Find missing searching when checking failed downloads fails ([148d611](https://github.com/mrnogood356/stashboard/commit/148d6113348c95133ed0187eec90fb56c477f033))
-* keep Search again for all failed when the failed count can't be read ([af9dec2](https://github.com/mrnogood356/stashboard/commit/af9dec23cd429ba146991322a2db0229d5878981))
-* let go of a failed-download mark once another download went out ([40ae268](https://github.com/mrnogood356/stashboard/commit/40ae268e9f5ff68ab4c7ca7768177864107e48d3))
-* read failed downloads in the same newest-first order everywhere ([62c5a9e](https://github.com/mrnogood356/stashboard/commit/62c5a9e8c225e349cba700082b153376bb573b9d))
-* retry a client-failed download with another release, straight away ([04c7d0f](https://github.com/mrnogood356/stashboard/commit/04c7d0f88c65124be4e96f03811faadc82f270c4))
-* run a picker send's cleanup for the scene it was sent for ([9de41ea](https://github.com/mrnogood356/stashboard/commit/9de41ea6ff9fb1b9122e782167db646c4fac405f))
-* search for another release right after a failed download, not at the next slot ([9777c7f](https://github.com/mrnogood356/stashboard/commit/9777c7f90b8fb9d0bf93d23e8b9fb22ec7839f42))
-* take back a retry mark when a release was sent by hand meanwhile ([2c9401a](https://github.com/mrnogood356/stashboard/commit/2c9401ab928f6062b6293a7f8ffae4d7b96e19a6))
-* the Logs page shows only answers for its current filters ([1168945](https://github.com/mrnogood356/stashboard/commit/1168945ae0d61b17b045f9573f0eb0df52236da5))
-* tie a picker send's cleanup to the opening it came from ([baf5206](https://github.com/mrnogood356/stashboard/commit/baf52062cb3d3b9ed4abf356b84bb06ffd96612e))
-* Try again looks for another release when the client couldn't download it ([bbb3b8b](https://github.com/mrnogood356/stashboard/commit/bbb3b8b53dc2268504a6b0d39aef1c86f48b8095))
-* **web:** a failed Clear doesn't stop Load older on the Logs page ([82dd465](https://github.com/mrnogood356/stashboard/commit/82dd46587d3525afbe90fd6b5562f0beccb66f2f))
-* **web:** Load older comes back once the live view brings a good log list ([43830b0](https://github.com/mrnogood356/stashboard/commit/43830b00a655579ce67fb8a31660eb0511c63feb))
-* **web:** Logs page review fixes for older pages and live refresh ([25dd116](https://github.com/mrnogood356/stashboard/commit/25dd11696cb5ba15eff8b5a20cbaad92815d910a))
-* **web:** no Load older on the Logs page after a failed load or mid-search ([d678d44](https://github.com/mrnogood356/stashboard/commit/d678d4425df61cb97bed07a00637f545f3387d3a))
-* **web:** the Logs page shows only answers for its current filters ([4642a65](https://github.com/mrnogood356/stashboard/commit/4642a65039e466e1f17c4f4501eef131f0ae89bf))
+* **Try again on downloads that failed in SABnzbd or NZBGet.** If the download client itself couldn't download a release (a failed repair, say), Try again watched the same download again, which only failed the same way. Now it looks for another release, and for a scene that isn't on Wanted it opens Find downloads. ([#246](https://github.com/mrnogood356/stashboard/pull/246), [#247](https://github.com/mrnogood356/stashboard/pull/247))
+* **Logs page filters.** Changing a filter quickly, or while older entries were loading, could mix entries for the old filter into the list. It now shows only entries for the filters you've set. ([#244](https://github.com/mrnogood356/stashboard/pull/244))
 
 ## [1.7.11](https://github.com/mrnogood356/stashboard/compare/v1.7.10...v1.7.11) (2026-12-26)
 
