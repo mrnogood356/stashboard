@@ -39,6 +39,17 @@ function settings(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** As the database would: newest first when the query asks for it. */
+function newestFirst<T extends { createdAt: Date }>(
+  orderBy: unknown,
+  rows: T[],
+): T[] {
+  const asked = Array.isArray(orderBy) ? orderBy[0] : orderBy;
+  return (asked as { createdAt?: string } | undefined)?.createdAt === 'desc'
+    ? [...rows].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+    : rows;
+}
+
 function setup(
   options: {
     settings?: Record<string, unknown>;
@@ -860,13 +871,14 @@ describe('FindMissingService', () => {
       });
       // h3, sent by hand after h2 failed, is the scene's newest download.
       prisma.downloadHandoff.findMany.mockImplementation(
-        (args?: { select?: Record<string, boolean> }) =>
+        (args?: { select?: Record<string, boolean>; orderBy?: unknown }) =>
           Promise.resolve(
             args?.select?.id
-              ? [
-                  { sceneId: 's2', id: 'h3', createdAt: new Date(NOW - 500) },
+              ? newestFirst(args.orderBy, [
+                  // Oldest first: the query's own order puts h3 first.
                   { sceneId: 's2', id: 'h2', createdAt: new Date(NOW - DAY) },
-                ]
+                  { sceneId: 's2', id: 'h3', createdAt: new Date(NOW - 500) },
+                ])
               : [],
           ),
       );
@@ -897,13 +909,14 @@ describe('FindMissingService', () => {
       ]);
       // h3 came later and finished (it failed after downloading, say).
       prisma.downloadHandoff.findMany.mockImplementation(
-        (args?: { select?: Record<string, boolean> }) =>
+        (args?: { select?: Record<string, boolean>; orderBy?: unknown }) =>
           Promise.resolve(
             args?.select?.id
-              ? [
-                  { sceneId: 's2', id: 'h3', createdAt: new Date(NOW - 500) },
+              ? newestFirst(args.orderBy, [
+                  // Oldest first: the query's own order puts h3 first.
                   { sceneId: 's2', id: 'h2', createdAt: new Date(NOW - DAY) },
-                ]
+                  { sceneId: 's2', id: 'h3', createdAt: new Date(NOW - 500) },
+                ])
               : [],
           ),
       );

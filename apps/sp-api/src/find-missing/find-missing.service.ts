@@ -1425,7 +1425,8 @@ export class FindMissingService {
     const rows = await this.prisma.downloadHandoff.findMany({
       where: { sceneId: { in: marked.map((row) => row.sceneId) } },
       select: { sceneId: true, id: true, createdAt: true },
-      orderBy: { createdAt: 'desc' },
+      // The same order every time, even for two sent at the same moment.
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
     const newest = new Map<string, string>();
     for (const row of rows) {
