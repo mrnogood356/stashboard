@@ -227,6 +227,8 @@ export interface ProcessingDropIn extends DownloadDropIn {
 export interface Processing {
   /** What an action did, when there's more to say than that it worked. */
   notice?: string;
+  /** Try again on a download that's gone, for a scene not on Wanted: pick another release by hand. */
+  pickRelease?: { sceneId: string; provider: CatalogProviderType | null };
   handoff: {
     enabled: boolean;
     sabnzbdReady: boolean;

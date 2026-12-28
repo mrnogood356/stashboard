@@ -122,6 +122,11 @@ export class ReleasePickerComponent implements OnChanges, OnDestroy {
 
   @Input() open = false;
   @Input() stashId: string | null = null;
+  /**
+   * Run once a release is sent, with the one set when that send started:
+   * it runs even if the picker was closed or opened again meanwhile.
+   */
+  @Input() whenSent: (() => void) | null = null;
   @Input() sceneTitle: string | null = null;
   @Input() source: ReleaseSource = 'whisparr';
   /** The catalog the scene is from; Prowlarr searches need it. */
@@ -453,7 +458,9 @@ export class ReleasePickerComponent implements OnChanges, OnDestroy {
     }
     this.grabbing.set(true);
     this.grabbingKey.set(key(release));
-    this.runGrab(this.stashId, release).subscribe({
+    const stashId = this.stashId;
+    const whenSent = this.whenSent;
+    this.runGrab(stashId, release).subscribe({
       next: (result) => {
         this.grabbing.set(false);
         this.grabbingKey.set(null);
@@ -468,6 +475,7 @@ export class ReleasePickerComponent implements OnChanges, OnDestroy {
                 : 'Whisparr sent it to your download client.',
         );
         this.grabbed.emit(release);
+        whenSent?.();
         this.close();
       },
       error: (error: { error?: { message?: string } }) => {

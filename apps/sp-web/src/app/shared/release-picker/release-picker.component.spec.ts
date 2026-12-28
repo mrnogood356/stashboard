@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReleasesApiService } from '../../core/api/releases.service';
 import { SmallerCopiesApiService } from '../../core/api/smaller-copies.service';
@@ -218,6 +218,46 @@ describe('ReleasePickerComponent', () => {
       expect.objectContaining({ guid: 'a', indexerId: 1 }),
     );
     expect(grabbed).toHaveBeenCalled();
+  });
+
+  it('runs the send’s own whenSent, even if it changed or the picker closed meanwhile', async () => {
+    const sending = new Subject<{ accepted: boolean }>();
+    await TestBed.configureTestingModule({
+      imports: [ReleasePickerComponent],
+      providers: [
+        {
+          provide: ReleasesApiService,
+          useValue: {
+            ownedCopies: vi.fn().mockReturnValue(of({ copies: [] })),
+            prowlarrStatus: noProwlarr,
+            search: vi.fn().mockReturnValue(of({ movieId: 1, releases: [release('a')] })),
+            grab: vi.fn().mockReturnValue(sending),
+          },
+        },
+        { provide: AppNotificationsService, useValue: { success: vi.fn(), error: vi.fn() } },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(ReleasePickerComponent);
+    const first = vi.fn();
+    const second = vi.fn();
+    fixture.componentRef.setInput('stashId', 'scene-a');
+    fixture.componentRef.setInput('whenSent', first);
+    fixture.componentRef.setInput('open', true);
+    fixture.detectChanges();
+    const root = document.body;
+    (root.querySelector('.release') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    (root.querySelector('.foot button') as HTMLButtonElement).click();
+
+    // Given another while the send is going, then closed before it's done.
+    fixture.componentRef.setInput('whenSent', second);
+    fixture.detectChanges();
+    fixture.destroy();
+    sending.next({ accepted: true });
+    sending.complete();
+
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).not.toHaveBeenCalled();
   });
 
   it('says why a search came back empty when Whisparr knows', async () => {

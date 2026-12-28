@@ -14,6 +14,7 @@ import {
   WhisparrImports,
 } from '../../core/api/download-handoff.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
+import { ReleaseSearchService } from '../../core/releases/release-search.service';
 import { clockTime, fileSize, matchNote, relativeTime, stageLabel } from './processing.format';
 import {
   Stage,
@@ -50,6 +51,7 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
   protected readonly pageTabs = [] as const;
   private readonly api = inject(DownloadHandoffApiService);
   private readonly notifications = inject(AppNotificationsService);
+  private readonly releaseSearch = inject(ReleaseSearchService);
   private readonly document = inject(DOCUMENT);
   /** Arriving from the Organizer's "Stuck in Whisparr's import": go to that list once it's there. */
   private scrollToWhisparr =
@@ -150,8 +152,36 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
     this.run(this.api.retryHandoff(entry.id), {
       done: () => this.busy.set(null),
       failed: 'Couldn’t try it again',
-      // Gone from the download client: what searching again did instead.
-      success: (data) => data.notice ?? `Trying “${entry.releaseTitle}” again`,
+      // Gone from the download client: what searching again did instead,
+      // or Find downloads for a scene Find missing won't search.
+      success: (data) => {
+        // Not once you've left the page. Once open, it's the picker's: the
+        // failed row is cleared when a release is sent, wherever you are.
+        if (data.pickRelease && !this.destroyed) {
+          this.releaseSearch.open(
+            {
+              stashId: data.pickRelease.sceneId,
+              title: entry.scene?.title ?? entry.releaseTitle,
+              source: 'prowlarr',
+              provider: data.pickRelease.provider,
+            },
+            () => this.clearAfterPick(entry.id),
+          );
+        }
+        return data.notice ?? `Trying “${entry.releaseTitle}” again`;
+      },
+    });
+  }
+
+  /** Another release was sent for a failed download's scene: it takes that download's place. */
+  private clearAfterPick(handoffId: string): void {
+    this.api.clearHandoff(handoffId).subscribe({
+      next: (data) => {
+        if (!this.destroyed) {
+          this.apply(data);
+        }
+      },
+      error: () => undefined,
     });
   }
 

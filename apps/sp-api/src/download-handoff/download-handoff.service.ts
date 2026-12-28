@@ -118,6 +118,8 @@ export class DownloadGone extends ConflictException {
     readonly sceneId: string | null,
     /** The release that failed: left out of the search for another. */
     readonly releaseTitle: string,
+    /** The scene's catalog, for picking another release by hand. */
+    readonly provider: string | null = null,
   ) {
     super(message);
   }
@@ -1023,6 +1025,7 @@ export class DownloadHandoffService {
         `${handoffClientName(row)} doesn’t have this download any more (a failed download is removed there). Find a download for the scene again to grab another release.`,
         row.sceneId,
         row.releaseTitle,
+        row.provider,
       );
     }
     this.logger.log(`Trying download “${row.releaseTitle}” again.`);
@@ -1040,6 +1043,57 @@ export class DownloadHandoffService {
     // In the background: the answer doesn't wait for SABnzbd or Stash.
     void this.watch();
     return toDto(updated);
+  }
+
+  /**
+   * Downloads asked for by `requestedBy` that failed in the download client
+   * (not after), still on the list: Find missing looks for another release
+   * for each.
+   */
+  async failedInClient(requestedBy: string): Promise<
+    Array<{
+      id: string;
+      sceneId: string | null;
+      error: string | null;
+      createdAt: Date;
+    }>
+  > {
+    return this.prisma.downloadHandoff.findMany({
+      where: {
+        requestedBy,
+        status: 'failed',
+        clearedAt: null,
+        OR: [
+          { error: { startsWith: SAB_DOWNLOAD_FAILED } },
+          { error: { startsWith: NZBGET_DOWNLOAD_FAILED } },
+        ],
+      },
+      select: { id: true, sceneId: true, error: true, createdAt: true },
+    });
+  }
+
+  /**
+   * Takes downloads for a scene that failed in the download client off the
+   * list, once another release for it is on its way (`exceptId`).
+   */
+  async clearFailedInClientFor(
+    sceneId: string,
+    exceptId: string,
+  ): Promise<number> {
+    const { count } = await this.prisma.downloadHandoff.updateMany({
+      where: {
+        sceneId,
+        id: { not: exceptId },
+        status: 'failed',
+        clearedAt: null,
+        OR: [
+          { error: { startsWith: SAB_DOWNLOAD_FAILED } },
+          { error: { startsWith: NZBGET_DOWNLOAD_FAILED } },
+        ],
+      },
+      data: { clearedAt: new Date() },
+    });
+    return count;
   }
 
   /**
