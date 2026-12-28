@@ -1019,6 +1019,20 @@ export class DownloadHandoffService {
       return toDto(row);
     }
     const status: HandoffStatus = row.finalPath ? 'completed' : 'sent';
+    // The download client couldn't download it (a failed repair, an
+    // unwanted extension): it keeps the failed job in its history, so
+    // watching again only fails the same way. Another release is needed.
+    const failedInClient = [SAB_DOWNLOAD_FAILED, NZBGET_DOWNLOAD_FAILED].some(
+      (prefix) => row.error?.startsWith(prefix),
+    );
+    if (!row.finalPath && failedInClient) {
+      throw new DownloadGone(
+        `${handoffClientName(row)} couldn’t download this release (${(row.error ?? '').replace(/^.*?couldn’t download it:\s*/, '').replace(/\.$/, '')}), so trying it again would fail the same way. Find a download for the scene again to grab another release.`,
+        row.sceneId,
+        row.releaseTitle,
+        row.provider,
+      );
+    }
     if (!row.finalPath && !(await this.sabnzbdStillHas(row))) {
       // Failed in SABnzbd, so removed there: watching again finds nothing.
       throw new DownloadGone(
