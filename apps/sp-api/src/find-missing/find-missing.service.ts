@@ -1348,11 +1348,19 @@ export class FindMissingService {
     // clearing the older one failed too) would each take the scene in turn.
     const newest = [...failed].sort(newestDownloadFirst);
     const seen = new Set<string>();
+    const picked: Array<(typeof failed)[number] & { sceneId: string }> = [];
     for (const row of newest) {
-      if (!row.sceneId || seen.has(row.sceneId)) {
-        continue;
+      if (row.sceneId && !seen.has(row.sceneId)) {
+        seen.add(row.sceneId);
+        picked.push({ ...row, sceneId: row.sceneId });
       }
-      seen.add(row.sceneId);
+    }
+    // Scenes sent another download since the failed one (by hand, say, or
+    // by Search again for all failed): that one's mark isn't taken back.
+    const superseded = await this.supersededMarks(
+      picked.map((row) => ({ sceneId: row.sceneId, handoffId: row.id })),
+    );
+    for (const row of picked) {
       const attempt = attemptOf.get(row.sceneId);
       if (!attempt) {
         continue;
@@ -1363,6 +1371,7 @@ export class FindMissingService {
         attempt.handoffId === row.id && attempt.outcome === 'grabbed'
           ? { handoffId: row.id, outcome: 'grabbed' }
           : attempt.handoffId !== row.id &&
+              !superseded.has(row.sceneId) &&
               attempt.outcome !== 'skipped' &&
               attempt.searchedAt.getTime() <= row.createdAt.getTime()
             ? {

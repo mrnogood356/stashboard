@@ -1041,6 +1041,48 @@ describe('FindMissingService', () => {
       });
     });
 
+    it('leaves a newer failure’s mark when an older grab it couldn’t note fails', async () => {
+      const { service, handoff, prisma, attempts } = setup({
+        attempts: [
+          {
+            ...grabbed,
+            // Marked by Search again for all failed, for h2 (sent by hand).
+            outcome: 'none-found',
+            handoffId: 'h2',
+            retryAfter: new Date(NOW - 1000),
+            searchedAt: new Date(NOW - 2 * DAY),
+          },
+        ],
+      });
+      // An older Find missing grab (h1) that couldn't be noted, failed too.
+      handoff.failedInClient.mockResolvedValue([
+        {
+          id: 'h1',
+          sceneId: 's2',
+          createdAt: new Date(NOW - DAY),
+          error: 'SABnzbd couldn’t download it: Aborted.',
+        },
+      ]);
+      prisma.downloadHandoff.findMany.mockImplementation(
+        (args?: { select?: Record<string, boolean>; orderBy?: unknown }) =>
+          Promise.resolve(
+            args?.select?.id
+              ? newestFirst(args.orderBy, [
+                  { sceneId: 's2', id: 'h1', createdAt: new Date(NOW - DAY) },
+                  { sceneId: 's2', id: 'h2', createdAt: new Date(NOW - 1000) },
+                ])
+              : [],
+          ),
+      );
+      await (
+        service as unknown as { requeueFailedDownloads: () => Promise<void> }
+      ).requeueFailedDownloads();
+      expect(attempts.get('s2')).toMatchObject({
+        outcome: 'none-found',
+        handoffId: 'h2',
+      });
+    });
+
     it('takes the failed one off, and follows the new one, when noting the grab fails', async () => {
       const { service, handoff, prisma, attempts } = setup({
         settings: { autoGrab: true },
