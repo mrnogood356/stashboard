@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.7.12](https://github.com/mrnogood356/stashboard/compare/v1.7.11...v1.7.12) (2026-12-28)
+
+
+### New
+
+* **Failed downloads look for another release by themselves.** When a download Find missing sent fails in SABnzbd or NZBGet, its scene is searched again on the next check, instead of waiting 30 days. Releases that already failed are left out, and with **Grab by itself** on, the best other one is sent. Once another is on its way, the failed download comes off Processing. ([#246](https://github.com/mrnogood356/stashboard/pull/246), [#247](https://github.com/mrnogood356/stashboard/pull/247))
+* **Search again for all failed.** Processing's Finished list has a button to search again for every failed download whose scene is on Wanted, whoever grabbed it. They're searched one a minute, leaving out releases that already failed. ([#248](https://github.com/mrnogood356/stashboard/pull/248))
+
+### Fixed
+
+* **Try again on downloads that failed in SABnzbd or NZBGet.** If the download client itself couldn't download a release (a failed repair, say), Try again watched the same download again, which only failed the same way. Now it looks for another release, and for a scene that isn't on Wanted it opens Find downloads. ([#246](https://github.com/mrnogood356/stashboard/pull/246), [#247](https://github.com/mrnogood356/stashboard/pull/247))
+* **Logs page filters.** Changing a filter quickly, or while older entries were loading, could mix entries for the old filter into the list. It now shows only entries for the filters you've set. ([#244](https://github.com/mrnogood356/stashboard/pull/244))
+
 ## [1.7.11](https://github.com/mrnogood356/stashboard/compare/v1.7.10...v1.7.11) (2026-12-26)
 
 
