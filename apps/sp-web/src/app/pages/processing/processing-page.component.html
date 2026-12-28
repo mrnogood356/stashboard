@@ -337,7 +337,7 @@
       @if (d.recentHandoffs.length) {
         <div class="sub-head">
           <h3 class="sub">Finished</h3>
-          @if (clientFailed() > 0) {
+          @if (clientFailed() > 0 || clientFailedUncounted()) {
             <button
               type="button"
               class="btn small"
@@ -345,7 +345,7 @@
               [disabled]="searchingFailed()"
               (click)="searchAllFailed()"
             >
-              Search again for all {{ clientFailed() }} failed
+              Search again for all{{ clientFailed() > 0 ? ' ' + clientFailed() : '' }} failed
             </button>
           }
         </div>

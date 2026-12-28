@@ -193,7 +193,8 @@ export class DownloadProcessingService {
         this.logger.debug(
           `Couldn’t count downloads the client couldn’t download: ${error instanceof Error ? error.message : String(error)}`,
         );
-        return 0;
+        // Not known: the page still offers the button for failures it lists.
+        return null;
       });
     const since = now - PROBLEM_WINDOW_MS;
     const recentFailures =

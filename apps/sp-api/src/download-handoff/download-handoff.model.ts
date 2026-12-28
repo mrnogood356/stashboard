@@ -314,9 +314,10 @@ export interface ProcessingDto {
   recentHandoffs: ProcessingHandoffDto[];
   /**
    * Downloads SABnzbd or NZBGet couldn't download, still listed (shown here
-   * or not): what Search again for all failed covers.
+   * or not): what Search again for all failed covers. Null when they
+   * couldn't be counted.
    */
-  clientFailed?: number;
+  clientFailed?: number | null;
   dropIns: {
     watch: DropInWatchStatusDto;
     /** Moved in; Stash still has to pick them up. */

@@ -720,6 +720,12 @@ describe('ProcessingPageComponent', () => {
     expect(button.disabled).toBe(false);
   });
 
+  it('still offers it, uncounted, when the server couldn’t count them', async () => {
+    const { root } = await render(processing({ clientFailed: null, recentHandoffs: [failedRow] }));
+    const button = root.querySelector('[data-testid="search-all-failed"]') as HTMLButtonElement;
+    expect(button.textContent?.trim()).toBe('Search again for all failed');
+  });
+
   it('says when searching every failed download again didn’t work', async () => {
     const { root, fixture, findMissing, notifications } = await render(
       processing({ clientFailed: 2, recentHandoffs: [failedRow] }),

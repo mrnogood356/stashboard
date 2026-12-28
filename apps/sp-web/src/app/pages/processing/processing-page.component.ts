@@ -127,6 +127,17 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
    * (listed here or not): what Search again for all failed covers.
    */
   protected readonly clientFailed = computed(() => this.data()?.clientFailed ?? 0);
+  /**
+   * When the server couldn't count them: offered anyway while a failure the
+   * client couldn't download is listed here (the count left out).
+   */
+  protected readonly clientFailedUncounted = computed(
+    () =>
+      this.data()?.clientFailed === null &&
+      (this.data()?.recentHandoffs ?? []).some(
+        (entry) => entry.stage === 'failed' && /couldn’t download it:/.test(entry.detail ?? ''),
+      ),
+  );
   protected readonly failedDropIns = computed(
     () => this.data()?.dropIns.recent.filter((entry) => entry.status === 'failed') ?? [],
   );
