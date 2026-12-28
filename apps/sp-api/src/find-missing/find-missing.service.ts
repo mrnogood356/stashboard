@@ -811,14 +811,6 @@ export class FindMissingService {
       ) {
         return 'Outside the hours it runs in.';
       }
-      const spacing = HOUR / Math.max(1, settings.scenesPerHour);
-      if (
-        !force &&
-        this.lastSearchAt !== null &&
-        this.now() - this.lastSearchAt < spacing
-      ) {
-        return 'Waiting for the next search slot.';
-      }
       const onTheWay = await this.onTheWay();
       if (onTheWay >= settings.maxOnTheWay) {
         return `${onTheWay} of its downloads are still on their way; it searches again once they’re in.`;
@@ -826,6 +818,18 @@ export class FindMissingService {
       const next = await this.nextDue();
       if (!next) {
         return 'Nothing is due a search right now.';
+      }
+      // A download it sent failed: another release for it goes now, not at
+      // the next slot (the pace is for new searches, and the failed release
+      // is left out, so this can't repeat on the same one).
+      const spacing = HOUR / Math.max(1, settings.scenesPerHour);
+      if (
+        !force &&
+        !next.retryFirst &&
+        this.lastSearchAt !== null &&
+        this.now() - this.lastSearchAt < spacing
+      ) {
+        return 'Waiting for the next search slot.';
       }
       // The slot counts only once a search takes a scene: if a Grab or Skip
       // takes it first, the schedule's pace is left as it was.
