@@ -138,4 +138,24 @@ describe('PageTabsComponent', () => {
     );
     expect(searched).toEqual([{ q: 'golden' }, { q: null }, { q: 'golden' }]);
   });
+
+  it('keeps a space typed after a word once the search runs', async () => {
+    const { input, type, fixture } = await renderFixture();
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 400));
+    type('golden ');
+    await pause();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(TestBed.inject(Router).url).toBe('/?q=golden');
+    expect(input.value).toBe('golden ');
+  });
+
+  it('still shows the words a Back or a link brings', async () => {
+    const { input, type, fixture } = await renderFixture();
+    const router = TestBed.inject(Router);
+    type('golden ');
+    await router.navigateByUrl('/?q=beach');
+    fixture.detectChanges();
+    expect(input.value).toBe('beach');
+  });
 });
