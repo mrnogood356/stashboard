@@ -845,6 +845,44 @@ describe('FindMissingService', () => {
       });
     });
 
+    it('lets go of the mark once another download for the scene was sent later', async () => {
+      const { service, prisma, downloads, attempts } = setup({
+        attempts: [
+          {
+            ...grabbed,
+            outcome: 'none-found',
+            handoffId: 'h2',
+            retryAfter: new Date(NOW - 1000),
+            detail:
+              'The download failed (Aborted); looking for another release.',
+          },
+        ],
+      });
+      // h3, sent by hand after h2 failed, is the scene's newest download.
+      prisma.downloadHandoff.findMany.mockImplementation(
+        (args?: { select?: Record<string, boolean> }) =>
+          Promise.resolve(
+            args?.select?.id
+              ? [
+                  { sceneId: 's2', id: 'h3', createdAt: new Date(NOW - 500) },
+                  { sceneId: 's2', id: 'h2', createdAt: new Date(NOW - DAY) },
+                ]
+              : [],
+          ),
+      );
+      (service as unknown as { lastSearchAt: number }).lastSearchAt = NOW;
+
+      // Not first in turn: a normal scene waits for its slot, so nothing goes.
+      await expect(service.tick(false)).resolves.toBe(
+        'Waiting for the next search slot.',
+      );
+      expect(downloads.searchReleases).not.toHaveBeenCalled();
+      expect(attempts.get('s2')).toMatchObject({
+        handoffId: null,
+        detail: 'Another release for it was sent.',
+      });
+    });
+
     it('doesn’t list a download grabbed by hand among its own grabs', async () => {
       const { service, handoff, prisma } = setup({
         attempts: [{ ...grabbed, outcome: 'none-found', handoffId: null }],

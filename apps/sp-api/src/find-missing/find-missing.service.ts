@@ -929,6 +929,12 @@ export class FindMissingService {
     this.running = true;
     try {
       const settings = await this.getSettings();
+      // Even while it can't search: a stale mark would say a search is coming.
+      await this.clearSupersededMarks().catch((error: unknown) =>
+        this.logger.warn(
+          `Find missing: couldn't tidy failed-download marks: ${messageOf(error)}`,
+        ),
+      );
       const blocked = await this.blockedBy(settings);
       if (blocked) {
         return blocked;
@@ -1397,6 +1403,66 @@ export class FindMissingService {
     }
   }
 
+  /**
+   * Scenes marked to search first for a failed download where another
+   * download went out since (by hand, by Whisparr, or by a later search):
+   * the failed one is no longer the scene's newest.
+   */
+  private async supersededMarks(
+    marked: Array<{ sceneId: string; handoffId: string | null }>,
+  ): Promise<Set<string>> {
+    if (marked.length === 0) {
+      return new Set();
+    }
+    const rows = await this.prisma.downloadHandoff.findMany({
+      where: { sceneId: { in: marked.map((row) => row.sceneId) } },
+      select: { sceneId: true, id: true, createdAt: true },
+      orderBy: { createdAt: 'desc' },
+    });
+    const newest = new Map<string, string>();
+    for (const row of rows) {
+      if (row.sceneId && !newest.has(row.sceneId)) {
+        newest.set(row.sceneId, row.id);
+      }
+    }
+    return new Set(
+      marked
+        .filter((row) => {
+          const latest = newest.get(row.sceneId);
+          return latest !== undefined && latest !== row.handoffId;
+        })
+        .map((row) => row.sceneId),
+    );
+  }
+
+  /** Takes back marks another download superseded, so the page doesn't say a search is coming. */
+  private async clearSupersededMarks(): Promise<void> {
+    const marked = (
+      await this.prisma.findMissingAttempt.findMany({
+        where: { outcome: 'none-found', handoffId: { not: null } },
+        select: { sceneId: true, handoffId: true, outcome: true },
+      })
+    ).filter((row) => row.outcome === 'none-found' && row.handoffId);
+    const superseded = await this.supersededMarks(marked);
+    for (const row of marked) {
+      if (!superseded.has(row.sceneId)) {
+        continue;
+      }
+      // Only while still this mark: a search or Grab since is left be.
+      await this.prisma.findMissingAttempt.updateMany({
+        where: {
+          sceneId: { in: [row.sceneId] },
+          handoffId: row.handoffId,
+          outcome: 'none-found',
+        },
+        data: {
+          handoffId: null,
+          detail: 'Another release for it was sent.',
+        },
+      });
+    }
+  }
+
   /** Why it can't search at all; null when it can. */
   private async blockedBy(
     settings: FindMissingSettings,
@@ -1492,9 +1558,14 @@ export class FindMissingService {
     );
     // Put back to search by a failed download (which it still points at),
     // and not searched since: every search writes its own outcome over it.
+    // Not once another download for it went out since (sent by hand, say).
+    const marked = attempts.filter(
+      (row) => row.outcome === 'none-found' && row.handoffId,
+    );
+    const superseded = await this.supersededMarks(marked);
     const retryFirst = new Set(
-      attempts
-        .filter((row) => row.outcome === 'none-found' && row.handoffId)
+      marked
+        .filter((row) => !superseded.has(row.sceneId))
         .map((row) => row.sceneId),
     );
     return [
