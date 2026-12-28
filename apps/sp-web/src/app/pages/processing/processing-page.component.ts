@@ -122,13 +122,11 @@ export class ProcessingPageComponent implements OnInit, OnDestroy {
     const watch = this.watch();
     return watch ? WATCH_LABELS[watch.state] : '';
   });
-  /** Finished downloads SABnzbd or NZBGet couldn't download: Search again for all is offered. */
-  protected readonly clientFailed = computed(
-    () =>
-      this.data()?.recentHandoffs.filter(
-        (entry) => entry.stage === 'failed' && /couldn’t download it:/.test(entry.detail ?? ''),
-      ).length ?? 0,
-  );
+  /**
+   * Downloads SABnzbd or NZBGet couldn't download, counted by the server
+   * (listed here or not): what Search again for all failed covers.
+   */
+  protected readonly clientFailed = computed(() => this.data()?.clientFailed ?? 0);
   protected readonly failedDropIns = computed(
     () => this.data()?.dropIns.recent.filter((entry) => entry.status === 'failed') ?? [],
   );

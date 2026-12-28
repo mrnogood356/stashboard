@@ -681,34 +681,60 @@ describe('ProcessingPageComponent', () => {
     expect(releaseSearch.open).not.toHaveBeenCalled();
   });
 
+  const failedRow = handoff({
+    id: 'h2',
+    status: 'failed',
+    stage: 'failed',
+    detail: 'SABnzbd couldn’t download it: Repair failed.',
+    progress: null,
+    canRetry: true,
+    canIgnore: false,
+  });
+
   it('searches every failed download’s scene again from one button', async () => {
-    const failed = (id: string, detail: string) =>
-      handoff({
-        id,
-        status: 'failed',
-        stage: 'failed',
-        detail,
-        progress: null,
-        canRetry: true,
-        canIgnore: false,
-      });
-    // Only downloads the client couldn't download offer it.
-    const none = await render(
-      processing({ recentHandoffs: [failed('h1', 'Moved, but linking it failed.')] }),
-    );
+    // Offered only when the server counts some the client couldn't download.
+    const none = await render(processing({ clientFailed: 0, recentHandoffs: [failedRow] }));
     expect(none.root.querySelector('[data-testid="search-all-failed"]')).toBeNull();
     TestBed.resetTestingModule();
 
-    const { root, findMissing, notifications } = await render(
-      processing({
-        recentHandoffs: [failed('h2', 'SABnzbd couldn’t download it: Repair failed.')],
-      }),
+    // Counted whether or not they're among those listed.
+    const { root, fixture, findMissing, notifications } = await render(
+      processing({ clientFailed: 14, recentHandoffs: [failedRow] }),
     );
-    (root.querySelector('[data-testid="search-all-failed"]') as HTMLButtonElement).click();
-    expect(findMissing.searchFailed).toHaveBeenCalled();
+    const answer = new Subject<{ notice: string }>();
+    findMissing.searchFailed.mockReturnValue(answer);
+    const button = root.querySelector('[data-testid="search-all-failed"]') as HTMLButtonElement;
+    expect(button.textContent).toContain('Search again for all 14 failed');
+    button.click();
+    fixture.detectChanges();
+    // Once at a time.
+    expect(button.disabled).toBe(true);
+    button.click();
+    expect(findMissing.searchFailed).toHaveBeenCalledTimes(1);
+    answer.next({ notice: '14 scenes whose download failed are searched again first.' });
+    answer.complete();
+    fixture.detectChanges();
     expect(notifications.success).toHaveBeenCalledWith(
-      '1 scene whose download failed is searched again first, one a minute.',
+      '14 scenes whose download failed are searched again first.',
     );
+    expect(button.disabled).toBe(false);
+  });
+
+  it('says when searching every failed download again didn’t work', async () => {
+    const { root, fixture, findMissing, notifications } = await render(
+      processing({ clientFailed: 2, recentHandoffs: [failedRow] }),
+    );
+    findMissing.searchFailed.mockReturnValue(
+      throwError(() => ({ error: { message: 'Find missing is busy.' } })),
+    );
+    const button = root.querySelector('[data-testid="search-all-failed"]') as HTMLButtonElement;
+    button.click();
+    fixture.detectChanges();
+    expect(notifications.error).toHaveBeenCalledWith(
+      'Couldn’t search them again',
+      'Find missing is busy.',
+    );
+    expect(button.disabled).toBe(false);
   });
 
   it('names NZBGet when it is the download client', async () => {

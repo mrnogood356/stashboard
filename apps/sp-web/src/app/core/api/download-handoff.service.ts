@@ -239,6 +239,8 @@ export interface Processing {
   };
   handoffs: ProcessingHandoff[];
   recentHandoffs: ProcessingHandoff[];
+  /** Downloads SABnzbd or NZBGet couldn't download, still listed (shown or not). */
+  clientFailed?: number;
   dropIns: {
     watch: DropInWatchStatus;
     active: ProcessingDropIn[];

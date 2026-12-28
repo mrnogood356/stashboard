@@ -639,40 +639,20 @@ export class FindMissingService {
         notWanted += 1;
         continue;
       }
-      // Another release is already on its way, or it's being grabbed or
-      // skipped right now: left as it is.
+      // Another release is already on its way, or it's being searched,
+      // grabbed or skipped right now: left as it is.
       if (scene.busy || this.busy.has(scene.sceneId)) {
         continue;
       }
-      const why = row.error
-        ?.replace(/^.*?couldn’t download it:\s*/, '')
-        .trim()
-        .replace(/\.$/, '');
-      const data = {
-        outcome: 'none-found',
-        detail:
-          `The download failed${why ? ` (${why})` : ''}; looking for another release.`.slice(
-            0,
-            300,
-          ),
-        // Points at the failed download until the next search: that's what
-        // puts the scene first.
-        handoffId: row.id,
-        misses: 0,
-        retryAfter: new Date(this.now()),
-      };
-      await this.prisma.findMissingAttempt.upsert({
-        where: { sceneId: scene.sceneId },
-        create: {
-          sceneId: scene.sceneId,
-          title: scene.title,
-          ...(scene.provider ? { provider: scene.provider } : {}),
-          searchedAt: new Date(this.now()),
-          ...data,
-        },
-        update: data,
-      });
-      queued += 1;
+      // Held while it's written, as a search, Grab or Skip holds it.
+      this.busy.add(scene.sceneId);
+      try {
+        if (await this.queueFailedScene(scene, row)) {
+          queued += 1;
+        }
+      } finally {
+        this.busy.delete(scene.sceneId);
+      }
     }
     const settings = await this.getSettings();
     const blocked = await this.blockedBy(settings);
@@ -690,6 +670,60 @@ export class FindMissingService {
       );
     }
     return this.status(parts.filter(Boolean).join(' '));
+  }
+
+  /**
+   * Puts one failed download's scene first in turn, read again under its
+   * hold: left as it is when a download for it went out meanwhile, or a
+   * match is waiting for you. True when it was put first.
+   */
+  private async queueFailedScene(
+    scene: PlannedScene,
+    row: { id: string; error: string | null },
+  ): Promise<boolean> {
+    const [open, attempt] = await Promise.all([
+      this.prisma.downloadHandoff.count({
+        where: {
+          sceneId: scene.sceneId,
+          status: { in: OPEN_HANDOFF_STATUSES },
+        },
+      }),
+      this.prisma.findMissingAttempt.findUnique({
+        where: { sceneId: scene.sceneId },
+      }),
+    ]);
+    if (open > 0 || attempt?.outcome === 'found') {
+      return false;
+    }
+    const why = row.error
+      ?.replace(/^.*?couldn’t download it:\s*/, '')
+      .trim()
+      .replace(/\.$/, '');
+    const data = {
+      outcome: 'none-found',
+      detail:
+        `The download failed${why ? ` (${why})` : ''}; looking for another release.`.slice(
+          0,
+          300,
+        ),
+      // Points at the failed download until the next search: that's what
+      // puts the scene first.
+      handoffId: row.id,
+      misses: 0,
+      retryAfter: new Date(this.now()),
+    };
+    await this.prisma.findMissingAttempt.upsert({
+      where: { sceneId: scene.sceneId },
+      create: {
+        sceneId: scene.sceneId,
+        title: scene.title,
+        ...(scene.provider ? { provider: scene.provider } : {}),
+        searchedAt: new Date(this.now()),
+        ...data,
+      },
+      update: data,
+    });
+    return true;
   }
 
   /**
@@ -1477,7 +1511,9 @@ export class FindMissingService {
     after: string | null;
   }> {
     const noted = await this.prisma.findMissingAttempt.findMany({
-      where: { handoffId: { not: null } },
+      // Its own grabs: a failed download put first in turn points at one
+      // it may not have sent (grabbed by hand, say).
+      where: { handoffId: { not: null }, outcome: 'grabbed' },
       select: { handoffId: true },
     });
     const ids = noted
@@ -1540,7 +1576,9 @@ export class FindMissingService {
     after: string | null,
   ): Promise<{ grabs: FindMissingGrabDto[]; next: string | null }> {
     const noted = await this.prisma.findMissingAttempt.findMany({
-      where: { handoffId: { not: null } },
+      // Its own grabs: a failed download put first in turn points at one
+      // it may not have sent (grabbed by hand, say).
+      where: { handoffId: { not: null }, outcome: 'grabbed' },
       select: { handoffId: true },
     });
     const mine = mineWhere(

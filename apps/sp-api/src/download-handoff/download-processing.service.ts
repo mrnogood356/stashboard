@@ -18,6 +18,8 @@ import {
 import { DownloadDropInService, toDropInDto } from './download-drop-in.service';
 import {
   DownloadHandoffService,
+  NZBGET_DOWNLOAD_FAILED,
+  SAB_DOWNLOAD_FAILED,
   awaitsReview,
   toDto,
 } from './download-handoff.service';
@@ -172,6 +174,22 @@ export class DownloadProcessingService {
       return review ? { ...item, review } : item;
     });
     const recent = recentDropIns.map(dropInItem);
+    // Every one Search again for all failed covers, listed here or not.
+    const clientFailed = await Promise.resolve()
+      .then(() =>
+        this.prisma.downloadHandoff.count({
+          where: {
+            status: 'failed',
+            clearedAt: null,
+            sceneId: { not: null },
+            OR: [
+              { error: { startsWith: SAB_DOWNLOAD_FAILED } },
+              { error: { startsWith: NZBGET_DOWNLOAD_FAILED } },
+            ],
+          },
+        }),
+      )
+      .catch(() => 0);
     const since = now - PROBLEM_WINDOW_MS;
     const recentFailures =
       recentHandoffs.filter(
@@ -190,6 +208,7 @@ export class DownloadProcessingService {
       },
       handoffs,
       recentHandoffs,
+      clientFailed,
       dropIns: {
         watch,
         active: placed.map(dropInItem),

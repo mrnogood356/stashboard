@@ -312,6 +312,11 @@ export interface ProcessingDto {
   handoffs: ProcessingHandoffDto[];
   /** Finished, failed or no longer watched, newest first. */
   recentHandoffs: ProcessingHandoffDto[];
+  /**
+   * Downloads SABnzbd or NZBGet couldn't download, still listed (shown here
+   * or not): what Search again for all failed covers.
+   */
+  clientFailed?: number;
   dropIns: {
     watch: DropInWatchStatusDto;
     /** Moved in; Stash still has to pick them up. */
