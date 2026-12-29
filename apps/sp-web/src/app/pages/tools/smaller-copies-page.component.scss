@@ -306,7 +306,8 @@
 
 .later {
   margin: 0.2rem 0 0;
-  color: var(--success, #22c55e);
+  /* The body text colour: green on white is too faint to read. */
+  color: var(--text-primary);
 }
 
 .tried-actions {
