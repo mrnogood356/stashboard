@@ -172,16 +172,22 @@ export class SmallerCopiesPageComponent implements OnInit, OnDestroy {
       return tries;
     }
     if (filter === 'failed') {
-      // Only scenes still failing: one grabbed, replaced or kept since has
-      // fallen off (an older server says nothing, so its latest try decides).
-      const latest = this.latestTryIds();
-      return tries.filter((row) =>
-        row.stillFailed === undefined
-          ? row.outcome === 'failed' && latest.has(row.id)
-          : row.stillFailed,
-      );
+      return this.stillFailedRows();
     }
     return tries.filter((row) => row.outcome === filter);
+  });
+  /**
+   * The Failed list: only scenes still failing, as the server marks them;
+   * one grabbed, replaced or kept since has fallen off. An older server
+   * says nothing, so each scene's newest try decides.
+   */
+  private readonly stillFailedRows = computed(() => {
+    const latest = this.latestTryIds();
+    return (this.data()?.tries ?? []).filter((row) =>
+      row.stillFailed === undefined
+        ? row.outcome === 'failed' && latest.has(row.id)
+        : row.stillFailed,
+    );
   });
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
   private grabbedSubscription: import('rxjs').Subscription | null = null;
@@ -257,10 +263,17 @@ export class SmallerCopiesPageComponent implements OnInit, OnDestroy {
 
   /** How many tries ended this way; every try for "all". */
   protected triedCount(filter: TriedFilter): number {
-    const counts = this.data()?.tryCounts ?? {};
-    return filter === 'all'
-      ? Object.values(counts).reduce((sum, count) => sum + count, 0)
-      : (counts[filter] ?? 0);
+    const data = this.data();
+    const counts = data?.tryCounts ?? {};
+    if (filter === 'all') {
+      return data?.tryTotal ?? Object.values(counts).reduce((sum, count) => sum + count, 0);
+    }
+    // An older server counts every failure ever; the list then shows only
+    // the scenes still failing, so its count is the list's.
+    if (filter === 'failed' && (data?.tries ?? []).some((row) => row.stillFailed === undefined)) {
+      return this.stillFailedRows().length;
+    }
+    return counts[filter] ?? 0;
   }
 
   protected isRechecking(stashSceneId: string): boolean {

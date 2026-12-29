@@ -438,17 +438,48 @@ describe('SmallerCopiesPageComponent', () => {
       ...DATA,
       tries: [
         row('a2', 'A', 'replaced', false),
+        // Its newest try, but a match is waiting for it: the server says so.
+        row('c1', 'C', 'failed', false),
         row('a1', 'A', 'failed', false),
         row('b1', 'B', 'failed', true),
       ],
       tryCounts: { replaced: 1, failed: 1 },
+      tryTotal: 4,
     });
     openTab('tried');
+    // All counts every try made, not just the ones still failing.
+    expect(root.querySelector('[data-testid="tried-filter-all"]')?.textContent).toContain('4');
     (root.querySelector('[data-testid="tried-filter-failed"]') as HTMLButtonElement).click();
     fixture.detectChanges();
     expect(root.querySelector('[data-testid="try-b1"]')).not.toBeNull();
     expect(root.querySelector('[data-testid="try-a1"]')).toBeNull();
+    expect(root.querySelector('[data-testid="try-c1"]')).toBeNull();
     expect(root.querySelector('[data-testid="tried-filter-failed"]')?.textContent).toContain('1');
+  });
+
+  it('counts the Failed list it shows when an older server counts every failure', async () => {
+    const row = (id: string, scene: string, outcome: string) => ({
+      id,
+      stashSceneId: scene,
+      title: `Scene ${scene}`,
+      releaseTitle: `R.${id}`,
+      outcome,
+      detail: null,
+      oldSize: null,
+      newSize: null,
+      at: '2026-11-05T08:00:00.000Z',
+      newSceneId: null,
+      canRemoveNew: false,
+    });
+    const { root, openTab } = await render({
+      ...DATA,
+      tries: [row('a2', 'A', 'replaced'), row('a1', 'A', 'failed'), row('b1', 'B', 'failed')],
+      tryCounts: { replaced: 1, failed: 2 },
+    });
+    openTab('tried');
+    expect(root.querySelector('[data-testid="tried-filter-failed"]')?.textContent?.trim()).toMatch(
+      /1$/,
+    );
   });
 
   it('doesn’t call an older failure settled when the latest failed too', async () => {

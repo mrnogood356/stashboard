@@ -130,6 +130,8 @@ export interface SmallerCopiesDto {
    * scenes still failing (as stillFailed), not failures moved on from.
    */
   tryCounts: Record<string, number>;
+  /** Every try ever made, whatever came of it: the All filter's count. */
+  tryTotal: number;
   /** Scenes on the Failed list (latest try failed) or whose last search failed: what "Check failed again" looks at. */
   failed: number;
 }
@@ -299,10 +301,8 @@ export class SmallerCopiesService {
       this.prisma.smallerCopyTry
         .groupBy({ by: ['outcome'], _count: { _all: true } })
         .catch(() => []),
-      this.failedScenes().catch(() => ({
-        tried: new Set<string>(),
-        all: new Set<string>(),
-      })),
+      // Null when it can't be read: then nothing is called settled.
+      this.failedScenes().catch(() => null),
     ]);
     // Each scene's newest try shown, so an older failure can be told apart.
     const latest = new Map<string, string>();
@@ -318,7 +318,8 @@ export class SmallerCopiesService {
     }) =>
       row.outcome === 'failed' &&
       latest.get(row.stashSceneId) === row.id &&
-      failed.tried.has(row.stashSceneId);
+      // Unknown whether anything is on its way: kept on the list.
+      (failed === null || failed.tried.has(row.stashSceneId));
     const newScenes = await this.newScenesOf(tries).catch(
       () => new Map<string, string>(),
     );
@@ -367,11 +368,16 @@ export class SmallerCopiesService {
         counts.map((row) => [
           row.outcome,
           // Only the scenes still failing: one grabbed, replaced or kept
-          // since has fallen off the list.
-          row.outcome === 'failed' ? failed.tried.size : row._count._all,
+          // since has fallen off the list. Unknown: the newest tries shown
+          // that failed.
+          row.outcome === 'failed'
+            ? (failed?.tried.size ??
+              tries.filter((tried) => stillFailed(tried)).length)
+            : row._count._all,
         ]),
       ),
-      failed: failed.all.size,
+      tryTotal: counts.reduce((sum, row) => sum + row._count._all, 0),
+      failed: failed?.all.size ?? 0,
     };
   }
 

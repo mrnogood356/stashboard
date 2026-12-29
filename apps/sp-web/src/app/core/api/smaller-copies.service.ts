@@ -70,6 +70,8 @@ export interface SmallerCopies {
   tries: SmallerCopyTry[];
   /** How many tries ended each way, over all of them. */
   tryCounts: Record<string, number>;
+  /** Every try ever made: the All filter's count (older servers leave it out). */
+  tryTotal?: number;
   /** Scenes on the Failed list (latest try failed) or whose last search failed. */
   failed?: number;
 }

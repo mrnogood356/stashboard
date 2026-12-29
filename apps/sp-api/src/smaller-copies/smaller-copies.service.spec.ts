@@ -995,6 +995,23 @@ describe('SmallerCopiesService', () => {
     expect(
       status.tries.filter((row) => row.stillFailed).map((row) => row.id),
     ).toEqual(['b1']);
+    // All still counts every try made.
+    expect(status.tryTotal).toBe(6);
+
+    // When it can't tell what's on its way, nothing is called settled: each
+    // scene's newest try that failed stays on the list.
+    const read = prisma.smallerCopyAttempt.findMany.getMockImplementation()!;
+    prisma.smallerCopyAttempt.findMany.mockImplementation(
+      (args?: { where?: { outcome?: unknown } }) =>
+        typeof args?.where?.outcome === 'object'
+          ? Promise.reject(new Error('db busy'))
+          : read(args),
+    );
+    const unsure = await service.status();
+    expect(
+      unsure.tries.filter((row) => row.stillFailed).map((row) => row.id),
+    ).toEqual(['c1', 'b1']);
+    expect(unsure.tryCounts.failed).toBe(2);
   });
 
   it('keeps every release it grabs in the tried list, with counts, through later searches', async () => {
