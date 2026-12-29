@@ -1265,6 +1265,15 @@ describe('qualityProfileRulesOf', () => {
 
   it('skips an entry with no id or name', () => {
     expect(qualityProfileRulesOf({ name: 'x' })).toBeNull();
+    // No readable list of qualities: left out, not read as allowing nothing.
+    expect(
+      qualityProfileRulesOf({
+        id: 4,
+        name: 'HD',
+        items: 'unreadable',
+        cutoff: 19,
+      }),
+    ).toBeNull();
     expect(qualityProfileRulesOf(null)).toBeNull();
   });
 });

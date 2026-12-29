@@ -2394,7 +2394,9 @@ export function qualityProfileRulesOf(
     typeof value === 'number' && Number.isFinite(value) ? value : null;
   const id = number(row.id);
   const name = typeof row.name === 'string' ? row.name.trim() : '';
-  if (id === null || !name) {
+  // No list of qualities: unreadable, so left out rather than read as
+  // allowing nothing (a scene with it then fails and is tried again).
+  if (id === null || !name || !Array.isArray(row.items)) {
     return null;
   }
   const allowed = new Set<number>();

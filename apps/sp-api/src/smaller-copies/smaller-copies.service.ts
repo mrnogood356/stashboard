@@ -1421,15 +1421,28 @@ export class SmallerCopiesService {
         byScene.set(file.sceneId, file);
       }
     }
+    // The best picture among each scene's files: a copy kept beside a
+    // bigger one may already be at an upgrade's target.
+    const bestRank = new Map<string, number>();
+    for (const file of files) {
+      const resolution = fileResolution(file.width, file.height);
+      const rank = resolution ? RANK[resolution] : 0;
+      bestRank.set(
+        file.sceneId,
+        Math.max(bestRank.get(file.sceneId) ?? 0, rank),
+      );
+    }
+    // Throws when they can't be read: no search then, rather than one by
+    // the rules alone that could swap an upgrade's file for a smaller one.
     const upgrades = await this.upgradeTargets([...byScene.keys()]);
     const reached: string[] = [];
     const found = [...byScene.values()].flatMap((file): Candidate[] => {
       const upgrade = upgrades.get(file.sceneId);
       if (upgrade) {
         // Find missing grabbed it below the profile's cutoff: upgraded to
-        // it, whatever these rules say, until the file gets there.
+        // it, whatever these rules say, until a file gets there.
         const resolution = fileResolution(file.width, file.height);
-        if (resolution && RANK[resolution] >= RANK[upgrade.target]) {
+        if ((bestRank.get(file.sceneId) ?? 0) >= RANK[upgrade.target]) {
           reached.push(upgrade.sceneId);
         } else if (resolution && file.size) {
           return [{ file, reason: 'below-target', target: upgrade.target }];
@@ -1448,41 +1461,37 @@ export class SmallerCopiesService {
 
   /**
    * Upgrades Find missing asked for, by Stash scene: the catalog scene it
-   * grabbed, found in the library by its link. Empty when they can't be
-   * read (the rules alone then decide).
+   * grabbed, found in the library by its link. Throws when they can't be
+   * read.
    */
   private async upgradeTargets(
     stashSceneIds: string[],
   ): Promise<Map<string, { sceneId: string; target: Target }>> {
     const found = new Map<string, { sceneId: string; target: Target }>();
-    try {
-      const upgrades = await this.prisma.qualityUpgrade.findMany();
-      if (upgrades.length === 0 || stashSceneIds.length === 0) {
-        return found;
+    const upgrades = await this.prisma.qualityUpgrade.findMany();
+    if (upgrades.length === 0 || stashSceneIds.length === 0) {
+      return found;
+    }
+    const targetOf = new Map(
+      upgrades.flatMap((row) => {
+        const target = upgradeTargetOf(row.target);
+        return target ? [[row.sceneId, target] as const] : [];
+      }),
+    );
+    const linked = await this.prisma.librarySceneIndex.findMany({
+      where: {
+        stashSceneId: { in: stashSceneIds },
+        linkedStashId: { in: [...targetOf.keys()] },
+      },
+      select: { stashSceneId: true, linkedStashId: true },
+    });
+    for (const row of linked) {
+      const target = row.linkedStashId
+        ? targetOf.get(row.linkedStashId)
+        : undefined;
+      if (target && row.linkedStashId) {
+        found.set(row.stashSceneId, { sceneId: row.linkedStashId, target });
       }
-      const targetOf = new Map(
-        upgrades.flatMap((row) => {
-          const target = upgradeTargetOf(row.target);
-          return target ? [[row.sceneId, target] as const] : [];
-        }),
-      );
-      const linked = await this.prisma.librarySceneIndex.findMany({
-        where: {
-          stashSceneId: { in: stashSceneIds },
-          linkedStashId: { in: [...targetOf.keys()] },
-        },
-        select: { stashSceneId: true, linkedStashId: true },
-      });
-      for (const row of linked) {
-        const target = row.linkedStashId
-          ? targetOf.get(row.linkedStashId)
-          : undefined;
-        if (target && row.linkedStashId) {
-          found.set(row.stashSceneId, { sceneId: row.linkedStashId, target });
-        }
-      }
-    } catch {
-      return new Map();
     }
     return found;
   }

@@ -419,6 +419,30 @@ describe('SmallerCopiesPageComponent', () => {
     expect(root.querySelector('[data-testid="later-t2"]')).toBeNull();
   });
 
+  it('doesn’t call an older failure settled when the latest failed too', async () => {
+    const row = (id: string, h: number) => ({
+      id,
+      stashSceneId: '7',
+      title: 'Lake',
+      releaseTitle: `Lake.${id}.1080p`,
+      outcome: 'failed',
+      detail: null,
+      oldSize: null,
+      newSize: null,
+      at: `2026-11-05T0${h}:00:00.000Z`,
+      newSceneId: null,
+      canRemoveNew: false,
+    });
+    const { root, openTab } = await render({
+      ...DATA,
+      tries: [row('t2', 8), row('t1', 6)],
+      tryCounts: { failed: 2 },
+    });
+    openTab('tried');
+    expect(root.querySelector('[data-testid="later-t1"]')).toBeNull();
+    expect(root.querySelector('[data-testid="try-again-t2"]')).not.toBeNull();
+  });
+
   it('hides "check failed again" when no failed scene is waiting', async () => {
     const { root } = await render();
     expect(root.querySelector('[data-testid="better-recheck-failed"]')).toBeNull();

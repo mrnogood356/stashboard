@@ -3,6 +3,8 @@ import {
   DEFAULT_RULES,
   checkNewCopy,
   reasonFor,
+  fileResolution,
+  RANK,
   rulesOf,
   type CopyFile,
   upgradeTargetOf,
@@ -2251,9 +2253,8 @@ export class DownloadHandoffService {
         .catch(() => null);
       const own = settings ? rulesOf(settings) : DEFAULT_RULES;
       // An upgrade Find missing asked for has its own target.
-      const rules = upgradeTargetOf(row.upgradeTo)
-        ? { ...own, target: upgradeTargetOf(row.upgradeTo)! }
-        : own;
+      const upgradeTo = upgradeTargetOf(row.upgradeTo);
+      const rules = upgradeTo ? { ...own, target: upgradeTo } : own;
       // The old scene's main file: its biggest, the one the rules looked at.
       const oldFile =
         [...old.files].sort((a, b) => (b.size ?? 0) - (a.size ?? 0))[0] ?? null;
@@ -2264,12 +2265,18 @@ export class DownloadHandoffService {
         );
         return;
       }
-      const problem = checkNewCopy(
-        copyFileOf(oldFile),
-        copyFileOf(newFile),
-        oldFile ? reasonFor(oldFile, rules.target) : 'too-big',
-        rules,
-      );
+      // An upgrade must reach its target: better than the old file alone
+      // isn't enough.
+      const reachedTo = fileResolution(newFile.width, newFile.height);
+      const problem =
+        upgradeTo && reachedTo && RANK[reachedTo] < RANK[upgradeTo]
+          ? `The new file is ${reachedTo}, not the ${upgradeTo} the upgrade was for.`
+          : checkNewCopy(
+              copyFileOf(oldFile),
+              copyFileOf(newFile),
+              oldFile ? reasonFor(oldFile, rules.target) : 'too-big',
+              rules,
+            );
       if (problem) {
         await record(
           'kept-both',

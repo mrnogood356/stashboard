@@ -288,7 +288,8 @@ export class SmallerCopiesPageComponent implements OnInit, OnDestroy {
       return null;
     }
     const latest = this.latestTryOf().get(row.stashSceneId);
-    if (!latest || latest.id === row.id) {
+    // The latest failed too: that row offers the retry.
+    if (!latest || latest.id === row.id || latest.outcome === 'failed') {
       return null;
     }
     return latest.outcome === 'grabbed' ? 'On the way' : this.outcomeLabel(latest.outcome);

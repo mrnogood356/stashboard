@@ -51,10 +51,6 @@ export class QualityProfileService {
         'Whisparr isn’t set up, so the quality profile can’t be read.',
       );
     }
-    const profiles = await this.profilesOf(config);
-    if (profiles.length === 0) {
-      throw new Error('Whisparr has no quality profiles to follow.');
-    }
     const own = await this.ownProfileId(sceneId, config);
     const fallback =
       (
@@ -62,10 +58,25 @@ export class QualityProfileService {
           where: { key: 'GLOBAL' },
         })
       )?.defaultQualityProfileId ?? null;
+    // The scene's own profile, else the default one: either must be found
+    // (read again once, in case it's new); only with neither, the first.
+    const wanted = own ?? fallback;
+    let profiles = await this.profilesOf(config);
+    if (wanted !== null && !profiles.some((entry) => entry.id === wanted)) {
+      profiles = await this.profilesOf(config, true);
+    }
+    if (profiles.length === 0) {
+      throw new Error('Whisparr has no quality profiles to follow.');
+    }
     const profile =
-      profiles.find((entry) => entry.id === own) ??
-      profiles.find((entry) => entry.id === fallback) ??
-      profiles[0];
+      wanted === null
+        ? profiles[0]
+        : profiles.find((entry) => entry.id === wanted);
+    if (!profile) {
+      throw new Error(
+        `Whisparr’s quality profile ${wanted} couldn’t be read, so the scene is searched again later.`,
+      );
+    }
     return {
       mode,
       name: profile.name,
@@ -96,12 +107,16 @@ export class QualityProfileService {
     return movie?.qualityProfileId ?? null;
   }
 
-  private async profilesOf(config: {
-    baseUrl: string;
-    apiKey: string | null;
-  }): Promise<WhisparrQualityProfileRules[]> {
+  private async profilesOf(
+    config: {
+      baseUrl: string;
+      apiKey: string | null;
+    },
+    fresh = false,
+  ): Promise<WhisparrQualityProfileRules[]> {
     const kept = this.profiles;
     if (
+      !fresh &&
       kept &&
       kept.baseUrl === config.baseUrl &&
       this.now() - kept.at < PROFILES_TTL

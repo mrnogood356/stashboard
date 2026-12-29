@@ -186,5 +186,6 @@ export function pickMissingRelease(
   const atCutoff = allowed.find(
     (release) => upgradeTargetFor(rule, release.title) === null,
   );
-  return atCutoff ?? allowed[0] ?? [...sure].sort(newest)[0];
+  const best = [...sure].sort((a, b) => byResolution(a, b) || newest(a, b))[0];
+  return atCutoff ?? allowed[0] ?? best;
 }

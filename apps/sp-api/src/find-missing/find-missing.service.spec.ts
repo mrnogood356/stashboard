@@ -307,6 +307,18 @@ describe('FindMissingService', () => {
       });
     });
 
+    it('sends nothing when the upgrade wanted can’t be written, and tries again later', async () => {
+      const { service, downloads, prisma, attempts } = setup({
+        settings: { autoGrab: true, quality: 'upgrade' },
+        releases: [sd],
+        quality: hd('upgrade'),
+      });
+      prisma.qualityUpgrade.upsert.mockRejectedValue(new Error('db down'));
+      await service.tick(true);
+      expect(downloads.grabRelease).not.toHaveBeenCalled();
+      expect(attempts.get('s1')).toMatchObject({ outcome: 'failed' });
+    });
+
     it('grabs nothing when the profile can’t be read, and tries again later', async () => {
       const { service, downloads, attempts } = setup({
         settings: { autoGrab: true, quality: 'profile' },

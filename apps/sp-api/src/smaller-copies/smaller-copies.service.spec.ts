@@ -427,6 +427,27 @@ describe('SmallerCopiesService', () => {
     );
   });
 
+  it('searches nothing when the upgrades asked for can’t be read', async () => {
+    files = [file('1', { width: 1920, height: 1080, size: 3e9 })];
+    settings.targetResolution = '720p';
+    prisma.qualityUpgrade.findMany.mockRejectedValue(new Error('db down'));
+    await service.tick(true);
+    // By the rules alone it would swap the 1080p file for a 720p one.
+    expect(downloads.searchReleases).not.toHaveBeenCalled();
+  });
+
+  it('lets go of an upgrade once any of the scene’s files reaches it', async () => {
+    // A 2160p copy kept beside a bigger 1080p one.
+    files = [
+      file('1', { width: 1920, height: 1080, size: 9e9 }),
+      file('1', { width: 3840, height: 2160, size: 5e9 }),
+    ];
+    settings.replaceHigher = false;
+    upgrades = [{ sceneId: 'cat-1', target: '2160p' }];
+    expect((await service.status()).candidates).toBe(0);
+    expect(upgrades).toEqual([]);
+  });
+
   it('lets go of an upgrade once the file reaches it', async () => {
     files = [file('1', { width: 3840, height: 2160, size: 9e9 })];
     settings.replaceHigher = false;

@@ -1183,6 +1183,11 @@ export class FindMissingService {
     // Read again right before it's sent: it may have been taken off Wanted
     // (or come into the library) while its search ran.
     await this.stillWanted(sceneId);
+    if (quality?.mode === 'upgrade') {
+      // Written before it's sent: if it can't be, nothing is sent and the
+      // search is tried again, rather than a grab whose upgrade is lost.
+      await this.noteUpgrade(sceneId, upgradeTargetFor(quality, release.title));
+    }
     const sent = await this.downloads.grabRelease(
       sceneId,
       {
@@ -1198,9 +1203,6 @@ export class FindMissingService {
         requireHandoff: true,
       },
     );
-    if (quality?.mode === 'upgrade') {
-      await this.noteUpgrade(sceneId, upgradeTargetFor(quality, release.title));
-    }
     // Sent: from here a failure to write it down mustn't read as a failed
     // search (that would lose the download). The open download keeps the
     // scene from being searched again and counts towards the cap.
@@ -1556,26 +1558,21 @@ export class FindMissingService {
 
   /**
    * Upgrade mode: a grab below the profile's cutoff is left for Better
-   * copies to upgrade once it's in; one at the cutoff needs nothing. Best
-   * effort: the grab is sent either way.
+   * copies to upgrade once it's in; one at the cutoff needs nothing.
    */
   private async noteUpgrade(
     sceneId: string,
     target: string | null,
   ): Promise<void> {
-    await (
-      target
-        ? this.prisma.qualityUpgrade.upsert({
-            where: { sceneId },
-            create: { sceneId, target },
-            update: { target },
-          })
-        : this.prisma.qualityUpgrade.deleteMany({ where: { sceneId } })
-    ).catch((error: unknown) =>
-      this.logger.warn(
-        `Find missing: couldn't note the upgrade wanted for ${sceneId}: ${messageOf(error)}`,
-      ),
-    );
+    if (target) {
+      await this.prisma.qualityUpgrade.upsert({
+        where: { sceneId },
+        create: { sceneId, target },
+        update: { target },
+      });
+    } else {
+      await this.prisma.qualityUpgrade.deleteMany({ where: { sceneId } });
+    }
   }
 
   /** The next wanted scene due a search: never searched first, then the longest due. */

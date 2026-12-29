@@ -186,6 +186,19 @@ describe('quality by the scene’s Whisparr profile', () => {
     expect(upgradeTargetFor(rule('profile'), 'Studio.Scene.720p')).toBeNull();
   });
 
+  it('in upgrade mode with nothing the profile allows, takes the best picture, not the newest', () => {
+    const only4k = rule('upgrade', ['2160p'], '2160p');
+    const picked = pickMissingRelease(
+      [
+        release({ guid: 'sd', title: 'Studio.Scene.720p', ageHours: 1 }),
+        release({ guid: 'hd', title: 'Studio.Scene.1080p', ageHours: 5 }),
+      ],
+      () => false,
+      { quality: only4k },
+    );
+    expect(picked?.guid).toBe('hd');
+  });
+
   it('reads Whisparr’s picture heights as resolutions', () => {
     expect([2160, 1080, 720, 576, 480, 0].map(resolutionOfHeight)).toEqual([
       '2160p',

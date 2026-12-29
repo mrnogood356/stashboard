@@ -1892,6 +1892,29 @@ describe('DownloadHandoffService', () => {
         .mockResolvedValue({ status: 'sent' });
     });
 
+    it('keeps both when an upgrade’s new file falls short of its target', async () => {
+      rows[0] = { ...rows[0], upgradeTo: '2160p' };
+      stash.getOrganizerScene = jest.fn((_c: unknown, id: string) =>
+        Promise.resolve(
+          id === '88'
+            ? { files: [file('f-new', '/lib/new.mkv', 1800, 6e9)] }
+            : {
+                files: [
+                  file('f-old', '/lib/old.mkv', 1805, 3e9, {
+                    width: 1280,
+                    height: 720,
+                  }),
+                ],
+              },
+        ),
+      );
+      await replace();
+      // 1080p is better than the old 720p, but not the 2160p asked for.
+      expect(stash.mergeScenes).not.toHaveBeenCalled();
+      expect(outcome()).toMatchObject({ outcome: 'kept-both' });
+      expect(outcome().detail).toContain('not the 2160p the upgrade was for');
+    });
+
     it('takes an upgrade Find missing asked for at its own target, not the rules’', async () => {
       rows[0] = { ...rows[0], upgradeTo: '2160p' };
       stash.getOrganizerScene = jest.fn((_c: unknown, id: string) =>
