@@ -89,6 +89,12 @@ export interface SmallerCopyTry {
   newSceneId?: string | null;
   /** Whether "Remove it" is offered: the new scene holds just the one file. */
   canRemoveNew?: boolean;
+  /**
+   * A failure the scene hasn't moved on from (its newest try, nothing on its
+   * way or waiting since): only these are on the Failed list. Older servers
+   * leave it out.
+   */
+  stillFailed?: boolean;
 }
 
 /** Releases found for a scene, to choose a replacement yourself. */

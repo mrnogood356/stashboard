@@ -419,6 +419,38 @@ describe('SmallerCopiesPageComponent', () => {
     expect(root.querySelector('[data-testid="later-t2"]')).toBeNull();
   });
 
+  it('lists on Failed only the scenes still failing, not ones grabbed or replaced since', async () => {
+    const row = (id: string, scene: string, outcome: string, stillFailed: boolean) => ({
+      id,
+      stashSceneId: scene,
+      title: `Scene ${scene}`,
+      releaseTitle: `R.${id}`,
+      outcome,
+      detail: null,
+      oldSize: null,
+      newSize: null,
+      at: '2026-11-05T08:00:00.000Z',
+      newSceneId: null,
+      canRemoveNew: false,
+      stillFailed,
+    });
+    const { root, openTab, fixture } = await render({
+      ...DATA,
+      tries: [
+        row('a2', 'A', 'replaced', false),
+        row('a1', 'A', 'failed', false),
+        row('b1', 'B', 'failed', true),
+      ],
+      tryCounts: { replaced: 1, failed: 1 },
+    });
+    openTab('tried');
+    (root.querySelector('[data-testid="tried-filter-failed"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="try-b1"]')).not.toBeNull();
+    expect(root.querySelector('[data-testid="try-a1"]')).toBeNull();
+    expect(root.querySelector('[data-testid="tried-filter-failed"]')?.textContent).toContain('1');
+  });
+
   it('doesn’t call an older failure settled when the latest failed too', async () => {
     const row = (id: string, h: number) => ({
       id,

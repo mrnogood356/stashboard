@@ -168,7 +168,20 @@ export class SmallerCopiesPageComponent implements OnInit, OnDestroy {
   protected readonly tried = computed(() => {
     const filter = this.triedFilter();
     const tries = this.data()?.tries ?? [];
-    return filter === 'all' ? tries : tries.filter((row) => row.outcome === filter);
+    if (filter === 'all') {
+      return tries;
+    }
+    if (filter === 'failed') {
+      // Only scenes still failing: one grabbed, replaced or kept since has
+      // fallen off (an older server says nothing, so its latest try decides).
+      const latest = this.latestTryIds();
+      return tries.filter((row) =>
+        row.stillFailed === undefined
+          ? row.outcome === 'failed' && latest.has(row.id)
+          : row.stillFailed,
+      );
+    }
+    return tries.filter((row) => row.outcome === filter);
   });
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
   private grabbedSubscription: import('rxjs').Subscription | null = null;
