@@ -297,9 +297,18 @@ describe('SmallerCopiesService', () => {
       qualityUpgrade: {
         findMany: jest.fn(() => Promise.resolve(upgrades)),
         deleteMany: jest.fn(
-          ({ where }: { where: { sceneId: { in: string[] } } }) => {
+          ({
+            where,
+          }: {
+            where: { OR: Array<{ sceneId: string; target: string }> };
+          }) => {
             upgrades = upgrades.filter(
-              (row) => !where.sceneId.in.includes(row.sceneId),
+              (row) =>
+                !where.OR.some(
+                  (match) =>
+                    match.sceneId === row.sceneId &&
+                    match.target === row.target,
+                ),
             );
             return Promise.resolve({ count: 1 });
           },
@@ -415,6 +424,24 @@ describe('SmallerCopiesService', () => {
     // Find missing's upgrade mode asked for 2160p.
     upgrades = [{ sceneId: 'cat-1', target: '2160p' }];
     now += 60_000;
+    downloads.searchReleases.mockResolvedValue({
+      releases: [release({ title: 'Studio.Scene.2160p', size: 9e9 })],
+    });
+    await service.tick(true);
+    expect(downloads.grabRelease).toHaveBeenCalledWith(
+      'cat-1',
+      expect.objectContaining({ title: 'Studio.Scene.2160p' }),
+      'STASHDB',
+      { replacesStashSceneId: '1', upgradeTo: '2160p' },
+    );
+  });
+
+  it('upgrades past the rules’ own codec and weight limits, which are for its own picks', async () => {
+    files = [file('1', { width: 1920, height: 1080, size: 3e9 })];
+    settings.maxNewGbPerHour = 8;
+    settings.codec = 'efficient-only';
+    upgrades = [{ sceneId: 'cat-1', target: '2160p' }];
+    // 9 GB for 30 minutes (18 GB an hour), and not HEVC.
     downloads.searchReleases.mockResolvedValue({
       releases: [release({ title: 'Studio.Scene.2160p', size: 9e9 })],
     });

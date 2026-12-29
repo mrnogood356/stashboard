@@ -7,6 +7,7 @@ import {
   RANK,
   rulesOf,
   type CopyFile,
+  upgradeRulesOf,
   upgradeTargetOf,
 } from '../smaller-copies/smaller-copies.util';
 import {
@@ -2254,7 +2255,7 @@ export class DownloadHandoffService {
       const own = settings ? rulesOf(settings) : DEFAULT_RULES;
       // An upgrade Find missing asked for has its own target.
       const upgradeTo = upgradeTargetOf(row.upgradeTo);
-      const rules = upgradeTo ? { ...own, target: upgradeTo } : own;
+      const rules = upgradeTo ? upgradeRulesOf(own, upgradeTo) : own;
       // The old scene's main file: its biggest, the one the rules looked at.
       const oldFile =
         [...old.files].sort((a, b) => (b.size ?? 0) - (a.size ?? 0))[0] ?? null;

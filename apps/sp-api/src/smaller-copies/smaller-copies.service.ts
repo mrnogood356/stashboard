@@ -41,6 +41,7 @@ import {
   type SmallerCopyRules,
   rulesOf,
   type Target,
+  upgradeRulesOf,
   upgradeTargetOf,
 } from './smaller-copies.util';
 
@@ -736,7 +737,7 @@ export class SmallerCopiesService {
     const { file, catalogId, provider } = await this.chosenScene(stashSceneId);
     const upgrade = await this.upgradeTargetFor(stashSceneId);
     const own = rulesOf(await this.getSettings());
-    const rules = upgrade ? { ...own, target: upgrade } : own;
+    const rules = upgrade ? upgradeRulesOf(own, upgrade) : own;
     const found = await this.downloads.searchReleases(
       catalogId,
       provider,
@@ -1138,7 +1139,9 @@ export class SmallerCopiesService {
     if (onTheWay) {
       return false;
     }
-    const rules = target ? { ...rulesOf(settings), target } : rulesOf(settings);
+    const rules = target
+      ? upgradeRulesOf(rulesOf(settings), target)
+      : rulesOf(settings);
     const index = await this.prisma.librarySceneIndex
       .findUnique({ where: { stashSceneId: file.sceneId } })
       .catch(() => null);
@@ -1435,7 +1438,7 @@ export class SmallerCopiesService {
     // Throws when they can't be read: no search then, rather than one by
     // the rules alone that could swap an upgrade's file for a smaller one.
     const upgrades = await this.upgradeTargets([...byScene.keys()]);
-    const reached: string[] = [];
+    const reached: Array<{ sceneId: string; target: Target }> = [];
     const found = [...byScene.values()].flatMap((file): Candidate[] => {
       const upgrade = upgrades.get(file.sceneId);
       if (upgrade) {
@@ -1443,7 +1446,7 @@ export class SmallerCopiesService {
         // it, whatever these rules say, until a file gets there.
         const resolution = fileResolution(file.width, file.height);
         if ((bestRank.get(file.sceneId) ?? 0) >= RANK[upgrade.target]) {
-          reached.push(upgrade.sceneId);
+          reached.push(upgrade);
         } else if (resolution && file.size) {
           return [{ file, reason: 'below-target', target: upgrade.target }];
         }
@@ -1453,7 +1456,12 @@ export class SmallerCopiesService {
     });
     if (reached.length > 0) {
       await this.prisma.qualityUpgrade
-        .deleteMany({ where: { sceneId: { in: reached } } })
+        // Only the target that was reached: one set again since stays.
+        .deleteMany({
+          where: {
+            OR: reached.map(({ sceneId, target }) => ({ sceneId, target })),
+          },
+        })
         .catch(() => undefined);
     }
     return found.sort((a, b) => (b.file.size ?? 0) - (a.file.size ?? 0));

@@ -20,6 +20,30 @@ export const TARGETS = ['2160p', '1080p', '720p'] as const;
 export type Target = (typeof TARGETS)[number];
 export type Resolution = Target | '480p';
 
+/**
+ * The rules for an upgrade Find missing asked for: its own target, and none
+ * of Better copies' own limits (codec, weight per hour), which are for the
+ * copies it picks itself. The release must still name the scene and the
+ * target, and the new file is still checked to be the same video.
+ */
+export function upgradeRulesOf(
+  rules: SmallerCopyRules,
+  target: Target,
+): SmallerCopyRules {
+  return {
+    ...rules,
+    target,
+    upgradeLower: true,
+    codec: 'any',
+    maxGbPerHour: null,
+    minGbPerHour: null,
+    maxNewGbPerHour: null,
+    minNewGbPerHour: null,
+    studioMode: 'all',
+    studioNames: [],
+  };
+}
+
 /** A stored upgrade target (Find missing's upgrade mode) as a Target; null for anything else. */
 export function upgradeTargetOf(
   value: string | null | undefined,

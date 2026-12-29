@@ -1183,11 +1183,16 @@ export class FindMissingService {
     // Read again right before it's sent: it may have been taken off Wanted
     // (or come into the library) while its search ran.
     await this.stillWanted(sceneId);
-    if (quality?.mode === 'upgrade') {
-      // Written before it's sent: if it can't be, nothing is sent and the
-      // search is tried again, rather than a grab whose upgrade is lost.
-      await this.noteUpgrade(sceneId, upgradeTargetFor(quality, release.title));
-    }
+    // Written before it's sent: if it can't be, nothing is sent and the
+    // search is tried again, rather than a grab whose upgrade is lost. A
+    // grab in another mode clears one left by an earlier try that wasn't
+    // sent, so it isn't upgraded unasked.
+    await this.noteUpgrade(
+      sceneId,
+      quality?.mode === 'upgrade'
+        ? upgradeTargetFor(quality, release.title)
+        : null,
+    );
     const sent = await this.downloads.grabRelease(
       sceneId,
       {

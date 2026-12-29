@@ -253,6 +253,18 @@ describe('FindMissingService', () => {
       expect(downloads.grabRelease).toHaveBeenCalled();
     });
 
+    it('clears an upgrade left by an earlier try when it grabs in another mode', async () => {
+      const { service, prisma } = setup({
+        settings: { autoGrab: true, quality: 'profile' },
+        quality: hd('profile'),
+      });
+      await service.tick(true);
+      expect(prisma.qualityUpgrade.deleteMany).toHaveBeenCalledWith({
+        where: { sceneId: 's1' },
+      });
+      expect(prisma.qualityUpgrade.upsert).not.toHaveBeenCalled();
+    });
+
     it('takes only a quality the profile allows, and says why when there’s none', async () => {
       const { service, downloads, attempts, profiles } = setup({
         settings: { autoGrab: true, quality: 'profile' },

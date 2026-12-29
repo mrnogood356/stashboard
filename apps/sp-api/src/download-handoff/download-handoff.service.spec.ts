@@ -1931,6 +1931,14 @@ describe('DownloadHandoffService', () => {
             : { files: [file('f-old', '/lib/old.mkv', 1805, 3e9)] },
         ),
       );
+      // Better copies' own cap on new copies doesn't apply to an upgrade.
+      prisma.smallerCopySettings.findUnique.mockResolvedValue({
+        oldCopy,
+        targetResolution: '1080p',
+        minSavingsPercent: 10,
+        maxNewGbPerHour: 8,
+        studioNames: [],
+      });
       await replace();
       // A 2160p file for a 1080p one at a 1080p target: an upgrade, so swapped.
       expect(stash.mergeScenes).toHaveBeenCalled();
