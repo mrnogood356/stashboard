@@ -354,12 +354,12 @@
           @if (triedCount(triedFilter()) > tried().length) {
             <p class="muted small">The newest {{ tried().length }} are shown.</p>
           }
-          @if (triedFilter() === 'failed' && failedFromLoaded()) {
-            <p class="muted small" data-testid="tried-failed-loaded">
-              Counted from the newest {{ data()?.tries?.length ?? 0 }} tries only; update Stashboard
-              for the full count.
-            </p>
-          }
+        }
+        @if (triedFilter() === 'failed' && failedFromLoaded()) {
+          <p class="muted small" data-testid="tried-failed-loaded">
+            Counted from the newest {{ data()?.tries?.length ?? 0 }} tries only; update Stashboard
+            for the full count.
+          </p>
         }
       }
 

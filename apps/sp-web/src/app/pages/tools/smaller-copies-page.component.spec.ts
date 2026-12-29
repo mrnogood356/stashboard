@@ -488,6 +488,34 @@ describe('SmallerCopiesPageComponent', () => {
     );
   });
 
+  it('says the Failed count is from loaded tries even when none of them still fails', async () => {
+    const row = (id: string, outcome: string) => ({
+      id,
+      stashSceneId: 'A',
+      title: 'Scene A',
+      releaseTitle: `R.${id}`,
+      outcome,
+      detail: null,
+      oldSize: null,
+      newSize: null,
+      at: '2026-11-05T08:00:00.000Z',
+      newSceneId: null,
+      canRemoveNew: false,
+    });
+    const { root, openTab, fixture } = await render({
+      ...DATA,
+      tries: [row('a2', 'replaced'), row('a1', 'failed')],
+      tryCounts: { replaced: 1, failed: 5 },
+    });
+    openTab('tried');
+    (root.querySelector('[data-testid="tried-filter-failed"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="try-a1"]')).toBeNull();
+    expect(root.querySelector('[data-testid="tried-failed-loaded"]')?.textContent).toContain(
+      'newest 2 tries',
+    );
+  });
+
   it('doesn’t call an older failure settled when the latest failed too', async () => {
     const row = (id: string, h: number) => ({
       id,
