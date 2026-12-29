@@ -304,6 +304,19 @@
   scrollbar-width: none;
 }
 
+.later {
+  margin: 0.2rem 0 0;
+  color: var(--success, #22c55e);
+}
+
+.tried-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
+  margin-bottom: 0.9rem;
+}
+
 .tried-filters .chip {
   flex: 0 0 auto;
   height: 2rem;

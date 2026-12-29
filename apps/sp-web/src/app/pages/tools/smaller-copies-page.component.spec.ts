@@ -378,6 +378,47 @@ describe('SmallerCopiesPageComponent', () => {
     expect(api.recheckAll).not.toHaveBeenCalled();
   });
 
+  it('looks for another release for every failed scene from the Tried tab’s Failed list', async () => {
+    const { root, api, openTab, fixture } = await render({ ...DATA, failed: 3 });
+    openTab('tried');
+    expect(root.querySelector('[data-testid="tried-recheck-failed"]')).toBeNull();
+    (root.querySelector('[data-testid="tried-filter-failed"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    const button = root.querySelector('[data-testid="tried-recheck-failed"]') as HTMLButtonElement;
+    expect(button.textContent).toContain('Look for another for all 3 failed');
+    button.click();
+    expect(api.recheckFailed).toHaveBeenCalledTimes(1);
+  });
+
+  it('says on a failed try when the scene got a copy since, with no retry', async () => {
+    const at = (h: number) => `2026-11-05T0${h}:00:00.000Z`;
+    const row = (id: string, outcome: string, h: number) => ({
+      id,
+      stashSceneId: '7',
+      title: 'Lake',
+      releaseTitle: `Lake.${id}.1080p`,
+      outcome,
+      detail: null,
+      oldSize: null,
+      newSize: null,
+      at: at(h),
+      newSceneId: null,
+      canRemoveNew: false,
+    });
+    const { root, openTab } = await render({
+      ...DATA,
+      // Newest first, as the server sends them.
+      tries: [row('t2', 'replaced', 8), row('t1', 'failed', 6)],
+      tryCounts: { replaced: 1, failed: 1 },
+    });
+    openTab('tried');
+    expect(root.querySelector('[data-testid="later-t1"]')?.textContent).toContain(
+      'Since then: Replaced',
+    );
+    expect(root.querySelector('[data-testid="try-again-t1"]')).toBeNull();
+    expect(root.querySelector('[data-testid="later-t2"]')).toBeNull();
+  });
+
   it('hides "check failed again" when no failed scene is waiting', async () => {
     const { root } = await render();
     expect(root.querySelector('[data-testid="better-recheck-failed"]')).toBeNull();

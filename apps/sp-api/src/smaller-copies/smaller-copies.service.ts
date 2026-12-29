@@ -185,8 +185,13 @@ export class SmallerCopiesService {
     string,
     { at: number; count: number }
   >();
-  private files: { at: number; baseUrl: string; value: StatsFile[] } | null =
-    null;
+  private files: {
+    at: number;
+    baseUrl: string;
+    /** The library index as it stood when read: see libraryMark. */
+    mark: string | null;
+    value: StatsFile[];
+  } | null = null;
   private lastSearchAt: number | null = null;
   /** Swapped in tests. */
   now: () => number = Date.now;
@@ -1346,16 +1351,42 @@ export class SmallerCopiesService {
       return [];
     }
     const kept = this.files;
+    const mark = await this.libraryMark();
     if (
       kept &&
       kept.baseUrl === config.baseUrl &&
-      this.now() - kept.at < FILES_TTL
+      this.now() - kept.at < FILES_TTL &&
+      // A scene added, changed or gone since: read again, so a new one is
+      // looked at now rather than within the hour.
+      (mark === null || mark === kept.mark)
     ) {
       return kept.value;
     }
     const files = await this.stash.listLibraryFiles(config);
-    this.files = { at: this.now(), baseUrl: config.baseUrl, value: files };
+    this.files = {
+      at: this.now(),
+      baseUrl: config.baseUrl,
+      mark,
+      value: files,
+    };
     return files;
+  }
+
+  /**
+   * How many scenes the library index holds and when one last changed: it
+   * moves when the library sync adds, changes or removes a scene (unchanged
+   * scenes aren't written). Null when it can't be read.
+   */
+  private async libraryMark(): Promise<string | null> {
+    try {
+      const index = await this.prisma.librarySceneIndex.aggregate({
+        _count: { _all: true },
+        _max: { updatedAt: true },
+      });
+      return `${index._count._all}|${index._max.updatedAt?.getTime() ?? 0}`;
+    } catch {
+      return null;
+    }
   }
 
   /** Library scenes the rules say to look for, biggest files first. */

@@ -268,6 +268,32 @@ export class SmallerCopiesPageComponent implements OnInit, OnDestroy {
     return latest;
   });
 
+  /** Each scene's newest try, by scene. */
+  private readonly latestTryOf = computed(() => {
+    const latest = new Map<string, SmallerCopyTry>();
+    for (const row of this.data()?.tries ?? []) {
+      if (!latest.has(row.stashSceneId)) {
+        latest.set(row.stashSceneId, row);
+      }
+    }
+    return latest;
+  });
+
+  /**
+   * For a failed try the scene has moved on from: how its newest try went,
+   * so the Failed list says which scenes still need another copy.
+   */
+  protected laterOutcome(row: SmallerCopyTry): string | null {
+    if (row.outcome !== 'failed') {
+      return null;
+    }
+    const latest = this.latestTryOf().get(row.stashSceneId);
+    if (!latest || latest.id === row.id) {
+      return null;
+    }
+    return latest.outcome === 'grabbed' ? 'On the way' : this.outcomeLabel(latest.outcome);
+  }
+
   protected recheck(stashSceneId: string, onlyIfFailed = false): void {
     if (this.rechecking().has(stashSceneId)) {
       return;

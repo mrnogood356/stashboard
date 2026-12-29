@@ -292,6 +292,12 @@ describe('SmallerCopiesService', () => {
         }),
       },
       librarySceneIndex: {
+        aggregate: jest.fn(() =>
+          Promise.resolve({
+            _count: { _all: files.length },
+            _max: { updatedAt: new Date(0) },
+          }),
+        ),
         findUnique: jest.fn(({ where }: { where: { stashSceneId: string } }) =>
           Promise.resolve({
             linkedStashId: linked[where.stashSceneId] ?? null,
@@ -378,6 +384,20 @@ describe('SmallerCopiesService', () => {
     });
     // Scene 3 is already 1080p, so it's no candidate.
     expect((await service.status()).candidates).toBe(2);
+  });
+
+  it('looks at a scene added to the library without waiting out the hour', async () => {
+    files = [file('2', { size: 9e9 })];
+    expect((await service.status()).candidates).toBe(1);
+    // A 720p scene comes in; the library sync adds it to the index.
+    files = [...files, file('4', { width: 1280, height: 720, size: 2e9 })];
+    settings.upgradeLower = true;
+    now += 5 * 60_000;
+    expect((await service.status()).candidates).toBe(2);
+    expect(stash.listLibraryFiles).toHaveBeenCalledTimes(2);
+    // Nothing changed since: the list read is used again.
+    await service.status();
+    expect(stash.listLibraryFiles).toHaveBeenCalledTimes(2);
   });
 
   it('searches nothing while Stash is behind, or two replacements are still coming in', async () => {
