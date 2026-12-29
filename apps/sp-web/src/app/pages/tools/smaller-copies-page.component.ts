@@ -168,7 +168,41 @@ export class SmallerCopiesPageComponent implements OnInit, OnDestroy {
   protected readonly tried = computed(() => {
     const filter = this.triedFilter();
     const tries = this.data()?.tries ?? [];
-    return filter === 'all' ? tries : tries.filter((row) => row.outcome === filter);
+    if (filter === 'all') {
+      return tries;
+    }
+    if (filter === 'failed') {
+      return this.stillFailedRows();
+    }
+    return tries.filter((row) => row.outcome === filter);
+  });
+  /**
+   * The Failed list: only scenes still failing, as the server marks them;
+   * one grabbed, replaced or kept since has fallen off. An older server
+   * says nothing, so each scene's newest try decides.
+   */
+  private readonly stillFailedRows = computed(() => {
+    const latest = this.latestTryIds();
+    return (this.data()?.tries ?? []).filter((row) =>
+      row.stillFailed === undefined
+        ? row.outcome === 'failed' && latest.has(row.id)
+        : row.stillFailed,
+    );
+  });
+  /**
+   * An older server, which doesn't say which failures are current: the
+   * Failed list and its count come only from the tries loaded.
+   */
+  protected readonly failedFromLoaded = computed(() => {
+    const data = this.data();
+    if (!data) {
+      return false;
+    }
+    // With no tries to look at, only a current server sends tryTotal.
+    if ((data.tries ?? []).length === 0) {
+      return data.tryTotal === undefined;
+    }
+    return data.tries.some((row) => row.stillFailed === undefined);
   });
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
   private grabbedSubscription: import('rxjs').Subscription | null = null;
@@ -244,10 +278,17 @@ export class SmallerCopiesPageComponent implements OnInit, OnDestroy {
 
   /** How many tries ended this way; every try for "all". */
   protected triedCount(filter: TriedFilter): number {
-    const counts = this.data()?.tryCounts ?? {};
-    return filter === 'all'
-      ? Object.values(counts).reduce((sum, count) => sum + count, 0)
-      : (counts[filter] ?? 0);
+    const data = this.data();
+    const counts = data?.tryCounts ?? {};
+    if (filter === 'all') {
+      return data?.tryTotal ?? Object.values(counts).reduce((sum, count) => sum + count, 0);
+    }
+    // An older server counts every failure ever; the list then shows only
+    // the scenes still failing, so its count is the list's.
+    if (filter === 'failed' && this.failedFromLoaded()) {
+      return this.stillFailedRows().length;
+    }
+    return counts[filter] ?? 0;
   }
 
   protected isRechecking(stashSceneId: string): boolean {

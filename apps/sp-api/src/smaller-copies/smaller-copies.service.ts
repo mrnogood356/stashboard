@@ -119,9 +119,19 @@ export interface SmallerCopiesDto {
      * Checked again when asked, since that can change.
      */
     canRemoveNew: boolean;
+    /**
+     * A failure the scene hasn't moved on from: its newest try, and no copy
+     * on its way or match waiting since. Only these are on the Failed list.
+     */
+    stillFailed: boolean;
   }>;
-  /** How many tries ended each way, over all of them. */
+  /**
+   * How many tries ended each way, over all of them; "failed" counts only
+   * scenes still failing (as stillFailed), not failures moved on from.
+   */
   tryCounts: Record<string, number>;
+  /** Every try ever made, whatever came of it: the All filter's count. */
+  tryTotal: number;
   /** Scenes on the Failed list (latest try failed) or whose last search failed: what "Check failed again" looks at. */
   failed: number;
 }
@@ -291,10 +301,25 @@ export class SmallerCopiesService {
       this.prisma.smallerCopyTry
         .groupBy({ by: ['outcome'], _count: { _all: true } })
         .catch(() => []),
-      this.failedSceneIds()
-        .then((ids) => ids.size)
-        .catch(() => 0),
+      // Null when it can't be read: then nothing is called settled.
+      this.failedScenes().catch(() => null),
     ]);
+    // Each scene's newest try shown, so an older failure can be told apart.
+    const latest = new Map<string, string>();
+    for (const row of tries) {
+      if (!latest.has(row.stashSceneId)) {
+        latest.set(row.stashSceneId, row.id);
+      }
+    }
+    const stillFailed = (row: {
+      id: string;
+      stashSceneId: string;
+      outcome: string;
+    }) =>
+      row.outcome === 'failed' &&
+      latest.get(row.stashSceneId) === row.id &&
+      // Unknown whether anything is on its way: kept on the list.
+      (failed === null || failed.tried.has(row.stashSceneId));
     const newScenes = await this.newScenesOf(tries).catch(
       () => new Map<string, string>(),
     );
@@ -337,11 +362,22 @@ export class SmallerCopiesService {
         // Only when Stash says just the one file: not when it couldn't be read.
         canRemoveNew:
           newScenes.has(row.id) && fileCounts.get(newScenes.get(row.id)!) === 1,
+        stillFailed: stillFailed(row),
       })),
       tryCounts: Object.fromEntries(
-        counts.map((row) => [row.outcome, row._count._all]),
+        counts.map((row) => [
+          row.outcome,
+          // Only the scenes still failing: one grabbed, replaced or kept
+          // since has fallen off the list. Unknown: the newest tries shown
+          // that failed.
+          row.outcome === 'failed'
+            ? (failed?.tried.size ??
+              tries.filter((tried) => stillFailed(tried)).length)
+            : row._count._all,
+        ]),
       ),
-      failed,
+      tryTotal: counts.reduce((sum, row) => sum + row._count._all, 0),
+      failed: failed?.all.size ?? 0,
     };
   }
 
@@ -687,6 +723,18 @@ export class SmallerCopiesService {
    * or whose match is waiting for you.
    */
   private async failedSceneIds(): Promise<Set<string>> {
+    return (await this.failedScenes()).all;
+  }
+
+  /**
+   * tried: scenes whose newest try failed, with nothing on its way or
+   * waiting since (the Failed list). all: those, and scenes whose last
+   * search failed.
+   */
+  private async failedScenes(): Promise<{
+    tried: Set<string>;
+    all: Set<string>;
+  }> {
     const [tries, attempts] = await Promise.all([
       // Each scene's latest try only (not every try ever made, read on
       // every refresh of the page).
@@ -716,12 +764,14 @@ export class SmallerCopiesService {
         .filter((row) => row.outcome === 'failed')
         .map((row) => row.stashSceneId),
     );
+    const tried = new Set<string>();
     for (const [stashSceneId, outcome] of latest) {
       if (outcome === 'failed' && !busy.has(stashSceneId)) {
+        tried.add(stashSceneId);
         ids.add(stashSceneId);
       }
     }
-    return ids;
+    return { tried, all: ids };
   }
 
   /**

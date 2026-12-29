@@ -70,6 +70,8 @@ export interface SmallerCopies {
   tries: SmallerCopyTry[];
   /** How many tries ended each way, over all of them. */
   tryCounts: Record<string, number>;
+  /** Every try ever made: the All filter's count (older servers leave it out). */
+  tryTotal?: number;
   /** Scenes on the Failed list (latest try failed) or whose last search failed. */
   failed?: number;
 }
@@ -89,6 +91,12 @@ export interface SmallerCopyTry {
   newSceneId?: string | null;
   /** Whether "Remove it" is offered: the new scene holds just the one file. */
   canRemoveNew?: boolean;
+  /**
+   * A failure the scene hasn't moved on from (its newest try, nothing on its
+   * way or waiting since): only these are on the Failed list. Older servers
+   * leave it out.
+   */
+  stillFailed?: boolean;
 }
 
 /** Releases found for a scene, to choose a replacement yourself. */

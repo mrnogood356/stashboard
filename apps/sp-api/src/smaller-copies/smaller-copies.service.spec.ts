@@ -960,6 +960,60 @@ describe('SmallerCopiesService', () => {
     );
   });
 
+  it('lists only failures still failing: one grabbed, replaced or matched since falls off', async () => {
+    const at = (minutes: number) => new Date(now - minutes * 60_000);
+    const tri = (id: string, scene: string, outcome: string, ago: number) => ({
+      id,
+      stashSceneId: scene,
+      title: `Scene ${scene}`,
+      releaseTitle: `R.${id}`,
+      outcome,
+      detail: null,
+      oldSize: null,
+      newSize: null,
+      handoffId: null,
+      createdAt: at(ago),
+      updatedAt: at(ago),
+    });
+    tries = [
+      tri('a1', 'A', 'failed', 50),
+      tri('a2', 'A', 'replaced', 40),
+      tri('b1', 'B', 'failed', 30),
+      tri('c1', 'C', 'failed', 20),
+      tri('d1', 'D', 'failed', 15),
+      tri('d2', 'D', 'grabbed', 10),
+    ];
+    // C has a match waiting for you since its try failed.
+    attempts.set('C', {
+      stashSceneId: 'C',
+      title: 'Scene C',
+      outcome: 'found',
+      searchedAt: at(5),
+    });
+    const status = await service.status();
+    expect(status.tryCounts.failed).toBe(1);
+    expect(
+      status.tries.filter((row) => row.stillFailed).map((row) => row.id),
+    ).toEqual(['b1']);
+    // All still counts every try made.
+    expect(status.tryTotal).toBe(6);
+
+    // When it can't tell what's on its way, nothing is called settled: each
+    // scene's newest try that failed stays on the list.
+    const read = prisma.smallerCopyAttempt.findMany.getMockImplementation()!;
+    prisma.smallerCopyAttempt.findMany.mockImplementation(
+      (args?: { where?: { outcome?: unknown } }) =>
+        typeof args?.where?.outcome === 'object'
+          ? Promise.reject(new Error('db busy'))
+          : read(args),
+    );
+    const unsure = await service.status();
+    expect(
+      unsure.tries.filter((row) => row.stillFailed).map((row) => row.id),
+    ).toEqual(['c1', 'b1']);
+    expect(unsure.tryCounts.failed).toBe(2);
+  });
+
   it('keeps every release it grabs in the tried list, with counts, through later searches', async () => {
     await service.tick(true);
     // Its download is still going a month on.

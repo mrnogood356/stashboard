@@ -351,9 +351,21 @@
               </li>
             }
           </ul>
-          @if (triedCount(triedFilter()) > tried().length) {
-            <p class="muted small">The newest {{ tried().length }} are shown.</p>
-          }
+        }
+        @if (triedCount(triedFilter()) > tried().length) {
+          <p class="muted small" data-testid="tried-truncated">
+            @if (tried().length === 0) {
+              None are among the newest {{ data()?.tries?.length ?? 0 }} tries loaded.
+            } @else {
+              The newest {{ tried().length }} are shown.
+            }
+          </p>
+        }
+        @if (triedFilter() === 'failed' && failedFromLoaded()) {
+          <p class="muted small" data-testid="tried-failed-loaded">
+            Counted from the newest {{ data()?.tries?.length ?? 0 }} tries only; update Stashboard
+            for the full count.
+          </p>
         }
       }
 
