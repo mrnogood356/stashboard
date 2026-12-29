@@ -5,6 +5,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import {
@@ -34,6 +35,7 @@ import { CatalogProviderService } from '../providers/catalog/catalog-provider.se
 import {
   hourIn,
   inActiveHours,
+  releaseResolution,
   validTimeZone,
 } from '../smaller-copies/smaller-copies.util';
 import {
@@ -49,12 +51,18 @@ import {
 } from './find-missing-activity';
 import {
   gbOf,
+  type MissingReleaseRules,
   type MissingSizeLimits,
   isPack,
   pickMissingRelease,
+  QUALITY_MODES,
+  type QualityMode,
+  type QualityRule,
+  upgradeTargetFor,
   waitAfterMisses,
   withinSize,
 } from './find-missing.util';
+import { QualityProfileService } from './quality-profile.service';
 
 const KEY = 'GLOBAL';
 const HOUR = 60 * 60_000;
@@ -139,6 +147,12 @@ export interface FindMissingSettingsInput {
   maxGb?: number | null;
   /** The time zone the hours are in (your browser's); null: the server's. */
   timeZone?: string | null;
+  /**
+   * Which releases it takes by the scene's Whisparr quality profile: any,
+   * only the profile's qualities, or any now and upgraded to its cutoff by
+   * Better copies. Left out: kept as it is.
+   */
+  quality?: QualityMode;
 }
 
 export interface FindMissingSceneDto {
@@ -248,6 +262,7 @@ export class FindMissingService {
     private readonly handoff: DownloadHandoffService,
     private readonly catalog: CatalogProviderService,
     private readonly wants: CatalogWantsService,
+    @Optional() private readonly profiles?: QualityProfileService,
   ) {
     // It asks whether Find missing is on before taking a scene.
     this.wants.findMissing = this;
@@ -286,6 +301,9 @@ export class FindMissingService {
       maxGb: max,
       ...(input.timeZone !== undefined
         ? { timeZone: validTimeZone(input.timeZone) }
+        : {}),
+      ...(input.quality !== undefined
+        ? { quality: qualityModeOf(input.quality) }
         : {}),
     };
     await this.prisma.findMissingSettings.upsert({
@@ -395,6 +413,7 @@ export class FindMissingService {
         minGb: settings.minGb,
         maxGb: settings.maxGb,
         timeZone: settings.timeZone,
+        quality: qualityModeOf(settings.quality),
       },
       blocked,
       ...(notice !== undefined ? { notice } : {}),
@@ -846,13 +865,14 @@ export class FindMissingService {
       }
       const skipped = new Set(current.skippedTitles);
       const settings = await this.getSettings();
+      const quality = await this.qualityRuleFor(sceneId, settings);
       const release = pickMissingRelease(
         sameName,
         (candidate) => {
           const key = releaseKeyOf(candidate.title);
           return failed.has(key) || skipped.has(key);
         },
-        settings,
+        { ...settings, quality },
       );
       if (!release) {
         await this.note(sceneId, {
@@ -866,7 +886,7 @@ export class FindMissingService {
           'That release isn’t there any more, or no longer fits. The scene will be searched again.',
         );
       }
-      await this.send(sceneId, row.title, release, provider);
+      await this.send(sceneId, row.title, release, provider, {}, quality);
       return this.status();
     } finally {
       this.busy.delete(sceneId);
@@ -1074,7 +1094,11 @@ export class FindMissingService {
       // Read now, after the search: limits or Grab by itself changed while
       // it ran count.
       const settings = await this.getSettings();
-      const release = pickMissingRelease(found.releases, leaveOut, settings);
+      const rules = {
+        ...settings,
+        quality: await this.qualityRuleFor(scene.sceneId, settings),
+      };
+      const release = pickMissingRelease(found.releases, leaveOut, rules);
       // Taken off Wanted while it was searched: note nothing (caught below).
       await this.stillWanted(scene.sceneId);
       if (!release) {
@@ -1086,7 +1110,7 @@ export class FindMissingService {
           detail:
             found.releases.length === 0
               ? 'Nothing found.'
-              : noMatchDetail(found.releases, leaveOut, settings),
+              : noMatchDetail(found.releases, leaveOut, rules),
           misses: misses + 1,
           retryAfter: new Date(this.now() + wait),
         });
@@ -1116,6 +1140,7 @@ export class FindMissingService {
         release,
         provider,
         kept,
+        rules.quality,
       );
       report.outcome = 'grabbed';
       report.releaseTitle = release.title;
@@ -1153,6 +1178,7 @@ export class FindMissingService {
       ReturnType<CatalogProviderService['getInstanceCatalogProvider']>
     >['providerKey'],
     kept: { provider?: string } = {},
+    quality: QualityRule | null = null,
   ): Promise<string | null> {
     // Read again right before it's sent: it may have been taken off Wanted
     // (or come into the library) while its search ran.
@@ -1172,6 +1198,9 @@ export class FindMissingService {
         requireHandoff: true,
       },
     );
+    if (quality?.mode === 'upgrade') {
+      await this.noteUpgrade(sceneId, upgradeTargetFor(quality, release.title));
+    }
     // Sent: from here a failure to write it down mustn't read as a failed
     // search (that would lose the download). The open download keeps the
     // scene from being searched again and counts towards the cap.
@@ -1511,6 +1540,42 @@ export class FindMissingService {
       ...rows.map((row) => row.stashId),
       ...others.map((want) => want.sceneId),
     ];
+  }
+
+  /** The scene's quality profile rule for the mode set; null for "any". */
+  private async qualityRuleFor(
+    sceneId: string,
+    settings: Pick<FindMissingSettings, 'quality'>,
+  ): Promise<QualityRule | null> {
+    const mode = qualityModeOf(settings.quality);
+    if (mode === 'any' || !this.profiles) {
+      return null;
+    }
+    return this.profiles.ruleFor(sceneId, mode);
+  }
+
+  /**
+   * Upgrade mode: a grab below the profile's cutoff is left for Better
+   * copies to upgrade once it's in; one at the cutoff needs nothing. Best
+   * effort: the grab is sent either way.
+   */
+  private async noteUpgrade(
+    sceneId: string,
+    target: string | null,
+  ): Promise<void> {
+    await (
+      target
+        ? this.prisma.qualityUpgrade.upsert({
+            where: { sceneId },
+            create: { sceneId, target },
+            update: { target },
+          })
+        : this.prisma.qualityUpgrade.deleteMany({ where: { sceneId } })
+    ).catch((error: unknown) =>
+      this.logger.warn(
+        `Find missing: couldn't note the upgrade wanted for ${sceneId}: ${messageOf(error)}`,
+      ),
+    );
   }
 
   /** The next wanted scene due a search: never searched first, then the longest due. */
@@ -1917,7 +1982,7 @@ function sizeRule(limits: MissingSizeLimits): string {
 function noMatchDetail(
   releases: MatchedProwlarrRelease[],
   leaveOut: (release: MatchedProwlarrRelease) => boolean,
-  limits: MissingSizeLimits,
+  limits: MissingReleaseRules,
 ): string {
   if (releases.length === 0) {
     return 'Nothing found.';
@@ -1936,6 +2001,20 @@ function noMatchDetail(
       (release) => release.match?.strength === 'strong',
     ).length;
     return `${head}, ${strong} naming the scene${strong > 0 ? ', but packs, failed, skipped or not on usenet' : ''}).`;
+  }
+  const sized = sure.filter((release) => withinSize(release, limits));
+  const rule = limits.quality;
+  if (sized.length > 0 && rule?.mode === 'profile') {
+    // Within the sizes, but no quality the profile allows.
+    const found = [
+      ...new Set(
+        sized.map(
+          (release) => releaseResolution(release.title) ?? 'not marked',
+        ),
+      ),
+    ];
+    const allowed = rule.allowed.map((value) => value ?? 'not marked');
+    return `${head}, ${sized.length} sure, but none at a quality “${rule.name}” allows (${allowed.join(', ') || 'none'}): ${found.join(', ')}).`;
   }
   // Every sure match fell outside the size limits.
   const sizes = sure
@@ -1985,4 +2064,11 @@ function pictureOf(scene: PlannedScene): FindMissingPictureDto {
     releaseDate: scene.releaseDate,
     ...(scene.provider ? { provider: scene.provider } : {}),
   };
+}
+
+/** A stored quality mode; anything else reads as "any". */
+function qualityModeOf(value: string | null | undefined): QualityMode {
+  return (QUALITY_MODES as readonly string[]).includes(value ?? '')
+    ? (value as QualityMode)
+    : 'any';
 }

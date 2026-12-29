@@ -20,6 +20,15 @@ export const TARGETS = ['2160p', '1080p', '720p'] as const;
 export type Target = (typeof TARGETS)[number];
 export type Resolution = Target | '480p';
 
+/** A stored upgrade target (Find missing's upgrade mode) as a Target; null for anything else. */
+export function upgradeTargetOf(
+  value: string | null | undefined,
+): Target | null {
+  return (TARGETS as readonly string[]).includes(value ?? '')
+    ? (value as Target)
+    : null;
+}
+
 export const CODEC_RULES = [
   'any',
   'prefer-efficient',
@@ -30,7 +39,7 @@ export const MATCH = ['strong', 'partial'] as const;
 export const STUDIO_MODES = ['all', 'only', 'skip'] as const;
 export const OLD_COPY = ['delete', 'keep'] as const;
 
-const RANK: Record<Resolution, number> = {
+export const RANK: Record<Resolution, number> = {
   '2160p': 4,
   '1080p': 3,
   '720p': 2,

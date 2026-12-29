@@ -748,6 +748,26 @@ describe('FindMissingPageComponent', () => {
     expect(api.save).toHaveBeenCalledWith(expect.objectContaining({ minGb: 1, maxGb: 4 }));
   });
 
+  it('saves the quality choice, starting on Any for a server that doesn’t say', async () => {
+    const { root, api, open, fixture } = await render(status());
+    open('settings');
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const select = root.querySelector('[data-testid="find-missing-quality"]') as HTMLSelectElement;
+    expect(select.value).toBe('any');
+    select.value = 'upgrade';
+    select.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(root.querySelector('[data-testid="find-missing-quality-help"]')?.textContent).toContain(
+      'Better copies',
+    );
+    (root.querySelector('[data-testid="find-missing-settings"]') as HTMLFormElement).dispatchEvent(
+      new Event('submit'),
+    );
+    expect(api.save).toHaveBeenCalledWith(expect.objectContaining({ quality: 'upgrade' }));
+  });
+
   it('turns it on and off', async () => {
     const { root, api } = await render(
       status({ settings: { ...status().settings, enabled: false } }),

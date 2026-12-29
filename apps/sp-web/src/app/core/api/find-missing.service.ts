@@ -16,7 +16,15 @@ export interface FindMissingSettings {
   minGb?: number | null;
   maxGb?: number | null;
   timeZone?: string | null;
+  /**
+   * By the scene's Whisparr quality profile: any release, only the
+   * profile's qualities, or any now and upgraded to its cutoff by Better
+   * copies. Older servers leave it out.
+   */
+  quality?: FindMissingQuality;
 }
+
+export type FindMissingQuality = 'any' | 'profile' | 'upgrade';
 
 export type FindMissingOutcome = 'found' | 'grabbed' | 'none-found' | 'failed' | 'skipped';
 

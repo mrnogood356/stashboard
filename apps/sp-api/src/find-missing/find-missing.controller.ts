@@ -30,6 +30,7 @@ import {
   type FindMissingGrabFilter,
   GRAB_FILTERS,
 } from './find-missing-activity';
+import { QUALITY_MODES, type QualityMode } from './find-missing.util';
 
 const toNumberOrNull = ({ value }: { value: unknown }) =>
   value === null || value === '' || value === undefined ? null : Number(value);
@@ -83,6 +84,11 @@ export class FindMissingSettingsDto implements FindMissingSettingsInput {
   @IsString()
   @MaxLength(64)
   timeZone?: string | null;
+
+  /** By the scene's Whisparr quality profile; left out: kept as it is. */
+  @IsOptional()
+  @IsIn(QUALITY_MODES)
+  quality?: QualityMode;
 }
 
 export class FindMissingGrabsQueryDto {

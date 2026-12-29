@@ -21,6 +21,20 @@ export interface WhisparrMovieLookupResult {
   hasFile: boolean;
   /** False when Whisparr has it but won't look for it; left out when unknown. */
   monitored?: boolean;
+  /** The quality profile it's searched with; left out when unknown. */
+  qualityProfileId?: number;
+}
+
+/**
+ * A quality profile by picture size: the heights of the qualities it allows
+ * (2160, 1080, 720, 480; 0 for one that doesn't say) and the height of its
+ * cutoff, where Whisparr stops upgrading (null when unknown).
+ */
+export interface WhisparrQualityProfileRules {
+  id: number;
+  name: string;
+  allowedHeights: number[];
+  cutoffHeight: number | null;
 }
 
 export interface WhisparrQueueSnapshotItem {
@@ -483,6 +497,22 @@ export class WhisparrAdapter {
         .filter(
           (entry): entry is WhisparrQualityProfileOption => entry !== null,
         );
+    });
+  }
+
+  /** Each quality profile with the picture sizes it allows and its cutoff's. */
+  async getQualityProfileRules(
+    config: WhisparrAdapterBaseConfig,
+  ): Promise<WhisparrQualityProfileRules[]> {
+    return this.trackRuntimeHealth(async () => {
+      const payload = await this.fetchArrayPayload(
+        this.resolveQualityProfilesEndpoint(config.baseUrl),
+        config,
+      );
+      return payload.flatMap((entry) => {
+        const profile = qualityProfileRulesOf(entry);
+        return profile ? [profile] : [];
+      });
     });
   }
 
@@ -1706,6 +1736,12 @@ export class WhisparrAdapter {
       stashId,
       hasFile: (entry as Record<string, unknown>).hasFile === true,
       monitored: (entry as Record<string, unknown>).monitored !== false,
+      ...(() => {
+        const profile = this.readNumber(
+          (entry as Record<string, unknown>).qualityProfileId,
+        );
+        return profile === null ? {} : { qualityProfileId: profile };
+      })(),
     };
   }
 
@@ -2340,4 +2376,67 @@ function calendarImage(images: unknown): string | null {
   const image = pick('screenshot') ?? pick('poster') ?? rows[0];
   const url = image?.remoteUrl ?? image?.url;
   return typeof url === 'string' && /^https?:\/\//i.test(url) ? url : null;
+}
+
+/**
+ * A quality profile as Whisparr sends it, by picture size. Its items are
+ * qualities ({ quality: { id, resolution }, allowed }) or groups of them
+ * ({ id, items, allowed }); the cutoff is a quality's id or a group's.
+ */
+export function qualityProfileRulesOf(
+  entry: unknown,
+): WhisparrQualityProfileRules | null {
+  if (!entry || typeof entry !== 'object') {
+    return null;
+  }
+  const row = entry as Record<string, unknown>;
+  const number = (value: unknown) =>
+    typeof value === 'number' && Number.isFinite(value) ? value : null;
+  const id = number(row.id);
+  const name = typeof row.name === 'string' ? row.name.trim() : '';
+  if (id === null || !name) {
+    return null;
+  }
+  const allowed = new Set<number>();
+  const heightsById = new Map<number, number[]>();
+  const walk = (items: unknown, parentAllowed: boolean): number[] => {
+    const heights: number[] = [];
+    for (const raw of Array.isArray(items) ? items : []) {
+      if (!raw || typeof raw !== 'object') {
+        continue;
+      }
+      const item = raw as Record<string, unknown>;
+      const on = parentAllowed || item.allowed === true;
+      const quality = item.quality as Record<string, unknown> | undefined;
+      if (quality && typeof quality === 'object') {
+        const height = number(quality.resolution) ?? 0;
+        const qualityId = number(quality.id);
+        if (qualityId !== null) {
+          heightsById.set(qualityId, [height]);
+        }
+        if (on) {
+          allowed.add(height);
+        }
+        heights.push(height);
+        continue;
+      }
+      // A group: its qualities count as allowed when it is.
+      const inner = walk(item.items, on);
+      const groupId = number(item.id);
+      if (groupId !== null) {
+        heightsById.set(groupId, inner);
+      }
+      heights.push(...inner);
+    }
+    return heights;
+  };
+  walk(row.items, false);
+  const cutoff = number(row.cutoff);
+  const cutoffHeights = cutoff === null ? [] : (heightsById.get(cutoff) ?? []);
+  return {
+    id,
+    name,
+    allowedHeights: [...allowed].sort((a, b) => b - a),
+    cutoffHeight: cutoffHeights.length > 0 ? Math.max(...cutoffHeights) : null,
+  };
 }

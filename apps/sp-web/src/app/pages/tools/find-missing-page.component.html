@@ -565,6 +565,22 @@
                 [(ngModel)]="f.autoGrab"
               />
             </div>
+            <label class="field">
+              <span class="field-label">Quality</span>
+              <select
+                class="text-input"
+                name="quality"
+                data-testid="find-missing-quality"
+                [(ngModel)]="f.quality"
+              >
+                <option value="any">Any release that matches</option>
+                <option value="profile">Only what the Whisparr profile allows</option>
+                <option value="upgrade">Any now, then upgrade to the profile’s cutoff</option>
+              </select>
+              <span class="muted small" data-testid="find-missing-quality-help">{{
+                qualityHelp(f.quality)
+              }}</span>
+            </label>
             <div class="pair">
               <label class="field">
                 <span class="field-label">Release at least (GB)</span>

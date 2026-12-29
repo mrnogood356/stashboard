@@ -1,6 +1,7 @@
 import type { MatchedProwlarrRelease } from '../downloads/downloads.service';
 import { releaseKeyOf } from '../download-handoff/download-handoff.service';
 import { FindMissingService, NOT_WRONG_SCENE } from './find-missing.service';
+import type { QualityRule } from './find-missing.util';
 
 const NOW = Date.parse('2026-12-01T12:00:00Z');
 const DAY = 24 * 60 * 60_000;
@@ -59,6 +60,8 @@ function setup(
     openHandoffs?: number;
     /** Wanted from another catalog (CatalogWant rows). */
     wants?: Array<Record<string, unknown>>;
+    /** The scene's quality profile rule (a mode other than "any"). */
+    quality?: QualityRule | null | Error;
   } = {},
 ) {
   const attempts = new Map<string, Record<string, unknown>>(
@@ -174,6 +177,17 @@ function setup(
       count: jest.fn().mockResolvedValue(options.openHandoffs ?? 0),
       aggregate: jest.fn().mockResolvedValue({ _sum: { releaseSize: null } }),
     },
+    qualityUpgrade: {
+      upsert: jest.fn().mockResolvedValue({}),
+      deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+    },
+  };
+  const profiles = {
+    ruleFor: jest.fn(() =>
+      options.quality instanceof Error
+        ? Promise.reject(options.quality)
+        : Promise.resolve(options.quality ?? null),
+    ),
   };
   const downloads = {
     searchReleases: jest.fn().mockResolvedValue({
@@ -213,12 +227,97 @@ function setup(
     handoff as never,
     catalog as never,
     wants as never,
+    profiles as never,
   );
   service.now = () => NOW;
-  return { service, prisma, downloads, handoff, attempts, wants };
+  return { service, prisma, downloads, handoff, attempts, wants, profiles };
 }
 
 describe('FindMissingService', () => {
+  describe('quality by the scene’s Whisparr profile', () => {
+    const hd = (mode: QualityRule['mode']): QualityRule => ({
+      mode,
+      name: 'HD',
+      allowed: ['1080p', '2160p'],
+      cutoff: '1080p',
+    });
+    const sd = release({ title: 'Studio.Beach.House.720p', guid: 'sd' });
+
+    it('reads no profile in "any", and takes whatever matches', async () => {
+      const { service, downloads, profiles } = setup({
+        settings: { autoGrab: true, quality: 'any' },
+        releases: [sd],
+      });
+      await service.tick(true);
+      expect(profiles.ruleFor).not.toHaveBeenCalled();
+      expect(downloads.grabRelease).toHaveBeenCalled();
+    });
+
+    it('takes only a quality the profile allows, and says why when there’s none', async () => {
+      const { service, downloads, attempts, profiles } = setup({
+        settings: { autoGrab: true, quality: 'profile' },
+        releases: [sd],
+        quality: hd('profile'),
+      });
+      await service.tick(true);
+      expect(profiles.ruleFor).toHaveBeenCalledWith('s1', 'profile');
+      expect(downloads.grabRelease).not.toHaveBeenCalled();
+      expect(attempts.get('s1')).toMatchObject({ outcome: 'none-found' });
+      expect(attempts.get('s1')!.detail).toContain(
+        'none at a quality “HD” allows (1080p, 2160p): 720p',
+      );
+    });
+
+    it('in upgrade mode grabs what there is and asks Better copies to reach the cutoff', async () => {
+      const { service, downloads, prisma } = setup({
+        settings: { autoGrab: true, quality: 'upgrade' },
+        releases: [sd],
+        quality: hd('upgrade'),
+      });
+      await service.tick(true);
+      expect(downloads.grabRelease).toHaveBeenCalledWith(
+        's1',
+        expect.objectContaining({ title: 'Studio.Beach.House.720p' }),
+        'STASHDB',
+        expect.anything(),
+      );
+      expect(prisma.qualityUpgrade.upsert).toHaveBeenCalledWith({
+        where: { sceneId: 's1' },
+        create: { sceneId: 's1', target: '1080p' },
+        update: { target: '1080p' },
+      });
+    });
+
+    it('in upgrade mode takes one at the cutoff when there is, with nothing left to upgrade', async () => {
+      const { service, downloads, prisma } = setup({
+        settings: { autoGrab: true, quality: 'upgrade' },
+        releases: [sd, release()],
+        quality: hd('upgrade'),
+      });
+      await service.tick(true);
+      expect(downloads.grabRelease).toHaveBeenCalledWith(
+        's1',
+        expect.objectContaining({ title: 'Studio.Beach.House.1080p' }),
+        'STASHDB',
+        expect.anything(),
+      );
+      expect(prisma.qualityUpgrade.upsert).not.toHaveBeenCalled();
+      expect(prisma.qualityUpgrade.deleteMany).toHaveBeenCalledWith({
+        where: { sceneId: 's1' },
+      });
+    });
+
+    it('grabs nothing when the profile can’t be read, and tries again later', async () => {
+      const { service, downloads, attempts } = setup({
+        settings: { autoGrab: true, quality: 'profile' },
+        quality: new Error('Whisparr isn’t set up.'),
+      });
+      await service.tick(true);
+      expect(downloads.grabRelease).not.toHaveBeenCalled();
+      expect(attempts.get('s1')).toMatchObject({ outcome: 'failed' });
+    });
+  });
+
   it('does nothing while it is off', async () => {
     const { service, downloads } = setup({ settings: { enabled: false } });
     await expect(service.tick(true)).resolves.toBe('Off.');

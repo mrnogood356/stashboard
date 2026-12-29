@@ -225,6 +225,8 @@ export class DownloadsService {
     /** Smaller copies: the Stash scene whose file this replaces once imported. */
     options: {
       replacesStashSceneId?: string;
+      /** A replacement Find missing's upgrade mode asked for: the resolution to reach. */
+      upgradeTo?: string;
       /**
        * The name the caller checked: refused if the remembered release now
        * has another (a search replaced it meanwhile), so what's sent is
@@ -293,6 +295,7 @@ export class DownloadsService {
           releaseTitle: found.title,
           scene: { id: scene.id, provider: scene.provider, title: scene.title },
           replacesStashSceneId: options.replacesStashSceneId,
+          upgradeTo: options.upgradeTo,
           requestedBy: options.requestedBy,
           releaseSize: found.size,
         });

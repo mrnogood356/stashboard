@@ -13,6 +13,8 @@ import { FindMissingService } from '../find-missing/find-missing.service';
 import { CatalogWantsController } from '../find-missing/catalog-wants.controller';
 import { CatalogWantsService } from '../find-missing/catalog-wants.service';
 import { DownloadRetryController } from '../find-missing/download-retry.controller';
+import { QualityProfileService } from '../find-missing/quality-profile.service';
+import { WhisparrModule } from '../providers/whisparr/whisparr.module';
 
 @Module({
   imports: [
@@ -21,6 +23,7 @@ import { DownloadRetryController } from '../find-missing/download-retry.controll
     StashdbModule,
     DownloadHandoffModule,
     StashModule,
+    WhisparrModule,
   ],
   controllers: [
     DownloadsController,
@@ -34,6 +37,7 @@ import { DownloadRetryController } from '../find-missing/download-retry.controll
     SmallerCopiesService,
     FindMissingService,
     CatalogWantsService,
+    QualityProfileService,
   ],
   exports: [SmallerCopiesService, CatalogWantsService, FindMissingService],
 })
