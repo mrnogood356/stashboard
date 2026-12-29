@@ -475,6 +475,25 @@ describe('SmallerCopiesService', () => {
     expect(upgrades).toEqual([]);
   });
 
+  it('keeps an upgrade set again while it was being let go of, and other scenes’', async () => {
+    files = [file('1', { width: 1920, height: 1080, size: 3e9 })];
+    settings.replaceHigher = false;
+    // Read as 1080p (reached), then set to 2160p before the clean-up.
+    prisma.qualityUpgrade.findMany.mockImplementationOnce(() => {
+      const read = [{ sceneId: 'cat-1', target: '1080p' }];
+      upgrades = [
+        { sceneId: 'cat-1', target: '2160p' },
+        { sceneId: 'cat-2', target: '1080p' },
+      ];
+      return Promise.resolve(read);
+    });
+    await service.status();
+    expect(upgrades).toEqual([
+      { sceneId: 'cat-1', target: '2160p' },
+      { sceneId: 'cat-2', target: '1080p' },
+    ]);
+  });
+
   it('lets go of an upgrade once the file reaches it', async () => {
     files = [file('1', { width: 3840, height: 2160, size: 9e9 })];
     settings.replaceHigher = false;

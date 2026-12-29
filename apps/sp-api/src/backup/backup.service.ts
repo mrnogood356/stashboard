@@ -344,6 +344,8 @@ export class BackupService {
           'activeToHour',
           // The zone those hours are in; null is the server's clock.
           'timeZone',
+          // Which releases it takes by the Whisparr quality profile.
+          'quality',
         ],
         // Null is a setting of its own: any size, any hour.
         nullableFields: [

@@ -231,6 +231,7 @@ function setup() {
       activeFromHour: 1,
       activeToHour: 6,
       timeZone: 'America/Chicago',
+      quality: 'upgrade',
       createdAt: new Date(0),
       updatedAt: new Date(0),
     }),
@@ -359,6 +360,7 @@ describe('BackupService', () => {
       activeFromHour: 1,
       activeToHour: 6,
       timeZone: 'America/Chicago',
+      quality: 'upgrade',
     });
     // The Home rows: which are on, in order, and how each looks.
     expect(file.settings.homeRows).toEqual({
@@ -465,6 +467,7 @@ describe('BackupService', () => {
         activeFromHour: null,
         activeToHour: null,
         timeZone: null,
+        quality: 'upgrade',
       }),
     );
   });
