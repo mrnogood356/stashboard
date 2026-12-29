@@ -59,6 +59,7 @@ describe('DownloadHandoffService', () => {
     finalPath: null,
     stashSceneId: null,
     replacesStashSceneId: null,
+    upgradeTo: null,
     stashFileId: null,
     rematchTriedAt: null,
     placePending: false,
@@ -378,6 +379,23 @@ describe('DownloadHandoffService', () => {
         replacesStashSceneId: '12',
         releaseSize: 2048,
       });
+    });
+
+    it('keeps an upgrade target only with the scene it replaces', async () => {
+      await service.send({
+        nzb: { content: new Uint8Array([1]), fileName: null },
+        releaseTitle: 'Jane.Doe.Beach.Day.2160p',
+        scene: { id: 'fdb-scene-1', provider: 'FANSDB', title: null },
+        replacesStashSceneId: '12',
+        upgradeTo: '2160p',
+      });
+      await service.send({
+        nzb: { content: new Uint8Array([1]), fileName: null },
+        releaseTitle: 'Jane.Doe.Beach.Day',
+        scene: { id: 'fdb-scene-1', provider: 'FANSDB', title: null },
+        upgradeTo: '2160p',
+      });
+      expect(rows.map((row) => row.upgradeTo)).toEqual(['2160p', null]);
     });
 
     it('adds the NZB to Stashboard’s category and remembers it', async () => {
@@ -1872,6 +1890,58 @@ describe('DownloadHandoffService', () => {
       organizer.syncReplacedScene = jest
         .fn()
         .mockResolvedValue({ status: 'sent' });
+    });
+
+    it('keeps both when an upgrade’s new file falls short of its target', async () => {
+      rows[0] = { ...rows[0], upgradeTo: '2160p' };
+      stash.getOrganizerScene = jest.fn((_c: unknown, id: string) =>
+        Promise.resolve(
+          id === '88'
+            ? { files: [file('f-new', '/lib/new.mkv', 1800, 6e9)] }
+            : {
+                files: [
+                  file('f-old', '/lib/old.mkv', 1805, 3e9, {
+                    width: 1280,
+                    height: 720,
+                  }),
+                ],
+              },
+        ),
+      );
+      await replace();
+      // 1080p is better than the old 720p, but not the 2160p asked for.
+      expect(stash.mergeScenes).not.toHaveBeenCalled();
+      expect(outcome()).toMatchObject({ outcome: 'kept-both' });
+      expect(outcome().detail).toContain('not the 2160p the upgrade was for');
+    });
+
+    it('takes an upgrade Find missing asked for at its own target, not the rules’', async () => {
+      rows[0] = { ...rows[0], upgradeTo: '2160p' };
+      stash.getOrganizerScene = jest.fn((_c: unknown, id: string) =>
+        Promise.resolve(
+          id === '88'
+            ? {
+                files: [
+                  file('f-new', '/lib/new.mkv', 1800, 9e9, {
+                    width: 3840,
+                    height: 2160,
+                  }),
+                ],
+              }
+            : { files: [file('f-old', '/lib/old.mkv', 1805, 3e9)] },
+        ),
+      );
+      // Better copies' own cap on new copies doesn't apply to an upgrade.
+      prisma.smallerCopySettings.findUnique.mockResolvedValue({
+        oldCopy,
+        targetResolution: '1080p',
+        minSavingsPercent: 10,
+        maxNewGbPerHour: 8,
+        studioNames: [],
+      });
+      await replace();
+      // A 2160p file for a 1080p one at a 1080p target: an upgrade, so swapped.
+      expect(stash.mergeScenes).toHaveBeenCalled();
     });
 
     it('has Stash make previews for the scene that stays, once its file is the new one', async () => {

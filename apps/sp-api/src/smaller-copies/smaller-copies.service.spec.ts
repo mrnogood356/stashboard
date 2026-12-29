@@ -21,6 +21,8 @@ describe('SmallerCopiesService', () => {
   }>;
   let files: Array<Record<string, unknown>>;
   let linked: Record<string, string | null>;
+  /** Upgrades Find missing asked for, by catalog scene id. */
+  let upgrades: Array<{ sceneId: string; target: string }>;
   let prisma: Record<string, Record<string, jest.Mock>>;
   let transaction: jest.Mock;
   let downloads: {
@@ -96,6 +98,7 @@ describe('SmallerCopiesService', () => {
       file('3', { width: 1920, height: 1080 }),
     ];
     linked = { '1': 'cat-1', '2': 'cat-2' };
+    upgrades = [];
     // Runs each write in turn; a real one would undo both on a failure.
     transaction = jest.fn((writes: Array<Promise<unknown>>) =>
       Promise.all(writes),
@@ -291,7 +294,41 @@ describe('SmallerCopiesService', () => {
           );
         }),
       },
+      qualityUpgrade: {
+        findMany: jest.fn(() => Promise.resolve(upgrades)),
+        deleteMany: jest.fn(
+          ({
+            where,
+          }: {
+            where: { OR: Array<{ sceneId: string; target: string }> };
+          }) => {
+            upgrades = upgrades.filter(
+              (row) =>
+                !where.OR.some(
+                  (match) =>
+                    match.sceneId === row.sceneId &&
+                    match.target === row.target,
+                ),
+            );
+            return Promise.resolve({ count: 1 });
+          },
+        ),
+      },
       librarySceneIndex: {
+        findMany: jest.fn(
+          ({ where }: { where: { stashSceneId: { in: string[] } } }) =>
+            Promise.resolve(
+              where.stashSceneId.in
+                .filter((id) => linked[id])
+                .map((id) => ({ stashSceneId: id, linkedStashId: linked[id] })),
+            ),
+        ),
+        aggregate: jest.fn(() =>
+          Promise.resolve({
+            _count: { _all: files.length },
+            _max: { updatedAt: new Date(0) },
+          }),
+        ),
         findUnique: jest.fn(({ where }: { where: { stashSceneId: string } }) =>
           Promise.resolve({
             linkedStashId: linked[where.stashSceneId] ?? null,
@@ -378,6 +415,105 @@ describe('SmallerCopiesService', () => {
     });
     // Scene 3 is already 1080p, so it's no candidate.
     expect((await service.status()).candidates).toBe(2);
+  });
+
+  it('upgrades a scene Find missing grabbed below its profile’s cutoff, whatever the rules say', async () => {
+    // At the rules' 1080p target and not too big: the rules alone leave it.
+    files = [file('1', { width: 1920, height: 1080, size: 3e9 })];
+    expect((await service.status()).candidates).toBe(0);
+    // Find missing's upgrade mode asked for 2160p.
+    upgrades = [{ sceneId: 'cat-1', target: '2160p' }];
+    now += 60_000;
+    downloads.searchReleases.mockResolvedValue({
+      releases: [release({ title: 'Studio.Scene.2160p', size: 9e9 })],
+    });
+    await service.tick(true);
+    expect(downloads.grabRelease).toHaveBeenCalledWith(
+      'cat-1',
+      expect.objectContaining({ title: 'Studio.Scene.2160p' }),
+      'STASHDB',
+      { replacesStashSceneId: '1', upgradeTo: '2160p' },
+    );
+  });
+
+  it('upgrades past the rules’ own codec and weight limits, which are for its own picks', async () => {
+    files = [file('1', { width: 1920, height: 1080, size: 3e9 })];
+    settings.maxNewGbPerHour = 8;
+    settings.codec = 'efficient-only';
+    upgrades = [{ sceneId: 'cat-1', target: '2160p' }];
+    // 9 GB for 30 minutes (18 GB an hour), and not HEVC.
+    downloads.searchReleases.mockResolvedValue({
+      releases: [release({ title: 'Studio.Scene.2160p', size: 9e9 })],
+    });
+    await service.tick(true);
+    expect(downloads.grabRelease).toHaveBeenCalledWith(
+      'cat-1',
+      expect.objectContaining({ title: 'Studio.Scene.2160p' }),
+      'STASHDB',
+      { replacesStashSceneId: '1', upgradeTo: '2160p' },
+    );
+  });
+
+  it('searches nothing when the upgrades asked for can’t be read', async () => {
+    files = [file('1', { width: 1920, height: 1080, size: 3e9 })];
+    settings.targetResolution = '720p';
+    prisma.qualityUpgrade.findMany.mockRejectedValue(new Error('db down'));
+    await service.tick(true);
+    // By the rules alone it would swap the 1080p file for a 720p one.
+    expect(downloads.searchReleases).not.toHaveBeenCalled();
+  });
+
+  it('lets go of an upgrade once any of the scene’s files reaches it', async () => {
+    // A 2160p copy kept beside a bigger 1080p one.
+    files = [
+      file('1', { width: 1920, height: 1080, size: 9e9 }),
+      file('1', { width: 3840, height: 2160, size: 5e9 }),
+    ];
+    settings.replaceHigher = false;
+    upgrades = [{ sceneId: 'cat-1', target: '2160p' }];
+    expect((await service.status()).candidates).toBe(0);
+    expect(upgrades).toEqual([]);
+  });
+
+  it('keeps an upgrade set again while it was being let go of, and other scenes’', async () => {
+    files = [file('1', { width: 1920, height: 1080, size: 3e9 })];
+    settings.replaceHigher = false;
+    // Read as 1080p (reached), then set to 2160p before the clean-up.
+    prisma.qualityUpgrade.findMany.mockImplementationOnce(() => {
+      const read = [{ sceneId: 'cat-1', target: '1080p' }];
+      upgrades = [
+        { sceneId: 'cat-1', target: '2160p' },
+        { sceneId: 'cat-2', target: '1080p' },
+      ];
+      return Promise.resolve(read);
+    });
+    await service.status();
+    expect(upgrades).toEqual([
+      { sceneId: 'cat-1', target: '2160p' },
+      { sceneId: 'cat-2', target: '1080p' },
+    ]);
+  });
+
+  it('lets go of an upgrade once the file reaches it', async () => {
+    files = [file('1', { width: 3840, height: 2160, size: 9e9 })];
+    settings.replaceHigher = false;
+    upgrades = [{ sceneId: 'cat-1', target: '2160p' }];
+    expect((await service.status()).candidates).toBe(0);
+    expect(upgrades).toEqual([]);
+  });
+
+  it('looks at a scene added to the library without waiting out the hour', async () => {
+    files = [file('2', { size: 9e9 })];
+    expect((await service.status()).candidates).toBe(1);
+    // A 720p scene comes in; the library sync adds it to the index.
+    files = [...files, file('4', { width: 1280, height: 720, size: 2e9 })];
+    settings.upgradeLower = true;
+    now += 5 * 60_000;
+    expect((await service.status()).candidates).toBe(2);
+    expect(stash.listLibraryFiles).toHaveBeenCalledTimes(2);
+    // Nothing changed since: the list read is used again.
+    await service.status();
+    expect(stash.listLibraryFiles).toHaveBeenCalledTimes(2);
   });
 
   it('searches nothing while Stash is behind, or two replacements are still coming in', async () => {

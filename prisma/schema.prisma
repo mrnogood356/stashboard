@@ -578,6 +578,10 @@ model DownloadHandoff {
   /// Smaller copies: the Stash scene this download replaces. Once imported,
   /// the new file goes onto that scene and its old file is deleted.
   replacesStashSceneId String?
+  /// A replacement asked for by Find missing's upgrade mode: the resolution
+  /// the new file must be better than the old toward, in place of Better
+  /// copies' own target (2160p, 1080p or 720p).
+  upgradeTo            String?
   error                String?
   /// Tries at linking it once moved; gives up after a few.
   attempts             Int       @default(0)
@@ -983,8 +987,25 @@ model FindMissingSettings {
   activeToHour   Int?
   /// The time zone the hours are in; null: the server's.
   timeZone       String?
+  /// Which releases it takes, by the scene's Whisparr quality profile:
+  /// "any" (whatever matches), "profile" (only qualities the profile
+  /// allows) or "upgrade" (any now, then Better copies upgrades it to the
+  /// profile's cutoff).
+  quality        String   @default("any")
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
+}
+
+/// A scene Find missing grabbed below its quality profile's cutoff, in its
+/// "upgrade" mode: Better copies looks for a copy at the cutoff once it's in
+/// the library, whatever its own rules say. Gone once the file reaches it.
+model QualityUpgrade {
+  /// The scene's id on its catalog (StashDB, say).
+  sceneId   String   @id
+  /// The resolution to reach: 2160p, 1080p or 720p.
+  target    String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 /// Find missing: the last search for a wanted scene, and when it's due again.

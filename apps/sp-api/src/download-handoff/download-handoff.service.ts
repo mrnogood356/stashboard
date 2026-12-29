@@ -3,8 +3,12 @@ import {
   DEFAULT_RULES,
   checkNewCopy,
   reasonFor,
+  fileResolution,
+  RANK,
   rulesOf,
   type CopyFile,
+  upgradeRulesOf,
+  upgradeTargetOf,
 } from '../smaller-copies/smaller-copies.util';
 import {
   BadRequestException,
@@ -337,6 +341,8 @@ export class DownloadHandoffService {
     scene: { id: string; provider: CatalogProviderKey; title: string | null };
     /** Smaller copies: the Stash scene whose file this download replaces. */
     replacesStashSceneId?: string;
+    /** A replacement Find missing's upgrade mode asked for: the resolution to reach. */
+    upgradeTo?: string;
     /** What asked for it, kept with it (Find missing counts its own). */
     requestedBy?: string;
     /** The release's size in bytes, as the search listed it. */
@@ -375,6 +381,7 @@ export class DownloadHandoffService {
       releaseTitle,
       status: 'sent',
       replacesStashSceneId: input.replacesStashSceneId ?? null,
+      upgradeTo: input.replacesStashSceneId ? (input.upgradeTo ?? null) : null,
       requestedBy: input.requestedBy ?? null,
       releaseSize: input.releaseSize ?? null,
     };
@@ -2245,7 +2252,10 @@ export class DownloadHandoffService {
       const settings = await this.prisma.smallerCopySettings
         .findUnique({ where: { key: 'GLOBAL' } })
         .catch(() => null);
-      const rules = settings ? rulesOf(settings) : DEFAULT_RULES;
+      const own = settings ? rulesOf(settings) : DEFAULT_RULES;
+      // An upgrade Find missing asked for has its own target.
+      const upgradeTo = upgradeTargetOf(row.upgradeTo);
+      const rules = upgradeTo ? upgradeRulesOf(own, upgradeTo) : own;
       // The old scene's main file: its biggest, the one the rules looked at.
       const oldFile =
         [...old.files].sort((a, b) => (b.size ?? 0) - (a.size ?? 0))[0] ?? null;
@@ -2256,12 +2266,18 @@ export class DownloadHandoffService {
         );
         return;
       }
-      const problem = checkNewCopy(
-        copyFileOf(oldFile),
-        copyFileOf(newFile),
-        oldFile ? reasonFor(oldFile, rules.target) : 'too-big',
-        rules,
-      );
+      // An upgrade must reach its target: better than the old file alone
+      // isn't enough.
+      const reachedTo = fileResolution(newFile.width, newFile.height);
+      const problem =
+        upgradeTo && reachedTo && RANK[reachedTo] < RANK[upgradeTo]
+          ? `The new file is ${reachedTo}, not the ${upgradeTo} the upgrade was for.`
+          : checkNewCopy(
+              copyFileOf(oldFile),
+              copyFileOf(newFile),
+              oldFile ? reasonFor(oldFile, rules.target) : 'too-big',
+              rules,
+            );
       if (problem) {
         await record(
           'kept-both',

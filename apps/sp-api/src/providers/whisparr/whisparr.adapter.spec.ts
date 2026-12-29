@@ -1,6 +1,10 @@
 import { BadGatewayException, Logger } from '@nestjs/common';
 import { RuntimeHealthService } from '../../runtime-health/runtime-health.service';
-import { WhisparrAdapter } from './whisparr.adapter';
+import {
+  WhisparrAdapter,
+  qualityProfileRulesOf,
+  qualityProfilesOf,
+} from './whisparr.adapter';
 
 describe('WhisparrAdapter', () => {
   let adapter: WhisparrAdapter;
@@ -1218,5 +1222,70 @@ describe('WhisparrAdapter', () => {
         { id: 1 },
       ]);
     });
+  });
+});
+
+describe('qualityProfileRulesOf', () => {
+  it('reads the picture sizes a profile allows, groups too, and its cutoff’s', () => {
+    expect(
+      qualityProfileRulesOf({
+        id: 4,
+        name: 'HD',
+        cutoff: 1001,
+        items: [
+          { quality: { id: 1, name: 'SDTV', resolution: 480 }, allowed: false },
+          {
+            quality: { id: 4, name: 'HDTV-720p', resolution: 720 },
+            allowed: true,
+          },
+          {
+            id: 1001,
+            name: 'WEB 1080p',
+            allowed: true,
+            items: [
+              {
+                quality: { id: 3, name: 'WEBDL-1080p', resolution: 1080 },
+                allowed: false,
+              },
+              {
+                quality: { id: 15, name: 'WEBRip-1080p', resolution: 1080 },
+                allowed: false,
+              },
+            ],
+          },
+          {
+            quality: { id: 19, name: 'Bluray-2160p', resolution: 2160 },
+            allowed: false,
+          },
+        ],
+      }),
+    ).toEqual({
+      id: 4,
+      name: 'HD',
+      allowedHeights: [1080, 720],
+      cutoffHeight: 1080,
+    });
+  });
+
+  it('fails the whole read when one profile can’t be read, rather than follow another', () => {
+    const good = { id: 5, name: 'UHD', cutoff: 19, items: [] };
+    expect(() =>
+      qualityProfilesOf([{ id: 4, name: 'HD', items: 'unreadable' }, good]),
+    ).toThrow(BadGatewayException);
+    expect(qualityProfilesOf([good])).toHaveLength(1);
+  });
+
+  it('skips an entry with no id or name', () => {
+    expect(qualityProfileRulesOf({ name: 'x' })).toBeNull();
+    // No readable list of qualities: left out, not read as allowing nothing.
+    expect(
+      qualityProfileRulesOf({
+        id: 4,
+        name: 'HD',
+        items: 'unreadable',
+        cutoff: 19,
+      }),
+    ).toBeNull();
+    expect(qualityProfileRulesOf(null)).toBeNull();
   });
 });

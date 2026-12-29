@@ -23,6 +23,7 @@ import { CatalogProviderService } from '../providers/catalog/catalog-provider.se
 import { StashAdapter } from '../providers/stash/stash.adapter';
 import {
   CODEC_RULES,
+  fileResolution,
   hourIn,
   inActiveHours,
   validTimeZone,
@@ -31,6 +32,7 @@ import {
   OLD_COPY,
   pickRelease,
   PREFER,
+  RANK,
   reasonFor,
   releaseProblems,
   STUDIO_MODES,
@@ -38,6 +40,9 @@ import {
   type ReplaceReason,
   type SmallerCopyRules,
   rulesOf,
+  type Target,
+  upgradeRulesOf,
+  upgradeTargetOf,
 } from './smaller-copies.util';
 
 const KEY = 'GLOBAL';
@@ -140,6 +145,8 @@ export interface ChooseReleasesDto {
 interface Candidate {
   file: StatsFile;
   reason: ReplaceReason;
+  /** An upgrade Find missing asked for: the resolution to reach, in place of the rules' target. */
+  target?: Target;
 }
 
 type Note = Pick<SmallerCopyAttempt, 'title' | 'outcome' | 'retryAfter'> &
@@ -185,8 +192,13 @@ export class SmallerCopiesService {
     string,
     { at: number; count: number }
   >();
-  private files: { at: number; baseUrl: string; value: StatsFile[] } | null =
-    null;
+  private files: {
+    at: number;
+    baseUrl: string;
+    /** The library index as it stood when read: see libraryMark. */
+    mark: string | null;
+    value: StatsFile[];
+  } | null = null;
   private lastSearchAt: number | null = null;
   /** Swapped in tests. */
   now: () => number = Date.now;
@@ -723,7 +735,9 @@ export class SmallerCopiesService {
     typed?: string,
   ): Promise<ChooseReleasesDto> {
     const { file, catalogId, provider } = await this.chosenScene(stashSceneId);
-    const rules = rulesOf(await this.getSettings());
+    const upgrade = await this.upgradeTargetFor(stashSceneId);
+    const own = rulesOf(await this.getSettings());
+    const rules = upgrade ? upgradeRulesOf(own, upgrade) : own;
     const found = await this.downloads.searchReleases(
       catalogId,
       provider,
@@ -856,7 +870,11 @@ export class SmallerCopiesService {
       { guid: release.guid, indexerId: release.indexerId, title },
       provider,
       // Sent only if it's still the release checked above.
-      { replacesStashSceneId: stashSceneId, expectedTitle: title },
+      {
+        replacesStashSceneId: stashSceneId,
+        expectedTitle: title,
+        ...(await this.upgradeTo(stashSceneId)),
+      },
     );
     await this.markGrabbed(stashSceneId, {
       title: file.title ?? `Scene ${stashSceneId}`,
@@ -972,7 +990,10 @@ export class SmallerCopiesService {
         title: row.releaseTitle,
       },
       provider,
-      { replacesStashSceneId: stashSceneId },
+      {
+        replacesStashSceneId: stashSceneId,
+        ...(await this.upgradeTo(stashSceneId)),
+      },
     );
     await this.markGrabbed(stashSceneId, {
       title: row.title,
@@ -1108,7 +1129,7 @@ export class SmallerCopiesService {
     candidate: Candidate,
     settings: SmallerCopySettings,
   ): Promise<boolean> {
-    const { file, reason } = candidate;
+    const { file, reason, target } = candidate;
     // A replacement for this scene still on its way (sent by you while this
     // pass waited) is left for a later pass, its record untouched: checked
     // before anything is written, and one that can't be checked is skipped.
@@ -1118,7 +1139,9 @@ export class SmallerCopiesService {
     if (onTheWay) {
       return false;
     }
-    const rules = rulesOf(settings);
+    const rules = target
+      ? upgradeRulesOf(rulesOf(settings), target)
+      : rulesOf(settings);
     const index = await this.prisma.librarySceneIndex
       .findUnique({ where: { stashSceneId: file.sceneId } })
       .catch(() => null);
@@ -1212,7 +1235,10 @@ export class SmallerCopiesService {
           title: release.title,
         },
         provider,
-        { replacesStashSceneId: file.sceneId },
+        {
+          replacesStashSceneId: file.sceneId,
+          ...(target ? { upgradeTo: target } : {}),
+        },
       );
       await this.markGrabbed(file.sceneId, {
         title: base.title,
@@ -1346,16 +1372,42 @@ export class SmallerCopiesService {
       return [];
     }
     const kept = this.files;
+    const mark = await this.libraryMark();
     if (
       kept &&
       kept.baseUrl === config.baseUrl &&
-      this.now() - kept.at < FILES_TTL
+      this.now() - kept.at < FILES_TTL &&
+      // A scene added, changed or gone since: read again, so a new one is
+      // looked at now rather than within the hour.
+      (mark === null || mark === kept.mark)
     ) {
       return kept.value;
     }
     const files = await this.stash.listLibraryFiles(config);
-    this.files = { at: this.now(), baseUrl: config.baseUrl, value: files };
+    this.files = {
+      at: this.now(),
+      baseUrl: config.baseUrl,
+      mark,
+      value: files,
+    };
     return files;
+  }
+
+  /**
+   * How many scenes the library index holds and when one last changed: it
+   * moves when the library sync adds, changes or removes a scene (unchanged
+   * scenes aren't written). Null when it can't be read.
+   */
+  private async libraryMark(): Promise<string | null> {
+    try {
+      const index = await this.prisma.librarySceneIndex.aggregate({
+        _count: { _all: true },
+        _max: { updatedAt: true },
+      });
+      return `${index._count._all}|${index._max.updatedAt?.getTime() ?? 0}`;
+    } catch {
+      return null;
+    }
   }
 
   /** Library scenes the rules say to look for, biggest files first. */
@@ -1372,12 +1424,100 @@ export class SmallerCopiesService {
         byScene.set(file.sceneId, file);
       }
     }
-    return [...byScene.values()]
-      .flatMap((file) => {
-        const reason = needsReplacing(file, rules);
-        return reason ? [{ file, reason }] : [];
-      })
-      .sort((a, b) => (b.file.size ?? 0) - (a.file.size ?? 0));
+    // The best picture among each scene's files: a copy kept beside a
+    // bigger one may already be at an upgrade's target.
+    const bestRank = new Map<string, number>();
+    for (const file of files) {
+      const resolution = fileResolution(file.width, file.height);
+      const rank = resolution ? RANK[resolution] : 0;
+      bestRank.set(
+        file.sceneId,
+        Math.max(bestRank.get(file.sceneId) ?? 0, rank),
+      );
+    }
+    // Throws when they can't be read: no search then, rather than one by
+    // the rules alone that could swap an upgrade's file for a smaller one.
+    const upgrades = await this.upgradeTargets([...byScene.keys()]);
+    const reached: Array<{ sceneId: string; target: Target }> = [];
+    const found = [...byScene.values()].flatMap((file): Candidate[] => {
+      const upgrade = upgrades.get(file.sceneId);
+      if (upgrade) {
+        // Find missing grabbed it below the profile's cutoff: upgraded to
+        // it, whatever these rules say, until a file gets there.
+        const resolution = fileResolution(file.width, file.height);
+        if ((bestRank.get(file.sceneId) ?? 0) >= RANK[upgrade.target]) {
+          reached.push(upgrade);
+        } else if (resolution && file.size) {
+          return [{ file, reason: 'below-target', target: upgrade.target }];
+        }
+      }
+      const reason = needsReplacing(file, rules);
+      return reason ? [{ file, reason }] : [];
+    });
+    if (reached.length > 0) {
+      await this.prisma.qualityUpgrade
+        // Only the target that was reached: one set again since stays.
+        .deleteMany({
+          where: {
+            OR: reached.map(({ sceneId, target }) => ({ sceneId, target })),
+          },
+        })
+        .catch(() => undefined);
+    }
+    return found.sort((a, b) => (b.file.size ?? 0) - (a.file.size ?? 0));
+  }
+
+  /**
+   * Upgrades Find missing asked for, by Stash scene: the catalog scene it
+   * grabbed, found in the library by its link. Throws when they can't be
+   * read.
+   */
+  private async upgradeTargets(
+    stashSceneIds: string[],
+  ): Promise<Map<string, { sceneId: string; target: Target }>> {
+    const found = new Map<string, { sceneId: string; target: Target }>();
+    const upgrades = await this.prisma.qualityUpgrade.findMany();
+    if (upgrades.length === 0 || stashSceneIds.length === 0) {
+      return found;
+    }
+    const targetOf = new Map(
+      upgrades.flatMap((row) => {
+        const target = upgradeTargetOf(row.target);
+        return target ? [[row.sceneId, target] as const] : [];
+      }),
+    );
+    const linked = await this.prisma.librarySceneIndex.findMany({
+      where: {
+        stashSceneId: { in: stashSceneIds },
+        linkedStashId: { in: [...targetOf.keys()] },
+      },
+      select: { stashSceneId: true, linkedStashId: true },
+    });
+    for (const row of linked) {
+      const target = row.linkedStashId
+        ? targetOf.get(row.linkedStashId)
+        : undefined;
+      if (target && row.linkedStashId) {
+        found.set(row.stashSceneId, { sceneId: row.linkedStashId, target });
+      }
+    }
+    return found;
+  }
+
+  /** A grab's upgradeTo, for a scene Find missing asked an upgrade of. */
+  private async upgradeTo(
+    stashSceneId: string,
+  ): Promise<{ upgradeTo?: Target }> {
+    const target = await this.upgradeTargetFor(stashSceneId);
+    return target ? { upgradeTo: target } : {};
+  }
+
+  /** The upgrade Find missing asked for one Stash scene, if any. */
+  private async upgradeTargetFor(stashSceneId: string): Promise<Target | null> {
+    return (
+      (await this.upgradeTargets([stashSceneId])).get(stashSceneId)?.target ??
+      null
+    );
   }
 
   /** Those not searched lately and not already on their way. */

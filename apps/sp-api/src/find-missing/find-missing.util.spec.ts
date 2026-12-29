@@ -5,6 +5,9 @@ import {
   isPack,
   pickMissingRelease,
   waitAfterMisses,
+  type QualityRule,
+  resolutionOfHeight,
+  upgradeTargetFor,
 } from './find-missing.util';
 
 const DAY = 24 * 60 * 60_000;
@@ -130,5 +133,80 @@ describe('isPack', () => {
     ]) {
       expect(isPack(title)).toBe(false);
     }
+  });
+});
+
+describe('quality by the scene’s Whisparr profile', () => {
+  const rule = (
+    mode: QualityRule['mode'],
+    allowed: QualityRule['allowed'] = ['1080p', '2160p'],
+    cutoff: QualityRule['cutoff'] = '1080p',
+  ): QualityRule => ({ mode, name: 'HD', allowed, cutoff });
+  const releases = [
+    release({ guid: 'sd', title: 'Studio.Scene.720p', ageHours: 1 }),
+    release({ guid: 'hd', title: 'Studio.Scene.1080p', ageHours: 5 }),
+    release({ guid: 'uhd', title: 'Studio.Scene.2160p', ageHours: 9 }),
+  ];
+
+  it('takes only what the profile allows, best first', () => {
+    expect(
+      pickMissingRelease(releases, () => false, { quality: rule('profile') })
+        ?.guid,
+    ).toBe('uhd');
+    expect(
+      pickMissingRelease(releases.slice(0, 1), () => false, {
+        quality: rule('profile'),
+      }),
+    ).toBeNull();
+  });
+
+  it('takes a release that doesn’t say its quality only if the profile allows Unknown', () => {
+    const plain = [release({ guid: 'plain', title: 'Studio.Scene' })];
+    expect(
+      pickMissingRelease(plain, () => false, { quality: rule('profile') }),
+    ).toBeNull();
+    expect(
+      pickMissingRelease(plain, () => false, {
+        quality: rule('profile', ['1080p', null]),
+      })?.guid,
+    ).toBe('plain');
+  });
+
+  it('in upgrade mode takes one at the cutoff if there is, else anything to upgrade later', () => {
+    expect(
+      pickMissingRelease(releases, () => false, { quality: rule('upgrade') })
+        ?.guid,
+    ).toBe('uhd');
+    const low = pickMissingRelease(releases.slice(0, 1), () => false, {
+      quality: rule('upgrade'),
+    });
+    expect(low?.guid).toBe('sd');
+    expect(upgradeTargetFor(rule('upgrade'), low!.title)).toBe('1080p');
+    expect(upgradeTargetFor(rule('upgrade'), 'Studio.Scene.2160p')).toBeNull();
+    expect(upgradeTargetFor(rule('profile'), 'Studio.Scene.720p')).toBeNull();
+  });
+
+  it('in upgrade mode with nothing the profile allows, takes the best picture, not the newest', () => {
+    const only4k = rule('upgrade', ['2160p'], '2160p');
+    const picked = pickMissingRelease(
+      [
+        release({ guid: 'sd', title: 'Studio.Scene.720p', ageHours: 1 }),
+        release({ guid: 'hd', title: 'Studio.Scene.1080p', ageHours: 5 }),
+      ],
+      () => false,
+      { quality: only4k },
+    );
+    expect(picked?.guid).toBe('hd');
+  });
+
+  it('reads Whisparr’s picture heights as resolutions', () => {
+    expect([2160, 1080, 720, 576, 480, 0].map(resolutionOfHeight)).toEqual([
+      '2160p',
+      '1080p',
+      '720p',
+      '480p',
+      '480p',
+      null,
+    ]);
   });
 });

@@ -1,4 +1,9 @@
 import type { MatchedProwlarrRelease } from '../downloads/downloads.service';
+import {
+  RANK,
+  releaseResolution,
+  type Resolution,
+} from '../smaller-copies/smaller-copies.util';
 
 const DAY = 24 * 60 * 60_000;
 
@@ -24,6 +29,73 @@ export function waitAfterMisses(misses: number): number {
 export interface MissingSizeLimits {
   minGb?: number | null;
   maxGb?: number | null;
+}
+
+export const QUALITY_MODES = ['any', 'profile', 'upgrade'] as const;
+export type QualityMode = (typeof QUALITY_MODES)[number];
+
+/**
+ * A scene's Whisparr quality profile, by picture size: what it allows
+ * (null in the list for a release that doesn't say) and where it stops
+ * upgrading.
+ */
+export interface QualityRule {
+  mode: Exclude<QualityMode, 'any'>;
+  name: string;
+  allowed: Array<Resolution | null>;
+  cutoff: Resolution | null;
+}
+
+/** What a search takes: the size limits, and the quality profile's rule. */
+export interface MissingReleaseRules extends MissingSizeLimits {
+  quality?: QualityRule | null;
+}
+
+/** A picture height from Whisparr (2160, 1080, 720, 480; 0 unknown) as a resolution. */
+export function resolutionOfHeight(height: number): Resolution | null {
+  if (height >= 2160) {
+    return '2160p';
+  }
+  if (height >= 1080) {
+    return '1080p';
+  }
+  if (height >= 720) {
+    return '720p';
+  }
+  return height > 0 ? '480p' : null;
+}
+
+/** Whether the profile allows a release, by the resolution its name says. */
+export function qualityAllows(rule: QualityRule, title: string): boolean {
+  return rule.allowed.includes(releaseResolution(title));
+}
+
+/**
+ * A grab below the profile's cutoff, in upgrade mode: the resolution Better
+ * copies should then look for. Null when it's at the cutoff already (or
+ * there's nothing to reach).
+ */
+export function upgradeTargetFor(
+  rule: QualityRule | null | undefined,
+  title: string,
+): '2160p' | '1080p' | '720p' | null {
+  if (rule?.mode !== 'upgrade' || !rule.cutoff || rule.cutoff === '480p') {
+    return null;
+  }
+  const got = releaseResolution(title);
+  return got && RANK[got] >= RANK[rule.cutoff] ? null : rule.cutoff;
+}
+
+/** Higher resolution first; one that doesn't say last. */
+function byResolution(
+  a: Pick<MatchedProwlarrRelease, 'title'>,
+  b: Pick<MatchedProwlarrRelease, 'title'>,
+): number {
+  const rank = (title: string) => {
+    const resolution = releaseResolution(title);
+    return resolution ? RANK[resolution] : 0;
+  };
+  return rank(b.title) - rank(a.title);
 }
 
 /** A size in GB; null when not known. */
@@ -82,7 +154,7 @@ export function isPack(title: string): boolean {
 export function pickMissingRelease(
   releases: MatchedProwlarrRelease[],
   leaveOut: (release: MatchedProwlarrRelease) => boolean,
-  limits: MissingSizeLimits = {},
+  limits: MissingReleaseRules = {},
 ): MatchedProwlarrRelease | null {
   const sure = releases.filter(
     (release) =>
@@ -96,10 +168,24 @@ export function pickMissingRelease(
   if (sure.length === 0) {
     return null;
   }
-  return [...sure].sort(
-    (a, b) =>
-      (a.ageHours ?? Number.MAX_SAFE_INTEGER) -
-        (b.ageHours ?? Number.MAX_SAFE_INTEGER) ||
-      (b.size ?? 0) - (a.size ?? 0),
-  )[0];
+  const newest = (a: MatchedProwlarrRelease, b: MatchedProwlarrRelease) =>
+    (a.ageHours ?? Number.MAX_SAFE_INTEGER) -
+      (b.ageHours ?? Number.MAX_SAFE_INTEGER) || (b.size ?? 0) - (a.size ?? 0);
+  const rule = limits.quality;
+  if (!rule) {
+    return [...sure].sort(newest)[0];
+  }
+  // The profile's qualities, best first (as Whisparr would take them).
+  const allowed = sure
+    .filter((release) => qualityAllows(rule, release.title))
+    .sort((a, b) => byResolution(a, b) || newest(a, b));
+  if (rule.mode === 'profile') {
+    return allowed[0] ?? null;
+  }
+  // Upgrade: one at the cutoff if there is; else anything, upgraded later.
+  const atCutoff = allowed.find(
+    (release) => upgradeTargetFor(rule, release.title) === null,
+  );
+  const best = [...sure].sort((a, b) => byResolution(a, b) || newest(a, b))[0];
+  return atCutoff ?? allowed[0] ?? best;
 }

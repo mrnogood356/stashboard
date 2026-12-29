@@ -244,6 +244,24 @@
             </button>
           }
         </div>
+        @if (triedFilter() === 'failed' && failed() > 0) {
+          <div class="tried-actions">
+            <button
+              type="button"
+              class="btn small"
+              data-testid="tried-recheck-failed"
+              [disabled]="recheckingFailed()"
+              (click)="recheckFailed()"
+            >
+              {{
+                recheckingFailed() ? 'Working…' : 'Look for another for all ' + failed() + ' failed'
+              }}
+            </button>
+            <span class="muted small"
+              >Searched before any other scene; releases that failed are skipped.</span
+            >
+          </div>
+        }
         @if (tried().length === 0) {
           <p class="muted">Nothing here yet.</p>
         } @else {
@@ -263,6 +281,11 @@
                 }
                 @if (row.detail) {
                   <p class="muted small">{{ row.detail }}</p>
+                }
+                @if (laterOutcome(row); as later) {
+                  <p class="small later" [attr.data-testid]="'later-' + row.id">
+                    Since then: {{ later }}. Nothing to retry.
+                  </p>
                 }
                 <p class="muted small">
                   {{ when(row.at) }}

@@ -43,6 +43,7 @@ function handoff(overrides: Partial<DownloadHandoff> = {}): DownloadHandoff {
     finalPath: null,
     stashSceneId: null,
     replacesStashSceneId: null,
+    upgradeTo: null,
     stashFileId: null,
     error: null,
     attempts: 0,

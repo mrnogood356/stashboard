@@ -100,6 +100,18 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
   /** The download whose Delete was tapped once: a second tap deletes it. */
   protected readonly confirmDelete = signal<string | null>(null);
   protected form: FindMissingSettings | null = null;
+
+  /** What each quality choice does, said under it. */
+  protected qualityHelp(quality: FindMissingSettings['quality']): string {
+    switch (quality) {
+      case 'profile':
+        return 'Takes only a quality the scene’s Whisparr profile allows (your default profile for scenes from other catalogs), best first. With none, it waits and searches again.';
+      case 'upgrade':
+        return 'Takes the best match there is now. One below the profile’s cutoff goes on Better copies’ list to upgrade once it’s in, so turn Better copies on.';
+      default:
+        return 'Takes the newest sure match, whatever its quality.';
+    }
+  }
   protected readonly hours = Array.from({ length: 24 }, (_, hour) => hour);
 
   protected readonly tab = signal<FindMissingTab>('overview');
@@ -526,7 +538,7 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
     this.loadError.set(false);
     this.data.set(data);
     if (sync === 'all' || !this.form) {
-      this.form = { ...data.settings };
+      this.form = { ...data.settings, quality: data.settings.quality ?? 'any' };
     } else if (sync === 'enabled') {
       this.form = { ...this.form, enabled: data.settings.enabled };
     }
