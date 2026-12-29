@@ -471,7 +471,7 @@ describe('SmallerCopiesPageComponent', () => {
       newSceneId: null,
       canRemoveNew: false,
     });
-    const { root, openTab } = await render({
+    const { root, openTab, fixture } = await render({
       ...DATA,
       tries: [row('a2', 'A', 'replaced'), row('a1', 'A', 'failed'), row('b1', 'B', 'failed')],
       tryCounts: { replaced: 1, failed: 2 },
@@ -479,6 +479,12 @@ describe('SmallerCopiesPageComponent', () => {
     openTab('tried');
     expect(root.querySelector('[data-testid="tried-filter-failed"]')?.textContent?.trim()).toMatch(
       /1$/,
+    );
+    // And it says the count is from the tries loaded, not every one.
+    (root.querySelector('[data-testid="tried-filter-failed"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="tried-failed-loaded"]')?.textContent).toContain(
+      'newest 3 tries',
     );
   });
 

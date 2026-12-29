@@ -189,6 +189,13 @@ export class SmallerCopiesPageComponent implements OnInit, OnDestroy {
         : row.stillFailed,
     );
   });
+  /**
+   * An older server, which doesn't say which failures are current: the
+   * Failed list and its count come only from the tries loaded.
+   */
+  protected readonly failedFromLoaded = computed(() =>
+    (this.data()?.tries ?? []).some((row) => row.stillFailed === undefined),
+  );
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
   private grabbedSubscription: import('rxjs').Subscription | null = null;
   /**
@@ -270,7 +277,7 @@ export class SmallerCopiesPageComponent implements OnInit, OnDestroy {
     }
     // An older server counts every failure ever; the list then shows only
     // the scenes still failing, so its count is the list's.
-    if (filter === 'failed' && (data?.tries ?? []).some((row) => row.stillFailed === undefined)) {
+    if (filter === 'failed' && this.failedFromLoaded()) {
       return this.stillFailedRows().length;
     }
     return counts[filter] ?? 0;
