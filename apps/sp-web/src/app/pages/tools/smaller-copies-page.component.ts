@@ -193,9 +193,17 @@ export class SmallerCopiesPageComponent implements OnInit, OnDestroy {
    * An older server, which doesn't say which failures are current: the
    * Failed list and its count come only from the tries loaded.
    */
-  protected readonly failedFromLoaded = computed(() =>
-    (this.data()?.tries ?? []).some((row) => row.stillFailed === undefined),
-  );
+  protected readonly failedFromLoaded = computed(() => {
+    const data = this.data();
+    if (!data) {
+      return false;
+    }
+    // With no tries to look at, only a current server sends tryTotal.
+    if ((data.tries ?? []).length === 0) {
+      return data.tryTotal === undefined;
+    }
+    return data.tries.some((row) => row.stillFailed === undefined);
+  });
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
   private grabbedSubscription: import('rxjs').Subscription | null = null;
   /**
