@@ -509,10 +509,7 @@ export class WhisparrAdapter {
         this.resolveQualityProfilesEndpoint(config.baseUrl),
         config,
       );
-      return payload.flatMap((entry) => {
-        const profile = qualityProfileRulesOf(entry);
-        return profile ? [profile] : [];
-      });
+      return qualityProfilesOf(payload);
     });
   }
 
@@ -2376,6 +2373,25 @@ function calendarImage(images: unknown): string | null {
   const image = pick('screenshot') ?? pick('poster') ?? rows[0];
   const url = image?.remoteUrl ?? image?.url;
   return typeof url === 'string' && /^https?:\/\//i.test(url) ? url : null;
+}
+
+/**
+ * Every quality profile Whisparr sent. Throws when one can't be read, so a
+ * search fails and is tried again rather than following another profile
+ * (the first one, say) in its place.
+ */
+export function qualityProfilesOf(
+  payload: unknown[],
+): WhisparrQualityProfileRules[] {
+  return payload.map((entry) => {
+    const profile = qualityProfileRulesOf(entry);
+    if (!profile) {
+      throw new BadGatewayException(
+        'Whisparr sent a quality profile Stashboard couldn’t read.',
+      );
+    }
+    return profile;
+  });
 }
 
 /**

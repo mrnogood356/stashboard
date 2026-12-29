@@ -1,6 +1,10 @@
 import { BadGatewayException, Logger } from '@nestjs/common';
 import { RuntimeHealthService } from '../../runtime-health/runtime-health.service';
-import { WhisparrAdapter, qualityProfileRulesOf } from './whisparr.adapter';
+import {
+  WhisparrAdapter,
+  qualityProfileRulesOf,
+  qualityProfilesOf,
+} from './whisparr.adapter';
 
 describe('WhisparrAdapter', () => {
   let adapter: WhisparrAdapter;
@@ -1261,6 +1265,14 @@ describe('qualityProfileRulesOf', () => {
       allowedHeights: [1080, 720],
       cutoffHeight: 1080,
     });
+  });
+
+  it('fails the whole read when one profile can’t be read, rather than follow another', () => {
+    const good = { id: 5, name: 'UHD', cutoff: 19, items: [] };
+    expect(() =>
+      qualityProfilesOf([{ id: 4, name: 'HD', items: 'unreadable' }, good]),
+    ).toThrow(BadGatewayException);
+    expect(qualityProfilesOf([good])).toHaveLength(1);
   });
 
   it('skips an entry with no id or name', () => {
