@@ -1,4 +1,4 @@
-import { Component, OnInit, inject } from '@angular/core';
+import { Component, ElementRef, OnInit, afterRenderEffect, inject, viewChild } from '@angular/core';
 import { AppLockService } from '../../core/app-lock/app-lock.service';
 import {
   CatalogBrowseService,
@@ -14,7 +14,7 @@ import {
   selector: 'app-catalog-provider-switch',
   template: `
     @if (browse.hasChoice()) {
-      <div class="provider-switch" role="group" aria-label="Catalog provider">
+      <div #track class="provider-switch" role="group" aria-label="Catalog provider">
         @for (option of browse.options(); track option.key) {
           <button
             type="button"
@@ -70,6 +70,29 @@ import {
 export class CatalogProviderSwitchComponent implements OnInit {
   protected readonly browse = inject(CatalogBrowseService);
   private readonly appLock = inject(AppLockService);
+  private readonly track = viewChild<ElementRef<HTMLElement>>('track');
+
+  constructor() {
+    // On a narrow screen the switch scrolls: keep the chosen catalog in view,
+    // also after the reload that choosing one does.
+    afterRenderEffect(() => {
+      this.browse.selected();
+      const track = this.track()?.nativeElement;
+      const active = track?.querySelector<HTMLElement>('button.active');
+      if (!track || !active) {
+        return;
+      }
+      // Where the button sits along the whole (scrollable) row.
+      const start =
+        active.getBoundingClientRect().left - track.getBoundingClientRect().left + track.scrollLeft;
+      const end = start + active.getBoundingClientRect().width;
+      if (start < track.scrollLeft) {
+        track.scrollLeft = start;
+      } else if (end > track.scrollLeft + track.clientWidth) {
+        track.scrollLeft = end - track.clientWidth;
+      }
+    });
+  }
 
   ngOnInit(): void {
     this.browse.ensureLoaded();

@@ -1381,6 +1381,13 @@ app-page-tabs + .page-head-compact {
     min-width: 0;
     max-width: 100%;
   }
+
+  /* Always its own row, below Select, whether or not they'd fit side by side. */
+  .page-head-compact__actions > app-catalog-provider-switch {
+    display: flex;
+    flex: 1 0 100%;
+    justify-content: flex-end;
+  }
 }
 
 /* The box in a card's corner while picking cards (Browse, Library, Downloads):

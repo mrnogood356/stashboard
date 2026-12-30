@@ -9,6 +9,7 @@ import { WatchLaterService } from '../../core/api/watch-later.service';
 import { PlayQueueService } from '../../core/play-queue/play-queue.service';
 import { signal, type WritableSignal } from '@angular/core';
 import { WatchPageComponent, previewLeft, samePage } from './watch-page.component';
+import { NavigationHistoryService } from '../../core/navigation/navigation-history.service';
 
 const baseInfo: PlaybackInfo = {
   sceneId: '12',
@@ -106,6 +107,8 @@ describe('WatchPageComponent', () => {
     TestBed.resetTestingModule();
   });
 
+  const navigationHistory = { start: vi.fn(), behind: signal<string | null>(null) };
+
   async function render(
     options: {
       sceneIds?: BehaviorSubject<string>;
@@ -144,6 +147,7 @@ describe('WatchPageComponent', () => {
           },
         },
         { provide: Router, useValue: router },
+        { provide: NavigationHistoryService, useValue: navigationHistory },
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(WatchPageComponent);
@@ -978,26 +982,28 @@ describe('WatchPageComponent', () => {
     fixture.destroy();
   });
 
-  it('goes back to the page it came from instead of opening it again', async () => {
+  it('goes back to the page behind it instead of opening it again', async () => {
     const fixture = await render({ returnTo: '/feed' });
     const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
-    const length = vi.spyOn(window.history, 'length', 'get').mockReturnValue(2);
     const component = fixture.componentInstance as any;
+    expect(navigationHistory.start).toHaveBeenCalled();
 
-    // Came from the feed: back to it, so the feed isn't on the history twice.
-    component.cameFrom = '/feed';
+    // The feed is behind the player: back to it, so it isn't on the history twice.
+    navigationHistory.behind.set('/feed');
     component.goBack();
     expect(back).toHaveBeenCalled();
     expect(router.navigateByUrl).not.toHaveBeenCalledWith('/feed');
 
-    // Opened some other way: the feed opens.
+    // Opened directly, or what's behind isn't known: the feed opens.
     back.mockClear();
-    component.cameFrom = '/home';
-    component.goBack();
+    for (const behind of [null, '/home']) {
+      navigationHistory.behind.set(behind);
+      component.goBack();
+    }
     expect(back).not.toHaveBeenCalled();
     expect(router.navigateByUrl).toHaveBeenCalledWith('/feed');
+    navigationHistory.behind.set(null);
     back.mockRestore();
-    length.mockRestore();
     fixture.destroy();
   });
 

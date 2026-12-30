@@ -30,6 +30,7 @@ import { QuickHideService } from '../../core/quick-hide/quick-hide.service';
 import { PlaybackSettingsService } from '../../core/playback/playback-settings.service';
 import { PlayQueueService, type QueueItem } from '../../core/play-queue/play-queue.service';
 import { WatchLaterService } from '../../core/api/watch-later.service';
+import { NavigationHistoryService } from '../../core/navigation/navigation-history.service';
 import { ClipPreviewComponent } from '../../shared/scene-card/clip-preview.component';
 import {
   FRAME_SECONDS,
@@ -236,14 +237,12 @@ export class WatchPageComponent implements AfterViewInit, OnDestroy {
   private nextCandidate: LocalSceneCard | null = null;
   private upNextTimer: ReturnType<typeof setInterval> | null = null;
 
-  /**
-   * The page the player was opened from, if it came through the app's router:
-   * Back then goes back to it rather than opening it again on top.
-   */
-  private readonly cameFrom =
-    this.router.getCurrentNavigation?.()?.previousNavigation?.finalUrl?.toString() ?? null;
+  /** Which page is behind this one in the browser's history, when known. */
+  private readonly navigationHistory = inject(NavigationHistoryService);
 
   constructor() {
+    // Opened outside the app shell (from the feed, or directly): keep track from here.
+    this.navigationHistory.start();
     // App Lock: stop playback (and its sound) while the lock screen is up.
     effect(() => {
       if (this.appLock.locked()) {
@@ -1389,9 +1388,10 @@ export class WatchPageComponent implements AfterViewInit, OnDestroy {
     const returnTo = this.route.snapshot.queryParamMap.get('returnTo');
     // Only paths inside the app ("/library"), not "//host" or "/\host".
     if (returnTo && /^\/(?![/\\])/.test(returnTo)) {
-      if (window.history.length > 1 && samePage(this.cameFrom, returnTo)) {
-        // Just came from there: go back to it, so it isn't on the history twice
-        // (its own Back or Close would then lead here again, round and round).
+      if (samePage(this.navigationHistory.behind(), returnTo)) {
+        // The browser's Back leads there: go back to it, so it isn't on the
+        // history twice (its own Back or Close would then lead here again,
+        // round and round). When what's behind isn't known, it opens as before.
         window.history.back();
         return;
       }
