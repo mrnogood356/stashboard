@@ -694,6 +694,29 @@ describe('FeedPageComponent', () => {
     expect(feed.mock.calls.map((call) => call[0])).toEqual([3, 2, 3]);
   });
 
+  it('reads the pages again for each of two ratings saved at once', async () => {
+    const rated = Array.from({ length: 11 }, (_, i) => String(i + 1));
+    const feed = ratedFeed(rated);
+    const { component } = await renderRated(feed, new Subject<object>());
+    const first = new Subject<object>();
+    const second = new Subject<object>();
+    component.library.updateScene = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second);
+    component.rate(component.items()[0], 1);
+    component.activate(1);
+    component.rate(component.items()[1], 1);
+
+    // The first save lands, and its reread goes on past where the second was rated.
+    rated.splice(0, 1);
+    first.next({});
+    component.loadMore();
+    component.loadMore();
+    component.loadMore();
+    rated.splice(0, 1);
+    second.next({});
+
+    expect(readToEnd(component)).toEqual(Array.from({ length: 11 }, (_, i) => String(i + 1)));
+  });
+
   it('keeps its place when reading a page again fails', async () => {
     const rated = ['1', '2', '3', '4', '5'];
     const feed = ratedFeed(rated);

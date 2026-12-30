@@ -73,6 +73,8 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
   private page = 0;
   /** Bumped when the feed starts over (a new filter): older pages are dropped. */
   private loadToken = 0;
+  /** Bumped only when the feed starts over (a new filter), unlike loadToken. */
+  private feedSession = 0;
   /** Scenes seen lately, held back until the rest have been shown. */
   private deferred: LocalSceneCard[] = [];
   private readonly memory = new FeedMemory();
@@ -217,6 +219,7 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
     this.filter.set(filter);
     this.filterName.set(name);
     this.loadToken += 1;
+    this.feedSession += 1;
     this.seed = newSeed();
     this.page = 0;
     this.hasMore = true;
@@ -305,10 +308,11 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
       !!minStars && (next ?? 0) < minStars * 20 && (details.rating100 ?? 0) >= minStars * 20;
     // The pages read so far, as they stood when it was rated.
     const pagesRead = this.page;
-    const loadToken = this.loadToken;
+    const session = this.feedSession;
     this.library.updateScene(item.id, { rating100: next }).subscribe({
       next: () => {
-        if (leaves && loadToken === this.loadToken) {
+        // Still the same feed (an earlier rating's reread doesn't count).
+        if (leaves && session === this.feedSession) {
           this.rereadAfterLeaving(pagesRead);
         }
       },
