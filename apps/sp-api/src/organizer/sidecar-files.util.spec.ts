@@ -46,6 +46,8 @@ describe('sidecar files', () => {
     make('In/Scene.mp4');
     make('In/Scene.Part2.vob');
     make('In/Scene.Part2.srt');
+    make('In/Scene.Part3.3g2');
+    make('In/Scene.Part3.srt');
     expect(await sidecarsOf(at('In/Scene.mp4'))).toEqual([]);
   });
 

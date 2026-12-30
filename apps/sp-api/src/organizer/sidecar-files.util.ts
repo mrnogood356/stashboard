@@ -21,6 +21,11 @@ export const SIDECAR_EXTENSIONS = new Set([
 /** A tag between the name and the extension (".en", ".forced", ".roll"): short and plain. */
 const TAG = /^(?:\.[^./\\]{1,24}){0,3}$/;
 
+/** A video Stash scans: the folder watcher's types, and 3G2 as well. */
+function isVideo(name: string): boolean {
+  return VIDEO.test(name) || /\.3g2$/i.test(name);
+}
+
 function stemOf(name: string): string {
   return name.slice(0, name.length - path.extname(name).length);
 }
@@ -43,8 +48,7 @@ export async function sidecarsOf(videoPath: string): Promise<string[]> {
   }
   const otherStems = entries
     .filter(
-      (entry) =>
-        entry.isFile() && entry.name !== name && VIDEO.test(entry.name),
+      (entry) => entry.isFile() && entry.name !== name && isVideo(entry.name),
     )
     .map((entry) => stemOf(entry.name))
     .filter((other) => other.length > stem.length && other.startsWith(stem));
