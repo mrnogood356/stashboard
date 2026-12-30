@@ -1,5 +1,34 @@
 # Changelog
 
+## [1.7.13](https://github.com/mrnogood356/stashboard/compare/v1.7.12...v1.7.13) (2026-12-30)
+
+
+### New
+
+* **Find missing can follow your Whisparr quality profile.** Find missing → Settings → **Quality** can now take only releases the scene's Whisparr profile allows, or take any release now and upgrade it to the profile's cutoff later. The default, any release that matches, is unchanged. ([#251](https://github.com/mrnogood356/stashboard/pull/251))
+* **Scenes below your Whisparr cutoff.** Better copies' Overview counts library scenes whose best copy is below their profile's cutoff, with **Upgrade all** to have Better copies look for better ones. Find missing warns when a profile has nothing to upgrade to. ([#253](https://github.com/mrnogood356/stashboard/pull/253))
+* **Select many scenes on Browse.** A **Select** button lets you pick many scenes and request them all in Whisparr at once, or add them all to Wanted from FansDB, ThePornDB and JAVStash. ([#255](https://github.com/mrnogood356/stashboard/pull/255))
+* **Keep watching in the feed.** In the swipe feed, **Keep watching here** (or holding a clip) plays the scene's own video right in the feed, from about where the clip was. Scenes with no preview clip now play their video instead of a still picture. On a phone, pull the player down to close it. ([#259](https://github.com/mrnogood356/stashboard/pull/259))
+* **Feed filters and buttons.** Tap the feed's title to show everything, only unwatched scenes, or ones rated 4★ and up, or tap a studio, performer or tag for more like it. Each clip has **Watch later**, a star rating and **Not interested**, and scenes you swiped past in the last week come last. ([#260](https://github.com/mrnogood356/stashboard/pull/260))
+* **Finished downloads Whisparr can't see.** Whisparr only reads the download client's newest 60 history entries, so a download finishing further down stayed "downloading". Stuck downloads on Downloads now lists these, with **Import** to bring one in. ([#254](https://github.com/mrnogood356/stashboard/pull/254))
+* **Stash jobs stuck at 100%.** Stash can leave a finished scan running at 100% forever, holding up every job after it. Stashboard now spots this, stops waiting on it, and says to restart Stash. ([#254](https://github.com/mrnogood356/stashboard/pull/254))
+
+### Fixed
+
+* **Renames keep subtitles and funscripts.** Renaming a scene moved only the video, leaving its `.srt`, `.vtt`, `.ass` and `.funscript` files behind, and the folder cleanup could delete them. They now move with the video, and folders holding them are kept. ([#254](https://github.com/mrnogood356/stashboard/pull/254))
+* **Better copies sees new scenes right away.** It reused its library list for an hour, so newly imported scenes waited. It now reads again whenever the library changes. ([#251](https://github.com/mrnogood356/stashboard/pull/251))
+* **Better copies' Failed list.** It listed every failed try ever, including scenes that had since been replaced. It now lists only scenes still failing, and has **Look for another for all failed**. ([#251](https://github.com/mrnogood356/stashboard/pull/251), [#252](https://github.com/mrnogood356/stashboard/pull/252))
+* **Try again on a failed Better copies replacement.** It downloaded the release as a new, separate scene and never replaced the old file. It now hands the scene back to Better copies. ([#256](https://github.com/mrnogood356/stashboard/pull/256))
+* **Search again for all failed keeps the pace.** It searched failed downloads back to back, whatever Scenes per hour said, which could hit indexer limits. It now keeps to the pace. A failed grab in upgrade mode also no longer leaves its upgrade behind. ([#256](https://github.com/mrnogood356/stashboard/pull/256))
+* **Scene codes on another day.** A release with the scene's code always counted as a sure match, even when dated another day, so Grab by itself could send another studio's release with the same short code. It now also has to fit the date. ([#257](https://github.com/mrnogood356/stashboard/pull/257))
+* **Movie groups on Windows.** Movies never got a Stash group on a Windows Stash, because of the folder's slashes. ([#257](https://github.com/mrnogood356/stashboard/pull/257))
+* **Library while Whisparr is down.** Library → Scenes failed if Whisparr couldn't be reached just after a restart. It now lists every scene until Whisparr answers. ([#257](https://github.com/mrnogood356/stashboard/pull/257))
+* **ThePornDB scenes on Wanted.** A ThePornDB scene already on Wanted could still show **Add to Wanted**. ([#257](https://github.com/mrnogood356/stashboard/pull/257))
+* **NZBGet after a reinstall.** NZBGet numbers its jobs from 1 again after a reinstall, so saving a new download could fail. Reused ids now work. ([#258](https://github.com/mrnogood356/stashboard/pull/258))
+* **No quiet switch to NZBGet.** With both clients on, a failed SABnzbd test made Stashboard send to NZBGet without saying so. Now the first client turned on is always used, and the error says to test it again. ([#258](https://github.com/mrnogood356/stashboard/pull/258))
+* **Spaces in the Browse search box.** A space typed just before a pause could disappear. ([#249](https://github.com/mrnogood356/stashboard/pull/249))
+* **Security updates.** minimatch and tar, used only by the build and test tools, are updated to fix two Dependabot alerts. ([#261](https://github.com/mrnogood356/stashboard/pull/261))
+
 ## [1.7.12](https://github.com/mrnogood356/stashboard/compare/v1.7.11...v1.7.12) (2026-12-28)
 
 
