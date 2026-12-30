@@ -79,7 +79,9 @@ describe('empty folder cleanup', () => {
     };
     make('Old/Scene A/Scene A.nfo');
     make('Old/Scene A/Scene A-poster.jpg');
-    make('Old/Scene A/Scene A.en.srt');
+    // Subtitles and funscripts keep their folder, even with the video gone.
+    make('Old/Scene C/Scene C.en.srt');
+    make('Old/Scene D/Scene D.funscript');
     make('Old/Scene B/b.mkv');
     make('Old/Scene B/b.nfo');
     make('Photos/Set 1/001.jpg');
@@ -107,6 +109,8 @@ describe('empty folder cleanup', () => {
     expect(classifyFile('fanart.jpg', 10)).toBe('leftover');
     expect(classifyFile('IMG_001.jpg', 10)).toBe('image');
     expect(classifyFile('a.zip', 10)).toBe('keep');
+    expect(classifyFile('a.en.srt', 10)).toBe('keep');
+    expect(classifyFile('a.funscript', 10)).toBe('keep');
     expect(classifyFile('mystery.bin', 60 * 1024 * 1024)).toBe('keep');
     expect(classifyFile('.DS_Store', 10)).toBe('junk');
   });

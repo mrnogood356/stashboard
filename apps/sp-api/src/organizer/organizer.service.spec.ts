@@ -2174,6 +2174,66 @@ describe('OrganizerService', () => {
     });
   });
 
+  it('moves a file’s subtitles and funscripts with it, and back on undo', async () => {
+    const library = mkdtempSync(path.join(tmpdir(), 'stashboard-lib-'));
+    mkdirSync(path.join(library, 'inbox'));
+    mkdirSync(path.join(library, 'Unmatched'));
+    const from = path.join(library, 'inbox', 'junk one.mp4');
+    const to = path.join(library, 'Unmatched', 'junk one.mp4');
+    writeFileSync(from, 'x');
+    writeFileSync(path.join(library, 'inbox', 'junk one.en.srt'), 'x');
+    writeFileSync(path.join(library, 'inbox', 'junk one.funscript'), 'x');
+    stash.getLibraryRoots.mockResolvedValue([library]);
+    // Stash moves only the video, as it does.
+    stash.moveFile.mockImplementation(
+      (_config: unknown, _id: string, folder: string, basename: string) => {
+        const target = path.join(folder, basename);
+        renameSync(target === to ? from : to, target);
+        return Promise.resolve();
+      },
+    );
+    const file = (filePath: string) =>
+      localScene({
+        id: '1',
+        files: [{ ...localScene().files[0], id: 'f1', path: filePath }],
+      });
+    stash.getOrganizerScene.mockResolvedValue(file(to));
+    stash.findOrganizerScenes.mockResolvedValue({
+      total: 1,
+      items: [file(from)],
+    });
+    service.startMoveUnmatched();
+    await waitUntilIdle(service);
+    expect(existsSync(path.join(library, 'Unmatched', 'junk one.en.srt'))).toBe(
+      true,
+    );
+    expect(
+      existsSync(path.join(library, 'Unmatched', 'junk one.funscript')),
+    ).toBe(true);
+    expect(existsSync(path.join(library, 'inbox', 'junk one.en.srt'))).toBe(
+      false,
+    );
+
+    prisma.organizerRename.findMany.mockResolvedValue([
+      {
+        id: 1,
+        batchId: 'b1',
+        sceneId: '1',
+        fileId: 'f1',
+        fromPath: from,
+        toPath: to,
+      },
+    ]);
+    await service.undoBatch('b1');
+    await waitUntilIdle(service);
+    expect(existsSync(path.join(library, 'inbox', 'junk one.en.srt'))).toBe(
+      true,
+    );
+    expect(existsSync(path.join(library, 'inbox', 'junk one.funscript'))).toBe(
+      true,
+    );
+  });
+
   it('tidies leftovers after Match all when that is on', async () => {
     settings.moveUnmatched = true;
     stashdb.findScenesByFingerprints.mockResolvedValue([[]]);

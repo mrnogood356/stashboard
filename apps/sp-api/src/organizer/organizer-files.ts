@@ -62,6 +62,7 @@ import {
   withoutRepeatedPrefix,
 } from './organizer-plan.util';
 import { OrganizerCore } from './organizer-core';
+import { moveSidecars } from './sidecar-files.util';
 import type { NewActivity } from '../activity/activity.model';
 import { trimTrailingSeparators } from '../path-separators';
 
@@ -1654,6 +1655,7 @@ export abstract class OrganizerFiles extends OrganizerCore {
       });
     }
     if (samePath(actual, plan.to!)) {
+      await this.moveSidecarsAfter(plan.from!, actual);
       return actual;
     }
     if (samePath(actual, plan.from!)) {
@@ -1662,6 +1664,32 @@ export abstract class OrganizerFiles extends OrganizerCore {
     throw new Error(
       `Stash put it at ${actual} instead of ${plan.to}. Your Stash version may not support moving into new folders; update Stash and try again.`,
     );
+  }
+
+  /**
+   * Stash moves only the video (stashapp/stash#7389): its subtitles and
+   * funscripts follow it here, when Stashboard can see the folder. A failure
+   * is logged, not thrown: the video itself moved.
+   */
+  protected async moveSidecarsAfter(from: string, to: string): Promise<void> {
+    if (!(await canSee(splitPath(from).folder))) {
+      return;
+    }
+    try {
+      const { moved, failed } = await moveSidecars(from, to);
+      if (moved.length > 0) {
+        this.logger.log(
+          `Moved ${moved.length} subtitle/funscript file${moved.length === 1 ? '' : 's'} with ${to}`,
+        );
+      }
+      for (const line of failed) {
+        this.logger.warn(`Couldn’t move a file that belongs to ${to}: ${line}`);
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Couldn’t move the subtitles or funscripts of ${to}: ${messageOf(error)}`,
+      );
+    }
   }
 
   /** Puts the files from the last rename run back where they were. */
@@ -1715,6 +1743,7 @@ export abstract class OrganizerFiles extends OrganizerCore {
               where: { id: row.id },
               data: { undoneAt: new Date() },
             });
+            await this.moveSidecarsAfter(row.toPath, row.fromPath);
             putBack.push(row.toPath);
             putBackLines.push(`${row.toPath} → ${row.fromPath}`);
             this.runState.renamed += 1;
