@@ -196,7 +196,7 @@ describe('SmallerCopiesPageComponent', () => {
       available: true,
       below: 0,
       byTarget: {},
-      queued: 0,
+      queued: 2,
       unresolved: 3,
       problems: [],
     });
@@ -204,8 +204,9 @@ describe('SmallerCopiesPageComponent', () => {
       '3 scenes left out',
     );
     // Not "every scene": the ones left out weren't checked.
-    expect(root.querySelector('[data-testid="cutoff-below"]')?.textContent).not.toContain(
-      'Every scene',
+    // Only the scenes checked, and those on the list count as fine.
+    expect(root.querySelector('[data-testid="cutoff-below"]')?.textContent).toContain(
+      'Every scene checked is at its profile’s cutoff or already on the list.',
     );
   });
 
