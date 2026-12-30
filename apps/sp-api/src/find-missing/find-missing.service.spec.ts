@@ -349,7 +349,7 @@ describe('FindMissingService', () => {
       expect(attempts.get('s1')).toMatchObject({ outcome: 'failed' });
     });
 
-    it('keeps the upgrade when the client took the job and only writing it down failed', async () => {
+    it('keeps the upgrade when the client may have taken the job', async () => {
       const { service, downloads, prisma } = setup({
         settings: { autoGrab: true, quality: 'upgrade' },
         releases: [sd],

@@ -1,3 +1,7 @@
+import {
+  clientMayHaveIt,
+  noteClientHasIt,
+} from '../providers/sabnzbd/client-may-have-it';
 import { readDownloadClientConfig } from '../providers/sabnzbd/download-client-config';
 import {
   DEFAULT_RULES,
@@ -116,24 +120,7 @@ export class StashBusyError extends Error {
  * Try again on a failed download its client no longer has: carries the
  * scene it was for, so a fresh search for another release can follow.
  */
-/** Errors thrown after the download client took the job. */
-const acceptedByClient = new WeakSet<object>();
-
-/**
- * True when the send failed after the download client took the job (it
- * couldn't be written down): the client may be downloading it all the same.
- */
-export function noteClientHasIt(error: unknown): void {
-  if (typeof error === 'object' && error !== null) {
-    acceptedByClient.add(error);
-  }
-}
-
-export function clientMayHaveIt(error: unknown): boolean {
-  return (
-    typeof error === 'object' && error !== null && acceptedByClient.has(error)
-  );
-}
+export { clientMayHaveIt, noteClientHasIt };
 
 export class DownloadGone extends ConflictException {
   constructor(

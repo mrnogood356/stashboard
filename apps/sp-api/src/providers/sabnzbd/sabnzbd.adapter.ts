@@ -1,3 +1,4 @@
+import { noteClientHasIt } from './client-may-have-it';
 import {
   BadGatewayException,
   Injectable,
@@ -415,11 +416,16 @@ export class SabnzbdAdapter {
       this.logger.warn(
         `SABnzbd request mode=${mode} failed: ${error instanceof Error ? error.message : String(error)}`,
       );
-      throw new BadGatewayException(
+      const failure = new BadGatewayException(
         isAbort(error)
           ? 'SABnzbd took too long to answer.'
           : 'Couldn’t reach SABnzbd. Check that it’s running and its address.',
       );
+      // An upload that timed out may have reached SABnzbd all the same.
+      if (options.body && isAbort(error)) {
+        noteClientHasIt(failure);
+      }
+      throw failure;
     }
 
     if (!response.ok) {
