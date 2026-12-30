@@ -165,7 +165,7 @@ describe('ScenesPageComponent', () => {
       bulkRequest: vi.fn((ids: string[]) =>
         of({
           requested: ids.filter((id) => id !== 'scene-bad'),
-          alreadyHad: [],
+          alreadyHad: [] as string[],
           failed: ids.includes('scene-bad') ? [{ stashId: 'scene-bad', reason: 'No studio' }] : [],
         }),
       ),
@@ -266,6 +266,64 @@ describe('ScenesPageComponent', () => {
     expect(
       root.querySelector('[data-testid="scenes-pick-scene-bad"]')?.getAttribute('aria-pressed'),
     ).toBe('true');
+  });
+
+  it('sends more than 100 picked scenes in batches the API accepts', async () => {
+    const scenes = Array.from({ length: 120 }, (_, index) =>
+      buildScene({ id: `scene-b${index}`, title: `B${index}` }),
+    );
+    const { fixture, discoverService, notifications } = await renderPage(
+      {},
+      { feedResponse: buildFeedResponse(scenes) },
+    );
+    const root = fixture.nativeElement as HTMLElement;
+    (root.querySelector('[data-testid="scenes-select"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    (root.querySelector('[data-testid="scenes-pick-all"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    (root.querySelector('[data-testid="scenes-bulk-run"]') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    fixture.detectChanges();
+    const calls = discoverService.bulkRequest.mock.calls.map(([ids]) => ids.length);
+    expect(calls).toEqual([100, 20]);
+    expect(notifications.success).toHaveBeenCalledWith('Requested 120 scenes', expect.any(String));
+  });
+
+  it('keeps the picks fixed while a batch is being sent', async () => {
+    const pending = new Subject<{
+      requested: string[];
+      alreadyHad: string[];
+      failed: { stashId: string; reason: string }[];
+    }>();
+    const { fixture, discoverService } = await renderPage(
+      {},
+      {
+        feedResponse: buildFeedResponse([
+          buildScene({ id: 'scene-1', title: 'One' }),
+          buildScene({ id: 'scene-2', title: 'Two' }),
+        ]),
+      },
+    );
+    discoverService.bulkRequest.mockReturnValue(pending);
+    const root = fixture.nativeElement as HTMLElement;
+    (root.querySelector('[data-testid="scenes-select"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    (root.querySelector('[data-testid="scenes-pick-scene-1"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    (root.querySelector('[data-testid="scenes-bulk-run"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    const two = root.querySelector('[data-testid="scenes-pick-scene-2"]') as HTMLButtonElement;
+    expect(two.disabled).toBe(true);
+    expect(
+      (root.querySelector('[data-testid="scenes-select"]') as HTMLButtonElement).disabled,
+    ).toBe(true);
+    pending.next({ requested: ['scene-1'], alreadyHad: [], failed: [] });
+    pending.complete();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(discoverService.bulkRequest).toHaveBeenCalledTimes(1);
+    expect(discoverService.bulkRequest).toHaveBeenCalledWith(['scene-1']);
   });
 
   it('puts the scenes picked from another catalog on Wanted, one by one', async () => {

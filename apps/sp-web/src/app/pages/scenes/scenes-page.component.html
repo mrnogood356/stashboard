@@ -32,6 +32,7 @@
           class="app-btn select-toggle"
           data-testid="scenes-select"
           [attr.aria-pressed]="selecting()"
+          [disabled]="bulkBusy()"
           (click)="toggleSelecting()"
         >
           <i
@@ -240,6 +241,7 @@
               class="pick"
               [attr.data-testid]="'scenes-pick-' + item.id"
               [attr.aria-pressed]="isPicked(item)"
+              [disabled]="bulkBusy()"
               [attr.aria-label]="(isPicked(item) ? 'Unselect ' : 'Select ') + item.title"
               (click)="togglePick(item)"
             >

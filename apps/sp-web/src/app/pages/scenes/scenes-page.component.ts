@@ -100,6 +100,9 @@ import { CatalogProviderSwitchComponent } from '../../shared/catalog-provider-sw
 import { joinTagNames, splitTagNames } from '../../core/catalog/tag-names-param';
 import { HiddenCountComponent } from '../../shared/hidden-count/hidden-count.component';
 
+/** The most scenes POST /api/requests/bulk takes in one call. */
+const BULK_REQUEST_LIMIT = 100;
+
 @Component({
   selector: 'app-scenes-page',
   imports: [
@@ -812,6 +815,9 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   protected toggleSelecting(): void {
+    if (this.bulkBusy()) {
+      return;
+    }
     const on = !this.selecting();
     this.selecting.set(on);
     this.picked.set(new Set());
@@ -822,6 +828,10 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   protected togglePick(item: SceneExplorerItem): void {
+    // A running batch replaces the picks when it ends: no changes meanwhile.
+    if (this.bulkBusy()) {
+      return;
+    }
     this.picked.update((current) => {
       const next = new Set(current);
       if (next.has(item.id)) {
@@ -858,38 +868,40 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
     }
   }
 
-  private requestMany(ids: string[]): Promise<void> {
-    return new Promise((resolve) => {
-      this.discoverService.bulkRequest(ids).subscribe({
-        next: (result) => {
-          for (const id of [...result.requested, ...result.alreadyHad]) {
-            this.onRequestSubmitted(id);
-          }
-          const done = result.requested.length + result.alreadyHad.length;
-          this.picked.set(new Set(result.failed.map((entry) => entry.stashId)));
-          if (result.failed.length === 0) {
-            this.notifications.success(
-              `Requested ${done} scene${done === 1 ? '' : 's'}`,
-              'Whisparr is searching for them.',
-            );
-            this.selecting.set(false);
-          } else {
-            this.notifications.error(
-              `${result.failed.length} couldn’t be requested`,
-              `${done} went to Whisparr. ${result.failed[0].reason}`,
-            );
-          }
-          resolve();
-        },
-        error: (error: { error?: { message?: string } }) => {
-          this.notifications.error(
-            'Couldn’t request them',
-            error.error?.message ?? 'Try again in a moment.',
-          );
-          resolve();
-        },
-      });
-    });
+  /** In batches the API takes (at most 100 a call), then one report. */
+  private async requestMany(ids: string[]): Promise<void> {
+    const done: string[] = [];
+    const failed: { stashId: string; reason: string }[] = [];
+    for (let start = 0; start < ids.length; start += BULK_REQUEST_LIMIT) {
+      const batch = ids.slice(start, start + BULK_REQUEST_LIMIT);
+      try {
+        const result = await firstValueFrom(this.discoverService.bulkRequest(batch));
+        done.push(...result.requested, ...result.alreadyHad);
+        failed.push(...result.failed);
+      } catch (error) {
+        const reason =
+          (error as { error?: { message?: string } }).error?.message ?? 'Try again in a moment.';
+        failed.push(...batch.map((stashId) => ({ stashId, reason })));
+      }
+    }
+    for (const id of done) {
+      this.onRequestSubmitted(id);
+    }
+    this.picked.set(new Set(failed.map((entry) => entry.stashId)));
+    if (failed.length === 0) {
+      this.notifications.success(
+        `Requested ${done.length} scene${done.length === 1 ? '' : 's'}`,
+        'Whisparr is searching for them.',
+      );
+      this.selecting.set(false);
+    } else if (done.length === 0) {
+      this.notifications.error('Couldn’t request them', failed[0].reason);
+    } else {
+      this.notifications.error(
+        `${failed.length} couldn’t be requested`,
+        `${done.length} went to Whisparr. ${failed[0].reason}`,
+      );
+    }
   }
 
   /** One at a time: each is looked up in its catalog before it's kept. */
