@@ -304,8 +304,10 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
     const token = ++this.detailsToken;
     this.details.set({ ...details, rating100: next });
     const minStars = this.filter().minStars;
-    const leaves =
-      !!minStars && (next ?? 0) < minStars * 20 && (details.rating100 ?? 0) >= minStars * 20;
+    // Below the Rated cut-off once saved: out of Stash's pages. Not checked
+    // against the rating shown before, which an unsaved earlier tap may have set;
+    // a reread that finds nothing moved adds nothing.
+    const leaves = !!minStars && (next ?? 0) < minStars * 20;
     // The pages read so far, as they stood when it was rated.
     const pagesRead = this.page;
     const session = this.feedSession;

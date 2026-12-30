@@ -717,6 +717,25 @@ describe('FeedPageComponent', () => {
     expect(readToEnd(component)).toEqual(Array.from({ length: 11 }, (_, i) => String(i + 1)));
   });
 
+  it('reads the pages again when a second rating of a scene saves after the first fails', async () => {
+    const rated = ['1', '2', '3', '4', '5', '6', '7'];
+    const feed = ratedFeed(rated);
+    const { component } = await renderRated(feed, new Subject<object>());
+    const first = new Subject<object>();
+    const second = new Subject<object>();
+    component.library.updateScene = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second);
+    component.rate(component.items()[0], 1);
+    component.starsOpen.set(true);
+    component.rate(component.items()[0], 2);
+    component.loadMore();
+
+    first.error(new Error('down'));
+    rated.splice(0, 1);
+    second.next({});
+
+    expect(readToEnd(component)).toEqual(['1', '2', '3', '4', '5', '6', '7']);
+  });
+
   it('keeps its place when reading a page again fails', async () => {
     const rated = ['1', '2', '3', '4', '5'];
     const feed = ratedFeed(rated);
