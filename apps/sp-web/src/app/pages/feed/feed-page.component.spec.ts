@@ -5,6 +5,8 @@ import { of } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LocalLibraryService } from '../../core/api/local-library.service';
 import { AppLockService } from '../../core/app-lock/app-lock.service';
+import { PlaybackService } from '../../core/api/playback.service';
+import { sceneTimeForClip, startWithoutClip } from './feed-full-video';
 import { FeedPageComponent } from './feed-page.component';
 
 describe('FeedPageComponent', () => {
@@ -116,5 +118,132 @@ describe('FeedPageComponent', () => {
     const component = fixture.componentInstance as any;
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
     expect(component.active()).toBe(0);
+  });
+
+  function card(id: string) {
+    return {
+      id,
+      title: `Scene ${id}`,
+      imageUrl: `/img/${id}`,
+      cardImageUrl: null,
+      studioId: null,
+      studio: null,
+      studioImageUrl: null,
+      releaseDate: null,
+      duration: 1200,
+      playCount: 0,
+      progress: null,
+      type: 'SCENE',
+      source: 'STASH',
+    };
+  }
+
+  function info(id: string, markers: Array<{ seconds: number }> = []) {
+    return {
+      sceneId: id,
+      duration: 1200,
+      container: 'mp4',
+      videoCodec: 'h264',
+      audioCodec: 'aac',
+      sources: [{ kind: 'direct', url: `/stream/${id}.mp4`, resolution: 'ORIGINAL' }],
+      markers,
+    };
+  }
+
+  async function renderFeed(markers: Array<{ seconds: number }> = []) {
+    const playback = { getInfo: vi.fn((id: string) => of(info(id, markers))) };
+    vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('probably');
+    vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => undefined);
+    await TestBed.configureTestingModule({
+      imports: [FeedPageComponent],
+      providers: [
+        provideRouter([]),
+        {
+          provide: LocalLibraryService,
+          useValue: {
+            feed: vi
+              .fn()
+              .mockReturnValue(
+                of({ total: 3, page: 1, hasMore: false, items: ['1', '2', '3'].map(card) }),
+              ),
+          },
+        },
+        { provide: PlaybackService, useValue: playback },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(FeedPageComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const settle = async () => {
+      fixture.detectChanges();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      fixture.detectChanges();
+    };
+    return {
+      fixture,
+      playback,
+      settle,
+      root: fixture.nativeElement as HTMLElement,
+      component: fixture.componentInstance as any,
+    };
+  }
+
+  it('keeps watching the scene in the feed from about where its clip was', async () => {
+    const { root, playback, settle } = await renderFeed();
+    const clip = root.querySelector('video') as HTMLVideoElement;
+    // Halfway through a 20-second clip of a 20-minute scene.
+    Object.defineProperty(clip, 'duration', { value: 20, configurable: true });
+    clip.currentTime = 10;
+    (root.querySelector('[data-testid="feed-keep-watching-1"]') as HTMLButtonElement).click();
+    await settle();
+
+    expect(playback.getInfo).toHaveBeenCalledWith('1');
+    const full = root.querySelector('[data-testid="feed-full-video"]') as HTMLVideoElement;
+    expect(full.getAttribute('src')).toBe('/stream/1.mp4');
+    full.dispatchEvent(new Event('loadedmetadata'));
+    expect(full.currentTime).toBe(600);
+    expect(root.querySelector('[data-testid="feed-full-bar"]')).not.toBeNull();
+    // Play now opens the player where the feed got to.
+    full.dispatchEvent(new Event('timeupdate'));
+    await settle();
+    expect(root.querySelector('.slide .round.primary')?.getAttribute('href')).toContain('t=600');
+  });
+
+  it('goes back to the clip once swiped past', async () => {
+    const { root, component, settle } = await renderFeed();
+    component.keepWatching(0);
+    await settle();
+    expect(root.querySelector('[data-testid="feed-full-video"]')).not.toBeNull();
+    component.activate(1);
+    await settle();
+    expect(root.querySelector('[data-testid="feed-full-video"]')).toBeNull();
+    expect(root.querySelector('video')?.getAttribute('src')).toBe('/api/playback/scenes/1/preview');
+  });
+
+  it('plays a scene with no preview clip from its first chapter', async () => {
+    const { root, playback, component, settle } = await renderFeed([
+      { seconds: 0 },
+      { seconds: 245 },
+    ]);
+    component.onPreviewError('1');
+    await settle();
+
+    expect(playback.getInfo).toHaveBeenCalledWith('1');
+    const full = root.querySelector('[data-testid="feed-full-video"]') as HTMLVideoElement;
+    expect(full).not.toBeNull();
+    full.dispatchEvent(new Event('loadedmetadata'));
+    expect(full.currentTime).toBe(245);
+  });
+
+  it('places a clip’s moment in its scene, and starts a scene with no clip sensibly', () => {
+    expect(sceneTimeForClip(5, 20, 1200)).toBe(300);
+    expect(sceneTimeForClip(20, 20, 1200)).toBe(1170);
+    expect(sceneTimeForClip(5, Number.NaN, 1200)).toBe(0);
+    expect(startWithoutClip({ duration: 900, markers: [] })).toBe(300);
+    expect(
+      startWithoutClip({ duration: 900, markers: [{ seconds: 400 }, { seconds: 120 }] } as never),
+    ).toBe(120);
+    expect(startWithoutClip({ duration: null, markers: [] })).toBe(0);
   });
 });

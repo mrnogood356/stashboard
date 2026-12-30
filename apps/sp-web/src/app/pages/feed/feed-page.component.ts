@@ -11,20 +11,28 @@ import {
   inject,
   signal,
 } from '@angular/core';
+import { DecimalPipe } from '@angular/common';
 import { Router, RouterLink } from '@angular/router';
 import { LocalLibraryService, LocalSceneCard } from '../../core/api/local-library.service';
+import { PlaybackService, type PlaybackInfo } from '../../core/api/playback.service';
 import { AppLockService } from '../../core/app-lock/app-lock.service';
 import { releaseVideo } from '../../core/playback/release-video.util';
+import { FeedFullVideo, sceneTimeForClip, startWithoutClip } from './feed-full-video';
+
+/** How long a press on a clip lasts before it keeps watching the scene. */
+const HOLD_MS = 450;
 
 const SOUND_KEY = 'stashboard.feedSound';
 
 /**
  * A full-screen, swipe-up feed of preview clips from your library, in random
- * order. Only the clip on screen plays; tap Play to watch the whole scene.
+ * order. Only the clip on screen plays. Keep watching (or holding the clip)
+ * plays the scene itself right there, from about where the clip was; a scene
+ * with no clip plays itself from its first chapter. Play opens the player.
  */
 @Component({
   selector: 'app-feed-page',
-  imports: [RouterLink],
+  imports: [RouterLink, DecimalPipe],
   templateUrl: './feed-page.component.html',
   styleUrl: './feed-page.component.scss',
 })
@@ -32,6 +40,17 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
   private readonly library = inject(LocalLibraryService);
   private readonly router = inject(Router);
   private readonly appLock = inject(AppLockService);
+  private readonly playback = inject(PlaybackService);
+  private readonly fullVideo = new FeedFullVideo(() => {
+    const probe = document.createElement('video');
+    return {
+      canPlayType: (type) => probe.canPlayType(type),
+      hlsJsSupported: typeof window !== 'undefined' && 'MediaSource' in window,
+    };
+  });
+  private readonly infos = new Map<string, PlaybackInfo>();
+  private holdTimer: ReturnType<typeof setTimeout> | null = null;
+  private holdStart: { x: number; y: number } | null = null;
   private observer: IntersectionObserver | null = null;
   private readonly seed = Math.floor(Math.random() * 2_000_000_000) + 1;
   private page = 0;
@@ -47,6 +66,17 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
   protected readonly sound = signal(readSound());
   /** Scenes whose preview clip failed; they show the picture instead. */
   protected readonly failed = signal<ReadonlySet<string>>(new Set());
+  /**
+   * The slide playing its scene itself, not its clip: kept watching, or a
+   * scene with no clip. One at a time, only the slide on screen.
+   */
+  protected readonly full = signal<{ id: string; reason: 'continue' | 'no-clip' } | null>(null);
+  protected readonly fullLoading = signal(false);
+  protected readonly fullPaused = signal(false);
+  protected readonly fullTime = signal(0);
+  protected readonly fullDuration = signal(0);
+  /** Scenes whose video couldn't be played here either: their picture stays. */
+  protected readonly unplayable = signal<ReadonlySet<string>>(new Set());
 
   constructor() {
     // The feed is outside the app shell: stop every clip when App Lock comes up.
@@ -80,6 +110,8 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.observer?.disconnect();
+    this.cancelHold();
+    this.fullVideo.stop();
     // Leaving the feed stops every clip in it, sound and all.
     this.trackRef?.nativeElement.querySelectorAll('video').forEach((video) => releaseVideo(video));
   }
@@ -115,6 +147,10 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
 
   protected onPreviewError(id: string): void {
     this.failed.update((set) => new Set([...set, id]));
+    const item = this.items()[this.active()];
+    if (item?.id === id && !this.unplayable().has(id) && !this.isFull(item)) {
+      this.openFull(item, 'no-clip', null);
+    }
   }
 
   protected toggleSound(): void {
@@ -157,6 +193,180 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
       : `${Math.max(1, minutes)} min`;
   }
 
+  /** Plays this slide's scene itself, from about where its clip was. */
+  protected keepWatching(index: number): void {
+    const item = this.items()[index];
+    if (!item || this.full()?.id === item.id) {
+      return;
+    }
+    const clip = this.videoAt(index);
+    const startAt = clip ? sceneTimeForClip(clip.currentTime, clip.duration, item.duration) : 0;
+    this.openFull(item, 'continue', startAt);
+  }
+
+  protected isFull(item: LocalSceneCard): boolean {
+    return this.full()?.id === item.id;
+  }
+
+  /** Play opens the player where the feed got to, when it's playing the scene. */
+  protected watchParams(item: LocalSceneCard): Record<string, string | number> {
+    return this.isFull(item) && this.fullTime() > 0
+      ? { returnTo: '/feed', t: Math.floor(this.fullTime()) }
+      : { returnTo: '/feed' };
+  }
+
+  protected toggleFullPause(event?: Event): void {
+    event?.stopPropagation();
+    const video = this.videoAt(this.active());
+    if (!video || !this.full()) {
+      return;
+    }
+    if (video.paused) {
+      void video.play().catch(() => undefined);
+    } else {
+      video.pause();
+    }
+  }
+
+  protected seekFull(event: MouseEvent): void {
+    event.stopPropagation();
+    const video = this.videoAt(this.active());
+    const bar = event.currentTarget as HTMLElement;
+    const duration = this.fullDuration();
+    if (!video || !duration) {
+      return;
+    }
+    const rect = bar.getBoundingClientRect();
+    const share = Math.min(Math.max((event.clientX - rect.left) / rect.width, 0), 1);
+    video.currentTime = share * duration;
+  }
+
+  /** On the bar: ← and → move 10 seconds (the feed's own keys stay up/down). */
+  protected seekFullKey(event: KeyboardEvent): void {
+    const step = event.key === 'ArrowRight' ? 10 : event.key === 'ArrowLeft' ? -10 : 0;
+    const video = this.videoAt(this.active());
+    if (!step || !video) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    video.currentTime = Math.max(0, video.currentTime + step);
+  }
+
+  protected onFullTime(event: Event): void {
+    const video = event.target as HTMLVideoElement;
+    this.fullTime.set(video.currentTime);
+    if (Number.isFinite(video.duration) && video.duration > 0) {
+      this.fullDuration.set(video.duration);
+    }
+  }
+
+  protected onFullPlaying(): void {
+    this.fullLoading.set(false);
+    this.fullPaused.set(false);
+  }
+
+  protected onFullPause(): void {
+    this.fullPaused.set(true);
+  }
+
+  protected onFullWaiting(): void {
+    this.fullLoading.set(true);
+  }
+
+  protected fullPercent(): number {
+    const duration = this.fullDuration();
+    return duration > 0 ? Math.min(100, (this.fullTime() / duration) * 100) : 0;
+  }
+
+  /** Holding a clip keeps watching it; a swipe (the finger moving) doesn't. */
+  protected onClipDown(event: PointerEvent, index: number): void {
+    if (event.pointerType === 'mouse' && event.button !== 0) {
+      return;
+    }
+    this.cancelHold();
+    this.holdStart = { x: event.clientX, y: event.clientY };
+    this.holdTimer = setTimeout(() => {
+      this.holdTimer = null;
+      this.keepWatching(index);
+    }, HOLD_MS);
+  }
+
+  protected onClipMove(event: PointerEvent): void {
+    const start = this.holdStart;
+    if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10) {
+      this.cancelHold();
+    }
+  }
+
+  protected cancelHold(): void {
+    if (this.holdTimer) {
+      clearTimeout(this.holdTimer);
+    }
+    this.holdTimer = null;
+    this.holdStart = null;
+  }
+
+  private openFull(
+    item: LocalSceneCard,
+    reason: 'continue' | 'no-clip',
+    startAt: number | null,
+  ): void {
+    this.fullVideo.stop();
+    this.full.set({ id: item.id, reason });
+    this.fullLoading.set(true);
+    this.fullPaused.set(false);
+    this.fullTime.set(startAt ?? 0);
+    this.fullDuration.set(item.duration ?? 0);
+    const begin = (info: PlaybackInfo) => {
+      if (this.full()?.id !== item.id) {
+        return;
+      }
+      // After Angular swaps the clip for the scene's own <video>.
+      setTimeout(() => {
+        const index = this.items().findIndex((entry) => entry.id === item.id);
+        const video = this.videoAt(index);
+        if (this.full()?.id !== item.id || !video || this.appLock.locked()) {
+          return;
+        }
+        video.muted = !this.sound();
+        const started = this.fullVideo.start(video, info, startAt ?? startWithoutClip(info), () =>
+          this.fullFailed(item.id),
+        );
+        if (!started) {
+          this.fullFailed(item.id);
+        }
+      });
+    };
+    const known = this.infos.get(item.id);
+    if (known) {
+      begin(known);
+      return;
+    }
+    this.playback.getInfo(item.id).subscribe({
+      next: (info) => {
+        this.infos.set(item.id, info);
+        begin(info);
+      },
+      error: () => this.fullFailed(item.id),
+    });
+  }
+
+  /** Back to the clip (or picture) after the scene itself couldn't play. */
+  private fullFailed(id: string): void {
+    this.unplayable.update((set) => new Set([...set, id]));
+    if (this.full()?.id === id) {
+      this.closeFull();
+    }
+  }
+
+  private closeFull(): void {
+    this.fullVideo.stop();
+    this.full.set(null);
+    this.fullLoading.set(false);
+    this.fullPaused.set(false);
+  }
+
   @HostListener('document:keydown', ['$event'])
   protected onKey(event: KeyboardEvent): void {
     // While App Lock is up, keys belong to the lock screen.
@@ -171,6 +381,9 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
       this.step(-1);
     } else if (event.key === 'm') {
       this.toggleSound();
+    } else if (event.key === ' ' && this.full()) {
+      event.preventDefault();
+      this.toggleFullPause();
     } else if (event.key === 'Escape') {
       this.close();
     }
@@ -181,11 +394,29 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
       return;
     }
     this.active.set(index);
+    const item = this.items()[index];
+    // Swiped on: the scene playing itself goes back to being a clip.
+    if (this.full() && this.full()?.id !== item?.id) {
+      this.closeFull();
+    }
+    // No clip to show: the scene itself plays, from its first chapter.
+    if (
+      item &&
+      this.failed().has(item.id) &&
+      !this.unplayable().has(item.id) &&
+      !this.isFull(item)
+    ) {
+      this.openFull(item, 'no-clip', null);
+    }
     // Let Angular render the video for the new slide, then play only it.
     setTimeout(() => {
       this.slides?.forEach((slide, slideIndex) => {
         const video = slide.nativeElement.querySelector('video');
         if (!video) {
+          return;
+        }
+        if (slideIndex === index && this.full()) {
+          // Started (and its sound set) by openFull.
           return;
         }
         if (slideIndex === index && !this.appLock.locked()) {

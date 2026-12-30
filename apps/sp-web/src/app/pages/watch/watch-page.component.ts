@@ -133,6 +133,8 @@ export class WatchPageComponent implements AfterViewInit, OnDestroy {
   private helpReturnFocus: HTMLElement | null = null;
   /** Playing at 2× while you hold the picture. */
   protected readonly holding = signal(false);
+  /** How far a finger has pulled the player down to close it (0 when not). */
+  protected readonly pullDown = signal(0);
   protected readonly speeds = SPEEDS;
   protected readonly shortcuts = PLAYER_SHORTCUTS;
   protected readonly speedLabel = speedLabel;
@@ -226,6 +228,9 @@ export class WatchPageComponent implements AfterViewInit, OnDestroy {
   private speedBeforeHold = 1;
   /** The click that ends a hold isn't also a tap. */
   private suppressTap = false;
+  /** Where a touch began, to tell a pull down (to close) from a tap or hold. */
+  private pullStart: { x: number; y: number } | null = null;
+  private pulling = false;
   private scrubbing = false;
   private readonly cleanup: Array<() => void> = [];
   private nextCandidate: LocalSceneCard | null = null;
@@ -1402,6 +1407,8 @@ export class WatchPageComponent implements AfterViewInit, OnDestroy {
     if (event.pointerType === 'mouse' && event.button !== 0) {
       return;
     }
+    this.pulling = false;
+    this.pullStart = event.pointerType === 'mouse' ? null : { x: event.clientX, y: event.clientY };
     // A hold that ended off the picture leaves no click behind to clear this.
     this.suppressTap = false;
     this.clearTimer(this.holdTimer);
@@ -1417,7 +1424,57 @@ export class WatchPageComponent implements AfterViewInit, OnDestroy {
     }, HOLD_MS);
   }
 
+  /**
+   * On a phone, pulling the picture down closes the player (or, in full
+   * screen, leaves full screen), as most phone players do. It follows the
+   * finger; let go before a fifth of the way and it springs back.
+   */
+  protected onSurfaceMove(event: PointerEvent): void {
+    const start = this.pullStart;
+    if (!start || this.holding()) {
+      return;
+    }
+    const dy = event.clientY - start.y;
+    const dx = event.clientX - start.x;
+    if (!this.pulling) {
+      if (dy < 14 || dy < Math.abs(dx) * 1.5) {
+        return;
+      }
+      // Mostly downwards: a pull, not a tap or a hold.
+      this.pulling = true;
+      this.clearTimer(this.holdTimer);
+      this.holdTimer = null;
+    }
+    this.pullDown.set(Math.max(0, dy));
+  }
+
+  /** The phone took the touch back: no close, the player springs back. */
+  protected onSurfaceCancel(): void {
+    this.pullStart = null;
+    this.pulling = false;
+    this.pullDown.set(0);
+    this.onSurfaceUp();
+  }
+
   protected onSurfaceUp(): void {
+    if (this.pulling) {
+      const height = this.shellRef?.nativeElement.clientHeight || window.innerHeight;
+      const far = this.pullDown() > Math.max(100, height * 0.2);
+      this.pulling = false;
+      this.pullStart = null;
+      this.pullDown.set(0);
+      // The click after letting go isn't a tap.
+      this.suppressTap = true;
+      if (far) {
+        if (this.fullscreen()) {
+          void this.toggleFullscreen();
+        } else {
+          this.goBack();
+        }
+      }
+      return;
+    }
+    this.pullStart = null;
     this.clearTimer(this.holdTimer);
     this.holdTimer = null;
     if (!this.holding()) {

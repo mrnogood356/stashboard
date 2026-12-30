@@ -873,6 +873,46 @@ describe('WatchPageComponent', () => {
     }
   });
 
+  it('closes when the picture is pulled down on a phone, and springs back from a short pull', async () => {
+    const fixture = await render();
+    const surface = fixture.nativeElement.querySelector('.surface') as HTMLElement;
+    const shell = fixture.nativeElement.querySelector('.player') as HTMLElement;
+    const touch = (type: string, clientY: number) =>
+      surface.dispatchEvent(
+        new PointerEvent(type, { pointerType: 'touch', clientX: 100, clientY }),
+      );
+
+    // A short pull follows the finger, then springs back.
+    touch('pointerdown', 100);
+    touch('pointermove', 160);
+    fixture.detectChanges();
+    expect(shell.style.transform).toContain('translateY(60px)');
+    touch('pointerup', 160);
+    fixture.detectChanges();
+    expect(shell.style.transform).toBe('');
+    expect(router.navigateByUrl).not.toHaveBeenCalledWith('/library');
+
+    // A long one closes the player.
+    touch('pointerdown', 100);
+    touch('pointermove', 400);
+    touch('pointerup', 400);
+    expect(router.navigateByUrl).toHaveBeenCalledWith('/library');
+
+    // A sideways drag is not a pull.
+    router.navigateByUrl.mockClear();
+    surface.dispatchEvent(
+      new PointerEvent('pointerdown', { pointerType: 'touch', clientX: 0, clientY: 100 }),
+    );
+    surface.dispatchEvent(
+      new PointerEvent('pointermove', { pointerType: 'touch', clientX: 300, clientY: 160 }),
+    );
+    surface.dispatchEvent(
+      new PointerEvent('pointerup', { pointerType: 'touch', clientX: 300, clientY: 160 }),
+    );
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+    fixture.destroy();
+  });
+
   it('ignores player keys while App Lock is up', async () => {
     const locked = signal(false);
     const fixture = await render({ locked });
