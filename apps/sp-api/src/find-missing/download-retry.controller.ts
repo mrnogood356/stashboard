@@ -5,6 +5,7 @@ import {
 } from '../download-handoff/download-handoff.service';
 import type { ProcessingDto } from '../download-handoff/download-handoff.model';
 import { DownloadProcessingService } from '../download-handoff/download-processing.service';
+import { SmallerCopiesService } from '../smaller-copies/smaller-copies.service';
 import { FindMissingService } from './find-missing.service';
 
 /**
@@ -19,6 +20,7 @@ export class DownloadRetryController {
     private readonly handoff: DownloadHandoffService,
     private readonly processing: DownloadProcessingService,
     private readonly findMissing: FindMissingService,
+    private readonly smaller: SmallerCopiesService,
   ) {}
 
   @Post('handoffs/:id/retry')
@@ -32,6 +34,24 @@ export class DownloadRetryController {
       // to watch again, so search its scene for another release instead.
       if (!(error instanceof DownloadGone) || !error.sceneId) {
         throw error;
+      }
+      // A Better copies replacement: another release is Better copies' to
+      // find, as a replacement for that library scene. A plain download
+      // from here would come in as a second copy, and the old file stay.
+      if (error.replacesStashSceneId) {
+        const lead = error.message.split(' (')[0];
+        const queued = await this.smaller
+          .recheck(error.replacesStashSceneId)
+          .then(
+            () => true,
+            () => false,
+          );
+        return {
+          ...(await this.processing.snapshot()),
+          notice: queued
+            ? `${lead}. Better copies looks for another copy of this scene on its next search, skipping the release that failed.`
+            : `${lead}. Choose another release for this scene from Better copies.`,
+        };
       }
       const result = await this.findMissing.searchAgainAfterFailure(
         error.sceneId,

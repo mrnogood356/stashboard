@@ -6,6 +6,7 @@ import {
 import type { DownloadProcessingService } from '../download-handoff/download-processing.service';
 import { DownloadRetryController } from './download-retry.controller';
 import type { FindMissingService } from './find-missing.service';
+import type { SmallerCopiesService } from '../smaller-copies/smaller-copies.service';
 
 describe('DownloadRetryController', () => {
   const handoff = { retry: jest.fn() };
@@ -14,10 +15,12 @@ describe('DownloadRetryController', () => {
     clearHandoffs: jest.fn().mockResolvedValue(1),
   };
   const findMissing = { searchAgainAfterFailure: jest.fn() };
+  const smaller = { recheck: jest.fn().mockResolvedValue({}) };
   const controller = new DownloadRetryController(
     handoff as unknown as DownloadHandoffService,
     processing as unknown as DownloadProcessingService,
     findMissing as unknown as FindMissingService,
+    smaller as unknown as SmallerCopiesService,
   );
   const gone = (sceneId: string | null) =>
     new DownloadGone(
@@ -104,6 +107,49 @@ describe('DownloadRetryController', () => {
       pickRelease: { sceneId: 'scene-1', provider: 'FANSDB' },
     });
     expect(processing.clearHandoffs).not.toHaveBeenCalled();
+  });
+
+  it('hands a failed Better copies replacement back to Better copies, never a plain download', async () => {
+    handoff.retry.mockRejectedValue(
+      new DownloadGone(
+        'SABnzbd couldn’t download this release (unwanted extension), so trying it again would fail the same way.',
+        'scene-1',
+        'Failed.Release',
+        'STASHDB',
+        'stash-7',
+      ),
+    );
+    await expect(controller.retryHandoff('h1')).resolves.toEqual({
+      handoffs: [],
+      notice:
+        'SABnzbd couldn’t download this release. Better copies looks for another copy of this scene on its next search, skipping the release that failed.',
+    });
+    expect(smaller.recheck).toHaveBeenCalledWith('stash-7');
+    expect(findMissing.searchAgainAfterFailure).not.toHaveBeenCalled();
+    expect(processing.clearHandoffs).not.toHaveBeenCalled();
+  });
+
+  it('says to choose a release in Better copies when it never looked at that scene', async () => {
+    handoff.retry.mockRejectedValue(
+      new DownloadGone(
+        'SABnzbd doesn’t have this download any more.',
+        'scene-1',
+        'R',
+        null,
+        'stash-7',
+      ),
+    );
+    smaller.recheck.mockRejectedValueOnce(
+      new Error('That scene hasn’t been looked at yet.'),
+    );
+    await expect(controller.retryHandoff('h1')).resolves.toEqual(
+      expect.objectContaining({
+        notice: expect.stringContaining(
+          'Choose another release for this scene from Better copies',
+        ),
+      }),
+    );
+    expect(findMissing.searchAgainAfterFailure).not.toHaveBeenCalled();
   });
 
   it('says it’s gone when the download had no scene', async () => {

@@ -124,6 +124,8 @@ export class DownloadGone extends ConflictException {
     readonly releaseTitle: string,
     /** The scene's catalog, for picking another release by hand. */
     readonly provider: string | null = null,
+    /** A Better copies replacement: the library scene it was to replace. */
+    readonly replacesStashSceneId: string | null = null,
   ) {
     super(message);
   }
@@ -1038,6 +1040,7 @@ export class DownloadHandoffService {
         row.sceneId,
         row.releaseTitle,
         row.provider,
+        row.replacesStashSceneId,
       );
     }
     if (!row.finalPath && !(await this.sabnzbdStillHas(row))) {
@@ -1047,6 +1050,7 @@ export class DownloadHandoffService {
         row.sceneId,
         row.releaseTitle,
         row.provider,
+        row.replacesStashSceneId,
       );
     }
     this.logger.log(`Trying download “${row.releaseTitle}” again.`);

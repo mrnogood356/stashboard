@@ -331,6 +331,21 @@ describe('FindMissingService', () => {
       expect(attempts.get('s1')).toMatchObject({ outcome: 'failed' });
     });
 
+    it('takes the upgrade back off when the grab fails, so it doesn’t apply to a later copy', async () => {
+      const { service, downloads, prisma, attempts } = setup({
+        settings: { autoGrab: true, quality: 'upgrade' },
+        releases: [sd],
+        quality: hd('upgrade'),
+      });
+      downloads.grabRelease.mockRejectedValue(new Error('Prowlarr is down'));
+      await service.tick(true);
+      expect(prisma.qualityUpgrade.upsert).toHaveBeenCalled();
+      expect(prisma.qualityUpgrade.deleteMany).toHaveBeenCalledWith({
+        where: { sceneId: 's1', target: '1080p' },
+      });
+      expect(attempts.get('s1')).toMatchObject({ outcome: 'failed' });
+    });
+
     it('grabs nothing when the profile can’t be read, and tries again later', async () => {
       const { service, downloads, attempts } = setup({
         settings: { autoGrab: true, quality: 'profile' },
@@ -860,6 +875,44 @@ describe('FindMissingService', () => {
       expect(downloads.searchReleases).not.toHaveBeenCalled();
     });
 
+    it('lets only one failed download’s scene go ahead of the pace between two slots', async () => {
+      const { service, handoff, downloads } = setup({
+        attempts: [
+          {
+            ...grabbed,
+            outcome: 'none-found',
+            handoffId: null,
+            retryAfter: new Date(NOW + DAY),
+          },
+        ],
+      });
+      handoff.failedInClient.mockResolvedValue([
+        {
+          id: 'h1',
+          sceneId: 's1',
+          createdAt: new Date(NOW - DAY),
+          error: 'SABnzbd couldn’t download it: Aborted.',
+        },
+        {
+          id: 'h2',
+          sceneId: 's2',
+          createdAt: new Date(NOW - DAY),
+          error: 'SABnzbd couldn’t download it: Aborted.',
+        },
+      ]);
+      await service.searchFailedAgain();
+      handoff.failedInClient.mockResolvedValue([]);
+      // A search just ran: the pace's next slot isn't due.
+      (service as unknown as { lastSearchAt: number }).lastSearchAt = NOW;
+      await expect(service.tick(false)).resolves.toBeNull();
+      expect(downloads.searchReleases).toHaveBeenCalledTimes(1);
+      // The second failed one waits for the next slot.
+      await expect(service.tick(false)).resolves.toBe(
+        'Waiting for the next search slot.',
+      );
+      expect(downloads.searchReleases).toHaveBeenCalledTimes(1);
+    });
+
     it('puts every failed download’s wanted scene first, whoever grabbed it', async () => {
       const { service, handoff, downloads, attempts } = setup({
         attempts: [
@@ -893,7 +946,7 @@ describe('FindMissingService', () => {
 
       expect(handoff.failedInClient).toHaveBeenCalledWith();
       expect(status.notice).toBe(
-        '1 scene whose download failed is searched again first, one a minute. 1 isn’t on Wanted, so it was left; use Try again to pick a release.',
+        '1 scene whose download failed is searched again first, ahead of the others, with one extra search between each of your usual ones. 1 isn’t on Wanted, so it was left; use Try again to pick a release.',
       );
       expect(attempts.get('s2')).toMatchObject({
         outcome: 'none-found',
