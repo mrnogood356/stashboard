@@ -314,9 +314,202 @@
   }
 }
 
-a.slide-studio {
+a.slide-studio,
+button.slide-studio {
   justify-self: start;
   text-decoration: none;
+}
+
+button.slide-studio,
+button.feed-title {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+button.slide-studio {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: rgb(255 255 255 / 75%);
+}
+
+button.feed-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 2.4rem;
+  color: #fff;
+  font-weight: 700;
+}
+
+button.feed-title i {
+  font-size: 0.7rem;
+}
+
+/* The filter menu under the title. */
+.feed-filter {
+  position: relative;
+  display: grid;
+  justify-items: center;
+}
+
+.feed-menu {
+  position: absolute;
+  top: calc(100% + 0.3rem);
+  display: grid;
+  min-width: 15rem;
+  max-width: min(20rem, calc(100vw - 2rem));
+  padding: 0.35rem;
+  border-radius: var(--radius-sm);
+  background: rgb(20 20 20 / 92%);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 10px 40px rgb(0 0 0 / 50%);
+}
+
+.feed-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-height: 2.6rem;
+  padding: 0 0.8rem;
+  border: 0;
+  border-radius: calc(var(--radius-sm) - 2px);
+  background: none;
+  color: #fff;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.feed-menu button:hover,
+.feed-menu button:focus-visible {
+  background: rgb(255 255 255 / 10%);
+}
+
+.feed-menu button[aria-pressed='true']::after {
+  content: '✓';
+  color: var(--accent);
+}
+
+.feed-menu-note {
+  margin: 0.3rem 0.8rem;
+  font-size: 0.78rem;
+  color: rgb(255 255 255 / 60%);
+}
+
+/* Performers and tags on the clip on screen. */
+.slide-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.2rem;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 1.9rem;
+  padding: 0 0.7rem;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 16%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #fff;
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.chip i {
+  font-size: 0.7rem;
+}
+
+/* Rating: the star button opens a row of five beside it. */
+.stars-wrap {
+  position: relative;
+}
+
+.round.rated {
+  color: #ffd54a;
+}
+
+.star-count {
+  position: absolute;
+  right: 0.35rem;
+  bottom: 0.25rem;
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: #fff;
+}
+
+.round {
+  position: relative;
+}
+
+.stars {
+  position: absolute;
+  right: calc(100% + 0.5rem);
+  top: 50%;
+  display: flex;
+  gap: 0.1rem;
+  padding: 0.25rem;
+  border-radius: 999px;
+  transform: translateY(-50%);
+  background: rgb(20 20 20 / 88%);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.stars button {
+  display: grid;
+  place-items: center;
+  width: 2.4rem;
+  height: 2.4rem;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: rgb(255 255 255 / 70%);
+  font-size: 1.05rem;
+  cursor: pointer;
+}
+
+.stars button.on {
+  color: #ffd54a;
+}
+
+/* "Left out of the feed. Undo" */
+.feed-toast {
+  position: absolute;
+  top: calc(3.6rem + env(safe-area-inset-top));
+  left: 50%;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  padding: 0.5rem 0.6rem 0.5rem 1rem;
+  border-radius: 999px;
+  transform: translateX(-50%);
+  background: rgb(20 20 20 / 90%);
+  font-size: 0.88rem;
+  white-space: nowrap;
+}
+
+.feed-toast button {
+  min-height: 2rem;
+  padding: 0 0.8rem;
+  border: 0;
+  border-radius: 999px;
+  background: #fff;
+  color: #000;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
 }
 
 /* The scene itself, played on in the feed: a thin bar to see and move
@@ -379,4 +572,28 @@ a.slide-studio {
 
 .slide-video.full {
   cursor: pointer;
+}
+
+/* Short screens (a phone on its side): a tighter stack of buttons, so all of
+   them fit beside the clip. */
+@media (max-height: 560px) {
+  .slide-actions {
+    bottom: calc(0.8rem + env(safe-area-inset-bottom));
+    gap: 0.4rem;
+  }
+
+  .slide-actions .round {
+    width: 2.5rem;
+    height: 2.5rem;
+    font-size: 0.95rem;
+  }
+
+  .slide-info {
+    bottom: calc(0.8rem + env(safe-area-inset-bottom));
+  }
+}
+
+.round:disabled {
+  opacity: 0.5;
+  cursor: default;
 }

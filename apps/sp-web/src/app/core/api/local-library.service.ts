@@ -26,6 +26,16 @@ export interface LocalSceneCard {
   source: 'STASH';
 }
 
+/** What the swipe feed is narrowed to. */
+export interface FeedFilter {
+  unwatched?: boolean;
+  /** Only scenes rated at least this many stars (1–5). */
+  minStars?: number;
+  performerId?: string;
+  studioId?: string;
+  tagId?: string;
+}
+
 export type MergeKind = 'performers' | 'studios';
 
 export interface MergeCandidate {
@@ -382,10 +392,21 @@ export class LocalLibraryService {
     return this.http.post<void>(`/api/local/scenes/${enc(sceneId)}/clear-resume`, {});
   }
 
-  feed(page: number, seed: number): Observable<LocalScenePage> {
-    return this.http.get<LocalScenePage>('/api/local/feed', {
-      params: new HttpParams().set('page', page).set('seed', seed),
-    });
+  feed(page: number, seed: number, filter: FeedFilter = {}): Observable<LocalScenePage> {
+    let params = new HttpParams().set('page', page).set('seed', seed);
+    if (filter.unwatched) {
+      params = params.set('unwatched', 'true');
+    }
+    if (filter.minStars) {
+      params = params.set('minStars', filter.minStars);
+    }
+    for (const key of ['performerId', 'studioId', 'tagId'] as const) {
+      const id = filter[key];
+      if (id) {
+        params = params.set(key, id);
+      }
+    }
+    return this.http.get<LocalScenePage>('/api/local/feed', { params });
   }
 
   /** The library performer or studio linked to this catalog id, or null. */

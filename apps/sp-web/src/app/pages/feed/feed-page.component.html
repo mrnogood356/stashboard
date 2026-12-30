@@ -75,12 +75,15 @@
         <div class="slide-info">
           @if (item.studio) {
             @if (item.studioId) {
-              <a
+              <!-- More from this studio, right here in the feed. -->
+              <button
+                type="button"
                 class="slide-studio"
-                [routerLink]="['/library/studio', item.studioId, 'all']"
-                [queryParams]="{ returnTo: '/feed' }"
-                >{{ item.studio }}</a
+                [attr.data-testid]="'feed-studio-' + item.id"
+                (click)="moreLike('studioId', item.studioId, item.studio)"
               >
+                {{ item.studio }}
+              </button>
             } @else {
               <p class="slide-studio">{{ item.studio }}</p>
             }
@@ -97,6 +100,31 @@
               <span class="badge">New to you</span>
             }
           </p>
+          @if (i === active() && details()?.id === item.id) {
+            <!-- Who's in it and what it's tagged: tap one for more like it. -->
+            <div class="slide-chips">
+              @for (performer of details()!.performers.slice(0, 4); track performer.id) {
+                <button
+                  type="button"
+                  class="chip"
+                  [attr.data-testid]="'feed-performer-' + performer.id"
+                  (click)="moreLike('performerId', performer.id, performer.name)"
+                >
+                  <i class="pi pi-user" aria-hidden="true"></i>{{ performer.name }}
+                </button>
+              }
+              @for (tag of details()!.tags.slice(0, 3); track tag.id) {
+                <button
+                  type="button"
+                  class="chip"
+                  [attr.data-testid]="'feed-tag-' + tag.id"
+                  (click)="moreLike('tagId', tag.id, tag.name)"
+                >
+                  #{{ tag.name }}
+                </button>
+              }
+            </div>
+          }
         </div>
 
         <div class="slide-actions">
@@ -120,6 +148,67 @@
               <i class="pi pi-forward" aria-hidden="true"></i>
             </button>
           }
+          <button
+            type="button"
+            class="round"
+            [attr.aria-label]="watchLater.has(item.id) ? 'Remove from Watch later' : 'Watch later'"
+            [attr.aria-pressed]="watchLater.has(item.id)"
+            [attr.data-testid]="'feed-watch-later-' + item.id"
+            (click)="toggleWatchLater(item)"
+          >
+            <i
+              [class]="watchLater.has(item.id) ? 'pi pi-bookmark-fill' : 'pi pi-bookmark'"
+              aria-hidden="true"
+            ></i>
+          </button>
+          @if (i === active()) {
+            <div class="stars-wrap">
+              <button
+                type="button"
+                class="round"
+                [class.rated]="stars() > 0"
+                [attr.aria-label]="stars() ? 'Rated ' + stars() + ' stars' : 'Rate'"
+                [attr.aria-expanded]="starsOpen()"
+                [disabled]="details()?.id !== item.id"
+                [attr.data-testid]="'feed-rate-' + item.id"
+                (click)="starsOpen.set(!starsOpen())"
+              >
+                <i [class]="stars() ? 'pi pi-star-fill' : 'pi pi-star'" aria-hidden="true"></i>
+                @if (stars()) {
+                  <span class="star-count">{{ stars() }}</span>
+                }
+              </button>
+              @if (starsOpen()) {
+                <div class="stars" role="group" aria-label="Rate this scene">
+                  @for (n of [1, 2, 3, 4, 5]; track n) {
+                    <button
+                      type="button"
+                      [class.on]="n <= stars()"
+                      [attr.aria-label]="n + (n === 1 ? ' star' : ' stars')"
+                      [attr.aria-pressed]="n === stars()"
+                      [attr.data-testid]="'feed-star-' + n"
+                      (click)="rate(item, n)"
+                    >
+                      <i
+                        [class]="n <= stars() ? 'pi pi-star-fill' : 'pi pi-star'"
+                        aria-hidden="true"
+                      ></i>
+                    </button>
+                  }
+                </div>
+              }
+            </div>
+          }
+          <button
+            type="button"
+            class="round"
+            aria-label="Not interested"
+            title="Not interested: leave it out of the feed"
+            [attr.data-testid]="'feed-hide-' + item.id"
+            (click)="notInterested(item)"
+          >
+            <i class="pi pi-eye-slash" aria-hidden="true"></i>
+          </button>
           <a
             class="round"
             [routerLink]="['/library/scene', item.id]"
@@ -155,7 +244,12 @@
     }
     @if (!loading() && !error() && items().length === 0) {
       <section class="slide placeholder">
-        <p>Your library is empty.</p>
+        @if (isPlainFilter('all')) {
+          <p>Your library is empty.</p>
+        } @else {
+          <p>Nothing in your library matches this.</p>
+          <button type="button" class="pill" (click)="applyFilter({})">Show everything</button>
+        }
       </section>
     }
   </div>
@@ -164,9 +258,65 @@
     <button type="button" class="round small" (click)="close()" aria-label="Close feed">
       <i class="pi pi-times" aria-hidden="true"></i>
     </button>
-    <p class="feed-title">For you</p>
+    <div class="feed-filter">
+      <button
+        type="button"
+        class="feed-title"
+        aria-controls="feed-menu"
+        [attr.aria-expanded]="menuOpen()"
+        data-testid="feed-filter"
+        (click)="toggleMenu()"
+      >
+        {{ filterLabel() }} <i class="pi pi-chevron-down" aria-hidden="true"></i>
+      </button>
+      @if (menuOpen()) {
+        <div class="feed-menu" id="feed-menu" data-testid="feed-menu">
+          <button
+            type="button"
+            [attr.aria-pressed]="isPlainFilter('all')"
+            (click)="applyFilter({})"
+          >
+            Everything
+          </button>
+          <button
+            type="button"
+            [attr.aria-pressed]="isPlainFilter('unwatched')"
+            data-testid="feed-filter-unwatched"
+            (click)="applyFilter({ unwatched: true })"
+          >
+            Unwatched
+          </button>
+          <button
+            type="button"
+            [attr.aria-pressed]="isPlainFilter('rated')"
+            data-testid="feed-filter-rated"
+            (click)="applyFilter({ minStars: 4 })"
+          >
+            Rated 4★ and up
+          </button>
+          @if (filterName()) {
+            <button type="button" (click)="applyFilter({})">
+              Not just {{ filterName() }} <i class="pi pi-times" aria-hidden="true"></i>
+            </button>
+          }
+          <p class="feed-menu-note">Tap a studio, performer or tag on a clip for more like it.</p>
+          @if (hiddenCount() > 0) {
+            <button type="button" data-testid="feed-show-hidden" (click)="showHiddenAgain()">
+              Show the {{ hiddenCount() }} you weren’t interested in again
+            </button>
+          }
+        </div>
+      }
+    </div>
     <span class="round small ghost" aria-hidden="true"></span>
   </header>
+
+  @if (justHidden()) {
+    <div class="feed-toast" role="status">
+      <span>Left out of the feed.</span>
+      <button type="button" data-testid="feed-undo-hide" (click)="undoHide()">Undo</button>
+    </div>
+  }
 
   @if (items().length > 1 && active() === 0) {
     <p class="swipe-hint" aria-hidden="true"><i class="pi pi-angle-up"></i> Swipe up</p>

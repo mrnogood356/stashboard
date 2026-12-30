@@ -176,6 +176,37 @@ export class LocalScenesQueryDto {
   seed?: number;
 }
 
+/** The swipe feed, narrowed: unwatched, rated, or one performer, studio or tag. */
+export class FeedQueryDto extends LocalScenesQueryDto {
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true' || value === '1')
+  @IsBoolean()
+  unwatched?: boolean;
+
+  /** Stars (1–5): only scenes rated at least this. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  minStars?: number;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{1,12}$/)
+  performerId?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{1,12}$/)
+  studioId?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{1,12}$/)
+  tagId?: string;
+}
+
 /** A performer's or studio's scenes, optionally narrowed to some categories and studios. */
 export class LocalCollectionScenesQueryDto extends LocalScenesQueryDto {
   @IsOptional()

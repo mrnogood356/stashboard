@@ -1,7 +1,11 @@
 import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
-import { validate } from 'class-validator';
-import { UpdateLocalSceneDto, isCalendarDate } from './local-library.dto';
+import { validate, validateSync } from 'class-validator';
+import {
+  FeedQueryDto,
+  UpdateLocalSceneDto,
+  isCalendarDate,
+} from './local-library.dto';
 
 const errorsFor = async (body: Record<string, unknown>) =>
   (await validate(plainToInstance(UpdateLocalSceneDto, body))).map(
@@ -34,5 +38,37 @@ describe('UpdateLocalSceneDto', () => {
     // Early years are years too, not 1900–1999.
     expect(isCalendarDate('0096-02-29')).toBe(true);
     expect(isCalendarDate('0097-02-29')).toBe(false);
+  });
+});
+
+describe('FeedQueryDto', () => {
+  const check = (query: Record<string, string>) => {
+    const dto = plainToInstance(FeedQueryDto, query);
+    return { dto, errors: validateSync(dto) };
+  };
+
+  it('reads the feed’s narrowing from the query', () => {
+    const { dto, errors } = check({
+      unwatched: 'true',
+      minStars: '4',
+      performerId: '12',
+      studioId: '3',
+      tagId: '45',
+    });
+    expect(errors).toEqual([]);
+    expect(dto).toMatchObject({
+      unwatched: true,
+      minStars: 4,
+      performerId: '12',
+      studioId: '3',
+      tagId: '45',
+    });
+  });
+
+  it('turns down stars out of range and ids that aren’t Stash ids', () => {
+    expect(check({ minStars: '6' }).errors).not.toEqual([]);
+    expect(check({ minStars: '0' }).errors).not.toEqual([]);
+    expect(check({ performerId: '1 OR 1' }).errors).not.toEqual([]);
+    expect(check({ unwatched: 'false' }).dto.unwatched).toBe(false);
   });
 });
