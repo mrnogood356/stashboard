@@ -160,6 +160,75 @@
           }
         </section>
 
+        @if (cutoff(); as check) {
+          @if (
+            check.available &&
+            (check.below > 0 ||
+              check.queued > 0 ||
+              (check.unresolved ?? 0) > 0 ||
+              check.libraryUnavailable ||
+              check.problems.length > 0)
+          ) {
+            <section class="panel cutoff-panel" data-testid="cutoff-panel">
+              <strong>Below your Whisparr cutoff</strong>
+              @if (check.libraryUnavailable) {
+                <p class="muted small" data-testid="cutoff-library-unavailable">
+                  Your library couldn’t be read from Stash just now, so how many scenes are below
+                  the cutoff isn’t known, and a profile only your library’s scenes use may be
+                  missing from the warnings below.
+                </p>
+              } @else if (check.below > 0) {
+                <p data-testid="cutoff-below">
+                  {{ check.below }} scene{{ check.below === 1 ? ' is' : 's are' }} in your library
+                  below the cutoff of {{ check.below === 1 ? 'its' : 'their' }} Whisparr quality
+                  profile ({{ cutoffTargets() }}).
+                </p>
+                <div class="status-actions">
+                  <button
+                    type="button"
+                    class="btn small"
+                    data-testid="cutoff-queue"
+                    [disabled]="queueingCutoff()"
+                    (click)="queueCutoff()"
+                  >
+                    {{ queueingCutoff() ? 'Working…' : 'Upgrade all ' + check.below }}
+                  </button>
+                </div>
+                <p class="muted small">
+                  They go on the upgrade list and are looked at a few an hour, whatever your rules
+                  say about resolution and size.
+                </p>
+              } @else if (!check.unresolved) {
+                <p data-testid="cutoff-below">
+                  Every scene is at its profile’s cutoff or on the list.
+                </p>
+              } @else {
+                <p data-testid="cutoff-below">
+                  Every scene checked is at its profile’s cutoff or already on the list.
+                </p>
+              }
+              @if (check.queued > 0) {
+                <p class="muted small" data-testid="cutoff-queued">
+                  {{ check.queued }} on the upgrade list.
+                </p>
+              }
+              @if ((check.unresolved ?? 0) > 0) {
+                <p class="muted small" data-testid="cutoff-unresolved">
+                  {{ check.unresolved }} scene{{ check.unresolved === 1 ? '' : 's' }} left out:
+                  {{ check.unresolved === 1 ? 'its' : 'their' }}
+                  Whisparr quality profile couldn’t be read.
+                </p>
+              }
+              @for (problem of check.problems; track problem.id) {
+                <p class="state off" [attr.data-testid]="'cutoff-problem-' + problem.id">
+                  <i class="pi pi-exclamation-triangle" aria-hidden="true"></i>
+                  {{ cutoffProblemText(problem) }}
+                </p>
+              }
+            </section>
+          }
+        }
+
         <h2 class="recent-title">Recent</h2>
         @if (activity().length === 0) {
           <p class="muted">Nothing looked for yet.</p>

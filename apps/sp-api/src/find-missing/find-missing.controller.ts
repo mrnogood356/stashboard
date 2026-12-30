@@ -1,3 +1,10 @@
+import { SmallerCopiesService } from '../smaller-copies/smaller-copies.service';
+import {
+  QualityProfileService,
+  type CutoffCheck,
+  type CutoffProblem,
+} from './quality-profile.service';
+import type { Target } from '../smaller-copies/smaller-copies.util';
 import {
   Body,
   Controller,
@@ -103,10 +110,84 @@ export class FindMissingGrabsQueryDto {
   after?: string;
 }
 
+/** How the library stands against each scene's quality profile cutoff. */
+export interface CutoffCheckDto {
+  /** False when Whisparr isn't set up. */
+  available: boolean;
+  /** Scenes below their cutoff, not on the upgrade list yet. */
+  below: number;
+  /** The same, by the resolution they'd be upgraded to. */
+  byTarget: Partial<Record<Target, number>>;
+  /** Library scenes already on the upgrade list. */
+  queued: number;
+  /** Library scenes left out: their profile couldn't be read from Whisparr. */
+  unresolved: number;
+  problems: CutoffProblem[];
+  /** After Queue: how many went on the list. */
+  added?: number;
+  /** Stash's files couldn't be read: the counts are missing, not zero. */
+  libraryUnavailable?: boolean;
+}
+
+function cutoffDtoOf(check: CutoffCheck | null): CutoffCheckDto {
+  if (!check) {
+    return {
+      available: false,
+      below: 0,
+      byTarget: {},
+      queued: 0,
+      unresolved: 0,
+      problems: [],
+    };
+  }
+  const byTarget: Partial<Record<Target, number>> = {};
+  for (const { target } of check.below) {
+    byTarget[target] = (byTarget[target] ?? 0) + 1;
+  }
+  return {
+    available: true,
+    below: check.below.length,
+    byTarget,
+    queued: check.queued,
+    unresolved: check.unresolved,
+    problems: check.problems,
+  };
+}
+
 /** Wanted → Find missing. */
 @Controller('api/find-missing')
 export class FindMissingController {
-  constructor(private readonly findMissing: FindMissingService) {}
+  constructor(
+    private readonly findMissing: FindMissingService,
+    private readonly profiles: QualityProfileService,
+    private readonly smaller: SmallerCopiesService,
+  ) {}
+
+  /** Library scenes below their Whisparr profile's cutoff, and profiles with nothing to upgrade to. */
+  @Get('cutoff')
+  async cutoff(): Promise<CutoffCheckDto> {
+    // Stash can't be read: the profiles' warnings still can, so they're
+    // given, and the library's counts said to be missing (not zero).
+    const best = await this.smaller.bestRanksByCatalogScene().catch(() => null);
+    const dto = cutoffDtoOf(
+      await this.profiles.cutoffCheck(best ?? new Map<string, number>()),
+    );
+    return best === null && dto.available
+      ? { ...dto, libraryUnavailable: true }
+      : dto;
+  }
+
+  /** Puts every library scene below its profile's cutoff on Better copies' upgrade list. */
+  @Post('cutoff/queue')
+  @HttpCode(200)
+  async queueCutoff(): Promise<CutoffCheckDto> {
+    const best = await this.smaller.bestRanksByCatalogScene();
+    const added = await this.profiles.queueBelowCutoff(best);
+    // They're on the list now: a recount that fails (Whisparr went) mustn't
+    // read as the queue failing. Its counts are said to be missing instead.
+    const recount = await this.profiles.cutoffCheck(best).catch(() => null);
+    return { ...cutoffDtoOf(recount), added: added ?? 0 };
+  }
 
   @Get()
   status(): Promise<FindMissingDto> {

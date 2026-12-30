@@ -1451,6 +1451,38 @@ export class SmallerCopiesService {
     return null;
   }
 
+  /**
+   * Each catalog scene's best copy in your library, by rank (2160p highest),
+   * across every file of every library scene linked to it: what Find
+   * missing's cutoff check counts scenes by, as Better copies sees them.
+   */
+  async bestRanksByCatalogScene(): Promise<Map<string, number>> {
+    const [files, links] = await Promise.all([
+      this.libraryFiles(),
+      this.prisma.librarySceneIndex.findMany({
+        where: { linkedStashId: { not: null } },
+        select: { stashSceneId: true, linkedStashId: true },
+      }),
+    ]);
+    const catalogOf = new Map(
+      links.flatMap((row) =>
+        row.linkedStashId
+          ? [[row.stashSceneId, row.linkedStashId] as const]
+          : [],
+      ),
+    );
+    const best = new Map<string, number>();
+    for (const file of files) {
+      const catalogId = catalogOf.get(file.sceneId);
+      const resolution = fileResolution(file.width, file.height);
+      if (!catalogId || !resolution) {
+        continue;
+      }
+      best.set(catalogId, Math.max(best.get(catalogId) ?? 0, RANK[resolution]));
+    }
+    return best;
+  }
+
   /** Every file in your library, kept for an hour. */
   private async libraryFiles(): Promise<StatsFile[]> {
     const config = await this.handoff.stashConfig();

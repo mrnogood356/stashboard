@@ -21,6 +21,8 @@ import {
   FindMissingQueueState,
   FindMissingScene,
   FindMissingSettings,
+  CutoffProblem,
+  cutoffProblemText,
 } from '../../core/api/find-missing.service';
 import {
   DownloadHandoffApiService,
@@ -100,6 +102,9 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
   /** The download whose Delete was tapped once: a second tap deletes it. */
   protected readonly confirmDelete = signal<string | null>(null);
   protected form: FindMissingSettings | null = null;
+  /** Profiles whose cutoff leaves the upgrade mode nothing to upgrade to. */
+  protected readonly cutoffProblems = signal<CutoffProblem[]>([]);
+  protected readonly cutoffProblemText = cutoffProblemText;
 
   /** What each quality choice does, said under it. */
   protected qualityHelp(quality: FindMissingSettings['quality']): string {
@@ -205,6 +210,11 @@ export class FindMissingPageComponent implements OnInit, OnDestroy {
   private reads = 0;
 
   ngOnInit(): void {
+    // Read once: it lists all of Whisparr. Only the upgrade choice shows it.
+    this.api.cutoff().subscribe({
+      next: (check) => this.cutoffProblems.set(check.problems ?? []),
+      error: () => undefined,
+    });
     const read = ++this.reads;
     this.api.status().subscribe({
       next: (data) => {
