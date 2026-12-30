@@ -239,6 +239,8 @@ export class WatchPageComponent implements AfterViewInit, OnDestroy {
 
   /** Which page is behind this one in the browser's history, when known. */
   private readonly navigationHistory = inject(NavigationHistoryService);
+  /** A Back already on its way: another tap meanwhile would go back twice, past the page. */
+  private goingBack = false;
 
   constructor() {
     // Opened outside the app shell (from the feed, or directly): keep track from here.
@@ -1388,10 +1390,16 @@ export class WatchPageComponent implements AfterViewInit, OnDestroy {
     const returnTo = this.route.snapshot.queryParamMap.get('returnTo');
     // Only paths inside the app ("/library"), not "//host" or "/\host".
     if (returnTo && /^\/(?![/\\])/.test(returnTo)) {
+      if (this.goingBack) {
+        return;
+      }
       if (samePage(this.navigationHistory.behind(), returnTo)) {
         // The browser's Back leads there: go back to it, so it isn't on the
         // history twice (its own Back or Close would then lead here again,
         // round and round). When what's behind isn't known, it opens as before.
+        this.goingBack = true;
+        // Normally the player is gone by then; if Back did nothing, allow another.
+        setTimeout(() => (this.goingBack = false), 1500);
         window.history.back();
         return;
       }

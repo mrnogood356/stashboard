@@ -988,20 +988,28 @@ describe('WatchPageComponent', () => {
     const component = fixture.componentInstance as any;
     expect(navigationHistory.start).toHaveBeenCalled();
 
+    vi.useFakeTimers();
     // The feed is behind the player: back to it, so it isn't on the history twice.
     navigationHistory.behind.set('/feed');
     component.goBack();
     expect(back).toHaveBeenCalled();
     expect(router.navigateByUrl).not.toHaveBeenCalledWith('/feed');
 
-    // Opened directly, or what's behind isn't known: the feed opens.
+    // A second tap while that Back is on its way doesn't go back again, past the feed.
+    component.goBack();
+    expect(back).toHaveBeenCalledTimes(1);
+
+    // Opened directly, or what's behind isn't known: the feed opens, each time.
+    vi.advanceTimersByTime(1500);
+    vi.useRealTimers();
     back.mockClear();
     for (const behind of [null, '/home']) {
+      router.navigateByUrl.mockClear();
       navigationHistory.behind.set(behind);
       component.goBack();
+      expect(router.navigateByUrl).toHaveBeenCalledWith('/feed');
     }
     expect(back).not.toHaveBeenCalled();
-    expect(router.navigateByUrl).toHaveBeenCalledWith('/feed');
     navigationHistory.behind.set(null);
     back.mockRestore();
     fixture.destroy();
