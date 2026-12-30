@@ -398,6 +398,34 @@ describe('SmallerCopiesService', () => {
     service.now = () => now;
   });
 
+  it('gives each catalog scene its best copy across every file of every linked scene', async () => {
+    files.splice(
+      0,
+      files.length,
+      // Scene 1 (cat-1): a 720p main file and a 1080p copy beside it.
+      file('1', { width: 1280, height: 720 }),
+      file('1', { width: 1920, height: 1080 }),
+      // Scene 2 and 4 are both cat-2: the 4K one wins.
+      file('2', { width: 1280, height: 720 }),
+      file('4', { width: 3840, height: 2160 }),
+      // Scene 5 has no catalog link: left out.
+      file('5', { width: 640, height: 480 }),
+    );
+    Object.assign(prisma.librarySceneIndex, {
+      findMany: jest.fn().mockResolvedValue([
+        { stashSceneId: '1', linkedStashId: 'cat-1' },
+        { stashSceneId: '2', linkedStashId: 'cat-2' },
+        { stashSceneId: '4', linkedStashId: 'cat-2' },
+      ]),
+    });
+    expect(await service.bestRanksByCatalogScene()).toEqual(
+      new Map([
+        ['cat-1', 3],
+        ['cat-2', 4],
+      ]),
+    );
+  });
+
   it('searches the biggest file first, grabs the match and says it replaces that scene', async () => {
     await service.tick();
 

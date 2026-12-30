@@ -1,12 +1,28 @@
 .status-panel,
+.cutoff-panel,
 .group {
   display: grid;
   gap: 0.75rem;
   padding: 0.95rem 1rem;
 }
 
-.status-panel {
+.status-panel,
+.cutoff-panel {
   margin-bottom: 0.85rem;
+}
+
+.cutoff-panel p {
+  margin: 0;
+}
+
+.cutoff-panel .state {
+  align-items: flex-start;
+  font-weight: 500;
+}
+
+.cutoff-panel .state i {
+  color: var(--warning-text);
+  margin-top: 0.2rem;
 }
 
 .state {
