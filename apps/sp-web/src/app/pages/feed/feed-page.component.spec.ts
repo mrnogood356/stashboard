@@ -622,60 +622,57 @@ describe('FeedPageComponent', () => {
     component.rate(component.items()[0], 2);
     first.error(new Error('down'));
     expect(component.stars()).toBe(2);
-    // One of the two failed: the rating is read again, and Stash has the 2 stars.
-    reads[1].next({ ...sceneDetails('1'), rating100: 40 });
-    expect(component.stars()).toBe(2);
 
     // Away and back: two reads for scene 1; the older one answers last.
     component.activate(1);
     component.activate(0);
-    reads[3].next({ ...sceneDetails('1'), rating100: 40 });
+    reads[2].next({ ...sceneDetails('1'), rating100: 40 });
     reads[0].next({ ...sceneDetails('1'), rating100: 0 });
-    reads[1].next({ ...sceneDetails('1'), rating100: 0 });
     expect(component.stars()).toBe(2);
   });
 
-  it('reads the rating again when quick ratings fail, so the stars match Stash', async () => {
+  it('saves a scene’s ratings one at a time, so Stash keeps the newest', async () => {
     const first = new Subject<object>();
-    const second = new Subject<object>();
-    const updateScene = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second);
-    const { component, playback } = await renderFeed([], signal(false), { updateScene });
+    const updateScene = vi.fn().mockReturnValueOnce(first).mockReturnValue(of({}));
+    const { component } = await renderFeed([], signal(false), { updateScene });
     component.activate(0);
-    expect(component.stars()).toBe(0);
     component.rate(component.items()[0], 4);
+    component.rate(component.items()[0], 3);
     component.rate(component.items()[0], 2);
-    second.error(new Error('down'));
-    // Rolled back to 4 stars, which hasn't saved either.
-    expect(component.stars()).toBe(4);
-    playback.getSceneDetails.mockClear();
-    first.error(new Error('down'));
 
-    // Neither saved: Stash still has none, and the stars say so.
-    expect(playback.getSceneDetails).toHaveBeenCalledWith('1');
-    expect(component.stars()).toBe(0);
+    // Only the first is sent until it is done; the taps since are merged.
+    expect(updateScene.mock.calls).toEqual([['1', { rating100: 80 }]]);
+    first.next({});
+    first.complete();
+    expect(updateScene.mock.calls).toEqual([
+      ['1', { rating100: 80 }],
+      ['1', { rating100: 40 }],
+    ]);
+    expect(component.stars()).toBe(2);
   });
 
-  it('shows no rating when it can’t be read back after quick ratings fail', async () => {
-    const first = new Subject<object>();
-    const second = new Subject<object>();
-    const updateScene = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second);
-    const { root, component, playback, settle } = await renderFeed([], signal(false), {
-      updateScene,
-    });
+  it('shows the rating Stash last confirmed when the last save fails', async () => {
+    const saves = Array.from({ length: 4 }, () => new Subject<object>());
+    const pending = [...saves];
+    const updateScene = vi.fn(() => saves.shift()!);
+    const { component } = await renderFeed([], signal(false), { updateScene });
     component.activate(0);
+
+    // 4 stars, then 2 before it saves: neither saves, and Stash still has none.
     component.rate(component.items()[0], 4);
     component.rate(component.items()[0], 2);
-    second.error(new Error('down'));
-    playback.getSceneDetails.mockReturnValue(throwError(() => new Error('down')));
-    first.error(new Error('down'));
-    await settle();
-
-    // Not the unsaved 4 stars: no rating, and the star waits.
-    expect(component.details()).toBeNull();
+    pending[0].error(new Error('down'));
+    expect(component.stars()).toBe(2);
+    pending[1].error(new Error('down'));
     expect(component.stars()).toBe(0);
-    expect((root.querySelector('[data-testid="feed-rate-1"]') as HTMLButtonElement).disabled).toBe(
-      true,
-    );
+
+    // 3 stars saves, then 5 fails: back to the 3 that saved.
+    component.rate(component.items()[0], 3);
+    pending[2].next({});
+    pending[2].complete();
+    component.rate(component.items()[0], 5);
+    pending[3].error(new Error('down'));
+    expect(component.stars()).toBe(3);
   });
 
   it('waits for the scene’s details before it can be rated', async () => {

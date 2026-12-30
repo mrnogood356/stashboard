@@ -76,13 +76,11 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
   /** Bumped only when the feed starts over (a new filter), unlike loadToken. */
   private feedSession = 0;
   /**
-   * Ratings of one scene still saving, how many were sent while any were, and
-   * whether one failed: then the rating shown can't be trusted, and is read again.
+   * Each scene's rating saves, one at a time so Stash applies them in order:
+   * the rating Stash last confirmed, whether one is saving, and the newest tap
+   * waiting to go next (taps made meanwhile are merged into it).
    */
-  private readonly ratingSaves = new Map<
-    string,
-    { pending: number; sent: number; failed: boolean }
-  >();
+  private readonly ratingSaves = new Map<string, RatingSaves>();
   /** Scenes seen lately, held back until the rest have been shown. */
   private deferred: LocalSceneCard[] = [];
   private readonly memory = new FeedMemory();
@@ -308,57 +306,59 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
     }
     const next = this.stars() === stars ? null : stars * 20;
     this.starsOpen.set(false);
-    // This rating is now the newest word: older reads and ratings are ignored.
-    const token = ++this.detailsToken;
+    // This rating is now the newest word: older reads are ignored.
+    this.detailsToken += 1;
     this.details.set({ ...details, rating100: next });
-    const minStars = this.filter().minStars;
-    // Below the Rated cut-off once saved: out of Stash's pages. Not checked
-    // against the rating shown before, which an unsaved earlier tap may have set;
-    // a reread that finds nothing moved adds nothing.
-    const leaves = !!minStars && (next ?? 0) < minStars * 20;
-    // The pages read so far, as they stood when it was rated.
-    const pagesRead = this.page;
-    const session = this.feedSession;
-    const saves = this.ratingSaves.get(item.id) ?? { pending: 0, sent: 0, failed: false };
-    saves.pending += 1;
-    saves.sent += 1;
+    const saves = this.ratingSaves.get(item.id) ?? {
+      confirmed: details.rating100 ?? null,
+      saving: false,
+      next: null,
+    };
     this.ratingSaves.set(item.id, saves);
-    this.library.updateScene(item.id, { rating100: next }).subscribe({
-      next: () => {
-        this.ratingSaved(item.id, false);
-        // Still the same feed (an earlier rating's reread doesn't count).
-        if (leaves && session === this.feedSession) {
-          this.rereadAfterLeaving(pagesRead);
-        }
-      },
-      error: () => {
-        this.ratingSaved(item.id, true);
-        // Not saved, and nothing newer since: back to what it was.
-        if (token === this.detailsToken && this.details()?.id === item.id) {
-          this.details.set(details);
-        }
-      },
-    });
+    const tap: RatingTap = { rating: next, pagesRead: this.page, session: this.feedSession };
+    // Merged with a tap still waiting: the newest rating, the earliest pages.
+    saves.next = saves.next
+      ? { ...tap, pagesRead: Math.min(saves.next.pagesRead, tap.pagesRead) }
+      : tap;
+    if (!saves.saving) {
+      this.sendRating(item.id, saves);
+    }
   }
 
-  /**
-   * One rating's save is done. When the last of several quick ones is, and any
-   * of them failed, which one Stash kept isn't known here: read it again.
-   */
-  private ratingSaved(id: string, failed: boolean): void {
-    const saves = this.ratingSaves.get(id);
-    if (!saves) {
+  /** Sends the scene's waiting rating; the next one waits until this one is done. */
+  private sendRating(id: string, saves: RatingSaves): void {
+    const tap = saves.next;
+    if (!tap) {
+      // All done.
+      this.ratingSaves.delete(id);
       return;
     }
-    saves.pending -= 1;
-    saves.failed ||= failed;
-    if (saves.pending > 0) {
-      return;
-    }
-    this.ratingSaves.delete(id);
-    if (saves.failed && saves.sent > 1 && this.details()?.id === id) {
-      this.readDetails(id);
-    }
+    saves.next = null;
+    saves.saving = true;
+    this.library.updateScene(id, { rating100: tap.rating }).subscribe({
+      next: () => {
+        saves.saving = false;
+        saves.confirmed = tap.rating;
+        const minStars = this.filter().minStars;
+        // Below the Rated cut-off once saved: out of Stash's pages. A reread that
+        // finds nothing moved adds nothing. A new filter since doesn't count.
+        if (minStars && (tap.rating ?? 0) < minStars * 20 && tap.session === this.feedSession) {
+          this.rereadAfterLeaving(tap.pagesRead);
+        }
+        this.sendRating(id, saves);
+      },
+      error: () => {
+        saves.saving = false;
+        // Not saved. With nothing newer waiting, show what Stash last confirmed.
+        if (!saves.next) {
+          const shown = this.details();
+          if (shown?.id === id) {
+            this.details.set({ ...shown, rating100: saves.confirmed });
+          }
+        }
+        this.sendRating(id, saves);
+      },
+    });
   }
 
   /**
@@ -869,4 +869,17 @@ function onControl(target: EventTarget | null): boolean {
     target instanceof HTMLElement &&
     !!target.closest('button, a, input, select, textarea, [role="slider"]')
   );
+}
+
+/** A rating tapped, and the feed as it stood then. */
+interface RatingTap {
+  rating: number | null;
+  pagesRead: number;
+  session: number;
+}
+
+interface RatingSaves {
+  confirmed: number | null;
+  saving: boolean;
+  next: RatingTap | null;
 }
