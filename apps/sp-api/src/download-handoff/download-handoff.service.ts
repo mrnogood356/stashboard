@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { readDownloadClientConfig } from '../providers/sabnzbd/download-client-config';
 import {
   DEFAULT_RULES,
@@ -314,6 +315,30 @@ export class DownloadHandoffService {
 
   // ---------- sending ----------
 
+  /**
+   * Finished downloads is on, but the download client turned on failed its
+   * last test: that client's name, so sends say so (rather than go some
+   * other way). Null otherwise.
+   */
+  async failingClient(): Promise<string | null> {
+    try {
+      const settings = await this.getSettings();
+      if (
+        !settings.enabled ||
+        !settings.destination ||
+        (await this.sabConfig())
+      ) {
+        return null;
+      }
+      const untested = await readDownloadClientConfig(this.prisma, {
+        tested: false,
+      });
+      return untested ? downloadClientName(untested) : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** True when "Find downloads" should send usenet releases to SABnzbd. */
   async isActive(): Promise<boolean> {
     try {
@@ -341,20 +366,16 @@ export class DownloadHandoffService {
   private async reusedJobId(
     nzoId: string,
     client: string,
-    data: { sceneId: string | null; releaseTitle: string; status: string },
+    id: string,
   ): Promise<'ours' | 'retired' | null> {
     const old = await this.prisma.downloadHandoff.findUnique({
       where: { nzoId },
-      select: { id: true, sceneId: true, releaseTitle: true, status: true },
+      select: { id: true },
     });
     if (!old) {
       return null;
     }
-    if (
-      old.status === data.status &&
-      old.sceneId === data.sceneId &&
-      old.releaseTitle === data.releaseTitle
-    ) {
+    if (old.id === id) {
       return 'ours';
     }
     const kept = `${nzoId}~before-${old.id}`;
@@ -403,7 +424,7 @@ export class DownloadHandoffService {
       );
       throw new ConflictException(
         name
-          ? `${name}’s last test in Settings → Integrations failed. Test it again (or turn it off to use the other client).`
+          ? failedTestMessage(name)
           : 'Set up SABnzbd or NZBGet in Settings → Integrations to send downloads to it.',
       );
     }
@@ -420,7 +441,10 @@ export class DownloadHandoffService {
     // SABnzbd has it now: it must be remembered, or it would later be taken
     // for one added by hand (losing its scene, and what it replaces). A
     // database blip is waited out a few times before giving up.
+    // Chosen here, so a retry can tell its own saved row from another's.
+    const id = randomUUID();
     const data = {
+      id,
       nzoId,
       client: config.client ?? 'SABNZBD',
       sceneId: input.scene.id,
@@ -441,7 +465,7 @@ export class DownloadHandoffService {
         // remembered under it is from before (NZBGet counts from 1 again
         // after a reinstall): that one is set aside, and this one kept.
         if (codeOf(error) === 'P2002') {
-          const reused = await this.reusedJobId(nzoId, client, data);
+          const reused = await this.reusedJobId(nzoId, client, id);
           if (reused === 'ours') {
             // An earlier try was saved after all; its answer was lost.
             row =
@@ -3447,6 +3471,11 @@ function nzbFileName(given: string | null, title: string): string {
     .trim()
     .slice(0, 200);
   return `${base || 'download'}.nzb`;
+}
+
+/** Why nothing was sent while the download client turned on fails its test. */
+export function failedTestMessage(client: string): string {
+  return `${client}’s last test in Settings → Integrations failed, so nothing was sent. Test it again (or turn it off to use the other client).`;
 }
 
 function codeOf(error: unknown): string | null {

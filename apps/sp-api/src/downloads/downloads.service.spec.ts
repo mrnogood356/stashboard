@@ -39,6 +39,7 @@ describe('DownloadsService', () => {
   const fetchNzb = jest.fn();
   const handoff = {
     isActive: jest.fn(),
+    failingClient: jest.fn().mockResolvedValue(null),
     send: jest.fn(),
     failedReleases: jest.fn().mockResolvedValue(new Map()),
   };
@@ -85,6 +86,7 @@ describe('DownloadsService', () => {
       { search, grab, fetchNzb } as unknown as ProwlarrAdapter,
     );
     handoff.isActive.mockResolvedValue(false);
+    handoff.failingClient.mockResolvedValue(null);
     Object.assign(service, {
       activity: { record } as unknown as ActivityService,
       handoff: handoff as unknown as DownloadHandoffService,
@@ -443,6 +445,21 @@ describe('DownloadsService', () => {
         indexerId: 7,
       });
       expect(fetchNzb).not.toHaveBeenCalled();
+    });
+
+    it('refuses a usenet grab, not Prowlarr, while the client turned on fails its test', async () => {
+      handoff.isActive.mockResolvedValue(false);
+      handoff.failingClient.mockResolvedValue('SABnzbd');
+      search.mockResolvedValue([usenet]);
+      await service.searchReleases('scene-1', 'FANSDB');
+
+      await expect(
+        service.grabRelease('scene-1', { guid: 'u', indexerId: 7 }),
+      ).rejects.toThrow(
+        'SABnzbd’s last test in Settings → Integrations failed',
+      );
+      expect(grab).not.toHaveBeenCalled();
+      expect(handoff.send).not.toHaveBeenCalled();
     });
   });
 

@@ -1130,6 +1130,22 @@ describe('SettingsIntegrationsPageComponent', () => {
     expect(panelByTitle(fixture, 'SABnzbd')?.querySelector('app-finished-downloads')).toBeNull();
   });
 
+  it('keeps Finished downloads under a ready NZBGet when SABnzbd is on without an address', async () => {
+    const { fixture } = await renderPage(
+      [
+        ...buildSettingsIntegrations(),
+        buildIntegration({ type: 'SABNZBD', enabled: true, status: 'ERROR', baseUrl: '' }),
+        buildIntegration({ type: 'NZBGET', username: 'nzbget', baseUrl: 'http://nzbget:6789' }),
+      ],
+      buildSettingsSetupStatus(),
+    );
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(panelByTitle(fixture, 'NZBGet')?.querySelector('app-finished-downloads')).not.toBeNull();
+    expect(panelByTitle(fixture, 'SABnzbd')?.querySelector('app-finished-downloads')).toBeNull();
+  });
+
   it('keeps Finished downloads under SABnzbd while it’s on but failing its test, beside a ready NZBGet', async () => {
     const { fixture } = await renderPage(
       [

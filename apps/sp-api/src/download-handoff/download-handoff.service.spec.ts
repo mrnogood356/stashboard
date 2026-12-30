@@ -420,6 +420,32 @@ describe('DownloadHandoffService', () => {
       );
     });
 
+    it('sets aside an old row under a reused id even when it was for the same release', async () => {
+      rows.push(
+        handoff({
+          id: 'old',
+          nzoId: 'SABnzbd_nzo_new',
+          status: 'sent',
+          releaseTitle: 'Jane.Doe.Beach.Day',
+          sceneId: 'fdb-scene-1',
+        }),
+      );
+      await service.send({
+        nzb: { content: new Uint8Array([1]), fileName: null },
+        releaseTitle: 'Jane.Doe.Beach.Day',
+        scene: { id: 'fdb-scene-1', provider: 'FANSDB', title: null },
+        replacesStashSceneId: '12',
+      });
+      expect(rows.find((row) => row.id === 'old')?.nzoId).toBe(
+        'SABnzbd_nzo_new~before-old',
+      );
+      expect(rows.find((row) => row.nzoId === 'SABnzbd_nzo_new')).toMatchObject(
+        {
+          replacesStashSceneId: '12',
+        },
+      );
+    });
+
     it('keeps its own row when an earlier save went through but its answer was lost', async () => {
       const create = prisma.downloadHandoff.create.getMockImplementation()!;
       prisma.downloadHandoff.create.mockImplementationOnce(
@@ -1641,6 +1667,13 @@ describe('DownloadHandoffService', () => {
         'SABnzbd’s last test in Settings → Integrations failed',
       );
       expect(sabnzbd.addNzb).not.toHaveBeenCalled();
+    });
+
+    it('names the client turned on that failed its test, for sends that would go elsewhere', async () => {
+      integrations.SABNZBD = { ...integrations.SABNZBD, status: 'ERROR' };
+      await expect(service.failingClient()).resolves.toBe('SABnzbd');
+      integrations.SABNZBD = { ...integrations.SABNZBD, status: 'CONFIGURED' };
+      await expect(service.failingClient()).resolves.toBeNull();
     });
 
     it('remembers which client a download was sent to', async () => {

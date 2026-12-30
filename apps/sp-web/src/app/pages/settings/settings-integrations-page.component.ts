@@ -312,8 +312,9 @@ export class SettingsIntegrationsPageComponent implements OnInit {
    */
   protected readonly activeDownloadClient = computed<DownloadClientType>(() => {
     const integrations = this.integrations();
+    // As the server picks it: turned on, with an address (its test aside).
     const on = (type: DownloadClientType) =>
-      !!integrations[type]?.enabled && this.readinessState(type) !== 'NOT_SAVED';
+      !!integrations[type]?.enabled && !!integrations[type]?.baseUrl?.trim();
     if (on('SABNZBD')) {
       return 'SABNZBD';
     }
