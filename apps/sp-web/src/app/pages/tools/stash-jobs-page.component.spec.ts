@@ -54,6 +54,22 @@ describe('StashJobsPageComponent', () => {
     fixture.destroy();
   });
 
+  it('says a job stuck at 100% needs Stash restarted', () => {
+    const library = {
+      jobs: vi
+        .fn()
+        .mockReturnValue(of([{ ...job('7', 'RUNNING', 1), stuck: true }, job('8', 'READY')])),
+      startJob: vi.fn(),
+      stopJob: vi.fn(),
+    };
+    const { fixture, root } = render(library);
+    expect(root.querySelector('[data-testid="job-stuck-7"]')?.textContent).toContain(
+      'Restart Stash',
+    );
+    expect(root.querySelector('[data-testid="job-stuck-8"]')).toBeNull();
+    fixture.destroy();
+  });
+
   it('says which jobs Stashboard started and which came from elsewhere', () => {
     const library = {
       jobs: vi

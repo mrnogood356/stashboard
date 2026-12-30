@@ -264,6 +264,11 @@ export interface WhisparrImportItem {
   added: string | null;
   /** Whisparr knows the scene, so Import can bring it in. */
   canImport: boolean;
+  /**
+   * Finished in the download client, but Whisparr still shows it
+   * downloading (it reads only the client's newest 60 finished downloads).
+   */
+  hidden?: boolean;
 }
 
 export interface WhisparrImports {
