@@ -187,9 +187,13 @@
                   They go on the upgrade list and are looked at a few an hour, whatever your rules
                   say about resolution and size.
                 </p>
-              } @else {
+              } @else if (!check.unresolved) {
                 <p data-testid="cutoff-below">
                   Every scene is at its profile’s cutoff or on the list.
+                </p>
+              } @else {
+                <p data-testid="cutoff-below">
+                  None of the scenes checked is below its profile’s cutoff.
                 </p>
               }
               @if (check.queued > 0) {

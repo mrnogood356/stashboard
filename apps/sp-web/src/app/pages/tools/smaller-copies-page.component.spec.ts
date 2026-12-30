@@ -203,6 +203,10 @@ describe('SmallerCopiesPageComponent', () => {
     expect(root.querySelector('[data-testid="cutoff-unresolved"]')?.textContent).toContain(
       '3 scenes left out',
     );
+    // Not "every scene": the ones left out weren't checked.
+    expect(root.querySelector('[data-testid="cutoff-below"]')?.textContent).not.toContain(
+      'Every scene',
+    );
   });
 
   it('shows nothing about the cutoff without Whisparr, or with nothing to say', async () => {
