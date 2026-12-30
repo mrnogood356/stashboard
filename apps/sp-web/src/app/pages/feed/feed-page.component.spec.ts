@@ -62,7 +62,9 @@ describe('FeedPageComponent', () => {
     localStorage.removeItem('stashboard.feedHidden');
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    // Let the feed's queued play/pause calls run while the mocks still stand.
+    await new Promise((resolve) => setTimeout(resolve, 0));
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     TestBed.resetTestingModule();
@@ -543,23 +545,133 @@ describe('FeedPageComponent', () => {
     expect(button.getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('leaves out a scene when not interested, with Undo, and on the next load', async () => {
+  it('takes a scene out of the feed when not interested, with Undo, and on the next load', async () => {
     const { root, component, settle } = await renderFeed();
-    vi.spyOn(component, 'step').mockImplementation(() => undefined);
+    const ids = () => component.items().map((item: { id: string }) => item.id);
     (root.querySelector('[data-testid="feed-hide-1"]') as HTMLButtonElement).click();
     await settle();
 
-    expect(component.step).toHaveBeenCalledWith(1);
+    // Gone at once: the next scene is on screen in its place.
+    expect(ids()).toEqual(['2', '3']);
+    expect(component.active()).toBe(0);
+    expect(component.details()?.id).toBe('2');
     expect(JSON.parse(localStorage.getItem('stashboard.feedHidden')!)).toEqual(['1']);
     (root.querySelector('[data-testid="feed-undo-hide"]') as HTMLButtonElement).click();
     await settle();
+    expect(ids()).toEqual(['1', '2', '3']);
+    expect(component.details()?.id).toBe('1');
     expect(JSON.parse(localStorage.getItem('stashboard.feedHidden')!)).toEqual([]);
     expect(root.querySelector('[data-testid="feed-undo-hide"]')).toBeNull();
+
+    // The last one: the one before it comes on screen.
+    component.activate(2);
+    component.notInterested(component.items()[2]);
+    await settle();
+    expect(ids()).toEqual(['1', '2']);
+    expect(component.active()).toBe(1);
 
     component.notInterested(component.items()[1]);
     component.applyFilter({});
     await settle();
-    expect(component.items().map((item: { id: string }) => item.id)).toEqual(['1', '3']);
+    expect(ids()).toEqual(['1']);
+  });
+
+  it('starts the feed over when hidden scenes are shown again', async () => {
+    const { root, library, component, settle } = await renderFeed();
+    component.notInterested(component.items()[0]);
+    component.notInterested(component.items()[0]);
+    component.notInterested(component.items()[0]);
+    await settle();
+    expect(component.items()).toEqual([]);
+
+    (root.querySelector('[data-testid="feed-filter"]') as HTMLButtonElement).click();
+    await settle();
+    (root.querySelector('[data-testid="feed-show-hidden"]') as HTMLButtonElement).click();
+    await settle();
+    expect(component.items().map((item: { id: string }) => item.id)).toEqual(['1', '2', '3']);
+    expect(library.feed).toHaveBeenCalledTimes(2);
+  });
+
+  it('moves between the filter menu’s buttons with the arrow keys, not the feed', async () => {
+    const { root, component, settle } = await renderFeed();
+    (root.querySelector('[data-testid="feed-filter"]') as HTMLButtonElement).click();
+    await settle();
+    const step = vi.spyOn(component, 'step');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
+
+    expect(step).not.toHaveBeenCalled();
+    expect(document.activeElement?.getAttribute('data-testid')).toBe('feed-filter-unwatched');
+    expect(root.querySelector('[data-testid="feed-menu"] [role]')).toBeNull();
+  });
+
+  it('keeps the newest rating when an older one fails, or an older read answers late', async () => {
+    const first = new Subject<object>();
+    const updateScene = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(of({}));
+    const reads: Array<Subject<object>> = [];
+    const { component, playback } = await renderFeed([], signal(false), { updateScene });
+    playback.getSceneDetails.mockImplementation(() => {
+      const read = new Subject<object>();
+      reads.push(read);
+      return read;
+    });
+    component.activate(0);
+    reads[0].next(sceneDetails('1'));
+
+    component.rate(component.items()[0], 4);
+    component.rate(component.items()[0], 2);
+    first.error(new Error('down'));
+    expect(component.stars()).toBe(2);
+
+    // Away and back: two reads for scene 1; the older one answers last.
+    component.activate(1);
+    component.activate(0);
+    reads[2].next({ ...sceneDetails('1'), rating100: 40 });
+    reads[0].next({ ...sceneDetails('1'), rating100: 0 });
+    expect(component.stars()).toBe(2);
+  });
+
+  it('waits for the scene’s details before it can be rated', async () => {
+    const { root, component, playback, settle } = await renderFeed();
+    playback.getSceneDetails.mockReturnValue(throwError(() => new Error('down')));
+    component.activate(0);
+    await settle();
+    const button = root.querySelector('[data-testid="feed-rate-1"]') as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+  });
+
+  it('reads the page again when a rating takes a scene out of the Rated feed', async () => {
+    // Two a page, as Stash would page the rated scenes.
+    const rated = ['1', '2', '3', '4', '5'];
+    const feed = vi.fn((page: number) =>
+      of({
+        total: rated.length,
+        page,
+        hasMore: page * 2 < rated.length,
+        items: rated.slice((page - 1) * 2, page * 2).map(card),
+      }),
+    );
+    const { component } = await renderFeed([], signal(false), {
+      feed: feed as any,
+      details: (id) => ({ ...sceneDetails(id), rating100: 100 }),
+    });
+    component.applyFilter({ minStars: 4 });
+    component.activate(0);
+    expect(component.items().length).toBe(4);
+    component.rate(component.items()[0], 1);
+    rated.splice(0, 1);
+    feed.mockClear();
+    component.loadMore();
+
+    // Page 2 again (everything after scene 1 moved up one): nothing twice, nothing skipped.
+    expect(feed.mock.calls.map((call) => call[0])).toEqual([2]);
+    expect(component.items().map((item: { id: string }) => item.id)).toEqual([
+      '1',
+      '2',
+      '3',
+      '4',
+      '5',
+    ]);
   });
 
   it('shows scenes swiped past lately after the rest', async () => {

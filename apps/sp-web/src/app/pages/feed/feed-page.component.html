@@ -169,6 +169,7 @@
                 [class.rated]="stars() > 0"
                 [attr.aria-label]="stars() ? 'Rated ' + stars() + ' stars' : 'Rate'"
                 [attr.aria-expanded]="starsOpen()"
+                [disabled]="details()?.id !== item.id"
                 [attr.data-testid]="'feed-rate-' + item.id"
                 (click)="starsOpen.set(!starsOpen())"
               >
@@ -261,7 +262,7 @@
       <button
         type="button"
         class="feed-title"
-        aria-haspopup="menu"
+        aria-controls="feed-menu"
         [attr.aria-expanded]="menuOpen()"
         data-testid="feed-filter"
         (click)="toggleMenu()"
@@ -269,19 +270,17 @@
         {{ filterLabel() }} <i class="pi pi-chevron-down" aria-hidden="true"></i>
       </button>
       @if (menuOpen()) {
-        <div class="feed-menu" role="menu" data-testid="feed-menu">
+        <div class="feed-menu" id="feed-menu" data-testid="feed-menu">
           <button
             type="button"
-            role="menuitemradio"
-            [attr.aria-checked]="isPlainFilter('all')"
+            [attr.aria-pressed]="isPlainFilter('all')"
             (click)="applyFilter({})"
           >
             Everything
           </button>
           <button
             type="button"
-            role="menuitemradio"
-            [attr.aria-checked]="isPlainFilter('unwatched')"
+            [attr.aria-pressed]="isPlainFilter('unwatched')"
             data-testid="feed-filter-unwatched"
             (click)="applyFilter({ unwatched: true })"
           >
@@ -289,26 +288,20 @@
           </button>
           <button
             type="button"
-            role="menuitemradio"
-            [attr.aria-checked]="isPlainFilter('rated')"
+            [attr.aria-pressed]="isPlainFilter('rated')"
             data-testid="feed-filter-rated"
             (click)="applyFilter({ minStars: 4 })"
           >
             Rated 4★ and up
           </button>
           @if (filterName()) {
-            <button type="button" role="menuitem" (click)="applyFilter({})">
+            <button type="button" (click)="applyFilter({})">
               Not just {{ filterName() }} <i class="pi pi-times" aria-hidden="true"></i>
             </button>
           }
           <p class="feed-menu-note">Tap a studio, performer or tag on a clip for more like it.</p>
           @if (hiddenCount() > 0) {
-            <button
-              type="button"
-              role="menuitem"
-              data-testid="feed-show-hidden"
-              (click)="showHiddenAgain()"
-            >
+            <button type="button" data-testid="feed-show-hidden" (click)="showHiddenAgain()">
               Show the {{ hiddenCount() }} you weren’t interested in again
             </button>
           }
@@ -318,7 +311,7 @@
     <span class="round small ghost" aria-hidden="true"></span>
   </header>
 
-  @if (justHidden(); as hidden) {
+  @if (justHidden()) {
     <div class="feed-toast" role="status">
       <span>Left out of the feed.</span>
       <button type="button" data-testid="feed-undo-hide" (click)="undoHide()">Undo</button>

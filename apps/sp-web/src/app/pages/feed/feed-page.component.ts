@@ -52,6 +52,7 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
   private readonly router = inject(Router);
   private readonly appLock = inject(AppLockService);
   private readonly playback = inject(PlaybackService);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly fullVideo = new FeedFullVideo(
     () => {
       const probe = document.createElement('video');
@@ -107,8 +108,17 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
   /** The scene on screen's performers, tags and rating, read as it comes up. */
   protected readonly details = signal<LocalSceneDetails | null>(null);
   protected readonly starsOpen = signal(false);
-  /** A scene just marked Not interested, for Undo. */
-  protected readonly justHidden = signal<LocalSceneCard | null>(null);
+  /** A scene just marked Not interested, and where it was, for Undo. */
+  protected readonly justHidden = signal<{ item: LocalSceneCard; index: number } | null>(null);
+  /** Bumped by each details read and each rating, so older answers are ignored. */
+  private detailsToken = 0;
+  /**
+   * Set when a rating takes the scene out of the Rated feed: the pages after
+   * it moved up one, so the last page is read again before going on.
+   */
+  private rereadPage = false;
+  /** Ids already in the feed or held back, so a page read again adds none twice. */
+  private readonly known = new Set<string>();
   private justHiddenTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
@@ -160,7 +170,7 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
     if (this.loading()) {
       return;
     }
-    if (!this.hasMore) {
+    if (!this.hasMore && !this.rereadPage) {
       // Everything else shown: now the ones seen lately.
       if (this.deferred.length > 0) {
         const later = this.deferred;
@@ -170,9 +180,11 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
       return;
     }
     const token = this.loadToken;
+    const page = this.rereadPage ? Math.max(this.page, 1) : this.page + 1;
+    this.rereadPage = false;
     this.loading.set(true);
     this.error.set(null);
-    this.library.feed(this.page + 1, this.seed, this.filter()).subscribe({
+    this.library.feed(page, this.seed, this.filter()).subscribe({
       next: (result) => {
         if (token !== this.loadToken) {
           return;
@@ -181,9 +193,10 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
         this.hasMore = result.hasMore;
         const fresh: LocalSceneCard[] = [];
         for (const item of result.items) {
-          if (this.memory.isHidden(item.id)) {
+          if (this.memory.isHidden(item.id) || this.known.has(item.id)) {
             continue;
           }
+          this.known.add(item.id);
           (this.memory.isSeen(item.id) ? this.deferred : fresh).push(item);
         }
         this.items.update((items) => [...items, ...fresh]);
@@ -215,6 +228,9 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
     this.page = 0;
     this.hasMore = true;
     this.deferred = [];
+    this.known.clear();
+    this.rereadPage = false;
+    this.justHidden.set(null);
     this.loading.set(false);
     this.items.set([]);
     this.active.set(0);
@@ -249,6 +265,18 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
     return kind === 'unwatched' ? !!filter.unwatched : !!filter.minStars;
   }
 
+  private moveInMenu(direction: 1 | -1): void {
+    const buttons = Array.from(
+      this.host.nativeElement.querySelectorAll<HTMLButtonElement>('.feed-menu button'),
+    );
+    if (buttons.length === 0) {
+      return;
+    }
+    const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const next = at < 0 ? (direction > 0 ? 0 : buttons.length - 1) : at + direction;
+    buttons[(next + buttons.length) % buttons.length].focus();
+  }
+
   protected toggleMenu(): void {
     this.hiddenCount.set(this.memory.hiddenCount);
     this.menuOpen.update((open) => !open);
@@ -271,43 +299,75 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
   /** Rates the scene on screen; its current star count again clears it. */
   protected rate(item: LocalSceneCard, stars: number): void {
     const details = this.details();
+    if (details?.id !== item.id) {
+      // Not read yet: the button waits for it.
+      return;
+    }
     const next = this.stars() === stars ? null : stars * 20;
     this.starsOpen.set(false);
-    if (details?.id === item.id) {
-      this.details.set({ ...details, rating100: next });
+    // This rating is now the newest word: older reads and ratings are ignored.
+    const token = ++this.detailsToken;
+    this.details.set({ ...details, rating100: next });
+    const minStars = this.filter().minStars;
+    if (minStars && (next ?? 0) < minStars * 20 && (details.rating100 ?? 0) >= minStars * 20) {
+      this.rereadPage = true;
     }
     this.library.updateScene(item.id, { rating100: next }).subscribe({
       error: () => {
-        // Not saved: back to what Stash has.
-        if (details && this.details()?.id === item.id) {
+        // Not saved, and nothing newer since: back to what it was.
+        if (token === this.detailsToken && this.details()?.id === item.id) {
           this.details.set(details);
         }
       },
     });
   }
 
-  /** Not interested: left out of the feed on this device, and on to the next. */
+  /** Not interested: taken out of the feed on this device, and on to the next. */
   protected notInterested(item: LocalSceneCard): void {
+    const index = this.items().findIndex((each) => each.id === item.id);
     this.memory.hide(item.id);
-    this.justHidden.set(item);
+    if (index < 0) {
+      return;
+    }
+    if (this.full()?.id === item.id) {
+      this.closeFull();
+    }
+    this.justHidden.set({ item, index });
     if (this.justHiddenTimer) {
       clearTimeout(this.justHiddenTimer);
     }
     this.justHiddenTimer = setTimeout(() => this.justHidden.set(null), 5000);
-    this.step(1);
+    this.items.update((items) => items.filter((each) => each.id !== item.id));
+    // The next scene takes its place (or the one before, if it was last).
+    const next = Math.min(index, this.items().length - 1);
+    if (next >= 0) {
+      this.activate(next, true);
+    } else {
+      this.details.set(null);
+      this.loadMore();
+    }
   }
 
   protected undoHide(): void {
-    const item = this.justHidden();
-    if (item) {
-      this.memory.unhide(item.id);
-    }
+    const hidden = this.justHidden();
     this.justHidden.set(null);
+    if (!hidden) {
+      return;
+    }
+    this.memory.unhide(hidden.item.id);
+    if (this.items().some((each) => each.id === hidden.item.id)) {
+      return;
+    }
+    const index = Math.min(hidden.index, this.items().length);
+    this.items.update((items) => [...items.slice(0, index), hidden.item, ...items.slice(index)]);
+    this.activate(index, true);
   }
 
+  /** Every scene marked Not interested comes back: the feed starts over with them. */
   protected showHiddenAgain(): void {
     this.memory.unhideAll();
     this.hiddenCount.set(0);
+    this.applyFilter(this.filter(), this.filterName());
   }
 
   /** Clips near the one on screen get a video element; the rest stay pictures. */
@@ -621,6 +681,12 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
     if (this.appLock.locked()) {
       return;
     }
+    if (this.menuOpen() && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      // In the filter menu: move between its buttons, not the feed.
+      event.preventDefault();
+      this.moveInMenu(event.key === 'ArrowDown' ? 1 : -1);
+      return;
+    }
     if (event.key === 'ArrowDown' || event.key === 'j') {
       event.preventDefault();
       this.step(1);
@@ -642,11 +708,16 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
     }
   }
 
-  private activate(index: number): void {
-    if (index === this.active() && this.videoAt(index)?.paused === false) {
+  /** `again`: the slide at this index changed (one was taken out or put back). */
+  private activate(index: number, again = false): void {
+    if (!again && index === this.active() && this.videoAt(index)?.paused === false) {
       return;
     }
     this.active.set(index);
+    if (again) {
+      // Keep the slide on screen in view once the list has changed.
+      setTimeout(() => this.slides?.get(index)?.nativeElement.scrollIntoView?.({ block: 'start' }));
+    }
     this.cancelHold();
     this.starsOpen.set(false);
     const item = this.items()[index];
@@ -689,9 +760,10 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
       return;
     }
     this.details.set(null);
+    const token = ++this.detailsToken;
     this.playback.getSceneDetails(id).subscribe({
       next: (details) => {
-        if (this.items()[this.active()]?.id === id) {
+        if (token === this.detailsToken && this.items()[this.active()]?.id === id) {
           this.details.set(details);
         }
       },

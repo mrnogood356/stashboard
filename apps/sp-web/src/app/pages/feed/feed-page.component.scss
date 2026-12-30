@@ -390,7 +390,7 @@ button.feed-title i {
   background: rgb(255 255 255 / 10%);
 }
 
-.feed-menu button[aria-checked='true']::after {
+.feed-menu button[aria-pressed='true']::after {
   content: '✓';
   color: var(--accent);
 }
@@ -572,4 +572,28 @@ button.feed-title i {
 
 .slide-video.full {
   cursor: pointer;
+}
+
+/* Short screens (a phone on its side): a tighter stack of buttons, so all of
+   them fit beside the clip. */
+@media (max-height: 560px) {
+  .slide-actions {
+    bottom: calc(0.8rem + env(safe-area-inset-bottom));
+    gap: 0.4rem;
+  }
+
+  .slide-actions .round {
+    width: 2.5rem;
+    height: 2.5rem;
+    font-size: 0.95rem;
+  }
+
+  .slide-info {
+    bottom: calc(0.8rem + env(safe-area-inset-bottom));
+  }
+}
+
+.round:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
