@@ -594,6 +594,23 @@ describe('SmallerCopiesService', () => {
     await expect(service.grabListed('2')).rejects.toThrow();
   });
 
+  it('says on its page that its searches are paused while a Stash job is stuck', async () => {
+    stash.getJobQueue.mockResolvedValue([
+      { id: '1', status: 'RUNNING', stuck: true },
+    ]);
+    await expect(service.tick()).resolves.toContain('stuck at 100%');
+    expect(downloads.searchReleases).not.toHaveBeenCalled();
+    const status = await service.status();
+    expect(status.blocked).toBeNull();
+    expect(status.paused).toContain('Restart Stash');
+    // A tap still searches.
+    await expect(service.tick(true)).resolves.toBeNull();
+    expect(downloads.searchReleases).toHaveBeenCalledTimes(1);
+    // Once Stash is restarted, the page says so straight away.
+    stash.getJobQueue.mockResolvedValue([]);
+    expect((await service.status()).paused).toBeNull();
+  });
+
   it('Search now still searches while Stash is busy, and says why when it can’t', async () => {
     stash.getJobQueue.mockResolvedValue([{ id: '1', status: 'READY' }]);
     await expect(service.tick()).resolves.toBe(

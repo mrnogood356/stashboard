@@ -2197,7 +2197,10 @@ describe('OrganizerService', () => {
         id: '1',
         files: [{ ...localScene().files[0], id: 'f1', path: filePath }],
       });
-    stash.getOrganizerScene.mockResolvedValue(file(to));
+    // Wherever the video is on disk now, as Stash would say.
+    stash.getOrganizerScene.mockImplementation(() =>
+      Promise.resolve(file(existsSync(to) ? to : from)),
+    );
     stash.findOrganizerScenes.mockResolvedValue({
       total: 1,
       items: [file(from)],
@@ -2232,6 +2235,56 @@ describe('OrganizerService', () => {
     expect(existsSync(path.join(library, 'inbox', 'junk one.funscript'))).toBe(
       true,
     );
+  });
+
+  it('on undo takes the subtitles from where the video is now, after a later rename', async () => {
+    const library = mkdtempSync(path.join(tmpdir(), 'stashboard-lib-'));
+    for (const folder of ['A', 'B', 'C']) {
+      mkdirSync(path.join(library, folder));
+    }
+    const a = path.join(library, 'A', 'one.mp4');
+    const b = path.join(library, 'B', 'one.mp4');
+    const c = path.join(library, 'C', 'one.mp4');
+    // Batch 1 moved it A → B; a later batch moved it on to C.
+    writeFileSync(c, 'x');
+    writeFileSync(path.join(library, 'C', 'one.srt'), 'x');
+    // Something else reuses B's name: not this video's subtitle.
+    writeFileSync(b, 'other');
+    writeFileSync(path.join(library, 'B', 'one.srt'), 'other');
+    stash.getLibraryRoots.mockResolvedValue([library]);
+    let at = c;
+    stash.getOrganizerScene.mockImplementation(() =>
+      Promise.resolve(
+        localScene({
+          id: '1',
+          files: [{ ...localScene().files[0], id: 'f1', path: at }],
+        }),
+      ),
+    );
+    stash.moveFile.mockImplementation(
+      (_config: unknown, _id: string, folder: string, basename: string) => {
+        const target = path.join(folder, basename);
+        renameSync(at, target);
+        at = target;
+        return Promise.resolve();
+      },
+    );
+    prisma.organizerRename.findMany.mockResolvedValue([
+      {
+        id: 1,
+        batchId: 'b1',
+        sceneId: '1',
+        fileId: 'f1',
+        fromPath: a,
+        toPath: b,
+      },
+    ]);
+    await service.undoBatch('b1');
+    await waitUntilIdle(service);
+    expect(existsSync(path.join(library, 'A', 'one.srt'))).toBe(true);
+    expect(existsSync(path.join(library, 'C', 'one.srt'))).toBe(false);
+    // The other file's subtitle stays where it is.
+    expect(existsSync(path.join(library, 'B', 'one.srt'))).toBe(true);
   });
 
   it('tidies leftovers after Match all when that is on', async () => {

@@ -139,7 +139,10 @@ export abstract class StashJobsApi extends StashGraphqlClient {
    * leave a scan running at 100% forever after "Scan finished", with every
    * other job waiting behind it (stashapp/stash#7450).
    */
-  private readonly fullSince = new Map<string, number>();
+  private readonly fullSince = new Map<
+    string,
+    { since: number; instance: string }
+  >();
   /** How long a job may sit running at 100% before it counts as stuck. */
   protected stuckAfterMs = STUCK_AFTER_MS;
   /** Swapped in tests. */
@@ -524,14 +527,20 @@ export abstract class StashJobsApi extends StashGraphqlClient {
       const progress = typeof job.progress === 'number' ? job.progress : null;
       const key = `${config.baseUrl}|${id}`;
       let stuck = false;
+      // At 100% only: Stash counts a unit once it's done, so 99.9% can
+      // still be a long last task at work.
       if (
         (status === 'RUNNING' || status === 'STOPPING') &&
         progress !== null &&
-        progress >= 0.999
+        progress >= 1
       ) {
         seen.add(key);
-        const since = this.fullSince.get(key) ?? now;
-        this.fullSince.set(key, since);
+        // Stash numbers its jobs afresh after a restart: one with the same
+        // id but another start is another job, and starts its own clock.
+        const instance = `${this.normalizeOptionalString(job.addTime) ?? ''}|${this.normalizeOptionalString(job.startTime) ?? ''}`;
+        const known = this.fullSince.get(key);
+        const since = known && known.instance === instance ? known.since : now;
+        this.fullSince.set(key, { since, instance });
         stuck = now - since >= this.stuckAfterMs;
       }
       return [

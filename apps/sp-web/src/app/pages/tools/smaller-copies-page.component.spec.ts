@@ -126,6 +126,19 @@ async function render(
 }
 
 describe('SmallerCopiesPageComponent', () => {
+  it('says its searches are paused while a Stash job is stuck, and keeps Search one now', async () => {
+    const { root } = await render({
+      ...DATA,
+      paused: 'Its own searches are paused: a Stash job is stuck at 100%. Restart Stash.',
+    });
+    expect(root.querySelector('[data-testid="smaller-paused"]')?.textContent).toContain(
+      'Restart Stash',
+    );
+    expect(
+      (root.querySelector('[data-testid="better-search-now"]') as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
   it('says why Search now found nothing to search, instead of doing nothing', async () => {
     const { root, fixture, notifications } = await render(DATA, {
       ...DATA,

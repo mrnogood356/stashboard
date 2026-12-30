@@ -346,7 +346,11 @@ export class WhisparrImportsService {
     removeFromClient: boolean,
   ): Promise<WhisparrImportsDto> {
     const config = await this.requireConfig();
-    const problem = await this.find(config, queueId);
+    // A finished download Whisparr can't see is listed too, and can go.
+    const problem =
+      (await this.hiddenFinished(config)).find(
+        (entry) => entry.queueId === queueId,
+      ) ?? (await this.find(config, queueId));
     await this.whisparr.removeQueueItem(config, queueId, removeFromClient);
     this.logger.log(
       `Removed “${problem.title}” from Whisparr’s queue${removeFromClient ? ' and the download client' : ''}.`,

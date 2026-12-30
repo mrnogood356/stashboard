@@ -391,6 +391,19 @@ describe('AutomationService', () => {
     expect(settings.lastRunMessage).toContain('Restart Stash');
   });
 
+  it('stops and says to restart Stash when Identify or Generate is stuck at 100%', async () => {
+    settings.identifyNew = true;
+    stash.waitForJob
+      .mockResolvedValueOnce('FINISHED')
+      .mockResolvedValue('STUCK');
+
+    await service.run('manual');
+
+    expect(settings.lastRunStatus).toBe('FAILED');
+    expect(settings.lastRunMessage).toContain('stuck at 100%');
+    expect(settings.lastRunMessage).toContain('Restart Stash');
+  });
+
   it('keeps going and says so when Identify cannot start', async () => {
     stash.startLibraryTask.mockImplementation((_config, task: string) =>
       task === 'identify'

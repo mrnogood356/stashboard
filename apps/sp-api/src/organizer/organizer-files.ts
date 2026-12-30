@@ -62,7 +62,7 @@ import {
   withoutRepeatedPrefix,
 } from './organizer-plan.util';
 import { OrganizerCore } from './organizer-core';
-import { moveSidecars } from './sidecar-files.util';
+import { moveSidecars, sidecarsOf } from './sidecar-files.util';
 import type { NewActivity } from '../activity/activity.model';
 import { trimTrailingSeparators } from '../path-separators';
 
@@ -1632,6 +1632,9 @@ export abstract class OrganizerFiles extends OrganizerCore {
     target: { folder: string; basename: string },
     batchId: string,
   ): Promise<string> {
+    // Found before the move: afterwards the moved video could be taken for
+    // another one beside them.
+    const sidecars = await this.sidecarsBeside(plan.from!);
     await this.stash.moveFile(
       config,
       plan.fileId!,
@@ -1655,7 +1658,7 @@ export abstract class OrganizerFiles extends OrganizerCore {
       });
     }
     if (samePath(actual, plan.to!)) {
-      await this.moveSidecarsAfter(plan.from!, actual);
+      await this.moveSidecarsAfter(sidecars, plan.from!, actual);
       return actual;
     }
     if (samePath(actual, plan.from!)) {
@@ -1671,12 +1674,16 @@ export abstract class OrganizerFiles extends OrganizerCore {
    * funscripts follow it here, when Stashboard can see the folder. A failure
    * is logged, not thrown: the video itself moved.
    */
-  protected async moveSidecarsAfter(from: string, to: string): Promise<void> {
-    if (!(await canSee(splitPath(from).folder))) {
+  protected async moveSidecarsAfter(
+    sidecars: string[],
+    from: string,
+    to: string,
+  ): Promise<void> {
+    if (sidecars.length === 0) {
       return;
     }
     try {
-      const { moved, failed } = await moveSidecars(from, to);
+      const { moved, failed } = await moveSidecars(sidecars, from, to);
       if (moved.length > 0) {
         this.logger.log(
           `Moved ${moved.length} subtitle/funscript file${moved.length === 1 ? '' : 's'} with ${to}`,
@@ -1690,6 +1697,14 @@ export abstract class OrganizerFiles extends OrganizerCore {
         `Couldn’t move the subtitles or funscripts of ${to}: ${messageOf(error)}`,
       );
     }
+  }
+
+  /** A video's subtitles and funscripts, when Stashboard can see its folder; none otherwise. */
+  protected async sidecarsBeside(video: string): Promise<string[]> {
+    if (!(await canSee(splitPath(video).folder))) {
+      return [];
+    }
+    return sidecarsOf(video).catch(() => []);
   }
 
   /** Puts the files from the last rename run back where they were. */
@@ -1733,6 +1748,16 @@ export abstract class OrganizerFiles extends OrganizerCore {
         for (const row of rows) {
           const original = splitPath(row.fromPath);
           try {
+            // Where the file is now, which a later rename may have moved on
+            // from this batch's: its subtitles and funscripts are there.
+            const current =
+              (
+                await this.stash
+                  .getOrganizerScene(config, row.sceneId)
+                  .catch(() => null)
+              )?.files.find((file) => file.id === row.fileId)?.path ??
+              row.toPath;
+            const sidecars = await this.sidecarsBeside(current);
             await this.stash.moveFile(
               config,
               row.fileId,
@@ -1743,7 +1768,15 @@ export abstract class OrganizerFiles extends OrganizerCore {
               where: { id: row.id },
               data: { undoneAt: new Date() },
             });
-            await this.moveSidecarsAfter(row.toPath, row.fromPath);
+            // Only once the video is back where it was.
+            const back = (
+              await this.stash
+                .getOrganizerScene(config, row.sceneId)
+                .catch(() => null)
+            )?.files.find((file) => file.id === row.fileId)?.path;
+            if (back && samePath(back, row.fromPath)) {
+              await this.moveSidecarsAfter(sidecars, current, row.fromPath);
+            }
             putBack.push(row.toPath);
             putBackLines.push(`${row.toPath} → ${row.fromPath}`);
             this.runState.renamed += 1;

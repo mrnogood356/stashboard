@@ -220,6 +220,7 @@ describe('WhisparrImportsService: downloads Whisparr can’t see have finished',
       getCommandStatus: jest
         .fn()
         .mockResolvedValue({ status: 'completed', message: null }),
+      removeQueueItem: jest.fn().mockResolvedValue(undefined),
     };
     const integrations = {
       findOne: jest.fn().mockResolvedValue({
@@ -331,6 +332,22 @@ describe('WhisparrImportsService: downloads Whisparr can’t see have finished',
         }),
       ],
       'auto',
+    );
+  });
+
+  it('removes one from Whisparr’s queue, as it does a stuck import', async () => {
+    const { service, whisparr } = setupHidden([
+      {
+        nzoId: 'SABnzbd_nzo_old',
+        status: 'Completed',
+        completedAt: new Date(now - 45 * 60_000),
+      },
+    ]);
+    await service.remove(11, false);
+    expect(whisparr.removeQueueItem).toHaveBeenCalledWith(
+      expect.anything(),
+      11,
+      false,
     );
   });
 

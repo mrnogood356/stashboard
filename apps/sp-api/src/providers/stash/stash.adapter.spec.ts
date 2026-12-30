@@ -3692,11 +3692,40 @@ describe('StashAdapter', () => {
       now += 11 * 60_000;
       fetchMock.mockResolvedValueOnce(running(0.5));
       expect((await adapter.getJobQueue(config))[0].stuck).toBeUndefined();
+      // 99.9%: a last task can still be at work.
+      fetchMock.mockResolvedValueOnce(running(0.9995));
+      await adapter.getJobQueue(config);
+      now += 11 * 60_000;
+      fetchMock.mockResolvedValueOnce(running(0.9995));
+      expect((await adapter.getJobQueue(config))[0].stuck).toBeUndefined();
       fetchMock.mockResolvedValueOnce(running(1));
       await adapter.getJobQueue(config);
       now += 11 * 60_000;
       fetchMock.mockResolvedValueOnce(running(1));
       expect((await adapter.getJobQueue(config))[0].stuck).toBe(true);
+    });
+
+    it('starts the clock again for a new job that reuses an old one’s id', async () => {
+      let now = 1_000_000;
+      (adapter as unknown as { clock: () => number }).clock = () => now;
+      const job = (startTime: string) =>
+        ok({
+          jobQueue: [
+            {
+              id: '7',
+              status: 'RUNNING',
+              description: 'Scanning',
+              progress: 1,
+              startTime,
+            },
+          ],
+        });
+      fetchMock.mockResolvedValueOnce(job('2026-12-30T01:00:00Z'));
+      await adapter.getJobQueue(config);
+      now += 11 * 60_000;
+      // Stash restarted: job 7 is another job now.
+      fetchMock.mockResolvedValueOnce(job('2026-12-30T01:11:00Z'));
+      expect((await adapter.getJobQueue(config))[0].stuck).toBeUndefined();
     });
 
     it('stops waiting on a job stuck at 100%, or one queued behind it', async () => {

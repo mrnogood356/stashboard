@@ -1,5 +1,6 @@
 import { constants, promises as fs } from 'node:fs';
 import * as path from 'node:path';
+import { VIDEO } from '../automation/folder-watch.util';
 
 /**
  * Files a player finds beside a video by its name: subtitles and
@@ -15,26 +16,6 @@ export const SIDECAR_EXTENSIONS = new Set([
   'idx',
   'sup',
   'funscript',
-]);
-
-const VIDEO_EXTENSIONS = new Set([
-  '3g2',
-  '3gp',
-  'asf',
-  'avi',
-  'flv',
-  'm2ts',
-  'm4v',
-  'mkv',
-  'mov',
-  'mp4',
-  'mpeg',
-  'mpg',
-  'mts',
-  'ogv',
-  'ts',
-  'webm',
-  'wmv',
 ]);
 
 /** A tag between the name and the extension (".en", ".forced", ".roll"): short and plain. */
@@ -63,9 +44,7 @@ export async function sidecarsOf(videoPath: string): Promise<string[]> {
   const otherStems = entries
     .filter(
       (entry) =>
-        entry.isFile() &&
-        entry.name !== name &&
-        VIDEO_EXTENSIONS.has(path.extname(entry.name).slice(1).toLowerCase()),
+        entry.isFile() && entry.name !== name && VIDEO.test(entry.name),
     )
     .map((entry) => stemOf(entry.name))
     .filter((other) => other.length > stem.length && other.startsWith(stem));
@@ -82,18 +61,26 @@ export async function sidecarsOf(videoPath: string): Promise<string[]> {
       if (!TAG.test(tag)) {
         return false;
       }
-      return !otherStems.some((other) => stemOf(entry.name).startsWith(other));
+      // Another video's own name, or its name and a tag of its own.
+      const own = stemOf(entry.name);
+      return !otherStems.some(
+        (other) => own.startsWith(other) && TAG.test(own.slice(other.length)),
+      );
     })
     .map((entry) => path.join(folder, entry.name))
     .sort();
 }
 
 /**
- * Moves a video's subtitles and funscripts after the video went from one
- * path to another, keeping each one's tag and extension. One already at the
- * new place is left where it is and reported, never overwritten.
+ * Moves the subtitles and funscripts found beside a video (with
+ * sidecarsOf, before the video moved) to sit beside it at its new path,
+ * keeping each one's tag and extension. Found before the move, so the moved
+ * video itself is never taken for another one ("Scene.mp4" renamed to
+ * "Scene.en.mp4" keeps "Scene.en.srt" as "Scene.en.en.srt"). One already at
+ * the new place is left where it is and reported, never overwritten.
  */
 export async function moveSidecars(
+  sidecars: string[],
   fromVideo: string,
   toVideo: string,
 ): Promise<{ moved: string[]; failed: string[] }> {
@@ -105,43 +92,38 @@ export async function moveSidecars(
   if (path.dirname(fromVideo) === toFolder && fromStem === toStem) {
     return { moved, failed };
   }
-  for (const sidecar of await sidecarsOf(fromVideo)) {
+  for (const sidecar of sidecars) {
     const rest = path.basename(sidecar).slice(fromStem.length);
     const target = path.join(toFolder, toStem + rest);
     try {
-      if (await exists(target)) {
-        failed.push(`${sidecar}: ${target} is already there`);
-        continue;
-      }
       await moveFile(sidecar, target);
       moved.push(target);
     } catch (error) {
       failed.push(
-        `${sidecar}: ${error instanceof Error ? error.message : String(error)}`,
+        (error as NodeJS.ErrnoException).code === 'EEXIST'
+          ? `${sidecar}: ${target} is already there`
+          : `${sidecar}: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
   }
   return { moved, failed };
 }
 
-async function exists(file: string): Promise<boolean> {
-  try {
-    await fs.lstat(file);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** A rename, or a copy and delete when the two are on different disks. */
+/**
+ * Puts the file at its new name without ever replacing one there: a hard
+ * link fails if the name is taken (a rename would overwrite it, even one
+ * another move made a moment ago). Across disks, or where links aren't
+ * allowed, an exclusive copy instead. The old name goes once the new is in.
+ */
 async function moveFile(from: string, to: string): Promise<void> {
   try {
-    await fs.rename(from, to);
+    await fs.link(from, to);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EXDEV') {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'EEXIST' || code === 'ENOENT') {
       throw error;
     }
     await fs.copyFile(from, to, constants.COPYFILE_EXCL);
-    await fs.unlink(from);
   }
+  await fs.unlink(from);
 }
