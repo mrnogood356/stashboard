@@ -312,6 +312,7 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
     const saves = this.ratingSaves.get(item.id) ?? {
       confirmed: details.rating100 ?? null,
       saving: false,
+      sending: null,
       next: null,
     };
     this.ratingSaves.set(item.id, saves);
@@ -335,10 +336,16 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
     }
     saves.next = null;
     saves.saving = true;
+    saves.sending = tap.rating;
     this.library.updateScene(id, { rating100: tap.rating }).subscribe({
       next: () => {
         saves.saving = false;
         saves.confirmed = tap.rating;
+        // The last one saved: show it, even if a details read since had the old one.
+        const shown = this.details();
+        if (!saves.next && shown?.id === id) {
+          this.details.set({ ...shown, rating100: tap.rating });
+        }
         const minStars = this.filter().minStars;
         // Below the Rated cut-off once saved: out of Stash's pages. A reread that
         // finds nothing moved adds nothing. A new filter since doesn't count.
@@ -825,7 +832,10 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
     this.playback.getSceneDetails(id).subscribe({
       next: (details) => {
         if (token === this.detailsToken && this.items()[this.active()]?.id === id) {
-          this.details.set(details);
+          // A rating still saving is newer than what Stash had when it answered.
+          const saves = this.ratingSaves.get(id);
+          const rating = saves ? (saves.next?.rating ?? saves.sending) : details.rating100;
+          this.details.set({ ...details, rating100: rating });
         }
       },
       error: () => {
@@ -881,5 +891,7 @@ interface RatingTap {
 interface RatingSaves {
   confirmed: number | null;
   saving: boolean;
+  /** The rating being saved now. */
+  sending: number | null;
   next: RatingTap | null;
 }

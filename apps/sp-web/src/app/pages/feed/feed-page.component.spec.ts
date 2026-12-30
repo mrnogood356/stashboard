@@ -675,6 +675,47 @@ describe('FeedPageComponent', () => {
     expect(component.stars()).toBe(3);
   });
 
+  it('keeps a rating still saving when the scene is read again, and shows it once saved', async () => {
+    const save = new Subject<object>();
+    const reads: Array<Subject<object>> = [];
+    const { component, playback } = await renderFeed([], signal(false), {
+      updateScene: vi.fn(() => save),
+    });
+    playback.getSceneDetails.mockImplementation(() => {
+      const read = new Subject<object>();
+      reads.push(read);
+      return read;
+    });
+    component.activate(0);
+    reads[0].next(sceneDetails('1'));
+    component.rate(component.items()[0], 4);
+
+    // Away and back before it saves: Stash still answers with no rating.
+    component.activate(1);
+    component.activate(0);
+    reads[2].next({ ...sceneDetails('1'), rating100: null });
+    expect(component.stars()).toBe(4);
+
+    // Then the save lands: still the 4 stars.
+    save.next({});
+    save.complete();
+    expect(component.stars()).toBe(4);
+  });
+
+  it('shows the saved rating once a save lands after a stale read', async () => {
+    const save = new Subject<object>();
+    const { component } = await renderFeed([], signal(false), {
+      updateScene: vi.fn(() => save),
+    });
+    component.activate(0);
+    component.rate(component.items()[0], 4);
+    // A read that slipped through with the old rating.
+    component.details.set({ ...component.details(), rating100: null });
+    save.next({});
+    save.complete();
+    expect(component.stars()).toBe(4);
+  });
+
   it('waits for the scene’s details before it can be rated', async () => {
     const { root, component, playback, settle } = await renderFeed();
     playback.getSceneDetails.mockReturnValue(throwError(() => new Error('down')));
