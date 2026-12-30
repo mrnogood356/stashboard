@@ -3,12 +3,11 @@
 ## [1.7.14](https://github.com/mrnogood356/stashboard/compare/v1.7.13...v1.7.14) (2026-12-30)
 
 
-### Bug Fixes
+### Fixed
 
-* **web:** one Back at a time from the player ([bbd1a6c](https://github.com/mrnogood356/stashboard/commit/bbd1a6cc76c1ab831783c927cc557f55e5be648c))
-* **web:** player Back checks what's behind it; switch on its own row, chosen catalog in view ([b7559d6](https://github.com/mrnogood356/stashboard/commit/b7559d63689c9af415fcb74d497220e0135b858d))
-* **web:** Select on phones, checkbox picking, and leaving the feed after Play ([257b180](https://github.com/mrnogood356/stashboard/commit/257b1807bee6a3cbed70949aaa02747fc73c7241))
-* **web:** Select on phones, checkbox picking, and leaving the feed after Play ([f3126be](https://github.com/mrnogood356/stashboard/commit/f3126be35ccc98fc94f0a12b39cf575e2cd6ea36))
+* **Select on phones.** On a phone, Browse's **Select** button was pushed off the screen by the catalog switch. It now sits on its own row. ([#262](https://github.com/mrnogood356/stashboard/pull/262))
+* **Checkboxes for picking.** Picked cards on Browse, Library and Downloads now show a square box that fills with a check, instead of a circle. ([#262](https://github.com/mrnogood356/stashboard/pull/262))
+* **Leaving the feed after Play.** Going from the feed to Play and back left you stuck, going round between the feed and the player. Back and the feed's X now take you back where you came from. ([#262](https://github.com/mrnogood356/stashboard/pull/262))
 
 ## [1.7.13](https://github.com/mrnogood356/stashboard/compare/v1.7.12...v1.7.13) (2026-12-30)
 
