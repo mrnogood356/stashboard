@@ -191,6 +191,43 @@ describe('SmallerCopiesPageComponent', () => {
     expect(root.querySelector('[data-testid="cutoff-queue"]')).not.toBeNull();
   });
 
+  it('says what it queued even if Whisparr went away right after', async () => {
+    const before: CutoffCheck = {
+      available: true,
+      below: 2,
+      byTarget: { '1080p': 2 },
+      queued: 0,
+      problems: [],
+    };
+    const gone: CutoffCheck = {
+      available: false,
+      below: 0,
+      byTarget: {},
+      queued: 0,
+      problems: [],
+      added: 2,
+    };
+    const { root, fixture, notifications } = await render(DATA, DATA, false, before, gone);
+    (root.querySelector('[data-testid="cutoff-queue"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(notifications.error).not.toHaveBeenCalled();
+    expect(notifications.success).toHaveBeenCalledWith('2 scenes to upgrade', expect.any(String));
+  });
+
+  it('says the counts are missing when Stash couldn’t be read, and still shows the warnings', async () => {
+    const { root } = await render(DATA, DATA, false, {
+      available: true,
+      below: 0,
+      byTarget: {},
+      queued: 0,
+      libraryUnavailable: true,
+      problems: [{ id: 9, name: 'SD', reason: 'lowest', scenes: 0, isDefault: true }],
+    });
+    expect(root.querySelector('[data-testid="cutoff-library-unavailable"]')).not.toBeNull();
+    expect(root.querySelector('[data-testid="cutoff-below"]')).toBeNull();
+    expect(root.querySelector('[data-testid="cutoff-problem-9"]')).not.toBeNull();
+  });
+
   it('says how many scenes were left out because their profile couldn’t be read', async () => {
     const { root } = await render(DATA, DATA, false, {
       available: true,

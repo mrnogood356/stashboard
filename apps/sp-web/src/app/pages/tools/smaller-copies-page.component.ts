@@ -513,7 +513,8 @@ export class SmallerCopiesPageComponent implements OnInit, OnDestroy {
     this.findMissing.queueCutoff().subscribe({
       next: (check) => {
         this.queueingCutoff.set(false);
-        if (!check.available) {
+        const added = check.added ?? 0;
+        if (!check.available && added === 0) {
           // Whisparr was turned off since the page opened: nothing went on.
           this.notifications.error(
             'Nothing queued',
@@ -521,8 +522,11 @@ export class SmallerCopiesPageComponent implements OnInit, OnDestroy {
           );
           return;
         }
-        this.cutoff.set(check);
-        const added = check.added ?? 0;
+        // Queued, though Whisparr may have gone since: the count stays as it
+        // was rather than read as empty.
+        if (check.available) {
+          this.cutoff.set(check);
+        }
         this.notifications.success(
           `${added} scene${added === 1 ? '' : 's'} to upgrade`,
           this.data()?.settings.enabled

@@ -125,6 +125,8 @@ export interface CutoffCheckDto {
   problems: CutoffProblem[];
   /** After Queue: how many went on the list. */
   added?: number;
+  /** Stash's files couldn't be read: the counts are missing, not zero. */
+  libraryUnavailable?: boolean;
 }
 
 function cutoffDtoOf(check: CutoffCheck | null): CutoffCheckDto {
@@ -164,11 +166,15 @@ export class FindMissingController {
   /** Library scenes below their Whisparr profile's cutoff, and profiles with nothing to upgrade to. */
   @Get('cutoff')
   async cutoff(): Promise<CutoffCheckDto> {
-    return cutoffDtoOf(
-      await this.profiles.cutoffCheck(
-        await this.smaller.bestRanksByCatalogScene(),
-      ),
+    // Stash can't be read: the profiles' warnings still can, so they're
+    // given, and the library's counts said to be missing (not zero).
+    const best = await this.smaller.bestRanksByCatalogScene().catch(() => null);
+    const dto = cutoffDtoOf(
+      await this.profiles.cutoffCheck(best ?? new Map<string, number>()),
     );
+    return best === null && dto.available
+      ? { ...dto, libraryUnavailable: true }
+      : dto;
   }
 
   /** Puts every library scene below its profile's cutoff on Better copies' upgrade list. */

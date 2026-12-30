@@ -162,11 +162,17 @@
             (check.below > 0 ||
               check.queued > 0 ||
               (check.unresolved ?? 0) > 0 ||
+              check.libraryUnavailable ||
               check.problems.length > 0)
           ) {
             <section class="panel cutoff-panel" data-testid="cutoff-panel">
               <strong>Below your Whisparr cutoff</strong>
-              @if (check.below > 0) {
+              @if (check.libraryUnavailable) {
+                <p class="muted small" data-testid="cutoff-library-unavailable">
+                  Your library couldn’t be read from Stash just now, so how many scenes are below
+                  the cutoff isn’t known.
+                </p>
+              } @else if (check.below > 0) {
                 <p data-testid="cutoff-below">
                   {{ check.below }} scene{{ check.below === 1 ? ' is' : 's are' }} in your library
                   below the cutoff of {{ check.below === 1 ? 'its' : 'their' }} Whisparr quality

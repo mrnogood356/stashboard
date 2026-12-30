@@ -161,6 +161,8 @@ export interface CutoffCheck {
   problems: CutoffProblem[];
   /** After queueing: how many went on the list. */
   added?: number;
+  /** Stash's files couldn't be read: the counts are missing, not zero. */
+  libraryUnavailable?: boolean;
 }
 
 /** A profile cutoff problem, said plainly. */
