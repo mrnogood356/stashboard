@@ -8,6 +8,15 @@ import { DownloadProcessingService } from '../download-handoff/download-processi
 import { SmallerCopiesService } from '../smaller-copies/smaller-copies.service';
 import { FindMissingService } from './find-missing.service';
 
+/** A failure's first sentence, without its full stop or its detail. */
+function leadOf(message: string): string {
+  return message.split(' (')[0].replace(/\.$/, '');
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /**
  * Processing's Try again on a failed download. Here, not with the rest of
  * the Processing page, as it can hand the scene to Find missing.
@@ -39,19 +48,21 @@ export class DownloadRetryController {
       // find, as a replacement for that library scene. A plain download
       // from here would come in as a second copy, and the old file stay.
       if (error.replacesStashSceneId) {
-        const lead = error.message.split(' (')[0];
-        const queued = await this.smaller
-          .recheck(error.replacesStashSceneId)
-          .then(
-            () => true,
-            () => false,
-          );
-        return {
-          ...(await this.processing.snapshot()),
-          notice: queued
-            ? `${lead}. Better copies looks for another copy of this scene on its next search, skipping the release that failed.`
-            : `${lead}. Choose another release for this scene from Better copies.`,
-        };
+        const lead = leadOf(error.message);
+        const choose =
+          'Choose another release for this scene from Better copies.';
+        let notice: string;
+        try {
+          notice =
+            (await this.smaller.retryReplacement(
+              error.replacesStashSceneId,
+            )) === 'queued'
+              ? `${lead}. Better copies looks for another copy of this scene on its next search, skipping the release that failed.`
+              : `${lead}. ${choose}`;
+        } catch (recheckError) {
+          notice = `${lead}. Couldn’t set Better copies to search again (${messageOf(recheckError)}). ${choose}`;
+        }
+        return { ...(await this.processing.snapshot()), notice };
       }
       const result = await this.findMissing.searchAgainAfterFailure(
         error.sceneId,
@@ -62,7 +73,7 @@ export class DownloadRetryController {
         // release by hand instead.
         return {
           ...(await this.processing.snapshot()),
-          notice: `${error.message.split(' (')[0]}. Pick another release for the scene.`,
+          notice: `${leadOf(error.message)}. Pick another release for the scene.`,
           pickRelease: { sceneId: error.sceneId, provider: error.provider },
         };
       }

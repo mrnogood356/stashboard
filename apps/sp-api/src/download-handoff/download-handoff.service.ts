@@ -116,6 +116,25 @@ export class StashBusyError extends Error {
  * Try again on a failed download its client no longer has: carries the
  * scene it was for, so a fresh search for another release can follow.
  */
+/** Errors thrown after the download client took the job. */
+const acceptedByClient = new WeakSet<object>();
+
+/**
+ * True when the send failed after the download client took the job (it
+ * couldn't be written down): the client may be downloading it all the same.
+ */
+export function noteClientHasIt(error: unknown): void {
+  if (typeof error === 'object' && error !== null) {
+    acceptedByClient.add(error);
+  }
+}
+
+export function clientMayHaveIt(error: unknown): boolean {
+  return (
+    typeof error === 'object' && error !== null && acceptedByClient.has(error)
+  );
+}
+
 export class DownloadGone extends ConflictException {
   constructor(
     message: string,
@@ -396,6 +415,7 @@ export class DownloadHandoffService {
           this.logger.error(
             `${client} took “${releaseTitle}” (job ${nzoId}), but Stashboard couldn’t remember it: ${messageOf(error)}. Remove it from ${client}, or it may be brought in as one added there by hand.`,
           );
+          noteClientHasIt(error);
           throw error;
         }
         await this.sleep(SAVE_RETRY_MS * attempt);

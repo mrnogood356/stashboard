@@ -1,5 +1,8 @@
 import type { MatchedProwlarrRelease } from '../downloads/downloads.service';
-import { releaseKeyOf } from '../download-handoff/download-handoff.service';
+import {
+  noteClientHasIt,
+  releaseKeyOf,
+} from '../download-handoff/download-handoff.service';
 import { FindMissingService, NOT_WRONG_SCENE } from './find-missing.service';
 import type { QualityRule } from './find-missing.util';
 
@@ -344,6 +347,20 @@ describe('FindMissingService', () => {
         where: { sceneId: 's1', target: '1080p' },
       });
       expect(attempts.get('s1')).toMatchObject({ outcome: 'failed' });
+    });
+
+    it('keeps the upgrade when the client took the job and only writing it down failed', async () => {
+      const { service, downloads, prisma } = setup({
+        settings: { autoGrab: true, quality: 'upgrade' },
+        releases: [sd],
+        quality: hd('upgrade'),
+      });
+      const saveFailed = new Error('db down');
+      noteClientHasIt(saveFailed);
+      downloads.grabRelease.mockRejectedValue(saveFailed);
+      await service.tick(true);
+      expect(prisma.qualityUpgrade.upsert).toHaveBeenCalled();
+      expect(prisma.qualityUpgrade.deleteMany).not.toHaveBeenCalled();
     });
 
     it('grabs nothing when the profile can’t be read, and tries again later', async () => {

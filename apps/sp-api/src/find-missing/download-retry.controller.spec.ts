@@ -15,7 +15,7 @@ describe('DownloadRetryController', () => {
     clearHandoffs: jest.fn().mockResolvedValue(1),
   };
   const findMissing = { searchAgainAfterFailure: jest.fn() };
-  const smaller = { recheck: jest.fn().mockResolvedValue({}) };
+  const smaller = { retryReplacement: jest.fn().mockResolvedValue('queued') };
   const controller = new DownloadRetryController(
     handoff as unknown as DownloadHandoffService,
     processing as unknown as DownloadProcessingService,
@@ -124,7 +124,7 @@ describe('DownloadRetryController', () => {
       notice:
         'SABnzbd couldn’t download this release. Better copies looks for another copy of this scene on its next search, skipping the release that failed.',
     });
-    expect(smaller.recheck).toHaveBeenCalledWith('stash-7');
+    expect(smaller.retryReplacement).toHaveBeenCalledWith('stash-7');
     expect(findMissing.searchAgainAfterFailure).not.toHaveBeenCalled();
     expect(processing.clearHandoffs).not.toHaveBeenCalled();
   });
@@ -139,9 +139,7 @@ describe('DownloadRetryController', () => {
         'stash-7',
       ),
     );
-    smaller.recheck.mockRejectedValueOnce(
-      new Error('That scene hasn’t been looked at yet.'),
-    );
+    smaller.retryReplacement.mockResolvedValueOnce('unchecked');
     await expect(controller.retryHandoff('h1')).resolves.toEqual(
       expect.objectContaining({
         notice: expect.stringContaining(
@@ -150,6 +148,43 @@ describe('DownloadRetryController', () => {
       }),
     );
     expect(findMissing.searchAgainAfterFailure).not.toHaveBeenCalled();
+  });
+
+  it('promises no search when Better copies’ search would skip the scene', async () => {
+    handoff.retry.mockRejectedValue(
+      new DownloadGone(
+        'SABnzbd doesn’t have this download any more.',
+        'scene-1',
+        'R',
+        null,
+        'stash-7',
+      ),
+    );
+    // A release picked by hand for a scene the rules leave alone.
+    smaller.retryReplacement.mockResolvedValueOnce('not-searched');
+    const result = await controller.retryHandoff('h1');
+    expect(result.notice).toBe(
+      'SABnzbd doesn’t have this download any more. Choose another release for this scene from Better copies.',
+    );
+  });
+
+  it('says setting up the search failed, rather than that it never looked', async () => {
+    handoff.retry.mockRejectedValue(
+      new DownloadGone(
+        'SABnzbd doesn’t have this download any more.',
+        'scene-1',
+        'R',
+        null,
+        'stash-7',
+      ),
+    );
+    smaller.retryReplacement.mockRejectedValueOnce(
+      new Error('database is down'),
+    );
+    const result = await controller.retryHandoff('h1');
+    expect(result.notice).toContain(
+      'Couldn’t set Better copies to search again (database is down).',
+    );
   });
 
   it('says it’s gone when the download had no scene', async () => {

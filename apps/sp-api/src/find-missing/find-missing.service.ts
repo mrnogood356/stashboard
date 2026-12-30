@@ -19,6 +19,7 @@ import {
   OPEN_HANDOFF_STATUSES,
 } from '../download-handoff/download-handoff.model';
 import {
+  clientMayHaveIt,
   DownloadHandoffService,
   releaseKeyOf,
 } from '../download-handoff/download-handoff.service';
@@ -1225,8 +1226,10 @@ export class FindMissingService {
       );
     } catch (error) {
       // Nothing went: the upgrade written for it mustn't apply to whatever
-      // comes in for the scene later (a grab by hand, say).
-      if (upgradeTo) {
+      // comes in for the scene later (a grab by hand, say). Kept when the
+      // client took the job and only writing it down failed: that download
+      // is still the upgrade asked for.
+      if (upgradeTo && !clientMayHaveIt(error)) {
         await this.prisma.qualityUpgrade
           .deleteMany({ where: { sceneId, target: upgradeTo } })
           .catch(() => undefined);
