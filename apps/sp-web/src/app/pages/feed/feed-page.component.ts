@@ -112,11 +112,6 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
   protected readonly justHidden = signal<{ item: LocalSceneCard; index: number } | null>(null);
   /** Bumped by each details read and each rating, so older answers are ignored. */
   private detailsToken = 0;
-  /**
-   * Set when a rating takes the scene out of the Rated feed: the pages after
-   * it moved up one, so the last page is read again before going on.
-   */
-  private rereadPage = false;
   /** Ids already in the feed or held back, so a page read again adds none twice. */
   private readonly known = new Set<string>();
   private justHiddenTimer: ReturnType<typeof setTimeout> | null = null;
@@ -170,7 +165,7 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
     if (this.loading()) {
       return;
     }
-    if (!this.hasMore && !this.rereadPage) {
+    if (!this.hasMore) {
       // Everything else shown: now the ones seen lately.
       if (this.deferred.length > 0) {
         const later = this.deferred;
@@ -180,11 +175,9 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
       return;
     }
     const token = this.loadToken;
-    const page = this.rereadPage ? Math.max(this.page, 1) : this.page + 1;
-    this.rereadPage = false;
     this.loading.set(true);
     this.error.set(null);
-    this.library.feed(page, this.seed, this.filter()).subscribe({
+    this.library.feed(this.page + 1, this.seed, this.filter()).subscribe({
       next: (result) => {
         if (token !== this.loadToken) {
           return;
@@ -229,7 +222,6 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
     this.hasMore = true;
     this.deferred = [];
     this.known.clear();
-    this.rereadPage = false;
     this.justHidden.set(null);
     this.loading.set(false);
     this.items.set([]);
@@ -309,10 +301,17 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
     const token = ++this.detailsToken;
     this.details.set({ ...details, rating100: next });
     const minStars = this.filter().minStars;
-    if (minStars && (next ?? 0) < minStars * 20 && (details.rating100 ?? 0) >= minStars * 20) {
-      this.rereadPage = true;
-    }
+    const leaves =
+      !!minStars && (next ?? 0) < minStars * 20 && (details.rating100 ?? 0) >= minStars * 20;
+    // The pages read so far, as they stood when it was rated.
+    const pagesRead = this.page;
+    const loadToken = this.loadToken;
     this.library.updateScene(item.id, { rating100: next }).subscribe({
+      next: () => {
+        if (leaves && loadToken === this.loadToken) {
+          this.rereadAfterLeaving(pagesRead);
+        }
+      },
       error: () => {
         // Not saved, and nothing newer since: back to what it was.
         if (token === this.detailsToken && this.details()?.id === item.id) {
@@ -320,6 +319,25 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
         }
       },
     });
+  }
+
+  /**
+   * A saved rating took a scene out of the Rated feed, so every scene after it
+   * moved up one place in Stash's pages. Reads again from the last page read
+   * when it was rated (known ids keep anything from being added twice), and
+   * drops any page asked for before the save, which could have skipped one.
+   */
+  private rereadAfterLeaving(pagesRead: number): void {
+    if (pagesRead < 1) {
+      return;
+    }
+    this.loadToken += 1;
+    this.loading.set(false);
+    this.page = Math.min(this.page, pagesRead - 1);
+    this.hasMore = true;
+    if (this.items().length < this.active() + 4) {
+      this.loadMore();
+    }
   }
 
   /** Not interested: taken out of the feed on this device, and on to the next. */

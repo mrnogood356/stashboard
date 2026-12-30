@@ -640,38 +640,75 @@ describe('FeedPageComponent', () => {
     expect(button.disabled).toBe(true);
   });
 
-  it('reads the page again when a rating takes a scene out of the Rated feed', async () => {
-    // Two a page, as Stash would page the rated scenes.
-    const rated = ['1', '2', '3', '4', '5'];
-    const feed = vi.fn((page: number) =>
-      of({
+  /** Rated scenes, two a page, as Stash would page them; `fail` pages error once. */
+  function ratedFeed(rated: string[], fail = new Set<number>()) {
+    return vi.fn((page: number) => {
+      if (fail.delete(page)) {
+        return throwError(() => new Error('down'));
+      }
+      return of({
         total: rated.length,
         page,
         hasMore: page * 2 < rated.length,
         items: rated.slice((page - 1) * 2, page * 2).map(card),
-      }),
-    );
-    const { component } = await renderFeed([], signal(false), {
+      });
+    });
+  }
+
+  async function renderRated(feed: ReturnType<typeof ratedFeed>, save: Subject<object>) {
+    const view = await renderFeed([], signal(false), {
       feed: feed as any,
       details: (id) => ({ ...sceneDetails(id), rating100: 100 }),
+      updateScene: vi.fn(() => save),
     });
-    component.applyFilter({ minStars: 4 });
-    component.activate(0);
+    view.component.applyFilter({ minStars: 4 });
+    view.component.activate(0);
+    return view;
+  }
+
+  function readToEnd(component: any) {
+    for (let i = 0; i < 10 && component.hasMore; i++) {
+      component.loadMore();
+    }
+    return component.items().map((item: { id: string }) => item.id);
+  }
+
+  it('reads the pages again once a rating takes a scene out of the Rated feed', async () => {
+    const rated = ['1', '2', '3', '4', '5', '6', '7'];
+    const feed = ratedFeed(rated);
+    const save = new Subject<object>();
+    const { component } = await renderRated(feed, save);
     expect(component.items().length).toBe(4);
+    feed.mockClear();
+
+    component.rate(component.items()[0], 1);
+    // A page read before the save lands still has scene 1 in it.
+    component.loadMore();
+    expect(component.items().length).toBe(6);
+    rated.splice(0, 1);
+    save.next({});
+    save.complete();
+
+    // Everything after scene 1 moved up one: read again from page 2, nothing skipped.
+    expect(readToEnd(component)).toEqual(['1', '2', '3', '4', '5', '6', '7']);
+    expect(feed.mock.calls.map((call) => call[0])).toEqual([3, 2, 3]);
+  });
+
+  it('keeps its place when reading a page again fails', async () => {
+    const rated = ['1', '2', '3', '4', '5'];
+    const feed = ratedFeed(rated);
+    const { component } = await renderRated(feed, new Subject<object>());
+    const save = new Subject<object>();
+    component.library.updateScene = vi.fn(() => save);
     component.rate(component.items()[0], 1);
     rated.splice(0, 1);
-    feed.mockClear();
+    feed.mockImplementationOnce(() => throwError(() => new Error('down')));
+    save.next({});
     component.loadMore();
+    expect(component.error()).not.toBeNull();
 
-    // Page 2 again (everything after scene 1 moved up one): nothing twice, nothing skipped.
-    expect(feed.mock.calls.map((call) => call[0])).toEqual([2]);
-    expect(component.items().map((item: { id: string }) => item.id)).toEqual([
-      '1',
-      '2',
-      '3',
-      '4',
-      '5',
-    ]);
+    // Try again: the same page, not the one after it.
+    expect(readToEnd(component)).toEqual(['1', '2', '3', '4', '5']);
   });
 
   it('shows scenes swiped past lately after the rest', async () => {
