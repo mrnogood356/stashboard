@@ -36,7 +36,21 @@
   /* Holding for 2× shouldn't bring up the phone's copy/save menu. */
   -webkit-touch-callout: none;
   user-select: none;
-  touch-action: manipulation;
+  /* Its own gestures (double-tap, hold, pull down to close): the phone
+     mustn't take the touch for a scroll or a zoom. */
+  touch-action: none;
+}
+
+/* Springs back when a pull down is let go short of closing. */
+.player {
+  transition:
+    transform 0.2s ease,
+    opacity 0.2s ease;
+}
+
+.player.is-pulling {
+  transition: none;
+  border-radius: 14px;
 }
 
 :host(.controls-hidden) .player {

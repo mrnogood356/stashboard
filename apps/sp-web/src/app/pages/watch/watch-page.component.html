@@ -1,4 +1,14 @@
-<div class="player" #shell [class.is-playing]="playing()" [class.is-fullscreen]="fullscreen()">
+<div
+  class="player"
+  #shell
+  [class.is-playing]="playing()"
+  [class.is-fullscreen]="fullscreen()"
+  [class.is-pulling]="pullDown() > 0"
+  [style.transform]="
+    pullDown() ? 'translateY(' + pullDown() + 'px) scale(' + (1 - pullDown() / 3000) + ')' : null
+  "
+  [style.opacity]="pullDown() ? 1 - pullDown() / 1200 : null"
+>
   <!-- playsinline keeps iPhone from forcing its own fullscreen player. -->
   <video
     #video
@@ -25,9 +35,10 @@
     class="surface"
     (click)="onSurfaceTap($any($event))"
     (pointerdown)="onSurfaceDown($event)"
-    (pointerup)="onSurfaceUp()"
-    (pointercancel)="onSurfaceUp()"
-    (pointerleave)="onSurfaceUp()"
+    (pointermove)="onSurfaceMove($event)"
+    (pointerup)="onSurfaceUp($event)"
+    (pointercancel)="onSurfaceCancel($event)"
+    (pointerleave)="onSurfaceUp($event)"
     (contextmenu)="holding() && $event.preventDefault()"
     aria-hidden="true"
   ></div>
@@ -83,7 +94,9 @@
           </div>
         }
       </dl>
-      <p class="shortcuts-touch">On a phone: double-tap the sides to skip, hold to play at 2×.</p>
+      <p class="shortcuts-touch">
+        On a phone: double-tap the sides to skip, hold to play at 2×, pull down to close.
+      </p>
     </div>
   }
 

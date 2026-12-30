@@ -873,6 +873,97 @@ describe('WatchPageComponent', () => {
     }
   });
 
+  it('closes when the picture is pulled down on a phone, and springs back from a short pull', async () => {
+    const fixture = await render();
+    const surface = fixture.nativeElement.querySelector('.surface') as HTMLElement;
+    const shell = fixture.nativeElement.querySelector('.player') as HTMLElement;
+    const touch = (type: string, clientY: number) =>
+      surface.dispatchEvent(
+        new PointerEvent(type, { pointerType: 'touch', clientX: 100, clientY }),
+      );
+
+    // A short pull follows the finger, then springs back.
+    touch('pointerdown', 100);
+    touch('pointermove', 160);
+    fixture.detectChanges();
+    expect(shell.style.transform).toContain('translateY(60px)');
+    touch('pointerup', 160);
+    fixture.detectChanges();
+    expect(shell.style.transform).toBe('');
+    expect(router.navigateByUrl).not.toHaveBeenCalledWith('/library');
+
+    // A long one closes the player.
+    touch('pointerdown', 100);
+    touch('pointermove', 400);
+    touch('pointerup', 400);
+    expect(router.navigateByUrl).toHaveBeenCalledWith('/library');
+
+    // A sideways drag is not a pull.
+    router.navigateByUrl.mockClear();
+    surface.dispatchEvent(
+      new PointerEvent('pointerdown', { pointerType: 'touch', clientX: 0, clientY: 100 }),
+    );
+    surface.dispatchEvent(
+      new PointerEvent('pointermove', { pointerType: 'touch', clientX: 300, clientY: 160 }),
+    );
+    surface.dispatchEvent(
+      new PointerEvent('pointerup', { pointerType: 'touch', clientX: 300, clientY: 160 }),
+    );
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+    fixture.destroy();
+  });
+
+  it('lets one finger own a pull: a second finger cancels it, and never closes the player', async () => {
+    const fixture = await render();
+    const surface = fixture.nativeElement.querySelector('.surface') as HTMLElement;
+    const shell = fixture.nativeElement.querySelector('.player') as HTMLElement;
+    const touch = (type: string, pointerId: number, clientY: number) =>
+      surface.dispatchEvent(
+        new PointerEvent(type, { pointerType: 'touch', pointerId, clientX: 100, clientY }),
+      );
+
+    touch('pointerdown', 1, 500);
+    touch('pointermove', 1, 560);
+    fixture.detectChanges();
+    expect(shell.style.transform).toContain('translateY(60px)');
+    // A second finger lower down: the pull is cancelled and springs back.
+    touch('pointerdown', 2, 100);
+    touch('pointermove', 1, 510);
+    fixture.detectChanges();
+    expect(shell.style.transform).toBe('');
+    touch('pointerup', 1, 510);
+    touch('pointerup', 2, 100);
+    fixture.detectChanges();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+    expect(shell.style.transform).toBe('');
+    fixture.destroy();
+  });
+
+  it('keeps a new pull when an earlier finger’s touch is cancelled', async () => {
+    const fixture = await render();
+    const surface = fixture.nativeElement.querySelector('.surface') as HTMLElement;
+    const shell = fixture.nativeElement.querySelector('.player') as HTMLElement;
+    const touch = (type: string, pointerId: number, clientY: number) =>
+      surface.dispatchEvent(
+        new PointerEvent(type, { pointerType: 'touch', pointerId, clientX: 100, clientY }),
+      );
+
+    touch('pointerdown', 1, 100);
+    touch('pointerdown', 2, 100); // cancels 1's pull
+    touch('pointerup', 1, 100);
+    touch('pointerup', 2, 100);
+    touch('pointerdown', 3, 100);
+    touch('pointermove', 3, 160);
+    // The phone cancels finger 1's touch late: finger 3's pull carries on.
+    touch('pointercancel', 1, 100);
+    fixture.detectChanges();
+    expect(shell.style.transform).toContain('translateY(60px)');
+    touch('pointermove', 3, 400);
+    touch('pointerup', 3, 400);
+    expect(router.navigateByUrl).toHaveBeenCalledWith('/library');
+    fixture.destroy();
+  });
+
   it('ignores player keys while App Lock is up', async () => {
     const locked = signal(false);
     const fixture = await render({ locked });

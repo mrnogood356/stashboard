@@ -9,7 +9,20 @@
             aria-hidden="true"
           ></div>
         }
-        @if (nearActive(i) && !failed().has(item.id)) {
+        @if (isFull(item)) {
+          <!-- The scene itself, playing on from the clip (or with no clip). -->
+          <video
+            class="slide-video full"
+            [attr.poster]="item.imageUrl"
+            playsinline
+            data-testid="feed-full-video"
+            (click)="toggleFullPause($event)"
+            (timeupdate)="onFullTime($event)"
+            (playing)="onFullPlaying()"
+            (pause)="onFullPause()"
+            (waiting)="onFullWaiting()"
+          ></video>
+        } @else if (nearActive(i) && !failed().has(item.id)) {
           <video
             class="slide-video"
             [src]="previewUrl(item)"
@@ -19,11 +32,45 @@
             playsinline
             preload="auto"
             (error)="onPreviewError(item.id)"
+            (pointerdown)="onClipDown($event, i)"
+            (pointermove)="onClipMove($event)"
+            (pointerup)="cancelHold()"
+            (pointercancel)="cancelHold()"
+            (contextmenu)="$event.preventDefault()"
           ></video>
         } @else if (item.imageUrl) {
           <img class="slide-video" [src]="item.imageUrl" alt="" loading="lazy" />
         }
         <div class="slide-shade" aria-hidden="true"></div>
+        @if (isFull(item)) {
+          @if (fullLoading()) {
+            <span class="full-spinner spinner" aria-hidden="true"></span>
+          } @else if (fullPaused()) {
+            <button
+              type="button"
+              class="full-resume"
+              aria-label="Play"
+              (click)="toggleFullPause($event)"
+            >
+              <i class="pi pi-play" aria-hidden="true"></i>
+            </button>
+          }
+          <div
+            class="full-bar"
+            role="slider"
+            tabindex="0"
+            aria-label="Where you are in the scene"
+            aria-valuemin="0"
+            [attr.aria-valuenow]="fullNow()"
+            [attr.aria-valuemax]="fullMax()"
+            [attr.aria-valuetext]="fullText()"
+            data-testid="feed-full-bar"
+            (click)="seekFull($event)"
+            (keydown)="seekFullKey($event)"
+          >
+            <i [style.width.%]="fullPercent()"></i>
+          </div>
+        }
 
         <div class="slide-info">
           @if (item.studio) {
@@ -56,11 +103,23 @@
           <a
             class="round primary"
             [routerLink]="['/watch', item.id]"
-            [queryParams]="{ returnTo: '/feed' }"
-            aria-label="Play the full scene"
+            [queryParams]="watchParams(item)"
+            aria-label="Open in the player"
           >
             <i class="pi pi-play" aria-hidden="true"></i>
           </a>
+          @if (!isFull(item) && !unplayable().has(item.id)) {
+            <button
+              type="button"
+              class="round"
+              aria-label="Keep watching here"
+              title="Keep watching here (or hold the clip)"
+              [attr.data-testid]="'feed-keep-watching-' + item.id"
+              (click)="keepWatching(i)"
+            >
+              <i class="pi pi-forward" aria-hidden="true"></i>
+            </button>
+          }
           <a
             class="round"
             [routerLink]="['/library/scene', item.id]"
