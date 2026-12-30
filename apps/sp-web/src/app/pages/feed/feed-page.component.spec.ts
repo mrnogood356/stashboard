@@ -655,6 +655,29 @@ describe('FeedPageComponent', () => {
     expect(component.stars()).toBe(0);
   });
 
+  it('shows no rating when it can’t be read back after quick ratings fail', async () => {
+    const first = new Subject<object>();
+    const second = new Subject<object>();
+    const updateScene = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second);
+    const { root, component, playback, settle } = await renderFeed([], signal(false), {
+      updateScene,
+    });
+    component.activate(0);
+    component.rate(component.items()[0], 4);
+    component.rate(component.items()[0], 2);
+    second.error(new Error('down'));
+    playback.getSceneDetails.mockReturnValue(throwError(() => new Error('down')));
+    first.error(new Error('down'));
+    await settle();
+
+    // Not the unsaved 4 stars: no rating, and the star waits.
+    expect(component.details()).toBeNull();
+    expect(component.stars()).toBe(0);
+    expect((root.querySelector('[data-testid="feed-rate-1"]') as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
+
   it('waits for the scene’s details before it can be rated', async () => {
     const { root, component, playback, settle } = await renderFeed();
     playback.getSceneDetails.mockReturnValue(throwError(() => new Error('down')));

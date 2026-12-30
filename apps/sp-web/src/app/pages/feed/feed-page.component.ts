@@ -828,7 +828,13 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
           this.details.set(details);
         }
       },
-      error: () => undefined,
+      error: () => {
+        // Couldn't read it: show no details rather than a rating that may not be
+        // Stash's. The star waits, and coming back to the scene reads it again.
+        if (token === this.detailsToken && this.details()?.id === id) {
+          this.details.set(null);
+        }
+      },
     });
   }
 
