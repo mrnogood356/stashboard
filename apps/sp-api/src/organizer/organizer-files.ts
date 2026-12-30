@@ -1750,14 +1750,14 @@ export abstract class OrganizerFiles extends OrganizerCore {
           try {
             // Where the file is now, which a later rename may have moved on
             // from this batch's: its subtitles and funscripts are there.
-            const current =
-              (
-                await this.stash
-                  .getOrganizerScene(config, row.sceneId)
-                  .catch(() => null)
-              )?.files.find((file) => file.id === row.fileId)?.path ??
-              row.toPath;
-            const sidecars = await this.sidecarsBeside(current);
+            // Not known: none are moved, rather than take whatever sits at
+            // this batch's old destination now.
+            const current = (
+              await this.stash
+                .getOrganizerScene(config, row.sceneId)
+                .catch(() => null)
+            )?.files.find((file) => file.id === row.fileId)?.path;
+            const sidecars = current ? await this.sidecarsBeside(current) : [];
             await this.stash.moveFile(
               config,
               row.fileId,
@@ -1774,7 +1774,7 @@ export abstract class OrganizerFiles extends OrganizerCore {
                 .getOrganizerScene(config, row.sceneId)
                 .catch(() => null)
             )?.files.find((file) => file.id === row.fileId)?.path;
-            if (back && samePath(back, row.fromPath)) {
+            if (current && back && samePath(back, row.fromPath)) {
               await this.moveSidecarsAfter(sidecars, current, row.fromPath);
             }
             putBack.push(row.toPath);
