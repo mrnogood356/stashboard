@@ -183,10 +183,10 @@ export class FindMissingController {
   async queueCutoff(): Promise<CutoffCheckDto> {
     const best = await this.smaller.bestRanksByCatalogScene();
     const added = await this.profiles.queueBelowCutoff(best);
-    return {
-      ...cutoffDtoOf(await this.profiles.cutoffCheck(best)),
-      added: added ?? 0,
-    };
+    // They're on the list now: a recount that fails (Whisparr went) mustn't
+    // read as the queue failing. Its counts are said to be missing instead.
+    const recount = await this.profiles.cutoffCheck(best).catch(() => null);
+    return { ...cutoffDtoOf(recount), added: added ?? 0 };
   }
 
   @Get()

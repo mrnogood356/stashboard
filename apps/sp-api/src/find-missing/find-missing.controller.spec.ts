@@ -57,4 +57,14 @@ describe('FindMissingController cutoff', () => {
     await expect(controller.queueCutoff()).rejects.toThrow('Stash is down');
     expect(profiles.queueBelowCutoff).not.toHaveBeenCalled();
   });
+
+  it('says how many went on the list even when the recount after fails', async () => {
+    const { controller, profiles } = setup(new Map([['a', 1]]));
+    profiles.queueBelowCutoff.mockResolvedValue(3);
+    profiles.cutoffCheck.mockRejectedValue(new Error('Whisparr is down'));
+    await expect(controller.queueCutoff()).resolves.toMatchObject({
+      available: false,
+      added: 3,
+    });
+  });
 });

@@ -170,7 +170,8 @@
               @if (check.libraryUnavailable) {
                 <p class="muted small" data-testid="cutoff-library-unavailable">
                   Your library couldn’t be read from Stash just now, so how many scenes are below
-                  the cutoff isn’t known.
+                  the cutoff isn’t known, and a profile only your library’s scenes use may be
+                  missing from the warnings below.
                 </p>
               } @else if (check.below > 0) {
                 <p data-testid="cutoff-below">
