@@ -44,6 +44,7 @@ import {
   distinctUntilChanged,
   filter,
   finalize,
+  firstValueFrom,
   map,
   of,
   switchMap,
@@ -52,6 +53,9 @@ import {
 import { Message } from 'primeng/message';
 import { InputText } from 'primeng/inputtext';
 import { DiscoverService } from '../../core/api/discover.service';
+import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
+import { CatalogWantsApiService } from '../../core/api/catalog-wants.service';
+import { CatalogWantsStore } from '../../core/api/catalog-wants.store';
 import {
   PerformerStudioOption,
   SceneFavoritesFilter,
@@ -95,6 +99,9 @@ interface SelectedStudioChip {
 import { CatalogProviderSwitchComponent } from '../../shared/catalog-provider-switch/catalog-provider-switch.component';
 import { joinTagNames, splitTagNames } from '../../core/catalog/tag-names-param';
 import { HiddenCountComponent } from '../../shared/hidden-count/hidden-count.component';
+
+/** The most scenes POST /api/requests/bulk takes in one call. */
+const BULK_REQUEST_LIMIT = 100;
 
 @Component({
   selector: 'app-scenes-page',
@@ -230,6 +237,22 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
   protected readonly shownItems = computed(() => this.hideOwned.filter(this.items()));
   protected readonly ownedCount = computed(() => this.items().filter(isOwned).length);
   protected readonly requestModalOpen = signal(false);
+  private readonly notifications = inject(AppNotificationsService);
+  private readonly catalogWantsApi = inject(CatalogWantsApiService);
+  private readonly catalogWants = inject(CatalogWantsStore);
+  /** Select mode: tapping a card picks it instead of opening it. */
+  protected readonly selecting = signal(false);
+  protected readonly picked = signal<ReadonlySet<string>>(new Set());
+  protected readonly bulkBusy = signal(false);
+  /** The catalog scenes go on Stashboard's own Wanted from; null for the one Whisparr requests from. */
+  protected readonly wantProvider = computed(() => this.catalogBrowse.providerForRequest());
+  /** Scenes shown that can be picked: requestable ones, or for another catalog, ones not on Wanted yet. */
+  protected readonly pickable = computed(() =>
+    this.shownItems().filter((item) => this.canPick(item)),
+  );
+  protected readonly pickedCount = computed(
+    () => this.pickable().filter((item) => this.picked().has(item.id)).length,
+  );
   protected readonly requestContext = signal<SceneRequestContext | null>(null);
   protected readonly selectedSort = signal<SceneFeedSort>(ScenesPageComponent.DEFAULT_SORT);
   protected readonly selectedDirection = signal<SortDirection>(
@@ -776,6 +799,135 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
 
   protected isTagSelected(tagId: string): boolean {
     return this.selectedTags().some((tag) => tag.id === tagId);
+  }
+
+  protected canPick(item: SceneExplorerItem): boolean {
+    const provider = this.wantProvider();
+    if (!provider) {
+      return this.isRequestable(item);
+    }
+    const state = item.status?.state;
+    return (!state || state === 'NOT_REQUESTED') && !this.catalogWants.isWanted(provider, item.id);
+  }
+
+  protected isPicked(item: SceneExplorerItem): boolean {
+    return this.picked().has(item.id);
+  }
+
+  protected toggleSelecting(): void {
+    if (this.bulkBusy()) {
+      return;
+    }
+    const on = !this.selecting();
+    this.selecting.set(on);
+    this.picked.set(new Set());
+    if (on && this.wantProvider()) {
+      // Which of these are on Wanted already, so they aren't offered.
+      void this.catalogWants.ensureLoaded();
+    }
+  }
+
+  protected togglePick(item: SceneExplorerItem): void {
+    // A running batch replaces the picks when it ends: no changes meanwhile.
+    if (this.bulkBusy()) {
+      return;
+    }
+    this.picked.update((current) => {
+      const next = new Set(current);
+      if (next.has(item.id)) {
+        next.delete(item.id);
+      } else {
+        next.add(item.id);
+      }
+      return next;
+    });
+  }
+
+  protected pickAllShown(): void {
+    this.picked.set(new Set(this.pickable().map((item) => item.id)));
+  }
+
+  /** Requests (or, for another catalog, puts on Wanted) every scene picked. */
+  protected async runBulk(): Promise<void> {
+    const ids = this.pickable()
+      .filter((item) => this.picked().has(item.id))
+      .map((item) => item.id);
+    if (ids.length === 0 || this.bulkBusy()) {
+      return;
+    }
+    this.bulkBusy.set(true);
+    const provider = this.wantProvider();
+    try {
+      if (provider) {
+        await this.addWanted(provider, ids);
+      } else {
+        await this.requestMany(ids);
+      }
+    } finally {
+      this.bulkBusy.set(false);
+    }
+  }
+
+  /** In batches the API takes (at most 100 a call), then one report. */
+  private async requestMany(ids: string[]): Promise<void> {
+    const done: string[] = [];
+    const failed: { stashId: string; reason: string }[] = [];
+    for (let start = 0; start < ids.length; start += BULK_REQUEST_LIMIT) {
+      const batch = ids.slice(start, start + BULK_REQUEST_LIMIT);
+      try {
+        const result = await firstValueFrom(this.discoverService.bulkRequest(batch));
+        done.push(...result.requested, ...result.alreadyHad);
+        failed.push(...result.failed);
+      } catch (error) {
+        const reason =
+          (error as { error?: { message?: string } }).error?.message ?? 'Try again in a moment.';
+        failed.push(...batch.map((stashId) => ({ stashId, reason })));
+      }
+    }
+    for (const id of done) {
+      this.onRequestSubmitted(id);
+    }
+    this.picked.set(new Set(failed.map((entry) => entry.stashId)));
+    if (failed.length === 0) {
+      this.notifications.success(
+        `Requested ${done.length} scene${done.length === 1 ? '' : 's'}`,
+        'Whisparr is searching for them.',
+      );
+      this.selecting.set(false);
+    } else if (done.length === 0) {
+      this.notifications.error('Couldn’t request them', failed[0].reason);
+    } else {
+      this.notifications.error(
+        `${failed.length} couldn’t be requested`,
+        `${done.length} went to Whisparr. ${failed[0].reason}`,
+      );
+    }
+  }
+
+  /** One at a time: each is looked up in its catalog before it's kept. */
+  private async addWanted(provider: string, ids: string[]): Promise<void> {
+    const failed: string[] = [];
+    let reason = '';
+    for (const id of ids) {
+      try {
+        await firstValueFrom(this.catalogWantsApi.add(provider, id));
+      } catch (error) {
+        failed.push(id);
+        reason ||=
+          (error as { error?: { message?: string } }).error?.message ?? 'Try again in a moment.';
+      }
+    }
+    const added = ids.length - failed.length;
+    this.picked.set(new Set(failed));
+    if (failed.length === 0) {
+      this.notifications.success(
+        `Added ${added} scene${added === 1 ? '' : 's'} to Wanted`,
+        'Find missing searches for them.',
+      );
+      this.selecting.set(false);
+    } else {
+      this.notifications.error(`${failed.length} couldn’t be added to Wanted`, reason);
+    }
   }
 
   protected onRequestModalClosed(): void {

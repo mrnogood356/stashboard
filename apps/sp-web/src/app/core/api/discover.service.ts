@@ -31,6 +31,13 @@ import {
 } from './discover.types';
 import { CatalogProviderType } from './integrations.types';
 
+/** What a bulk request did, scene by scene. */
+export interface BulkSceneRequestResult {
+  requested: string[];
+  alreadyHad: string[];
+  failed: Array<{ stashId: string; reason: string }>;
+}
+
 @Injectable({
   providedIn: 'root',
 })
@@ -179,6 +186,11 @@ export class DiscoverService {
     return this.http.get<OwnedCopies>(`/api/requests/${encodeURIComponent(stashId)}/owned`, {
       params,
     });
+  }
+
+  /** Browse → Select: requests every scene picked, with the request sheet's defaults. */
+  bulkRequest(stashIds: string[]): Observable<BulkSceneRequestResult> {
+    return this.http.post<BulkSceneRequestResult>('/api/requests/bulk', { stashIds });
   }
 
   submitSceneRequest(
