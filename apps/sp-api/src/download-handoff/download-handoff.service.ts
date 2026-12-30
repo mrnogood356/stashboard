@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   clientMayHaveIt,
   noteClientHasIt,
@@ -322,6 +323,30 @@ export class DownloadHandoffService {
 
   // ---------- sending ----------
 
+  /**
+   * Finished downloads is on, but the download client turned on failed its
+   * last test: that client's name, so sends say so (rather than go some
+   * other way). Null otherwise.
+   */
+  async failingClient(): Promise<string | null> {
+    try {
+      const settings = await this.getSettings();
+      if (
+        !settings.enabled ||
+        !settings.destination ||
+        (await this.sabConfig())
+      ) {
+        return null;
+      }
+      const untested = await readDownloadClientConfig(this.prisma, {
+        tested: false,
+      });
+      return untested ? downloadClientName(untested) : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** True when "Find downloads" should send usenet releases to SABnzbd. */
   async isActive(): Promise<boolean> {
     try {
@@ -337,6 +362,39 @@ export class DownloadHandoffService {
       );
       return false;
     }
+  }
+
+  /**
+   * A job id the client handed out again. `ours` when the download kept
+   * under it is this one (an earlier try was saved, its answer lost);
+   * `retired` when it was one from before (NZBGet counts from 1 again after
+   * a reinstall), now kept under another id so this one can be; null when
+   * there's none.
+   */
+  private async reusedJobId(
+    nzoId: string,
+    client: string,
+    id: string,
+  ): Promise<'ours' | 'retired' | null> {
+    const old = await this.prisma.downloadHandoff.findUnique({
+      where: { nzoId },
+      select: { id: true },
+    });
+    if (!old) {
+      return null;
+    }
+    if (old.id === id) {
+      return 'ours';
+    }
+    const kept = `${nzoId}~before-${old.id}`;
+    await this.prisma.downloadHandoff.update({
+      where: { id: old.id },
+      data: { nzoId: kept },
+    });
+    this.logger.warn(
+      `${client} gave job id ${nzoId} to a new download; the one remembered under it from before is kept as ${kept}.`,
+    );
+    return 'retired';
   }
 
   /**
@@ -361,11 +419,21 @@ export class DownloadHandoffService {
       this.sabConfig(),
     ]);
     if (!config) {
+      // One turned on whose test failed: said so, rather than "set one up"
+      // (the other client isn't used instead).
+      const untested = await readDownloadClientConfig(this.prisma, {
+        tested: false,
+      }).catch(() => null);
+      const name = untested ? downloadClientName(untested) : null;
       this.logger.warn(
-        'No download client is set up, so the download was not sent.',
+        name
+          ? `${name} is turned on but its last test failed, so the download was not sent.`
+          : 'No download client is set up, so the download was not sent.',
       );
       throw new ConflictException(
-        'Set up SABnzbd or NZBGet in Settings → Integrations to send downloads to it.',
+        name
+          ? failedTestMessage(name)
+          : 'Set up SABnzbd or NZBGet in Settings → Integrations to send downloads to it.',
       );
     }
     const releaseTitle = input.releaseTitle.trim() || 'Download';
@@ -381,7 +449,10 @@ export class DownloadHandoffService {
     // SABnzbd has it now: it must be remembered, or it would later be taken
     // for one added by hand (losing its scene, and what it replaces). A
     // database blip is waited out a few times before giving up.
+    // Chosen here, so a retry can tell its own saved row from another's.
+    const id = randomUUID();
     const data = {
+      id,
       nzoId,
       client: config.client ?? 'SABNZBD',
       sceneId: input.scene.id,
@@ -398,6 +469,25 @@ export class DownloadHandoffService {
       try {
         row = await this.prisma.downloadHandoff.create({ data });
       } catch (error) {
+        // The client just gave this job its id, so a download already
+        // remembered under it is from before (NZBGet counts from 1 again
+        // after a reinstall): that one is set aside, and this one kept.
+        if (codeOf(error) === 'P2002') {
+          const reused = await this.reusedJobId(nzoId, client, id);
+          if (reused === 'ours') {
+            // An earlier try was saved after all; its answer was lost.
+            row =
+              (await this.prisma.downloadHandoff.findUnique({
+                where: { nzoId },
+              })) ?? undefined;
+            if (row) {
+              break;
+            }
+          }
+          if (reused === 'retired') {
+            continue;
+          }
+        }
         if (attempt >= SAVE_TRIES) {
           this.logger.error(
             `${client} took “${releaseTitle}” (job ${nzoId}), but Stashboard couldn’t remember it: ${messageOf(error)}. Remove it from ${client}, or it may be brought in as one added there by hand.`,
@@ -3394,6 +3484,11 @@ function nzbFileName(given: string | null, title: string): string {
     .trim()
     .slice(0, 200);
   return `${base || 'download'}.nzb`;
+}
+
+/** Why nothing was sent while the download client turned on fails its test. */
+export function failedTestMessage(client: string): string {
+  return `${client}’s last test in Settings → Integrations failed, so nothing was sent. Test it again (or turn it off to use the other client).`;
 }
 
 function codeOf(error: unknown): string | null {

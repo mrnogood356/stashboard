@@ -11,6 +11,7 @@ import { IntegrationStatus, IntegrationType } from '@prisma/client';
 import { ActivityService } from '../activity/activity.service';
 import {
   DownloadHandoffService,
+  failedTestMessage,
   releaseKeyOf,
 } from '../download-handoff/download-handoff.service';
 import { IntegrationsService } from '../integrations/integrations.service';
@@ -254,6 +255,16 @@ export class DownloadsService {
     // Asked once: a replacement must never fall through to Prowlarr because
     // the answer changed between two asks.
     const handoffActive = !!this.handoff && (await this.handoff.isActive());
+    if (this.handoff && !handoffActive) {
+      // Finished downloads is on, but its client failed its test: anything
+      // but a known torrent (usenet, or a kind Prowlarr didn't say) is
+      // refused with the reason, rather than handed to Prowlarr's own client.
+      const failing = await this.handoff.failingClient();
+      const known = this.recall(release.indexerId, release.guid);
+      if (failing && known?.protocol !== 'torrent') {
+        throw new ConflictException(failedTestMessage(failing));
+      }
+    }
     if (options.requireHandoff && !handoffActive) {
       throw new ConflictException(
         'Finished downloads is off, so this wasn’t sent: it’s needed to check the download before it’s linked.',

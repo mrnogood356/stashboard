@@ -159,8 +159,13 @@ describe('DownloadHandoffService', () => {
               ),
             ),
         ),
-        findUnique: jest.fn(({ where }: { where: { id: string } }) =>
-          Promise.resolve(rows.find((entry) => entry.id === where.id) ?? null),
+        findUnique: jest.fn(
+          ({ where }: { where: { id?: string; nzoId?: string } }) =>
+            Promise.resolve(
+              rows.find((entry) =>
+                where.id ? entry.id === where.id : entry.nzoId === where.nzoId,
+              ) ?? null,
+            ),
         ),
         update: jest.fn(
           ({
@@ -207,6 +212,14 @@ describe('DownloadHandoffService', () => {
           },
         ),
         create: jest.fn(({ data }: { data: Partial<DownloadHandoff> }) => {
+          // The job id is unique, as in the database.
+          if (data.nzoId && rows.some((entry) => entry.nzoId === data.nzoId)) {
+            return Promise.reject(
+              Object.assign(new Error('Unique constraint failed'), {
+                code: 'P2002',
+              }),
+            );
+          }
           const created = handoff(data);
           rows.push(created);
           return Promise.resolve(created);
@@ -380,6 +393,77 @@ describe('DownloadHandoffService', () => {
         replacesStashSceneId: '12',
         releaseSize: 2048,
       });
+    });
+
+    it('keeps a new job whose id NZBGet handed out again after a reinstall', async () => {
+      rows.push(
+        handoff({
+          id: 'old',
+          nzoId: 'SABnzbd_nzo_new',
+          status: 'imported',
+          releaseTitle: 'Old.Release',
+          sceneId: 'fdb-scene-9',
+        }),
+      );
+      await service.send({
+        nzb: { content: new Uint8Array([1]), fileName: null },
+        releaseTitle: 'Jane.Doe.Beach.Day',
+        scene: { id: 'fdb-scene-1', provider: 'FANSDB', title: null },
+      });
+      expect(rows.find((row) => row.id === 'old')?.nzoId).toBe(
+        'SABnzbd_nzo_new~before-old',
+      );
+      expect(rows.find((row) => row.nzoId === 'SABnzbd_nzo_new')).toMatchObject(
+        {
+          releaseTitle: 'Jane.Doe.Beach.Day',
+          sceneId: 'fdb-scene-1',
+        },
+      );
+    });
+
+    it('sets aside an old row under a reused id even when it was for the same release', async () => {
+      rows.push(
+        handoff({
+          id: 'old',
+          nzoId: 'SABnzbd_nzo_new',
+          status: 'sent',
+          releaseTitle: 'Jane.Doe.Beach.Day',
+          sceneId: 'fdb-scene-1',
+        }),
+      );
+      await service.send({
+        nzb: { content: new Uint8Array([1]), fileName: null },
+        releaseTitle: 'Jane.Doe.Beach.Day',
+        scene: { id: 'fdb-scene-1', provider: 'FANSDB', title: null },
+        replacesStashSceneId: '12',
+      });
+      expect(rows.find((row) => row.id === 'old')?.nzoId).toBe(
+        'SABnzbd_nzo_new~before-old',
+      );
+      expect(rows.find((row) => row.nzoId === 'SABnzbd_nzo_new')).toMatchObject(
+        {
+          replacesStashSceneId: '12',
+        },
+      );
+    });
+
+    it('keeps its own row when an earlier save went through but its answer was lost', async () => {
+      const create = prisma.downloadHandoff.create.getMockImplementation()!;
+      prisma.downloadHandoff.create.mockImplementationOnce(
+        async (args: { data: Partial<DownloadHandoff> }) => {
+          await create(args);
+          throw new Error('connection reset');
+        },
+      );
+      await service.send({
+        nzb: { content: new Uint8Array([1]), fileName: null },
+        releaseTitle: 'Jane.Doe.Beach.Day',
+        scene: { id: 'fdb-scene-1', provider: 'FANSDB', title: null },
+      });
+      expect(
+        rows.filter((row) => row.releaseTitle === 'Jane.Doe.Beach.Day'),
+      ).toHaveLength(1);
+      expect(rows.some((row) => row.nzoId.includes('~before-'))).toBe(false);
     });
 
     it('says the client may have it when it took the job but it couldn’t be written down', async () => {
@@ -1577,6 +1661,34 @@ describe('DownloadHandoffService', () => {
           take: 500,
         }),
       );
+    });
+
+    it('sends nothing to NZBGet when SABnzbd is on but failed its test, and says why', async () => {
+      integrations.SABNZBD = { ...integrations.SABNZBD, status: 'ERROR' };
+      integrations.NZBGET = {
+        enabled: true,
+        status: 'CONFIGURED',
+        baseUrl: 'http://nzbget:6789',
+        apiKey: 'secret',
+        config: { username: 'nzbget' },
+      };
+      await expect(
+        service.send({
+          scene: { id: 'scene-1', provider: 'STASHDB', title: 'Scene' },
+          releaseTitle: 'Some.Release.1080p',
+          nzb: { content: Buffer.from('<nzb/>'), fileName: 'x.nzb' },
+        } as never),
+      ).rejects.toThrow(
+        'SABnzbd’s last test in Settings → Integrations failed',
+      );
+      expect(sabnzbd.addNzb).not.toHaveBeenCalled();
+    });
+
+    it('names the client turned on that failed its test, for sends that would go elsewhere', async () => {
+      integrations.SABNZBD = { ...integrations.SABNZBD, status: 'ERROR' };
+      await expect(service.failingClient()).resolves.toBe('SABnzbd');
+      integrations.SABNZBD = { ...integrations.SABNZBD, status: 'CONFIGURED' };
+      await expect(service.failingClient()).resolves.toBeNull();
     });
 
     it('remembers which client a download was sent to', async () => {
