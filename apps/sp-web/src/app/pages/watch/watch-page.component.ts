@@ -236,6 +236,13 @@ export class WatchPageComponent implements AfterViewInit, OnDestroy {
   private nextCandidate: LocalSceneCard | null = null;
   private upNextTimer: ReturnType<typeof setInterval> | null = null;
 
+  /**
+   * The page the player was opened from, if it came through the app's router:
+   * Back then goes back to it rather than opening it again on top.
+   */
+  private readonly cameFrom =
+    this.router.getCurrentNavigation?.()?.previousNavigation?.finalUrl?.toString() ?? null;
+
   constructor() {
     // App Lock: stop playback (and its sound) while the lock screen is up.
     effect(() => {
@@ -1382,6 +1389,12 @@ export class WatchPageComponent implements AfterViewInit, OnDestroy {
     const returnTo = this.route.snapshot.queryParamMap.get('returnTo');
     // Only paths inside the app ("/library"), not "//host" or "/\host".
     if (returnTo && /^\/(?![/\\])/.test(returnTo)) {
+      if (window.history.length > 1 && samePage(this.cameFrom, returnTo)) {
+        // Just came from there: go back to it, so it isn't on the history twice
+        // (its own Back or Close would then lead here again, round and round).
+        window.history.back();
+        return;
+      }
       void this.router.navigateByUrl(returnTo);
     } else if (window.history.length > 1) {
       window.history.back();
@@ -1881,6 +1894,15 @@ function cardOf(item: QueueItem): LocalSceneCard {
  * Where the scrub preview's centre sits, in % of the bar: under the finger,
  * but never so close to an end that the thumbnail runs off the screen.
  */
+/** Whether two in-app URLs are the same page, whatever their query. */
+export function samePage(a: string | null, b: string): boolean {
+  if (!a) {
+    return false;
+  }
+  const path = (url: string) => url.split(/[?#]/)[0].replace(/\/+$/, '') || '/';
+  return path(a) === path(b);
+}
+
 export function previewLeft(left: number, barWidth: number, previewWidth: number): number {
   if (!(barWidth > 0)) {
     return left;

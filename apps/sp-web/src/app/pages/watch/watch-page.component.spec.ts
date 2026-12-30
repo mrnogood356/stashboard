@@ -8,7 +8,7 @@ import { AppLockService } from '../../core/app-lock/app-lock.service';
 import { WatchLaterService } from '../../core/api/watch-later.service';
 import { PlayQueueService } from '../../core/play-queue/play-queue.service';
 import { signal, type WritableSignal } from '@angular/core';
-import { WatchPageComponent, previewLeft } from './watch-page.component';
+import { WatchPageComponent, previewLeft, samePage } from './watch-page.component';
 
 const baseInfo: PlaybackInfo = {
   sceneId: '12',
@@ -976,6 +976,36 @@ describe('WatchPageComponent', () => {
 
     expect(play).not.toHaveBeenCalled();
     fixture.destroy();
+  });
+
+  it('goes back to the page it came from instead of opening it again', async () => {
+    const fixture = await render({ returnTo: '/feed' });
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+    const length = vi.spyOn(window.history, 'length', 'get').mockReturnValue(2);
+    const component = fixture.componentInstance as any;
+
+    // Came from the feed: back to it, so the feed isn't on the history twice.
+    component.cameFrom = '/feed';
+    component.goBack();
+    expect(back).toHaveBeenCalled();
+    expect(router.navigateByUrl).not.toHaveBeenCalledWith('/feed');
+
+    // Opened some other way: the feed opens.
+    back.mockClear();
+    component.cameFrom = '/home';
+    component.goBack();
+    expect(back).not.toHaveBeenCalled();
+    expect(router.navigateByUrl).toHaveBeenCalledWith('/feed');
+    back.mockRestore();
+    length.mockRestore();
+    fixture.destroy();
+  });
+
+  it('tells the same page apart from another, whatever the query', () => {
+    expect(samePage('/feed?x=1', '/feed')).toBe(true);
+    expect(samePage('/library/', '/library?tab=all')).toBe(true);
+    expect(samePage('/home', '/feed')).toBe(false);
+    expect(samePage(null, '/feed')).toBe(false);
   });
 
   it('goes back only to a path inside the app', async () => {

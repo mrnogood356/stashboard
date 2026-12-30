@@ -30,14 +30,26 @@ import {
     }
   `,
   styles: `
+    :host {
+      min-width: 0;
+      max-width: 100%;
+    }
     .provider-switch {
       display: inline-flex;
+      max-width: 100%;
+      overflow-x: auto;
+      scrollbar-width: none;
       padding: 0.2rem;
       border-radius: 999px;
       border: 1px solid color-mix(in srgb, var(--border-strong) 45%, transparent);
       background: color-mix(in srgb, var(--surface-elevated) 70%, transparent);
     }
+    .provider-switch::-webkit-scrollbar {
+      display: none;
+    }
     button {
+      flex-shrink: 0;
+      white-space: nowrap;
       height: 1.85rem;
       padding: 0 0.8rem;
       border: 0;
