@@ -6,6 +6,7 @@ import {
 import type { DownloadProcessingService } from '../download-handoff/download-processing.service';
 import { DownloadRetryController } from './download-retry.controller';
 import type { FindMissingService } from './find-missing.service';
+import type { SmallerCopiesService } from '../smaller-copies/smaller-copies.service';
 
 describe('DownloadRetryController', () => {
   const handoff = { retry: jest.fn() };
@@ -14,10 +15,12 @@ describe('DownloadRetryController', () => {
     clearHandoffs: jest.fn().mockResolvedValue(1),
   };
   const findMissing = { searchAgainAfterFailure: jest.fn() };
+  const smaller = { retryReplacement: jest.fn().mockResolvedValue('queued') };
   const controller = new DownloadRetryController(
     handoff as unknown as DownloadHandoffService,
     processing as unknown as DownloadProcessingService,
     findMissing as unknown as FindMissingService,
+    smaller as unknown as SmallerCopiesService,
   );
   const gone = (sceneId: string | null) =>
     new DownloadGone(
@@ -104,6 +107,84 @@ describe('DownloadRetryController', () => {
       pickRelease: { sceneId: 'scene-1', provider: 'FANSDB' },
     });
     expect(processing.clearHandoffs).not.toHaveBeenCalled();
+  });
+
+  it('hands a failed Better copies replacement back to Better copies, never a plain download', async () => {
+    handoff.retry.mockRejectedValue(
+      new DownloadGone(
+        'SABnzbd couldn’t download this release (unwanted extension), so trying it again would fail the same way.',
+        'scene-1',
+        'Failed.Release',
+        'STASHDB',
+        'stash-7',
+      ),
+    );
+    await expect(controller.retryHandoff('h1')).resolves.toEqual({
+      handoffs: [],
+      notice:
+        'SABnzbd couldn’t download this release. Better copies looks for another copy of this scene on its next search, skipping the release that failed.',
+    });
+    expect(smaller.retryReplacement).toHaveBeenCalledWith('stash-7');
+    expect(findMissing.searchAgainAfterFailure).not.toHaveBeenCalled();
+    expect(processing.clearHandoffs).not.toHaveBeenCalled();
+  });
+
+  it('says to choose a release in Better copies when it never looked at that scene', async () => {
+    handoff.retry.mockRejectedValue(
+      new DownloadGone(
+        'SABnzbd doesn’t have this download any more.',
+        'scene-1',
+        'R',
+        null,
+        'stash-7',
+      ),
+    );
+    smaller.retryReplacement.mockResolvedValueOnce('unchecked');
+    await expect(controller.retryHandoff('h1')).resolves.toEqual(
+      expect.objectContaining({
+        notice: expect.stringContaining(
+          'Choose another release for this scene from Better copies',
+        ),
+      }),
+    );
+    expect(findMissing.searchAgainAfterFailure).not.toHaveBeenCalled();
+  });
+
+  it('promises no search when Better copies’ search would skip the scene', async () => {
+    handoff.retry.mockRejectedValue(
+      new DownloadGone(
+        'SABnzbd doesn’t have this download any more.',
+        'scene-1',
+        'R',
+        null,
+        'stash-7',
+      ),
+    );
+    // A release picked by hand for a scene the rules leave alone.
+    smaller.retryReplacement.mockResolvedValueOnce('not-searched');
+    const result = await controller.retryHandoff('h1');
+    expect(result.notice).toBe(
+      'SABnzbd doesn’t have this download any more. Choose another release for this scene from Better copies.',
+    );
+  });
+
+  it('says setting up the search failed, rather than that it never looked', async () => {
+    handoff.retry.mockRejectedValue(
+      new DownloadGone(
+        'SABnzbd doesn’t have this download any more.',
+        'scene-1',
+        'R',
+        null,
+        'stash-7',
+      ),
+    );
+    smaller.retryReplacement.mockRejectedValueOnce(
+      new Error('database is down'),
+    );
+    const result = await controller.retryHandoff('h1');
+    expect(result.notice).toContain(
+      'Couldn’t set Better copies to search again (database is down).',
+    );
   });
 
   it('says it’s gone when the download had no scene', async () => {

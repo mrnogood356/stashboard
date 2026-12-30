@@ -1,4 +1,5 @@
 import { BadGatewayException, Logger } from '@nestjs/common';
+import { clientMayHaveIt } from './client-may-have-it';
 import { NzbgetAdapter } from './nzbget.adapter';
 import { SabnzbdAdapter } from './sabnzbd.adapter';
 
@@ -45,6 +46,60 @@ describe('NzbgetAdapter', () => {
     fetchMock.mockReset();
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     adapter = new NzbgetAdapter();
+  });
+
+  it('says NZBGet may have an upload whose answer stalled after it began', async () => {
+    const timeout = Object.assign(new Error('timed out'), {
+      name: 'TimeoutError',
+    });
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'Content-Type': 'application/json' }),
+      text: () => Promise.reject(timeout),
+    });
+    const upload: unknown = await adapter
+      .addNzb(config, {
+        content: new Uint8Array([1]),
+        fileName: 'x.nzb',
+        category: 'stashboard',
+        name: 'x',
+      })
+      .catch((error: unknown) => error);
+    expect(upload).toBeInstanceOf(BadGatewayException);
+    expect(clientMayHaveIt(upload)).toBe(true);
+  });
+
+  it('says NZBGet may have an upload whose answer timed out, but not a lookup', async () => {
+    const timeout = Object.assign(new Error('timed out'), {
+      name: 'TimeoutError',
+    });
+    fetchMock.mockRejectedValue(timeout);
+    const upload: unknown = await adapter
+      .addNzb(config, {
+        content: new Uint8Array([1]),
+        fileName: 'x.nzb',
+        category: 'stashboard',
+        name: 'x',
+      })
+      .catch((error: unknown) => error);
+    expect(upload).toBeInstanceOf(BadGatewayException);
+    expect(clientMayHaveIt(upload)).toBe(true);
+    const lookup: unknown = await adapter
+      .history(config, 'stashboard')
+      .catch((error: unknown) => error);
+    expect(lookup).toBeInstanceOf(BadGatewayException);
+    expect(clientMayHaveIt(lookup)).toBe(false);
+    fetchMock.mockRejectedValue(new Error('connect ECONNREFUSED'));
+    const refused: unknown = await adapter
+      .addNzb(config, {
+        content: new Uint8Array([1]),
+        fileName: 'x.nzb',
+        category: 'stashboard',
+        name: 'x',
+      })
+      .catch((error: unknown) => error);
+    expect(clientMayHaveIt(refused)).toBe(false);
   });
 
   it('signs in with the username and password, at /jsonrpc', async () => {

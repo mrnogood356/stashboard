@@ -1192,6 +1192,21 @@ describe('SmallerCopiesService', () => {
     await expect(service.recheck('nope')).rejects.toThrow('looked at');
   });
 
+  it('on a failed replacement’s Try again, queues a search only for a scene the search would look at', async () => {
+    // A candidate never looked at yet.
+    expect(await service.retryReplacement('2')).toBe('unchecked');
+    await service.tick(true);
+    downloads.searchReleases.mockResolvedValue({ releases: [] });
+    now += 31 * 24 * 3600_000;
+    await service.tick(true);
+    await service.tick(true);
+    expect((await service.status()).due).toBe(0);
+    expect(await service.retryReplacement('2')).toBe('queued');
+    expect((await service.status()).due).toBe(1);
+    // The rules leave it alone (a release chosen by hand): no search promised.
+    expect(await service.retryReplacement('nope')).toBe('not-searched');
+  });
+
   it('looks at every scene again when asked, leaving matches waiting for you alone', async () => {
     settings.autoGrab = false;
     downloads.searchReleases.mockResolvedValue({ releases: [] });

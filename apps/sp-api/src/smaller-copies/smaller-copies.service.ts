@@ -677,6 +677,32 @@ export class SmallerCopiesService {
   }
 
   /**
+   * A failed replacement's Try again: the scene is due on the next search,
+   * if that search would look at it at all. `unchecked` when it was never
+   * looked at; `not-searched` when the search skips it (off, or a release
+   * chosen by hand for a scene these rules leave alone), left as it is.
+   */
+  async retryReplacement(
+    stashSceneId: string,
+  ): Promise<'queued' | 'unchecked' | 'not-searched'> {
+    const settings = await this.getSettings();
+    if (!settings.enabled) {
+      return 'not-searched';
+    }
+    const candidates = await this.candidates(settings);
+    if (
+      !candidates.some((candidate) => candidate.file.sceneId === stashSceneId)
+    ) {
+      return 'not-searched';
+    }
+    const updated = await this.prisma.smallerCopyAttempt.updateMany({
+      where: { stashSceneId },
+      data: { retryAfter: new Date(this.now()) },
+    });
+    return updated.count === 0 ? 'unchecked' : 'queued';
+  }
+
+  /**
    * Every scene looked at before is due again, a few an hour as usual.
    * Listed matches stay listed; releases already grabbed stay skipped.
    */
