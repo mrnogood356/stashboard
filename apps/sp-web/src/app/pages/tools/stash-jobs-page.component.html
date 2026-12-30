@@ -51,6 +51,13 @@
           @if (job.subTasks.length > 0) {
             <p class="muted job-sub">{{ job.subTasks[job.subTasks.length - 1] }}</p>
           }
+          @if (job.stuck) {
+            <p class="job-stuck" role="status" [attr.data-testid]="'job-stuck-' + job.id">
+              <i class="pi pi-exclamation-triangle" aria-hidden="true"></i>
+              Stuck at 100%: Stash finished this job but never ended it (a Stash bug), so every job
+              after it waits, and Stop does nothing. Restart Stash to clear its queue.
+            </p>
+          }
           @if (job.status === 'RUNNING' || job.status === 'READY') {
             <button type="button" class="btn small danger stop" (click)="stop(job)">Stop</button>
           }

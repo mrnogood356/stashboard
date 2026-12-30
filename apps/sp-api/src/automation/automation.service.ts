@@ -1,3 +1,4 @@
+import { STUCK_JOB_HELP } from '../providers/stash/stash-jobs.api';
 import { MovieGroupsService } from '../movies/movie-groups.service';
 import { MovieFolderService, hasMovieFile } from '../movies/movie-folder';
 import {
@@ -507,7 +508,9 @@ export class AutomationService
         await this.record(
           reason,
           'FAILED',
-          `Stash scan ${scanResult.toLowerCase()}.`,
+          scanResult === 'STUCK'
+            ? `Stash’s job queue is stuck: a job sits at 100%. ${STUCK_JOB_HELP}`
+            : `Stash scan ${scanResult.toLowerCase()}.`,
         );
         return;
       }
@@ -1265,7 +1268,7 @@ function newToken(): string {
 
 /** Stash timestamp filter format (RFC 3339 without milliseconds). */
 interface PreviewOutcome {
-  result: 'FINISHED' | 'FAILED' | 'CANCELLED' | 'TIMEOUT';
+  result: 'FINISHED' | 'FAILED' | 'CANCELLED' | 'TIMEOUT' | 'STUCK';
   /** Scenes still without a hover preview after the job finished. */
   stillMissing: string[];
   /** Scenes Stash didn't answer for when asked afterwards. */

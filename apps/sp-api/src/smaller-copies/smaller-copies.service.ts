@@ -1,3 +1,4 @@
+import { STUCK_JOB_HELP } from '../providers/stash/stash-jobs.api';
 import {
   BadRequestException,
   ConflictException,
@@ -1156,6 +1157,9 @@ export class SmallerCopiesService {
       return null;
     }
     const queue = await this.stash.getJobQueue(config).catch(() => null);
+    if (queue?.some((job) => job.stuck)) {
+      return `A Stash job is stuck at 100%. ${STUCK_JOB_HELP}`;
+    }
     if (!queue || queue.some((job) => job.status === 'READY')) {
       return 'Stash has jobs waiting in its queue.';
     }

@@ -102,6 +102,13 @@ function identifyOptionsInput(
   return Object.keys(input).length > 0 ? input : null;
 }
 
+/** A job running at 100% this long is stuck, not finishing up. */
+export const STUCK_AFTER_MS = 10 * 60_000;
+
+/** What to tell you about a job stuck at 100%. */
+export const STUCK_JOB_HELP =
+  'Stash finished it but never ended the job (a Stash bug, stashapp/stash#7450), so every job after it waits. Restart Stash to clear its queue.';
+
 /** Stash's jobs: scans, library tasks, the job queue, and finding what Generate still has to make. */
 export abstract class StashJobsApi extends StashGraphqlClient {
   /**
@@ -127,6 +134,16 @@ export abstract class StashJobsApi extends StashGraphqlClient {
   >();
   /** Jobs Stashboard started, by Stash and id, so the jobs page can say whose is whose. */
   private readonly ourJobs = new Set<string>();
+  /**
+   * When each running job was first seen at 100%, by Stash and id. Stash can
+   * leave a scan running at 100% forever after "Scan finished", with every
+   * other job waiting behind it (stashapp/stash#7450).
+   */
+  private readonly fullSince = new Map<string, number>();
+  /** How long a job may sit running at 100% before it counts as stuck. */
+  protected stuckAfterMs = STUCK_AFTER_MS;
+  /** Swapped in tests. */
+  protected clock: () => number = Date.now;
 
   protected noteOurJob(
     config: StashAdapterBaseConfig,
@@ -496,18 +513,34 @@ export abstract class StashJobsApi extends StashGraphqlClient {
     )) as unknown as {
       data?: { jobQueue?: Array<Record<string, unknown>> | null };
     };
-    return (payload.data?.jobQueue ?? []).flatMap((job) => {
+    const now = this.clock();
+    const seen = new Set<string>();
+    const jobs = (payload.data?.jobQueue ?? []).flatMap((job) => {
       const id = this.normalizeOptionalString(job.id);
       if (!id) {
         return [];
       }
+      const status = this.normalizeOptionalString(job.status) ?? 'READY';
+      const progress = typeof job.progress === 'number' ? job.progress : null;
+      const key = `${config.baseUrl}|${id}`;
+      let stuck = false;
+      if (
+        (status === 'RUNNING' || status === 'STOPPING') &&
+        progress !== null &&
+        progress >= 0.999
+      ) {
+        seen.add(key);
+        const since = this.fullSince.get(key) ?? now;
+        this.fullSince.set(key, since);
+        stuck = now - since >= this.stuckAfterMs;
+      }
       return [
         {
           id,
-          status: this.normalizeOptionalString(job.status) ?? 'READY',
+          status,
           description:
             this.normalizeOptionalString(job.description) ?? 'Stash task',
-          progress: typeof job.progress === 'number' ? job.progress : null,
+          progress,
           subTasks: Array.isArray(job.subTasks)
             ? job.subTasks.filter(
                 (task): task is string => typeof task === 'string',
@@ -515,10 +548,18 @@ export abstract class StashJobsApi extends StashGraphqlClient {
             : [],
           addTime: this.normalizeOptionalString(job.addTime),
           startTime: this.normalizeOptionalString(job.startTime),
-          byStashboard: this.ourJobs.has(`${config.baseUrl}|${id}`),
+          byStashboard: this.ourJobs.has(key),
+          ...(stuck ? { stuck: true } : {}),
         },
       ];
     });
+    // A job no longer at 100% (or gone) starts over.
+    for (const key of [...this.fullSince.keys()]) {
+      if (key.startsWith(`${config.baseUrl}|`) && !seen.has(key)) {
+        this.fullSince.delete(key);
+      }
+    }
+    return jobs;
   }
 
   /**
@@ -533,21 +574,32 @@ export abstract class StashJobsApi extends StashGraphqlClient {
       timeoutMs?: number;
       sleep?: (ms: number) => Promise<void>;
     } = {},
-  ): Promise<'FINISHED' | 'FAILED' | 'CANCELLED' | 'TIMEOUT'> {
+  ): Promise<'FINISHED' | 'FAILED' | 'CANCELLED' | 'TIMEOUT' | 'STUCK'> {
     const pollMs = options.pollMs ?? 5000;
     const deadline = Date.now() + (options.timeoutMs ?? 3 * 3600_000);
     const sleep =
       options.sleep ??
       ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     while (Date.now() < deadline) {
-      const job = (await this.getJobQueue(config)).find(
-        (entry) => entry.id === jobId,
-      );
+      const queue = await this.getJobQueue(config);
+      const job = queue.find((entry) => entry.id === jobId);
       if (!job || job.status === 'FINISHED') {
         return 'FINISHED';
       }
       if (job.status === 'FAILED' || job.status === 'CANCELLED') {
         return job.status;
+      }
+      // Done but never ended (stashapp/stash#7450): it won't finish now,
+      // and only a restart of Stash clears it.
+      if (job.stuck) {
+        return 'STUCK';
+      }
+      // Waiting behind one that is: it would wait for good.
+      if (
+        job.status === 'READY' &&
+        queue.some((entry) => entry.id !== jobId && entry.stuck)
+      ) {
+        return 'STUCK';
       }
       await sleep(pollMs);
     }

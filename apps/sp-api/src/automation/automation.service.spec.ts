@@ -381,6 +381,16 @@ describe('AutomationService', () => {
     expect(settings.lastRunMessage).toBe('Stash scan failed.');
   });
 
+  it('says to restart Stash when its queue is stuck behind a job at 100%', async () => {
+    stash.waitForJob.mockResolvedValueOnce('STUCK');
+
+    await service.run('manual');
+
+    expect(stash.findLocalScenes).not.toHaveBeenCalled();
+    expect(settings.lastRunStatus).toBe('FAILED');
+    expect(settings.lastRunMessage).toContain('Restart Stash');
+  });
+
   it('keeps going and says so when Identify cannot start', async () => {
     stash.startLibraryTask.mockImplementation((_config, task: string) =>
       task === 'identify'
