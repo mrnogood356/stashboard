@@ -222,17 +222,8 @@ header p {
   cursor: pointer;
 }
 
-.pick i {
-  font-size: 1.5rem;
-  color: #fff;
-  background: rgb(0 0 0 / 55%);
-  border-radius: 999px;
-  padding: 0.15rem;
-}
-
-.pick[aria-pressed='true'] i {
-  color: var(--accent);
-  background: #fff;
+.pick[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
 .pick:focus-visible {

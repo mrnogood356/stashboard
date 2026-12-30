@@ -245,12 +245,9 @@
               [attr.aria-label]="(isPicked(item) ? 'Unselect ' : 'Select ') + item.title"
               (click)="togglePick(item)"
             >
-              <i
-                class="pi"
-                [class.pi-check-circle]="isPicked(item)"
-                [class.pi-circle]="!isPicked(item)"
-                aria-hidden="true"
-              ></i>
+              <span class="pick-check" [class.on]="isPicked(item)" aria-hidden="true"
+                ><i class="pi pi-check"></i
+              ></span>
             </button>
           }
         </div>

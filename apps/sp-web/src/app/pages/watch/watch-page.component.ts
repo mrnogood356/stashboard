@@ -30,6 +30,7 @@ import { QuickHideService } from '../../core/quick-hide/quick-hide.service';
 import { PlaybackSettingsService } from '../../core/playback/playback-settings.service';
 import { PlayQueueService, type QueueItem } from '../../core/play-queue/play-queue.service';
 import { WatchLaterService } from '../../core/api/watch-later.service';
+import { NavigationHistoryService } from '../../core/navigation/navigation-history.service';
 import { ClipPreviewComponent } from '../../shared/scene-card/clip-preview.component';
 import {
   FRAME_SECONDS,
@@ -236,7 +237,14 @@ export class WatchPageComponent implements AfterViewInit, OnDestroy {
   private nextCandidate: LocalSceneCard | null = null;
   private upNextTimer: ReturnType<typeof setInterval> | null = null;
 
+  /** Which page is behind this one in the browser's history, when known. */
+  private readonly navigationHistory = inject(NavigationHistoryService);
+  /** A Back already on its way: another tap meanwhile would go back twice, past the page. */
+  private goingBack = false;
+
   constructor() {
+    // Opened outside the app shell (from the feed, or directly): keep track from here.
+    this.navigationHistory.start();
     // App Lock: stop playback (and its sound) while the lock screen is up.
     effect(() => {
       if (this.appLock.locked()) {
@@ -1382,6 +1390,19 @@ export class WatchPageComponent implements AfterViewInit, OnDestroy {
     const returnTo = this.route.snapshot.queryParamMap.get('returnTo');
     // Only paths inside the app ("/library"), not "//host" or "/\host".
     if (returnTo && /^\/(?![/\\])/.test(returnTo)) {
+      if (this.goingBack) {
+        return;
+      }
+      if (samePage(this.navigationHistory.behind(), returnTo)) {
+        // The browser's Back leads there: go back to it, so it isn't on the
+        // history twice (its own Back or Close would then lead here again,
+        // round and round). When what's behind isn't known, it opens as before.
+        this.goingBack = true;
+        // Normally the player is gone by then; if Back did nothing, allow another.
+        setTimeout(() => (this.goingBack = false), 1500);
+        window.history.back();
+        return;
+      }
       void this.router.navigateByUrl(returnTo);
     } else if (window.history.length > 1) {
       window.history.back();
@@ -1881,6 +1902,15 @@ function cardOf(item: QueueItem): LocalSceneCard {
  * Where the scrub preview's centre sits, in % of the bar: under the finger,
  * but never so close to an end that the thumbnail runs off the screen.
  */
+/** Whether two in-app URLs are the same page, whatever their query. */
+export function samePage(a: string | null, b: string): boolean {
+  if (!a) {
+    return false;
+  }
+  const path = (url: string) => url.split(/[?#]/)[0].replace(/\/+$/, '') || '/';
+  return path(a) === path(b);
+}
+
 export function previewLeft(left: number, barWidth: number, previewWidth: number): number {
   if (!(barWidth > 0)) {
     return left;

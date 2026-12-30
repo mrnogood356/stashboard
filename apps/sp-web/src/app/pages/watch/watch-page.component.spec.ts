@@ -8,7 +8,8 @@ import { AppLockService } from '../../core/app-lock/app-lock.service';
 import { WatchLaterService } from '../../core/api/watch-later.service';
 import { PlayQueueService } from '../../core/play-queue/play-queue.service';
 import { signal, type WritableSignal } from '@angular/core';
-import { WatchPageComponent, previewLeft } from './watch-page.component';
+import { WatchPageComponent, previewLeft, samePage } from './watch-page.component';
+import { NavigationHistoryService } from '../../core/navigation/navigation-history.service';
 
 const baseInfo: PlaybackInfo = {
   sceneId: '12',
@@ -106,6 +107,8 @@ describe('WatchPageComponent', () => {
     TestBed.resetTestingModule();
   });
 
+  const navigationHistory = { start: vi.fn(), behind: signal<string | null>(null) };
+
   async function render(
     options: {
       sceneIds?: BehaviorSubject<string>;
@@ -144,6 +147,7 @@ describe('WatchPageComponent', () => {
           },
         },
         { provide: Router, useValue: router },
+        { provide: NavigationHistoryService, useValue: navigationHistory },
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(WatchPageComponent);
@@ -976,6 +980,46 @@ describe('WatchPageComponent', () => {
 
     expect(play).not.toHaveBeenCalled();
     fixture.destroy();
+  });
+
+  it('goes back to the page behind it instead of opening it again', async () => {
+    const fixture = await render({ returnTo: '/feed' });
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+    const component = fixture.componentInstance as any;
+    expect(navigationHistory.start).toHaveBeenCalled();
+
+    vi.useFakeTimers();
+    // The feed is behind the player: back to it, so it isn't on the history twice.
+    navigationHistory.behind.set('/feed');
+    component.goBack();
+    expect(back).toHaveBeenCalled();
+    expect(router.navigateByUrl).not.toHaveBeenCalledWith('/feed');
+
+    // A second tap while that Back is on its way doesn't go back again, past the feed.
+    component.goBack();
+    expect(back).toHaveBeenCalledTimes(1);
+
+    // Opened directly, or what's behind isn't known: the feed opens, each time.
+    vi.advanceTimersByTime(1500);
+    vi.useRealTimers();
+    back.mockClear();
+    for (const behind of [null, '/home']) {
+      router.navigateByUrl.mockClear();
+      navigationHistory.behind.set(behind);
+      component.goBack();
+      expect(router.navigateByUrl).toHaveBeenCalledWith('/feed');
+    }
+    expect(back).not.toHaveBeenCalled();
+    navigationHistory.behind.set(null);
+    back.mockRestore();
+    fixture.destroy();
+  });
+
+  it('tells the same page apart from another, whatever the query', () => {
+    expect(samePage('/feed?x=1', '/feed')).toBe(true);
+    expect(samePage('/library/', '/library?tab=all')).toBe(true);
+    expect(samePage('/home', '/feed')).toBe(false);
+    expect(samePage(null, '/feed')).toBe(false);
   });
 
   it('goes back only to a path inside the app', async () => {

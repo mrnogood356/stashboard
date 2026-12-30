@@ -249,8 +249,12 @@ describe('ScenesPageComponent', () => {
     fixture.detectChanges();
     // Only scenes that can be requested can be picked.
     expect(root.querySelector('[data-testid="scenes-pick-scene-3"]')).toBeNull();
+    // Each card has a box, checked once it's picked.
+    const box = () => root.querySelector('[data-testid="scenes-pick-scene-1"] .pick-check');
+    expect(box()?.classList.contains('on')).toBe(false);
     (root.querySelector('[data-testid="scenes-pick-all"]') as HTMLButtonElement).click();
     fixture.detectChanges();
+    expect(box()?.classList.contains('on')).toBe(true);
     const run = root.querySelector('[data-testid="scenes-bulk-run"]') as HTMLButtonElement;
     expect(run.textContent).toContain('Request 2');
     run.click();

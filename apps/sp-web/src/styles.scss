@@ -1371,6 +1371,56 @@ app-page-tabs + .page-head-compact {
   flex-shrink: 0;
 }
 
+/* On a phone the buttons (Select, the catalog switch) may not fit on one row:
+   they wrap, and the catalog switch scrolls, rather than run off the screen. */
+@media (max-width: 640px) {
+  .page-head-compact__actions {
+    flex-shrink: 1;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  /* Always its own row, below Select, whether or not they'd fit side by side. */
+  .page-head-compact__actions > app-catalog-provider-switch {
+    display: flex;
+    flex: 1 0 100%;
+    justify-content: flex-end;
+  }
+}
+
+/* The box in a card's corner while picking cards (Browse, Library, Downloads):
+   empty, or filled with a check once picked. */
+.pick-check {
+  display: inline-grid;
+  place-items: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  border: 2px solid #fff;
+  border-radius: 6px;
+  background: rgb(0 0 0 / 45%);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 45%);
+  color: #fff;
+  font-size: 0.95rem;
+  line-height: 1;
+}
+
+.pick-check i {
+  visibility: hidden;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.pick-check.on {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.pick-check.on i {
+  visibility: visible;
+}
+
 /* App-switcher privacy cover (see index.html and AppLockService). */
 /* Always laid out and painted, just invisible: showing it is then a cheap
    visibility flip that iOS can paint before it snapshots the app. */

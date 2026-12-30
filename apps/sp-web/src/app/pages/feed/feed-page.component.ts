@@ -18,6 +18,7 @@ import {
   LocalLibraryService,
   LocalSceneCard,
 } from '../../core/api/local-library.service';
+import { NavigationHistoryService } from '../../core/navigation/navigation-history.service';
 import { WatchLaterService } from '../../core/api/watch-later.service';
 import {
   type LocalSceneDetails,
@@ -129,6 +130,9 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
   private justHiddenTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
+    // Outside the app shell: keep track of history from here too, so the
+    // player opened from the feed knows the feed is behind it.
+    inject(NavigationHistoryService).start();
     // The feed is outside the app shell: stop every clip when App Lock comes up.
     effect(() => {
       if (this.appLock.locked()) {
