@@ -341,3 +341,15 @@
   justify-content: center;
   padding-top: 0.25rem;
 }
+
+.cutoff-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+  color: var(--text-primary);
+}
+
+.cutoff-warning i {
+  color: var(--warning-text);
+  margin-top: 0.15rem;
+}

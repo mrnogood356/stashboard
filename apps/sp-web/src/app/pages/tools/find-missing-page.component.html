@@ -580,6 +580,18 @@
               <span class="muted small" data-testid="find-missing-quality-help">{{
                 qualityHelp(f.quality)
               }}</span>
+              @if (f.quality === 'upgrade') {
+                @for (problem of cutoffProblems(); track problem.id) {
+                  <span
+                    class="small cutoff-warning"
+                    role="status"
+                    [attr.data-testid]="'find-missing-cutoff-problem-' + problem.id"
+                  >
+                    <i class="pi pi-exclamation-triangle" aria-hidden="true"></i>
+                    {{ cutoffProblemText(problem) }}
+                  </span>
+                }
+              }
             </label>
             <div class="pair">
               <label class="field">

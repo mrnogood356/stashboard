@@ -26,6 +26,24 @@
       />
     </div>
     <div class="page-head-compact__actions">
+      @if (!loading() && !error() && (selecting() || pickable().length > 0)) {
+        <button
+          type="button"
+          class="app-btn select-toggle"
+          data-testid="scenes-select"
+          [attr.aria-pressed]="selecting()"
+          [disabled]="bulkBusy()"
+          (click)="toggleSelecting()"
+        >
+          <i
+            class="pi"
+            [class.pi-check-square]="!selecting()"
+            [class.pi-times]="selecting()"
+            aria-hidden="true"
+          ></i>
+          {{ selecting() ? 'Done' : 'Select' }}
+        </button>
+      }
       <app-catalog-provider-switch />
     </div>
   </header>
@@ -206,16 +224,36 @@
   } @else {
     <section class="grid">
       @for (item of shownItems(); track item.id) {
-        <app-scene-card
-          [item]="item"
-          [requestable]="isRequestable(item)"
-          [sceneQueryParams]="{ returnTo: currentRouteUrl() }"
-          [playSceneId]="item.localSceneId ?? null"
-          [playQueryParams]="{ returnTo: currentRouteUrl() }"
-          studioBadgeRoute="studio"
-          [studioQueryParams]="{ returnTo: currentRouteUrl() }"
-          (request)="openRequestModal($event)"
-        />
+        <div class="card-slot" [class.picked]="selecting() && isPicked(item)">
+          <app-scene-card
+            [item]="item"
+            [requestable]="isRequestable(item)"
+            [sceneQueryParams]="{ returnTo: currentRouteUrl() }"
+            [playSceneId]="item.localSceneId ?? null"
+            [playQueryParams]="{ returnTo: currentRouteUrl() }"
+            studioBadgeRoute="studio"
+            [studioQueryParams]="{ returnTo: currentRouteUrl() }"
+            (request)="openRequestModal($event)"
+          />
+          @if (selecting() && canPick(item)) {
+            <button
+              type="button"
+              class="pick"
+              [attr.data-testid]="'scenes-pick-' + item.id"
+              [attr.aria-pressed]="isPicked(item)"
+              [disabled]="bulkBusy()"
+              [attr.aria-label]="(isPicked(item) ? 'Unselect ' : 'Select ') + item.title"
+              (click)="togglePick(item)"
+            >
+              <i
+                class="pi"
+                [class.pi-check-circle]="isPicked(item)"
+                [class.pi-circle]="!isPicked(item)"
+                aria-hidden="true"
+              ></i>
+            </button>
+          }
+        </div>
       }
     </section>
     <app-owned-note [total]="items().length" [owned]="ownedCount()" />
@@ -238,6 +276,36 @@
         <button type="button" class="retry-button" (click)="retryLoadMore()">Retry</button>
       </div>
     }
+  }
+
+  @if (selecting()) {
+    <div class="bulk-bar" role="region" aria-label="Selected scenes" data-testid="scenes-bulk-bar">
+      <span class="bulk-count">{{ pickedCount() }} selected</span>
+      <button
+        type="button"
+        class="app-btn"
+        data-testid="scenes-pick-all"
+        [disabled]="bulkBusy() || pickedCount() === pickable().length"
+        (click)="pickAllShown()"
+      >
+        Select all {{ pickable().length }}
+      </button>
+      <button
+        type="button"
+        class="app-btn app-btn--primary"
+        data-testid="scenes-bulk-run"
+        [disabled]="bulkBusy() || pickedCount() === 0"
+        (click)="runBulk()"
+      >
+        {{
+          bulkBusy()
+            ? 'Working…'
+            : wantProvider()
+              ? 'Add ' + pickedCount() + ' to Wanted'
+              : 'Request ' + pickedCount()
+        }}
+      </button>
+    </div>
   }
 
   <app-scene-request-modal

@@ -1,3 +1,11 @@
+import { STUCK_JOB_HELP } from '../providers/stash/stash-jobs.api';
+
+/** Stash's queue is stuck behind a job at 100%: the run stops and says to restart Stash. */
+class StashStuck extends Error {
+  constructor(what: string) {
+    super(`Stash’s ${what} is stuck at 100%. ${STUCK_JOB_HELP}`);
+  }
+}
 import { MovieGroupsService } from '../movies/movie-groups.service';
 import { MovieFolderService, hasMovieFile } from '../movies/movie-folder';
 import {
@@ -507,7 +515,9 @@ export class AutomationService
         await this.record(
           reason,
           'FAILED',
-          `Stash scan ${scanResult.toLowerCase()}.`,
+          scanResult === 'STUCK'
+            ? `Stash’s job queue is stuck: a job sits at 100%. ${STUCK_JOB_HELP}`
+            : `Stash scan ${scanResult.toLowerCase()}.`,
         );
         return;
       }
@@ -593,6 +603,9 @@ export class AutomationService
               ),
             );
           } catch (error) {
+            if (error instanceof StashStuck) {
+              throw error;
+            }
             this.logger.warn(`Generating previews failed: ${messageOf(error)}`);
             steps.push(`previews skipped (${messageOf(error)})`);
           }
@@ -747,9 +760,12 @@ export class AutomationService
         left,
       );
       if (identifyJob) {
-        await this.stash.waitForJob(config, identifyJob, {
+        const result = await this.stash.waitForJob(config, identifyJob, {
           sleep: this.sleep,
         });
+        if (result === 'STUCK') {
+          throw new StashStuck('Identify job');
+        }
       }
       steps.push(
         left.length === sceneIds.length
@@ -757,6 +773,9 @@ export class AutomationService
           : `asked Stash to identify ${left.length} more`,
       );
     } catch (error) {
+      if (error instanceof StashStuck) {
+        throw error;
+      }
       this.logger.warn(`Stash's Identify failed: ${messageOf(error)}`);
       steps.push(`identify skipped (${messageOf(error)})`);
     }
@@ -940,6 +959,9 @@ export class AutomationService
     const result = await this.stash.waitForJob(config, job, {
       sleep: this.sleep,
     });
+    if (result === 'STUCK') {
+      throw new StashStuck('Generate job');
+    }
     if (result !== 'FINISHED') {
       this.logger.warn(
         `Stash's Generate job for ${sceneIds.length} scene(s) ${result.toLowerCase()}.`,
@@ -1265,7 +1287,7 @@ function newToken(): string {
 
 /** Stash timestamp filter format (RFC 3339 without milliseconds). */
 interface PreviewOutcome {
-  result: 'FINISHED' | 'FAILED' | 'CANCELLED' | 'TIMEOUT';
+  result: 'FINISHED' | 'FAILED' | 'CANCELLED' | 'TIMEOUT' | 'STUCK';
   /** Scenes still without a hover preview after the job finished. */
   stillMissing: string[];
   /** Scenes Stash didn't answer for when asked afterwards. */
