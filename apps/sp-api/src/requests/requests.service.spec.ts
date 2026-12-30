@@ -628,6 +628,57 @@ describe('RequestsService', () => {
     });
     expect(result.releases[1].match?.strength).toBe('weak');
   });
+
+  describe('bulk requests', () => {
+    it('requests each scene with the request sheet’s defaults, and says which failed', async () => {
+      jest
+        .spyOn(service, 'getWhisparrConfig')
+        .mockResolvedValue({ baseUrl: 'http://whisparr', apiKey: 'k' });
+      jest.spyOn(service, 'loadWhisparrChoices').mockResolvedValue({
+        defaults: {
+          monitored: true,
+          searchForMovie: true,
+          qualityProfileId: 4,
+          rootFolderPath: null,
+        },
+        rootFolders: [
+          { id: 1, path: '/gone', accessible: false },
+          { id: 2, path: '/data/scenes', accessible: true },
+        ],
+        qualityProfiles: [{ id: 4, name: 'HD' }],
+        tags: [],
+      });
+      const submit = jest
+        .spyOn(service, 'submitSceneRequest')
+        .mockImplementation((stashId: string) =>
+          stashId === 'bad'
+            ? Promise.reject(new Error('Scene metadata is missing a studio.'))
+            : Promise.resolve({
+                accepted: true,
+                alreadyExists: stashId === 'had',
+                stashId,
+                whisparrMovieId: 1,
+              }),
+        );
+      await expect(
+        service.submitBulkRequests(['a', ' a ', 'had', 'bad', '']),
+      ).resolves.toEqual({
+        requested: ['a'],
+        alreadyHad: ['had'],
+        failed: [
+          { stashId: 'bad', reason: 'Scene metadata is missing a studio.' },
+        ],
+      });
+      expect(submit).toHaveBeenCalledTimes(3);
+      expect(submit).toHaveBeenCalledWith('a', {
+        monitored: true,
+        searchForMovie: true,
+        rootFolderPath: '/data/scenes',
+        qualityProfileId: 4,
+        tags: [],
+      });
+    });
+  });
 });
 
 describe('sortReleases', () => {

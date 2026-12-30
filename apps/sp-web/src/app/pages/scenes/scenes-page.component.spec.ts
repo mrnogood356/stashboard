@@ -20,6 +20,8 @@ import { AppNotificationsService } from '../../core/notifications/app-notificati
 import { ScenesPageComponent } from './scenes-page.component';
 import { ScenesSearchCacheService } from './scenes-search-cache.service';
 import { CatalogBrowseService } from '../../core/catalog/catalog-browse.service';
+import { CatalogWantsApiService } from '../../core/api/catalog-wants.service';
+import { CatalogWantsStore } from '../../core/api/catalog-wants.store';
 
 function buildScene(overrides: Partial<SceneExplorerItem> = {}): SceneExplorerItem {
   return {
@@ -160,7 +162,15 @@ describe('ScenesPageComponent', () => {
       ),
       searchSceneTags: vi.fn().mockReturnValue(of([])),
       searchPerformerStudios: vi.fn().mockReturnValue(of([])),
+      bulkRequest: vi.fn((ids: string[]) =>
+        of({
+          requested: ids.filter((id) => id !== 'scene-bad'),
+          alreadyHad: [] as string[],
+          failed: ids.includes('scene-bad') ? [{ stashId: 'scene-bad', reason: 'No studio' }] : [],
+        }),
+      ),
     };
+    const notifications = { success: vi.fn(), error: vi.fn(), info: vi.fn() };
     const runtimeHealthService = {
       ensureStarted: vi.fn(),
       status: signal(options?.runtimeHealth ?? HEALTHY_RUNTIME_HEALTH).asReadonly(),
@@ -186,11 +196,7 @@ describe('ScenesPageComponent', () => {
         },
         {
           provide: AppNotificationsService,
-          useValue: {
-            success: vi.fn(),
-            error: vi.fn(),
-            info: vi.fn(),
-          },
+          useValue: notifications,
         },
         {
           provide: ActivatedRoute,
@@ -219,8 +225,166 @@ describe('ScenesPageComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
 
-    return { fixture, discoverService, navigateSpy, runtimeHealthService, router };
+    return { fixture, discoverService, navigateSpy, runtimeHealthService, router, notifications };
   }
+
+  it('requests the scenes picked in Select, and keeps the ones that failed picked', async () => {
+    const { fixture, discoverService, notifications } = await renderPage(
+      {},
+      {
+        feedResponse: buildFeedResponse([
+          buildScene({ id: 'scene-1', title: 'One' }),
+          buildScene({ id: 'scene-bad', title: 'Bad' }),
+          buildScene({
+            id: 'scene-3',
+            title: 'Owned',
+            requestable: false,
+            status: { state: 'AVAILABLE' },
+          }),
+        ]),
+      },
+    );
+    const root = fixture.nativeElement as HTMLElement;
+    (root.querySelector('[data-testid="scenes-select"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    // Only scenes that can be requested can be picked.
+    expect(root.querySelector('[data-testid="scenes-pick-scene-3"]')).toBeNull();
+    (root.querySelector('[data-testid="scenes-pick-all"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    const run = root.querySelector('[data-testid="scenes-bulk-run"]') as HTMLButtonElement;
+    expect(run.textContent).toContain('Request 2');
+    run.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(discoverService.bulkRequest).toHaveBeenCalledWith(['scene-1', 'scene-bad']);
+    expect(notifications.error).toHaveBeenCalledWith(
+      '1 couldn’t be requested',
+      expect.stringContaining('No studio'),
+    );
+    // The requested one can't be picked any more; the failed one stays picked.
+    expect(root.querySelector('[data-testid="scenes-pick-scene-1"]')).toBeNull();
+    expect(
+      root.querySelector('[data-testid="scenes-pick-scene-bad"]')?.getAttribute('aria-pressed'),
+    ).toBe('true');
+  });
+
+  it('sends more than 100 picked scenes in batches the API accepts', async () => {
+    const scenes = Array.from({ length: 120 }, (_, index) =>
+      buildScene({ id: `scene-b${index}`, title: `B${index}` }),
+    );
+    const { fixture, discoverService, notifications } = await renderPage(
+      {},
+      { feedResponse: buildFeedResponse(scenes) },
+    );
+    const root = fixture.nativeElement as HTMLElement;
+    (root.querySelector('[data-testid="scenes-select"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    (root.querySelector('[data-testid="scenes-pick-all"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    (root.querySelector('[data-testid="scenes-bulk-run"]') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    fixture.detectChanges();
+    const calls = discoverService.bulkRequest.mock.calls.map(([ids]) => ids.length);
+    expect(calls).toEqual([100, 20]);
+    expect(notifications.success).toHaveBeenCalledWith('Requested 120 scenes', expect.any(String));
+  });
+
+  it('keeps the picks fixed while a batch is being sent', async () => {
+    const pending = new Subject<{
+      requested: string[];
+      alreadyHad: string[];
+      failed: { stashId: string; reason: string }[];
+    }>();
+    const { fixture, discoverService } = await renderPage(
+      {},
+      {
+        feedResponse: buildFeedResponse([
+          buildScene({ id: 'scene-1', title: 'One' }),
+          buildScene({ id: 'scene-2', title: 'Two' }),
+        ]),
+      },
+    );
+    discoverService.bulkRequest.mockReturnValue(pending);
+    const root = fixture.nativeElement as HTMLElement;
+    (root.querySelector('[data-testid="scenes-select"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    (root.querySelector('[data-testid="scenes-pick-scene-1"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    (root.querySelector('[data-testid="scenes-bulk-run"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    const two = root.querySelector('[data-testid="scenes-pick-scene-2"]') as HTMLButtonElement;
+    expect(two.disabled).toBe(true);
+    expect(
+      (root.querySelector('[data-testid="scenes-select"]') as HTMLButtonElement).disabled,
+    ).toBe(true);
+    pending.next({ requested: ['scene-1'], alreadyHad: [], failed: [] });
+    pending.complete();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(discoverService.bulkRequest).toHaveBeenCalledTimes(1);
+    expect(discoverService.bulkRequest).toHaveBeenCalledWith(['scene-1']);
+  });
+
+  it('puts the scenes picked from another catalog on Wanted, one by one', async () => {
+    const added: string[] = [];
+    TestBed.overrideProvider(CatalogBrowseService, {
+      useValue: {
+        ensureLoaded: () => undefined,
+        currentCatalog: signal('FANSDB'),
+        hasChoice: signal(false),
+        options: signal([]),
+        selected: signal('FANSDB'),
+        providerForRequest: () => 'FANSDB',
+      },
+    });
+    TestBed.overrideProvider(CatalogWantsStore, {
+      useValue: {
+        ensureLoaded: () => Promise.resolve(),
+        isWanted: (_provider: string, id: string) => id === 'scene-2',
+        isBusy: () => false,
+      },
+    });
+    TestBed.overrideProvider(CatalogWantsApiService, {
+      useValue: {
+        add: (provider: string, id: string) => {
+          added.push(`${provider}:${id}`);
+          return of({});
+        },
+        changes: of(),
+      },
+    });
+    const { fixture, notifications } = await renderPage(
+      {},
+      {
+        feedResponse: buildFeedResponse([
+          buildScene({ id: 'scene-1', requestable: false, source: 'FANSDB' }),
+          buildScene({ id: 'scene-2', requestable: false, source: 'FANSDB' }),
+          buildScene({ id: 'scene-4', requestable: false, source: 'FANSDB' }),
+        ]),
+      },
+    );
+    const root = fixture.nativeElement as HTMLElement;
+    (root.querySelector('[data-testid="scenes-select"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    // Already on Wanted: not offered.
+    expect(root.querySelector('[data-testid="scenes-pick-scene-2"]')).toBeNull();
+    (root.querySelector('[data-testid="scenes-pick-scene-1"]') as HTMLButtonElement).click();
+    (root.querySelector('[data-testid="scenes-pick-scene-4"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    const run = root.querySelector('[data-testid="scenes-bulk-run"]') as HTMLButtonElement;
+    expect(run.textContent).toContain('Add 2 to Wanted');
+    run.click();
+    await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    fixture.detectChanges();
+    expect(added).toEqual(['FANSDB:scene-1', 'FANSDB:scene-4']);
+    expect(notifications.success).toHaveBeenCalledWith(
+      'Added 2 scenes to Wanted',
+      expect.any(String),
+    );
+    expect(root.querySelector('[data-testid="scenes-bulk-bar"]')).toBeNull();
+  });
 
   it('offers ThePornDB only the orders it has, and shows its default as newest first', async () => {
     TestBed.overrideProvider(CatalogBrowseService, {
@@ -230,6 +394,7 @@ describe('ScenesPageComponent', () => {
         hasChoice: signal(false),
         options: signal([]),
         selected: signal('THEPORNDB'),
+        providerForRequest: () => 'THEPORNDB',
       },
     });
     const { fixture } = await renderPage();
@@ -286,6 +451,7 @@ describe('ScenesPageComponent', () => {
         hasChoice: signal(false),
         options: signal([]),
         selected: signal('THEPORNDB'),
+        providerForRequest: () => 'THEPORNDB',
       },
     });
     try {

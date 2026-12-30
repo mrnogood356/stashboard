@@ -1,4 +1,17 @@
-import { Body, Controller, Get, Param, Post, Put, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Put,
+  Query,
+} from '@nestjs/common';
+import {
+  BulkSceneRequestDto,
+  type BulkSceneRequestResultDto,
+} from './dto/bulk-request.dto';
 import { GrabReleaseDto } from './dto/grab-release.dto';
 import { OwnedCopiesDto, OwnedCopiesQueryDto } from './dto/owned-copies.dto';
 import { RequestOptionsDto } from './dto/request-options.dto';
@@ -64,6 +77,15 @@ export class RequestsController {
       guid: body.guid,
       indexerId: body.indexerId,
     });
+  }
+
+  /** Browse → Select: requests every scene picked, with the request sheet's defaults. */
+  @Post('bulk')
+  @HttpCode(200)
+  submitBulkRequests(
+    @Body() payload: BulkSceneRequestDto,
+  ): Promise<BulkSceneRequestResultDto> {
+    return this.requestsService.submitBulkRequests(payload.stashIds);
   }
 
   @Post(':stashId')

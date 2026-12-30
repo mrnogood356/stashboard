@@ -622,6 +622,23 @@ describe('SmallerCopiesService', () => {
     await expect(service.grabListed('2')).rejects.toThrow();
   });
 
+  it('says on its page that its searches are paused while a Stash job is stuck', async () => {
+    stash.getJobQueue.mockResolvedValue([
+      { id: '1', status: 'RUNNING', stuck: true },
+    ]);
+    await expect(service.tick()).resolves.toContain('stuck at 100%');
+    expect(downloads.searchReleases).not.toHaveBeenCalled();
+    const status = await service.status();
+    expect(status.blocked).toBeNull();
+    expect(status.paused).toContain('Restart Stash');
+    // A tap still searches.
+    await expect(service.tick(true)).resolves.toBeNull();
+    expect(downloads.searchReleases).toHaveBeenCalledTimes(1);
+    // Once Stash is restarted, the page says so straight away.
+    stash.getJobQueue.mockResolvedValue([]);
+    expect((await service.status()).paused).toBeNull();
+  });
+
   it('Search now still searches while Stash is busy, and says why when it can’t', async () => {
     stash.getJobQueue.mockResolvedValue([{ id: '1', status: 'READY' }]);
     await expect(service.tick()).resolves.toBe(
@@ -1173,6 +1190,21 @@ describe('SmallerCopiesService', () => {
     await service.tick(true);
     expect(downloads.grabRelease).not.toHaveBeenCalled();
     await expect(service.recheck('nope')).rejects.toThrow('looked at');
+  });
+
+  it('on a failed replacement’s Try again, queues a search only for a scene the search would look at', async () => {
+    // A candidate never looked at yet.
+    expect(await service.retryReplacement('2')).toBe('unchecked');
+    await service.tick(true);
+    downloads.searchReleases.mockResolvedValue({ releases: [] });
+    now += 31 * 24 * 3600_000;
+    await service.tick(true);
+    await service.tick(true);
+    expect((await service.status()).due).toBe(0);
+    expect(await service.retryReplacement('2')).toBe('queued');
+    expect((await service.status()).due).toBe(1);
+    // The rules leave it alone (a release chosen by hand): no search promised.
+    expect(await service.retryReplacement('nope')).toBe('not-searched');
   });
 
   it('looks at every scene again when asked, leaving matches waiting for you alone', async () => {

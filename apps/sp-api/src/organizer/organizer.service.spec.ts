@@ -2174,6 +2174,165 @@ describe('OrganizerService', () => {
     });
   });
 
+  it('moves a file’s subtitles and funscripts with it, and back on undo', async () => {
+    const library = mkdtempSync(path.join(tmpdir(), 'stashboard-lib-'));
+    mkdirSync(path.join(library, 'inbox'));
+    mkdirSync(path.join(library, 'Unmatched'));
+    const from = path.join(library, 'inbox', 'junk one.mp4');
+    const to = path.join(library, 'Unmatched', 'junk one.mp4');
+    writeFileSync(from, 'x');
+    writeFileSync(path.join(library, 'inbox', 'junk one.en.srt'), 'x');
+    writeFileSync(path.join(library, 'inbox', 'junk one.funscript'), 'x');
+    stash.getLibraryRoots.mockResolvedValue([library]);
+    // Stash moves only the video, as it does.
+    stash.moveFile.mockImplementation(
+      (_config: unknown, _id: string, folder: string, basename: string) => {
+        const target = path.join(folder, basename);
+        renameSync(target === to ? from : to, target);
+        return Promise.resolve();
+      },
+    );
+    const file = (filePath: string) =>
+      localScene({
+        id: '1',
+        files: [{ ...localScene().files[0], id: 'f1', path: filePath }],
+      });
+    // Wherever the video is on disk now, as Stash would say.
+    stash.getOrganizerScene.mockImplementation(() =>
+      Promise.resolve(file(existsSync(to) ? to : from)),
+    );
+    stash.findOrganizerScenes.mockResolvedValue({
+      total: 1,
+      items: [file(from)],
+    });
+    service.startMoveUnmatched();
+    await waitUntilIdle(service);
+    expect(existsSync(path.join(library, 'Unmatched', 'junk one.en.srt'))).toBe(
+      true,
+    );
+    expect(
+      existsSync(path.join(library, 'Unmatched', 'junk one.funscript')),
+    ).toBe(true);
+    expect(existsSync(path.join(library, 'inbox', 'junk one.en.srt'))).toBe(
+      false,
+    );
+
+    prisma.organizerRename.findMany.mockResolvedValue([
+      {
+        id: 1,
+        batchId: 'b1',
+        sceneId: '1',
+        fileId: 'f1',
+        fromPath: from,
+        toPath: to,
+      },
+    ]);
+    await service.undoBatch('b1');
+    await waitUntilIdle(service);
+    expect(existsSync(path.join(library, 'inbox', 'junk one.en.srt'))).toBe(
+      true,
+    );
+    expect(existsSync(path.join(library, 'inbox', 'junk one.funscript'))).toBe(
+      true,
+    );
+  });
+
+  it('on undo takes the subtitles from where the video is now, after a later rename', async () => {
+    const library = mkdtempSync(path.join(tmpdir(), 'stashboard-lib-'));
+    for (const folder of ['A', 'B', 'C']) {
+      mkdirSync(path.join(library, folder));
+    }
+    const a = path.join(library, 'A', 'one.mp4');
+    const b = path.join(library, 'B', 'one.mp4');
+    const c = path.join(library, 'C', 'one.mp4');
+    // Batch 1 moved it A → B; a later batch moved it on to C.
+    writeFileSync(c, 'x');
+    writeFileSync(path.join(library, 'C', 'one.srt'), 'x');
+    // Something else reuses B's name: not this video's subtitle.
+    writeFileSync(b, 'other');
+    writeFileSync(path.join(library, 'B', 'one.srt'), 'other');
+    stash.getLibraryRoots.mockResolvedValue([library]);
+    let at = c;
+    stash.getOrganizerScene.mockImplementation(() =>
+      Promise.resolve(
+        localScene({
+          id: '1',
+          files: [{ ...localScene().files[0], id: 'f1', path: at }],
+        }),
+      ),
+    );
+    stash.moveFile.mockImplementation(
+      (_config: unknown, _id: string, folder: string, basename: string) => {
+        const target = path.join(folder, basename);
+        renameSync(at, target);
+        at = target;
+        return Promise.resolve();
+      },
+    );
+    prisma.organizerRename.findMany.mockResolvedValue([
+      {
+        id: 1,
+        batchId: 'b1',
+        sceneId: '1',
+        fileId: 'f1',
+        fromPath: a,
+        toPath: b,
+      },
+    ]);
+    await service.undoBatch('b1');
+    await waitUntilIdle(service);
+    expect(existsSync(path.join(library, 'A', 'one.srt'))).toBe(true);
+    expect(existsSync(path.join(library, 'C', 'one.srt'))).toBe(false);
+    // The other file's subtitle stays where it is.
+    expect(existsSync(path.join(library, 'B', 'one.srt'))).toBe(true);
+  });
+
+  it('on undo moves no subtitles when it can’t tell where the video is now', async () => {
+    const library = mkdtempSync(path.join(tmpdir(), 'stashboard-lib-'));
+    mkdirSync(path.join(library, 'A'));
+    mkdirSync(path.join(library, 'B'));
+    const a = path.join(library, 'A', 'one.mp4');
+    const b = path.join(library, 'B', 'one.mp4');
+    writeFileSync(b, 'x');
+    // Not known to be this video's: left alone.
+    writeFileSync(path.join(library, 'B', 'one.srt'), 'other');
+    stash.getLibraryRoots.mockResolvedValue([library]);
+    let at = b;
+    stash.getOrganizerScene
+      .mockRejectedValueOnce(new Error('Stash is busy'))
+      .mockImplementation(() =>
+        Promise.resolve(
+          localScene({
+            id: '1',
+            files: [{ ...localScene().files[0], id: 'f1', path: at }],
+          }),
+        ),
+      );
+    stash.moveFile.mockImplementation(
+      (_config: unknown, _id: string, folder: string, basename: string) => {
+        const target = path.join(folder, basename);
+        renameSync(at, target);
+        at = target;
+        return Promise.resolve();
+      },
+    );
+    prisma.organizerRename.findMany.mockResolvedValue([
+      {
+        id: 1,
+        batchId: 'b1',
+        sceneId: '1',
+        fileId: 'f1',
+        fromPath: a,
+        toPath: b,
+      },
+    ]);
+    await service.undoBatch('b1');
+    await waitUntilIdle(service);
+    expect(existsSync(a)).toBe(true);
+    expect(existsSync(path.join(library, 'B', 'one.srt'))).toBe(true);
+    expect(existsSync(path.join(library, 'A', 'one.srt'))).toBe(false);
+  });
+
   it('tidies leftovers after Match all when that is on', async () => {
     settings.moveUnmatched = true;
     stashdb.findScenesByFingerprints.mockResolvedValue([[]]);

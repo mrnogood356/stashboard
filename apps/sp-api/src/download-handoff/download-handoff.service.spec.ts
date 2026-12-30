@@ -12,6 +12,7 @@ import type {
 } from '../providers/sabnzbd/sabnzbd.adapter';
 import type { StashAdapter } from '../providers/stash/stash.adapter';
 import {
+  clientMayHaveIt,
   DownloadHandoffService,
   insideLibrary,
   releaseKeyOf,
@@ -463,6 +464,20 @@ describe('DownloadHandoffService', () => {
         rows.filter((row) => row.releaseTitle === 'Jane.Doe.Beach.Day'),
       ).toHaveLength(1);
       expect(rows.some((row) => row.nzoId.includes('~before-'))).toBe(false);
+    });
+
+    it('says the client may have it when it took the job but it couldn’t be written down', async () => {
+      prisma.downloadHandoff.create.mockRejectedValue(new Error('db down'));
+      const error: unknown = await service
+        .send({
+          nzb: { content: new Uint8Array([1]), fileName: null },
+          releaseTitle: 'Jane.Doe.Beach.Day',
+          scene: { id: 'fdb-scene-1', provider: 'FANSDB', title: null },
+        })
+        .catch((thrown: unknown) => thrown);
+      expect(error).toBeInstanceOf(Error);
+      expect(clientMayHaveIt(error)).toBe(true);
+      expect(clientMayHaveIt(new Error('db down'))).toBe(false);
     });
 
     it('keeps an upgrade target only with the scene it replaces', async () => {

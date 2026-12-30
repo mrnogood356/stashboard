@@ -1,4 +1,8 @@
 import {
+  BULK_REQUEST_LIMIT,
+  type BulkSceneRequestResultDto,
+} from './dto/bulk-request.dto';
+import {
   BadRequestException,
   ConflictException,
   Inject,
@@ -245,6 +249,64 @@ export class RequestsService {
       stashId: normalizedStashId,
       whisparrMovieId: createdMovie.movieId ?? null,
     };
+  }
+
+  /**
+   * Requests many scenes at once (Browse → Select), each the way the request
+   * sheet would with nothing changed: monitored and searched for, in the
+   * first root folder Whisparr can reach, with the default quality profile.
+   * One that fails doesn't stop the rest; each says why.
+   */
+  async submitBulkRequests(
+    stashIds: string[],
+  ): Promise<BulkSceneRequestResultDto> {
+    const ids = [
+      ...new Set(stashIds.map((id) => id.trim()).filter(Boolean)),
+    ].slice(0, BULK_REQUEST_LIMIT);
+    const whisparrConfig = await this.getWhisparrConfig();
+    const { defaults, rootFolders, qualityProfiles } =
+      await this.loadWhisparrChoices(whisparrConfig);
+    const rootFolderPath =
+      defaults.rootFolderPath ??
+      rootFolders.find((folder) => folder.accessible)?.path ??
+      null;
+    const qualityProfileId =
+      defaults.qualityProfileId ?? qualityProfiles[0]?.id ?? null;
+    if (!rootFolderPath || qualityProfileId === null) {
+      throw new ConflictException(
+        'Whisparr needs a root folder it can reach and a quality profile first.',
+      );
+    }
+    const result: BulkSceneRequestResultDto = {
+      requested: [],
+      alreadyHad: [],
+      failed: [],
+    };
+    // One at a time: each asks Whisparr and the catalog, and they're kinder
+    // to a few calls in a row than a burst.
+    for (const stashId of ids) {
+      try {
+        const answer = await this.submitSceneRequest(stashId, {
+          monitored: defaults.monitored,
+          searchForMovie: defaults.searchForMovie,
+          rootFolderPath,
+          qualityProfileId,
+          tags: [],
+        });
+        (answer.alreadyExists ? result.alreadyHad : result.requested).push(
+          stashId,
+        );
+      } catch (error) {
+        result.failed.push({
+          stashId,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    this.logger.log(
+      `Bulk request: ${result.requested.length} requested, ${result.alreadyHad.length} already in Whisparr, ${result.failed.length} failed.`,
+    );
+    return result;
   }
 
   /**
