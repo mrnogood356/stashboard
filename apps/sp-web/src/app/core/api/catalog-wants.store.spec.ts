@@ -52,6 +52,26 @@ describe('CatalogWantsStore', () => {
     expect(store.isWanted('THEPORNDB', '12345')).toBe(true);
   });
 
+  it('forgets every id a scene goes by when it’s taken off Wanted', () => {
+    const { store, changes } = setUp(() =>
+      of([{ provider: 'THEPORNDB', sceneId: 'uuid-1', otherIds: ['12345'] } as CatalogWant]),
+    );
+    void store.ensureLoaded(Date.now());
+    changes.next({ provider: 'THEPORNDB', sceneId: 'uuid-1', wanted: false });
+    expect(store.isWanted('THEPORNDB', 'uuid-1')).toBe(false);
+    expect(store.isWanted('THEPORNDB', '12345')).toBe(false);
+  });
+
+  it('forgets every id of one taken off while the list was on its way', () => {
+    const reply = new Subject<CatalogWant[]>();
+    const { store, changes } = setUp(() => reply);
+    void store.ensureLoaded();
+    changes.next({ provider: 'THEPORNDB', sceneId: '12345', wanted: false });
+    reply.next([{ provider: 'THEPORNDB', sceneId: 'uuid-1', otherIds: ['12345'] } as CatalogWant]);
+    expect(store.isWanted('THEPORNDB', 'uuid-1')).toBe(false);
+    expect(store.isWanted('THEPORNDB', '12345')).toBe(false);
+  });
+
   it('shows what another page added or took off Wanted', () => {
     const { store, changes } = setUp(() => of([wanted('FANSDB', 'a')]));
     void store.ensureLoaded();
