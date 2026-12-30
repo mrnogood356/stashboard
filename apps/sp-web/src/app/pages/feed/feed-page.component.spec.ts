@@ -622,13 +622,37 @@ describe('FeedPageComponent', () => {
     component.rate(component.items()[0], 2);
     first.error(new Error('down'));
     expect(component.stars()).toBe(2);
+    // One of the two failed: the rating is read again, and Stash has the 2 stars.
+    reads[1].next({ ...sceneDetails('1'), rating100: 40 });
+    expect(component.stars()).toBe(2);
 
     // Away and back: two reads for scene 1; the older one answers last.
     component.activate(1);
     component.activate(0);
-    reads[2].next({ ...sceneDetails('1'), rating100: 40 });
+    reads[3].next({ ...sceneDetails('1'), rating100: 40 });
     reads[0].next({ ...sceneDetails('1'), rating100: 0 });
+    reads[1].next({ ...sceneDetails('1'), rating100: 0 });
     expect(component.stars()).toBe(2);
+  });
+
+  it('reads the rating again when quick ratings fail, so the stars match Stash', async () => {
+    const first = new Subject<object>();
+    const second = new Subject<object>();
+    const updateScene = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second);
+    const { component, playback } = await renderFeed([], signal(false), { updateScene });
+    component.activate(0);
+    expect(component.stars()).toBe(0);
+    component.rate(component.items()[0], 4);
+    component.rate(component.items()[0], 2);
+    second.error(new Error('down'));
+    // Rolled back to 4 stars, which hasn't saved either.
+    expect(component.stars()).toBe(4);
+    playback.getSceneDetails.mockClear();
+    first.error(new Error('down'));
+
+    // Neither saved: Stash still has none, and the stars say so.
+    expect(playback.getSceneDetails).toHaveBeenCalledWith('1');
+    expect(component.stars()).toBe(0);
   });
 
   it('waits for the scene’s details before it can be rated', async () => {

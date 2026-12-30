@@ -75,6 +75,14 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
   private loadToken = 0;
   /** Bumped only when the feed starts over (a new filter), unlike loadToken. */
   private feedSession = 0;
+  /**
+   * Ratings of one scene still saving, how many were sent while any were, and
+   * whether one failed: then the rating shown can't be trusted, and is read again.
+   */
+  private readonly ratingSaves = new Map<
+    string,
+    { pending: number; sent: number; failed: boolean }
+  >();
   /** Scenes seen lately, held back until the rest have been shown. */
   private deferred: LocalSceneCard[] = [];
   private readonly memory = new FeedMemory();
@@ -311,20 +319,46 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
     // The pages read so far, as they stood when it was rated.
     const pagesRead = this.page;
     const session = this.feedSession;
+    const saves = this.ratingSaves.get(item.id) ?? { pending: 0, sent: 0, failed: false };
+    saves.pending += 1;
+    saves.sent += 1;
+    this.ratingSaves.set(item.id, saves);
     this.library.updateScene(item.id, { rating100: next }).subscribe({
       next: () => {
+        this.ratingSaved(item.id, false);
         // Still the same feed (an earlier rating's reread doesn't count).
         if (leaves && session === this.feedSession) {
           this.rereadAfterLeaving(pagesRead);
         }
       },
       error: () => {
+        this.ratingSaved(item.id, true);
         // Not saved, and nothing newer since: back to what it was.
         if (token === this.detailsToken && this.details()?.id === item.id) {
           this.details.set(details);
         }
       },
     });
+  }
+
+  /**
+   * One rating's save is done. When the last of several quick ones is, and any
+   * of them failed, which one Stash kept isn't known here: read it again.
+   */
+  private ratingSaved(id: string, failed: boolean): void {
+    const saves = this.ratingSaves.get(id);
+    if (!saves) {
+      return;
+    }
+    saves.pending -= 1;
+    saves.failed ||= failed;
+    if (saves.pending > 0) {
+      return;
+    }
+    this.ratingSaves.delete(id);
+    if (saves.failed && saves.sent > 1 && this.details()?.id === id) {
+      this.readDetails(id);
+    }
   }
 
   /**
@@ -783,6 +817,10 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
       return;
     }
     this.details.set(null);
+    this.readDetails(id);
+  }
+
+  private readDetails(id: string): void {
     const token = ++this.detailsToken;
     this.playback.getSceneDetails(id).subscribe({
       next: (details) => {
