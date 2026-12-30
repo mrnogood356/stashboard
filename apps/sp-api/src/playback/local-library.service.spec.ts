@@ -1217,4 +1217,28 @@ describe('LocalLibraryService', () => {
       sceneFilter: {},
     });
   });
+
+  it('narrows the feed to unwatched, rated, or one performer, studio or tag', async () => {
+    stash.findLocalScenes.mockResolvedValue({ total: 0, items: [] });
+    await service.feed(1, 5, {
+      unwatched: true,
+      minStars: 4,
+      performerId: '7',
+      studioId: '3',
+      tagId: '9',
+    });
+    expect(stash.findLocalScenes).toHaveBeenCalledWith(
+      config,
+      expect.objectContaining({
+        sort: 'random_5',
+        sceneFilter: {
+          play_count: { value: 0, modifier: 'EQUALS' },
+          rating100: { value: 79, modifier: 'GREATER_THAN' },
+          performers: { value: ['7'], modifier: 'INCLUDES' },
+          studios: { value: ['3'], modifier: 'INCLUDES', depth: -1 },
+          tags: { value: ['9'], modifier: 'INCLUDES', depth: 0 },
+        },
+      }),
+    );
+  });
 });

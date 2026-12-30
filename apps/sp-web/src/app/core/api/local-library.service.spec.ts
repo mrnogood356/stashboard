@@ -66,4 +66,24 @@ describe('LocalLibraryService', () => {
     http.expectOne({ method: 'DELETE', url: '/api/local/jobs/7' });
     http.verify();
   });
+
+  it('asks the feed for only what it is narrowed to', () => {
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    });
+    const service = TestBed.inject(LocalLibraryService);
+    const http = TestBed.inject(HttpTestingController);
+
+    service.feed(2, 7).subscribe();
+    service.feed(1, 7, { unwatched: true, minStars: 4, performerId: '5', tagId: '9' }).subscribe();
+
+    const [plain, narrowed] = http.match((request) => request.url === '/api/local/feed');
+    expect(plain.request.params.keys().sort()).toEqual(['page', 'seed']);
+    expect(narrowed.request.params.get('unwatched')).toBe('true');
+    expect(narrowed.request.params.get('minStars')).toBe('4');
+    expect(narrowed.request.params.get('performerId')).toBe('5');
+    expect(narrowed.request.params.get('tagId')).toBe('9');
+    expect(narrowed.request.params.has('studioId')).toBe(false);
+    http.verify();
+  });
 });

@@ -535,8 +535,12 @@ export class LocalLibraryService {
 
   // ---------- swipe feed ----------
 
-  feed(page = 1, seed = 1): Promise<LocalScenePageDto> {
-    return this.scenePage({}, page, 'RANDOM', seed || 1);
+  feed(
+    page = 1,
+    seed = 1,
+    filter: FeedFilter = {},
+  ): Promise<LocalScenePageDto> {
+    return this.scenePage(feedSceneFilter(filter), page, 'RANDOM', seed || 1);
   }
 
   // ---------- fix my library ----------
@@ -1681,4 +1685,51 @@ function toCatalogLinkDto(link: StashCatalogLink): CatalogLinkDto {
     source: labelFor(link.endpoint) || 'another catalog',
     provider: resolveCatalogProviderKey(link.endpoint),
   };
+}
+
+/** What the swipe feed can be narrowed to. */
+export interface FeedFilter {
+  unwatched?: boolean;
+  /** Only scenes rated at least this many stars (1–5). */
+  minStars?: number;
+  performerId?: string;
+  studioId?: string;
+  tagId?: string;
+}
+
+/** The feed's narrowing as Stash's scene filter. */
+export function feedSceneFilter(filter: FeedFilter): Record<string, unknown> {
+  const sceneFilter: Record<string, unknown> = {};
+  if (filter.unwatched) {
+    sceneFilter.play_count = { value: 0, modifier: 'EQUALS' };
+  }
+  if (filter.minStars) {
+    // Stash rates out of 100: 4 stars is 80 and up.
+    sceneFilter.rating100 = {
+      value: filter.minStars * 20 - 1,
+      modifier: 'GREATER_THAN',
+    };
+  }
+  if (filter.performerId) {
+    sceneFilter.performers = {
+      value: [filter.performerId],
+      modifier: 'INCLUDES',
+    };
+  }
+  if (filter.studioId) {
+    // Its sub-studios too.
+    sceneFilter.studios = {
+      value: [filter.studioId],
+      modifier: 'INCLUDES',
+      depth: -1,
+    };
+  }
+  if (filter.tagId) {
+    sceneFilter.tags = {
+      value: [filter.tagId],
+      modifier: 'INCLUDES',
+      depth: 0,
+    };
+  }
+  return sceneFilter;
 }

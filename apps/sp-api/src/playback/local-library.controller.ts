@@ -39,7 +39,7 @@ import {
   LIBRARY_TASKS,
   FavoriteDto,
   LocalCollectionScenesQueryDto,
-  LocalScenesQueryDto,
+  FeedQueryDto,
   SceneWatchedDto,
   TagSearchQueryDto,
   UpdateLocalSceneDto,
@@ -141,8 +141,14 @@ export class LocalLibraryController {
 
   @RequiresPlayback('feed')
   @Get('feed')
-  feed(@Query() query: LocalScenesQueryDto): Promise<LocalScenePageDto> {
-    return this.library.feed(query.page, query.seed);
+  feed(@Query() query: FeedQueryDto): Promise<LocalScenePageDto> {
+    return this.library.feed(query.page, query.seed, {
+      unwatched: query.unwatched,
+      minStars: query.minStars,
+      performerId: query.performerId,
+      studioId: query.studioId,
+      tagId: query.tagId,
+    });
   }
 
   @Get('fix/counts')

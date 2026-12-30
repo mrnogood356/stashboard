@@ -6,8 +6,45 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LocalLibraryService } from '../../core/api/local-library.service';
 import { AppLockService } from '../../core/app-lock/app-lock.service';
 import { PlaybackService } from '../../core/api/playback.service';
+import { WatchLaterService } from '../../core/api/watch-later.service';
 import { sceneTimeForClip, startWithoutClip } from './feed-full-video';
 import { FeedPageComponent } from './feed-page.component';
+
+/** Details, ratings and Watch later, stubbed for the feed. */
+function sideServices(details: (id: string) => object = sceneDetails) {
+  const saved = new Set<string>();
+  const watchLater = {
+    ensureLoaded: vi.fn(),
+    has: (id: string) => saved.has(id),
+    toggle: vi.fn((id: string) => {
+      if (saved.has(id)) {
+        saved.delete(id);
+      } else {
+        saved.add(id);
+      }
+      return of([...saved]);
+    }),
+  };
+  return {
+    watchLater,
+    getSceneDetails: vi.fn((id: string) => of(details(id)) as any),
+    providers: [{ provide: WatchLaterService, useValue: watchLater }],
+  };
+}
+
+function sceneDetails(id: string) {
+  return {
+    id,
+    rating100: null,
+    performers: [{ id: `p${id}`, name: `Performer ${id}` }],
+    tags: [
+      { id: `t${id}`, name: `Tag ${id}` },
+      { id: 'x1', name: 'Extra 1' },
+      { id: 'x2', name: 'Extra 2' },
+      { id: 'x3', name: 'Extra 3' },
+    ],
+  };
+}
 
 describe('FeedPageComponent', () => {
   beforeEach(() => {
@@ -21,6 +58,8 @@ describe('FeedPageComponent', () => {
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
     vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
     localStorage.removeItem('stashboard.feedSound');
+    localStorage.removeItem('stashboard.feedSeen');
+    localStorage.removeItem('stashboard.feedHidden');
   });
 
   afterEach(() => {
@@ -50,7 +89,11 @@ describe('FeedPageComponent', () => {
     };
     await TestBed.configureTestingModule({
       imports: [FeedPageComponent],
-      providers: [provideRouter([]), { provide: LocalLibraryService, useValue: library }],
+      providers: [
+        provideRouter([]),
+        { provide: LocalLibraryService, useValue: library },
+        ...sideServices().providers,
+      ],
     }).compileComponents();
     const fixture = TestBed.createComponent(FeedPageComponent);
     fixture.detectChanges();
@@ -58,7 +101,7 @@ describe('FeedPageComponent', () => {
     fixture.detectChanges();
     const root = fixture.nativeElement as HTMLElement;
 
-    expect(library.feed).toHaveBeenCalledWith(1, expect.any(Number));
+    expect(library.feed).toHaveBeenCalledWith(1, expect.any(Number), {});
     expect(root.querySelectorAll('.slide').length).toBe(3);
     // Only the first two (on screen and next) get a video; the rest stay pictures.
     expect(root.querySelectorAll('video').length).toBe(2);
@@ -101,6 +144,7 @@ describe('FeedPageComponent', () => {
           },
         },
         { provide: AppLockService, useValue: appLock },
+        ...sideServices().providers,
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(FeedPageComponent);
@@ -151,29 +195,43 @@ describe('FeedPageComponent', () => {
     };
   }
 
-  async function renderFeed(markers: Array<{ seconds: number }> = [], locked = signal(false)) {
-    const playback = { getInfo: vi.fn((id: string) => of(info(id, markers)) as any) };
+  async function renderFeed(
+    markers: Array<{ seconds: number }> = [],
+    locked = signal(false),
+    options: {
+      feed?: ReturnType<typeof vi.fn>;
+      details?: (id: string) => object;
+      updateScene?: ReturnType<typeof vi.fn>;
+    } = {},
+  ) {
+    const side = sideServices(options.details);
+    const playback = {
+      getInfo: vi.fn((id: string) => of(info(id, markers)) as any),
+      getSceneDetails: side.getSceneDetails,
+    };
+    const library = {
+      feed:
+        options.feed ??
+        vi
+          .fn()
+          .mockReturnValue(
+            of({ total: 3, page: 1, hasMore: false, items: ['1', '2', '3'].map(card) }),
+          ),
+      updateScene: options.updateScene ?? vi.fn(() => of({})),
+    };
     vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('probably');
     vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => undefined);
     await TestBed.configureTestingModule({
       imports: [FeedPageComponent],
       providers: [
         provideRouter([]),
-        {
-          provide: LocalLibraryService,
-          useValue: {
-            feed: vi
-              .fn()
-              .mockReturnValue(
-                of({ total: 3, page: 1, hasMore: false, items: ['1', '2', '3'].map(card) }),
-              ),
-          },
-        },
+        { provide: LocalLibraryService, useValue: library },
         { provide: PlaybackService, useValue: playback },
         {
           provide: AppLockService,
           useValue: { locked, refresh: vi.fn().mockResolvedValue(null) },
         },
+        ...side.providers,
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(FeedPageComponent);
@@ -188,6 +246,8 @@ describe('FeedPageComponent', () => {
     return {
       fixture,
       playback,
+      library,
+      watchLater: side.watchLater,
       settle,
       root: fixture.nativeElement as HTMLElement,
       component: fixture.componentInstance as any,
@@ -397,5 +457,122 @@ describe('FeedPageComponent', () => {
     component.fullVideo.locked = original;
     expect(component.full()).toBeNull();
     expect(root.querySelector('[data-testid="feed-full-video"]')).toBeNull();
+  });
+  it('narrows the feed from the title menu, and starts it over', async () => {
+    const { root, library, component, settle } = await renderFeed();
+    component.activate(2);
+    (root.querySelector('[data-testid="feed-filter"]') as HTMLButtonElement).click();
+    await settle();
+    (root.querySelector('[data-testid="feed-filter-unwatched"]') as HTMLButtonElement).click();
+    await settle();
+
+    expect(library.feed).toHaveBeenLastCalledWith(1, expect.any(Number), { unwatched: true });
+    expect(component.active()).toBe(0);
+    expect(root.querySelector('[data-testid="feed-filter"]')?.textContent).toContain('Unwatched');
+    expect(root.querySelector('[data-testid="feed-menu"]')).toBeNull();
+
+    (root.querySelector('[data-testid="feed-filter"]') as HTMLButtonElement).click();
+    await settle();
+    (root.querySelector('[data-testid="feed-filter-rated"]') as HTMLButtonElement).click();
+    await settle();
+    expect(library.feed).toHaveBeenLastCalledWith(1, expect.any(Number), { minStars: 4 });
+    expect(root.querySelector('[data-testid="feed-filter"]')?.textContent).toContain('4★ and up');
+  });
+
+  it('shows who is in the scene on screen, and narrows to them when tapped', async () => {
+    const { root, library, component, settle } = await renderFeed();
+    component.activate(0);
+    await settle();
+
+    const performer = root.querySelector('[data-testid="feed-performer-p1"]') as HTMLButtonElement;
+    expect(performer.textContent).toContain('Performer 1');
+    // Up to three tags.
+    expect(root.querySelector('[data-testid="feed-tag-t1"]')).not.toBeNull();
+    expect(root.querySelector('[data-testid="feed-tag-x3"]')).toBeNull();
+    performer.click();
+    await settle();
+
+    expect(library.feed).toHaveBeenLastCalledWith(1, expect.any(Number), { performerId: 'p1' });
+    expect(root.querySelector('[data-testid="feed-filter"]')?.textContent).toContain('Performer 1');
+  });
+
+  it('rates the scene on screen, and puts it back if Stash says no', async () => {
+    const updateScene = vi
+      .fn()
+      .mockReturnValueOnce(of({}))
+      .mockReturnValueOnce(throwError(() => new Error('down')));
+    const { root, library, component, settle } = await renderFeed([], signal(false), {
+      updateScene,
+    });
+    component.activate(0);
+    await settle();
+    (root.querySelector('[data-testid="feed-rate-1"]') as HTMLButtonElement).click();
+    await settle();
+    (root.querySelector('[data-testid="feed-star-4"]') as HTMLButtonElement).click();
+    await settle();
+
+    expect(library.updateScene).toHaveBeenCalledWith('1', { rating100: 80 });
+    expect(component.stars()).toBe(4);
+
+    (root.querySelector('[data-testid="feed-rate-1"]') as HTMLButtonElement).click();
+    await settle();
+    (root.querySelector('[data-testid="feed-star-2"]') as HTMLButtonElement).click();
+    await settle();
+    expect(library.updateScene).toHaveBeenLastCalledWith('1', { rating100: 40 });
+    expect(component.stars()).toBe(4);
+  });
+
+  it('clears a rating when its star count is tapped again', async () => {
+    const { library, component, settle } = await renderFeed([], signal(false), {
+      details: (id) => ({ ...sceneDetails(id), rating100: 60 }),
+    });
+    component.activate(0);
+    await settle();
+    component.rate(component.items()[0], 3);
+    expect(library.updateScene).toHaveBeenCalledWith('1', { rating100: null });
+    expect(component.stars()).toBe(0);
+  });
+
+  it('saves a scene for later from the feed', async () => {
+    const { root, watchLater, settle } = await renderFeed();
+    const button = root.querySelector('[data-testid="feed-watch-later-1"]') as HTMLButtonElement;
+    button.click();
+    await settle();
+
+    expect(watchLater.toggle).toHaveBeenCalledWith('1');
+    expect(button.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('leaves out a scene when not interested, with Undo, and on the next load', async () => {
+    const { root, component, settle } = await renderFeed();
+    vi.spyOn(component, 'step').mockImplementation(() => undefined);
+    (root.querySelector('[data-testid="feed-hide-1"]') as HTMLButtonElement).click();
+    await settle();
+
+    expect(component.step).toHaveBeenCalledWith(1);
+    expect(JSON.parse(localStorage.getItem('stashboard.feedHidden')!)).toEqual(['1']);
+    (root.querySelector('[data-testid="feed-undo-hide"]') as HTMLButtonElement).click();
+    await settle();
+    expect(JSON.parse(localStorage.getItem('stashboard.feedHidden')!)).toEqual([]);
+    expect(root.querySelector('[data-testid="feed-undo-hide"]')).toBeNull();
+
+    component.notInterested(component.items()[1]);
+    component.applyFilter({});
+    await settle();
+    expect(component.items().map((item: { id: string }) => item.id)).toEqual(['1', '3']);
+  });
+
+  it('shows scenes swiped past lately after the rest', async () => {
+    localStorage.setItem('stashboard.feedSeen', JSON.stringify([['1', Date.now()]]));
+    const feed = vi
+      .fn()
+      .mockReturnValueOnce(of({ total: 4, page: 1, hasMore: true, items: [card('1'), card('2')] }))
+      .mockReturnValueOnce(
+        of({ total: 4, page: 2, hasMore: false, items: [card('3'), card('4')] }),
+      );
+    const { component } = await renderFeed([], signal(false), { feed });
+
+    expect(feed).toHaveBeenCalledTimes(2);
+    expect(component.items().map((item: { id: string }) => item.id)).toEqual(['2', '3', '4', '1']);
   });
 });

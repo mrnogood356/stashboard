@@ -13,12 +13,22 @@ import {
   signal,
 } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { LocalLibraryService, LocalSceneCard } from '../../core/api/local-library.service';
-import { PlaybackService, type PlaybackInfo } from '../../core/api/playback.service';
+import {
+  type FeedFilter,
+  LocalLibraryService,
+  LocalSceneCard,
+} from '../../core/api/local-library.service';
+import { WatchLaterService } from '../../core/api/watch-later.service';
+import {
+  type LocalSceneDetails,
+  PlaybackService,
+  type PlaybackInfo,
+} from '../../core/api/playback.service';
 import { AppLockService } from '../../core/app-lock/app-lock.service';
 import { releaseVideo } from '../../core/playback/release-video.util';
 import { formatTime } from '../watch/player.utils';
 import { FeedFullVideo, sceneTimeForClip, startWithoutClip } from './feed-full-video';
+import { FeedMemory } from './feed-memory';
 
 /** How long a press on a clip lasts before it keeps watching the scene. */
 const HOLD_MS = 450;
@@ -58,8 +68,14 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
   private holdTimer: ReturnType<typeof setTimeout> | null = null;
   private holdStart: { x: number; y: number } | null = null;
   private observer: IntersectionObserver | null = null;
-  private readonly seed = Math.floor(Math.random() * 2_000_000_000) + 1;
+  private seed = newSeed();
   private page = 0;
+  /** Bumped when the feed starts over (a new filter): older pages are dropped. */
+  private loadToken = 0;
+  /** Scenes seen lately, held back until the rest have been shown. */
+  private deferred: LocalSceneCard[] = [];
+  private readonly memory = new FeedMemory();
+  protected readonly watchLater = inject(WatchLaterService);
   private hasMore = true;
 
   @ViewChild('track') private trackRef?: ElementRef<HTMLElement>;
@@ -83,6 +99,17 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
   protected readonly fullDuration = signal(0);
   /** Scenes whose video couldn't be played here either: their picture stays. */
   protected readonly unplayable = signal<ReadonlySet<string>>(new Set());
+  /** What the feed is narrowed to, and the names to show for it. */
+  protected readonly filter = signal<FeedFilter>({});
+  protected readonly filterName = signal<string | null>(null);
+  protected readonly menuOpen = signal(false);
+  protected readonly hiddenCount = signal(0);
+  /** The scene on screen's performers, tags and rating, read as it comes up. */
+  protected readonly details = signal<LocalSceneDetails | null>(null);
+  protected readonly starsOpen = signal(false);
+  /** A scene just marked Not interested, for Undo. */
+  protected readonly justHidden = signal<LocalSceneCard | null>(null);
+  private justHiddenTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     // The feed is outside the app shell: stop every clip when App Lock comes up.
@@ -99,6 +126,7 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
     // Opened directly (not through the shell), App Lock still needs its status
     // to lock after the timeout.
     void this.appLock.refresh();
+    this.watchLater.ensureLoaded();
     this.observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
@@ -119,6 +147,9 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
   ngOnDestroy(): void {
     this.observer?.disconnect();
     this.cancelHold();
+    if (this.justHiddenTimer) {
+      clearTimeout(this.justHiddenTimer);
+    }
     this.openToken += 1;
     this.fullVideo.stop();
     // Leaving the feed stops every clip in it, sound and all.
@@ -126,23 +157,157 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
   }
 
   protected loadMore(): void {
-    if (this.loading() || !this.hasMore) {
+    if (this.loading()) {
       return;
     }
+    if (!this.hasMore) {
+      // Everything else shown: now the ones seen lately.
+      if (this.deferred.length > 0) {
+        const later = this.deferred;
+        this.deferred = [];
+        this.items.update((items) => [...items, ...later]);
+      }
+      return;
+    }
+    const token = this.loadToken;
     this.loading.set(true);
     this.error.set(null);
-    this.library.feed(this.page + 1, this.seed).subscribe({
+    this.library.feed(this.page + 1, this.seed, this.filter()).subscribe({
       next: (result) => {
+        if (token !== this.loadToken) {
+          return;
+        }
         this.page = result.page;
         this.hasMore = result.hasMore;
-        this.items.update((items) => [...items, ...result.items]);
+        const fresh: LocalSceneCard[] = [];
+        for (const item of result.items) {
+          if (this.memory.isHidden(item.id)) {
+            continue;
+          }
+          (this.memory.isSeen(item.id) ? this.deferred : fresh).push(item);
+        }
+        this.items.update((items) => [...items, ...fresh]);
         this.loading.set(false);
+        // A page of only seen or hidden scenes: on to the next (or the held-back ones).
+        if (this.items().length < this.active() + 4) {
+          this.loadMore();
+        }
       },
       error: () => {
+        if (token !== this.loadToken) {
+          return;
+        }
         this.loading.set(false);
         this.error.set("Couldn't load your library. Check that Stash is running.");
       },
     });
+  }
+
+  /** Starts the feed over, narrowed to this (or everything). */
+  protected applyFilter(filter: FeedFilter, name: string | null = null): void {
+    this.menuOpen.set(false);
+    this.starsOpen.set(false);
+    this.closeFull();
+    this.filter.set(filter);
+    this.filterName.set(name);
+    this.loadToken += 1;
+    this.seed = newSeed();
+    this.page = 0;
+    this.hasMore = true;
+    this.deferred = [];
+    this.loading.set(false);
+    this.items.set([]);
+    this.active.set(0);
+    this.details.set(null);
+    if (this.trackRef) {
+      this.trackRef.nativeElement.scrollTop = 0;
+    }
+    this.loadMore();
+  }
+
+  /** The title's words for what the feed shows. */
+  protected filterLabel(): string {
+    const filter = this.filter();
+    if (this.filterName()) {
+      return this.filterName()!;
+    }
+    if (filter.unwatched) {
+      return 'Unwatched';
+    }
+    if (filter.minStars) {
+      return `${filter.minStars}★ and up`;
+    }
+    return 'For you';
+  }
+
+  protected isPlainFilter(kind: 'all' | 'unwatched' | 'rated'): boolean {
+    const filter = this.filter();
+    const narrowed = !!(filter.performerId || filter.studioId || filter.tagId);
+    if (kind === 'all') {
+      return !narrowed && !filter.unwatched && !filter.minStars;
+    }
+    return kind === 'unwatched' ? !!filter.unwatched : !!filter.minStars;
+  }
+
+  protected toggleMenu(): void {
+    this.hiddenCount.set(this.memory.hiddenCount);
+    this.menuOpen.update((open) => !open);
+  }
+
+  /** More like this: the feed, narrowed to one performer, studio or tag. */
+  protected moreLike(kind: 'performerId' | 'studioId' | 'tagId', id: string, name: string): void {
+    this.applyFilter({ [kind]: id }, name);
+  }
+
+  protected toggleWatchLater(item: LocalSceneCard): void {
+    this.watchLater.toggle(item.id).subscribe({ error: () => undefined });
+  }
+
+  protected stars(): number {
+    const rating = this.details()?.rating100;
+    return typeof rating === 'number' && rating > 0 ? Math.round(rating / 20) : 0;
+  }
+
+  /** Rates the scene on screen; its current star count again clears it. */
+  protected rate(item: LocalSceneCard, stars: number): void {
+    const details = this.details();
+    const next = this.stars() === stars ? null : stars * 20;
+    this.starsOpen.set(false);
+    if (details?.id === item.id) {
+      this.details.set({ ...details, rating100: next });
+    }
+    this.library.updateScene(item.id, { rating100: next }).subscribe({
+      error: () => {
+        // Not saved: back to what Stash has.
+        if (details && this.details()?.id === item.id) {
+          this.details.set(details);
+        }
+      },
+    });
+  }
+
+  /** Not interested: left out of the feed on this device, and on to the next. */
+  protected notInterested(item: LocalSceneCard): void {
+    this.memory.hide(item.id);
+    this.justHidden.set(item);
+    if (this.justHiddenTimer) {
+      clearTimeout(this.justHiddenTimer);
+    }
+    this.justHiddenTimer = setTimeout(() => this.justHidden.set(null), 5000);
+    this.step(1);
+  }
+
+  protected undoHide(): void {
+    const item = this.justHidden();
+    if (item) {
+      this.memory.unhide(item.id);
+    }
+    this.justHidden.set(null);
+  }
+
+  protected showHiddenAgain(): void {
+    this.memory.unhideAll();
+    this.hiddenCount.set(0);
   }
 
   /** Clips near the one on screen get a video element; the rest stay pictures. */
@@ -468,6 +633,11 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
       event.preventDefault();
       this.toggleFullPause();
     } else if (event.key === 'Escape') {
+      if (this.menuOpen() || this.starsOpen()) {
+        this.menuOpen.set(false);
+        this.starsOpen.set(false);
+        return;
+      }
       this.close();
     }
   }
@@ -478,7 +648,12 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
     }
     this.active.set(index);
     this.cancelHold();
+    this.starsOpen.set(false);
     const item = this.items()[index];
+    if (item) {
+      this.memory.markSeen(item.id);
+      this.loadDetails(item.id);
+    }
     // Swiped on: the scene playing itself goes back to being a clip.
     if (this.full() && this.full()?.id !== item?.id) {
       this.closeFull();
@@ -508,6 +683,22 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
     }
   }
 
+  /** Its performers, tags and rating, for the slide on screen only. */
+  private loadDetails(id: string): void {
+    if (this.details()?.id === id) {
+      return;
+    }
+    this.details.set(null);
+    this.playback.getSceneDetails(id).subscribe({
+      next: (details) => {
+        if (this.items()[this.active()]?.id === id) {
+          this.details.set(details);
+        }
+      },
+      error: () => undefined,
+    });
+  }
+
   private observeSlides(): void {
     if (!this.observer) {
       return;
@@ -519,6 +710,10 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
   private videoAt(index: number): HTMLVideoElement | null {
     return this.slides?.get(index)?.nativeElement.querySelector('video') ?? null;
   }
+}
+
+function newSeed(): number {
+  return Math.floor(Math.random() * 2_000_000_000) + 1;
 }
 
 function readSound(): boolean {
