@@ -447,6 +447,26 @@ describe('DownloadsService', () => {
       expect(fetchNzb).not.toHaveBeenCalled();
     });
 
+    it('refuses a grab of an unknown kind too, but still grabs a torrent, while the client fails its test', async () => {
+      handoff.isActive.mockResolvedValue(false);
+      handoff.failingClient.mockResolvedValue('SABnzbd');
+      search.mockResolvedValue([
+        { ...usenet, guid: 'x', protocol: null },
+        { ...usenet, guid: 't', protocol: 'torrent' },
+      ]);
+      await service.searchReleases('scene-1', 'FANSDB');
+
+      await expect(
+        service.grabRelease('scene-1', { guid: 'x', indexerId: 7 }),
+      ).rejects.toThrow('SABnzbd’s last test');
+      expect(grab).not.toHaveBeenCalled();
+      await service.grabRelease('scene-1', { guid: 't', indexerId: 7 });
+      expect(grab).toHaveBeenCalledWith(expect.anything(), {
+        guid: 't',
+        indexerId: 7,
+      });
+    });
+
     it('refuses a usenet grab, not Prowlarr, while the client turned on fails its test', async () => {
       handoff.isActive.mockResolvedValue(false);
       handoff.failingClient.mockResolvedValue('SABnzbd');

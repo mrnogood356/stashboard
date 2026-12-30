@@ -256,12 +256,12 @@ export class DownloadsService {
     // the answer changed between two asks.
     const handoffActive = !!this.handoff && (await this.handoff.isActive());
     if (this.handoff && !handoffActive) {
-      // Finished downloads is on, but its client failed its test: a usenet
-      // release is refused with the reason, rather than handed to Prowlarr's
-      // own client (torrents still go there, as always).
+      // Finished downloads is on, but its client failed its test: anything
+      // but a known torrent (usenet, or a kind Prowlarr didn't say) is
+      // refused with the reason, rather than handed to Prowlarr's own client.
       const failing = await this.handoff.failingClient();
       const known = this.recall(release.indexerId, release.guid);
-      if (failing && (!known || known.protocol === 'usenet')) {
+      if (failing && known?.protocol !== 'torrent') {
         throw new ConflictException(failedTestMessage(failing));
       }
     }
