@@ -43,6 +43,15 @@ describe('CatalogWantsStore', () => {
     expect(list).toHaveBeenCalledTimes(2);
   });
 
+  it('knows a wanted ThePornDB scene by its number too', () => {
+    const { store } = setUp(() =>
+      of([{ provider: 'THEPORNDB', sceneId: 'uuid-1', otherIds: ['12345'] } as CatalogWant]),
+    );
+    void store.ensureLoaded(Date.now());
+    expect(store.isWanted('THEPORNDB', 'uuid-1')).toBe(true);
+    expect(store.isWanted('THEPORNDB', '12345')).toBe(true);
+  });
+
   it('shows what another page added or took off Wanted', () => {
     const { store, changes } = setUp(() => of([wanted('FANSDB', 'a')]));
     void store.ensureLoaded();

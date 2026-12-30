@@ -43,7 +43,12 @@ export class CatalogWantsStore {
     const loading = new Promise<void>((resolve) => {
       this.api.list().subscribe({
         next: (wants) => {
-          const next = new Set(wants.map((want) => key(want.provider, want.sceneId)));
+          // A card may know a scene by another of its ids (ThePornDB's number).
+          const next = new Set(
+            wants.flatMap((want) =>
+              [want.sceneId, ...(want.otherIds ?? [])].map((id) => key(want.provider, id)),
+            ),
+          );
           for (const [id, wanted] of this.changedWhileLoading) {
             if (wanted) {
               next.add(id);
