@@ -513,6 +513,14 @@ export class SmallerCopiesPageComponent implements OnInit, OnDestroy {
     this.findMissing.queueCutoff().subscribe({
       next: (check) => {
         this.queueingCutoff.set(false);
+        if (!check.available) {
+          // Whisparr was turned off since the page opened: nothing went on.
+          this.notifications.error(
+            'Nothing queued',
+            'Whisparr isn’t set up now, so the profiles can’t be read.',
+          );
+          return;
+        }
         this.cutoff.set(check);
         const added = check.added ?? 0;
         this.notifications.success(

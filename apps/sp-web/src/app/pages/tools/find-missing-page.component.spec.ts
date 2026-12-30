@@ -775,6 +775,7 @@ describe('FindMissingPageComponent', () => {
   it('warns, on the upgrade choice only, when a profile’s cutoff leaves nothing to upgrade to', async () => {
     const { root, open, fixture } = await render(status(), [
       { id: 11, name: 'Odd', reason: 'none', scenes: 0, isDefault: true },
+      { id: 9, name: 'SD', reason: 'lowest', scenes: 0, wanted: 2, isDefault: false },
     ]);
     open('settings');
     await fixture.whenStable();
@@ -788,6 +789,9 @@ describe('FindMissingPageComponent', () => {
     expect(
       root.querySelector('[data-testid="find-missing-cutoff-problem-11"]')?.textContent,
     ).toContain('“Odd” (your default profile) has no cutoff');
+    expect(
+      root.querySelector('[data-testid="find-missing-cutoff-problem-9"]')?.textContent,
+    ).toContain('“SD” (followed by 2 wanted) has its cutoff at 480p');
   });
 
   it('turns it on and off', async () => {

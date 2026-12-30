@@ -158,7 +158,11 @@
 
         @if (cutoff(); as check) {
           @if (
-            check.available && (check.below > 0 || check.queued > 0 || check.problems.length > 0)
+            check.available &&
+            (check.below > 0 ||
+              check.queued > 0 ||
+              (check.unresolved ?? 0) > 0 ||
+              check.problems.length > 0)
           ) {
             <section class="panel cutoff-panel" data-testid="cutoff-panel">
               <strong>Below your Whisparr cutoff</strong>
@@ -191,6 +195,13 @@
               @if (check.queued > 0) {
                 <p class="muted small" data-testid="cutoff-queued">
                   {{ check.queued }} on the upgrade list.
+                </p>
+              }
+              @if ((check.unresolved ?? 0) > 0) {
+                <p class="muted small" data-testid="cutoff-unresolved">
+                  {{ check.unresolved }} scene{{ check.unresolved === 1 ? '' : 's' }} left out:
+                  {{ check.unresolved === 1 ? 'its' : 'their' }}
+                  Whisparr quality profile couldn’t be read.
                 </p>
               }
               @for (problem of check.problems; track problem.id) {

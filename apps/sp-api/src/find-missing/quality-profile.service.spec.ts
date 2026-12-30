@@ -1,4 +1,5 @@
 import { QualityProfileService } from './quality-profile.service';
+import { fileResolution, RANK } from '../smaller-copies/smaller-copies.util';
 
 describe('QualityProfileService', () => {
   const hd = {
@@ -131,12 +132,18 @@ describe('QualityProfileService.cutoffCheck', () => {
     profiles: Array<typeof hd | typeof odd>;
     movies?: Array<{ stashId: string; qualityProfileId?: number }>;
     library: Array<{ linkedStashId: string; width: number; height: number }>;
+    wanted?: string[];
+    /** Profiles read again after the first read. */
+    reread?: Array<typeof hd | typeof odd>;
     upgrades?: Array<{ sceneId: string; target: string }>;
     defaultProfile?: number | null;
     configured?: boolean;
   }) {
     const whisparr = {
-      getQualityProfileRules: jest.fn().mockResolvedValue(options.profiles),
+      getQualityProfileRules: jest
+        .fn()
+        .mockResolvedValueOnce(options.profiles)
+        .mockResolvedValue(options.reread ?? options.profiles),
       getMovieSnapshot: jest.fn().mockResolvedValue(
         (options.movies ?? []).map((movie, index) => ({
           movieId: index + 1,
@@ -163,8 +170,12 @@ describe('QualityProfileService.cutoffCheck', () => {
           defaultQualityProfileId: options.defaultProfile ?? null,
         }),
       },
-      librarySceneIndex: {
-        findMany: jest.fn().mockResolvedValue(options.library),
+      sceneIndex: {
+        findMany: jest
+          .fn()
+          .mockResolvedValue(
+            (options.wanted ?? []).map((stashId) => ({ stashId })),
+          ),
       },
       qualityUpgrade: {
         findMany: jest.fn().mockResolvedValue(options.upgrades ?? []),
@@ -177,11 +188,22 @@ describe('QualityProfileService.cutoffCheck', () => {
       prisma as never,
       whisparr as never,
     );
-    return { service, prisma, whisparr };
+    // Each catalog scene's best copy, as Better copies reads it from all files.
+    const best = new Map<string, number>();
+    for (const row of options.library) {
+      const resolution = fileResolution(row.width, row.height);
+      if (resolution) {
+        best.set(
+          row.linkedStashId,
+          Math.max(best.get(row.linkedStashId) ?? 0, RANK[resolution]),
+        );
+      }
+    }
+    return { service, prisma, whisparr, best };
   }
 
   it('lists scenes whose best copy is below their own profile’s cutoff, else the default’s', async () => {
-    const { service } = setup({
+    const { service, best } = setup({
       profiles: [hd, uhd],
       defaultProfile: 4,
       movies: [
@@ -198,7 +220,7 @@ describe('QualityProfileService.cutoffCheck', () => {
         { linkedStashId: 'c', width: 1280, height: 720 },
       ],
     });
-    const check = await service.cutoffCheck();
+    const check = await service.cutoffCheck(best);
     expect(check?.below).toEqual([
       { sceneId: 'a', target: '2160p' },
       { sceneId: 'c', target: '1080p' },
@@ -207,7 +229,7 @@ describe('QualityProfileService.cutoffCheck', () => {
   });
 
   it('leaves out scenes already on the upgrade list for that target, and counts them', async () => {
-    const { service } = setup({
+    const { service, best } = setup({
       profiles: [hd],
       library: [
         { linkedStashId: 'a', width: 1280, height: 720 },
@@ -221,13 +243,13 @@ describe('QualityProfileService.cutoffCheck', () => {
         { sceneId: 'z', target: '1080p' },
       ],
     });
-    const check = await service.cutoffCheck();
+    const check = await service.cutoffCheck(best);
     expect(check?.below).toEqual([{ sceneId: 'b', target: '1080p' }]);
     expect(check?.queued).toBe(2);
   });
 
   it('names profiles in use whose cutoff leaves nothing to upgrade to', async () => {
-    const { service } = setup({
+    const { service, best } = setup({
       profiles: [hd, sd, odd],
       defaultProfile: 11,
       movies: [{ stashId: 'a', qualityProfileId: 9 }],
@@ -236,48 +258,103 @@ describe('QualityProfileService.cutoffCheck', () => {
         { linkedStashId: 'b', width: 640, height: 480 },
       ],
     });
-    const check = await service.cutoffCheck();
+    const check = await service.cutoffCheck(best);
     expect(check?.below).toEqual([]);
     expect(check?.problems).toEqual([
-      { id: 9, name: 'SD', reason: 'lowest', scenes: 1, isDefault: false },
-      { id: 11, name: 'Odd', reason: 'none', scenes: 1, isDefault: true },
+      {
+        id: 9,
+        name: 'SD',
+        reason: 'lowest',
+        scenes: 1,
+        wanted: 0,
+        isDefault: false,
+      },
+      {
+        id: 11,
+        name: 'Odd',
+        reason: 'none',
+        scenes: 1,
+        wanted: 0,
+        isDefault: true,
+      },
     ]);
   });
 
   it('reads all of Whisparr’s scenes once for a few minutes, not on every check', async () => {
-    const { service, whisparr } = setup({
+    const { service, whisparr, best } = setup({
       profiles: [hd],
       library: [{ linkedStashId: 'a', width: 1280, height: 720 }],
     });
     let now = 1_000_000;
     service.now = () => now;
-    await service.cutoffCheck();
-    await service.queueBelowCutoff();
+    await service.cutoffCheck(best);
+    await service.queueBelowCutoff(best);
     expect(whisparr.getMovieSnapshot).toHaveBeenCalledTimes(1);
     now += 6 * 60_000;
-    await service.cutoffCheck();
+    await service.cutoffCheck(best);
     expect(whisparr.getMovieSnapshot).toHaveBeenCalledTimes(2);
   });
 
+  it('warns about a profile only wanted scenes follow', async () => {
+    const { service, best } = setup({
+      profiles: [hd, sd],
+      defaultProfile: 4,
+      movies: [{ stashId: 'w1', qualityProfileId: 9 }],
+      library: [{ linkedStashId: 'a', width: 1920, height: 1080 }],
+      wanted: ['w1'],
+    });
+    const check = await service.cutoffCheck(best);
+    expect(check?.problems).toEqual([
+      {
+        id: 9,
+        name: 'SD',
+        reason: 'lowest',
+        scenes: 0,
+        wanted: 1,
+        isDefault: false,
+      },
+    ]);
+  });
+
+  it('reads the profiles again for one it doesn’t know, and says what it still can’t read', async () => {
+    const uhdNew = { ...uhd, id: 21, name: 'New UHD' };
+    const { service, best, whisparr } = setup({
+      profiles: [hd],
+      reread: [hd, uhdNew],
+      movies: [
+        { stashId: 'a', qualityProfileId: 21 },
+        { stashId: 'b', qualityProfileId: 99 },
+      ],
+      library: [
+        { linkedStashId: 'a', width: 1920, height: 1080 },
+        { linkedStashId: 'b', width: 1280, height: 720 },
+      ],
+    });
+    const check = await service.cutoffCheck(best);
+    expect(whisparr.getQualityProfileRules).toHaveBeenCalledTimes(2);
+    expect(check?.below).toEqual([{ sceneId: 'a', target: '2160p' }]);
+    expect(check?.unresolved).toBe(1);
+  });
+
   it('reads nothing without Whisparr', async () => {
-    const { service } = setup({
+    const { service, best } = setup({
       profiles: [hd],
       library: [],
       configured: false,
     });
-    await expect(service.cutoffCheck()).resolves.toBeNull();
-    await expect(service.queueBelowCutoff()).resolves.toBeNull();
+    await expect(service.cutoffCheck(best)).resolves.toBeNull();
+    await expect(service.queueBelowCutoff(best)).resolves.toBeNull();
   });
 
   it('queues every scene below its cutoff, replacing one queued for another target', async () => {
-    const { service, prisma } = setup({
+    const { service, prisma, best } = setup({
       profiles: [hd],
       library: [
         { linkedStashId: 'a', width: 1280, height: 720 },
         { linkedStashId: 'b', width: 1920, height: 1080 },
       ],
     });
-    await expect(service.queueBelowCutoff()).resolves.toBe(1);
+    await expect(service.queueBelowCutoff(best)).resolves.toBe(1);
     expect(prisma.qualityUpgrade.deleteMany).toHaveBeenCalledWith({
       where: { sceneId: { in: ['a'] } },
     });

@@ -141,6 +141,8 @@ export interface CutoffProblem {
   reason: 'none' | 'lowest';
   /** Library scenes that follow it. */
   scenes: number;
+  /** Wanted scenes that follow it; older servers leave it out. */
+  wanted?: number;
   /** The default profile, which scenes from other catalogs follow. */
   isDefault: boolean;
 }
@@ -154,6 +156,8 @@ export interface CutoffCheck {
   byTarget: Partial<Record<'2160p' | '1080p' | '720p', number>>;
   /** Library scenes already on the upgrade list. */
   queued: number;
+  /** Library scenes left out: their profile couldn't be read from Whisparr. */
+  unresolved?: number;
   problems: CutoffProblem[];
   /** After queueing: how many went on the list. */
   added?: number;
@@ -161,14 +165,21 @@ export interface CutoffCheck {
 
 /** A profile cutoff problem, said plainly. */
 export function cutoffProblemText(problem: CutoffProblem): string {
-  const who = problem.isDefault
-    ? problem.scenes > 0
-      ? `your default profile, followed by ${problem.scenes} scene${problem.scenes === 1 ? '' : 's'}`
-      : 'your default profile'
-    : `followed by ${problem.scenes} scene${problem.scenes === 1 ? '' : 's'}`;
+  const plural = (count: number) => (count === 1 ? '' : 's');
+  const followed = [
+    problem.scenes > 0 ? `${problem.scenes} scene${plural(problem.scenes)} in your library` : '',
+    (problem.wanted ?? 0) > 0 ? `${problem.wanted} wanted` : '',
+  ].filter(Boolean);
+  const who = [
+    problem.isDefault ? 'your default profile' : '',
+    followed.length > 0 ? `followed by ${followed.join(' and ')}` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+  const name = who ? `“${problem.name}” (${who})` : `“${problem.name}”`;
   return problem.reason === 'none'
-    ? `“${problem.name}” (${who}) has no cutoff Stashboard can read, so its scenes aren’t upgraded. Set its “Upgrade until” quality in Whisparr → Settings → Profiles.`
-    : `“${problem.name}” (${who}) has its cutoff at 480p, so there’s nothing to upgrade its scenes to. Raise its “Upgrade until” quality in Whisparr → Settings → Profiles.`;
+    ? `${name} has no cutoff Stashboard can read, so its scenes aren’t upgraded. Set its “Upgrade until” quality in Whisparr → Settings → Profiles.`
+    : `${name} has its cutoff at 480p, so there’s nothing to upgrade its scenes to. Raise its “Upgrade until” quality in Whisparr → Settings → Profiles.`;
 }
 
 /** Find missing: searches Prowlarr for wanted scenes, a few an hour. */

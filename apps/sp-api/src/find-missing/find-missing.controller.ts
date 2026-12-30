@@ -1,3 +1,4 @@
+import { SmallerCopiesService } from '../smaller-copies/smaller-copies.service';
 import {
   QualityProfileService,
   type CutoffCheck,
@@ -119,6 +120,8 @@ export interface CutoffCheckDto {
   byTarget: Partial<Record<Target, number>>;
   /** Library scenes already on the upgrade list. */
   queued: number;
+  /** Library scenes left out: their profile couldn't be read from Whisparr. */
+  unresolved: number;
   problems: CutoffProblem[];
   /** After Queue: how many went on the list. */
   added?: number;
@@ -131,6 +134,7 @@ function cutoffDtoOf(check: CutoffCheck | null): CutoffCheckDto {
       below: 0,
       byTarget: {},
       queued: 0,
+      unresolved: 0,
       problems: [],
     };
   }
@@ -143,6 +147,7 @@ function cutoffDtoOf(check: CutoffCheck | null): CutoffCheckDto {
     below: check.below.length,
     byTarget,
     queued: check.queued,
+    unresolved: check.unresolved,
     problems: check.problems,
   };
 }
@@ -153,21 +158,27 @@ export class FindMissingController {
   constructor(
     private readonly findMissing: FindMissingService,
     private readonly profiles: QualityProfileService,
+    private readonly smaller: SmallerCopiesService,
   ) {}
 
   /** Library scenes below their Whisparr profile's cutoff, and profiles with nothing to upgrade to. */
   @Get('cutoff')
   async cutoff(): Promise<CutoffCheckDto> {
-    return cutoffDtoOf(await this.profiles.cutoffCheck());
+    return cutoffDtoOf(
+      await this.profiles.cutoffCheck(
+        await this.smaller.bestRanksByCatalogScene(),
+      ),
+    );
   }
 
   /** Puts every library scene below its profile's cutoff on Better copies' upgrade list. */
   @Post('cutoff/queue')
   @HttpCode(200)
   async queueCutoff(): Promise<CutoffCheckDto> {
-    const added = await this.profiles.queueBelowCutoff();
+    const best = await this.smaller.bestRanksByCatalogScene();
+    const added = await this.profiles.queueBelowCutoff(best);
     return {
-      ...cutoffDtoOf(await this.profiles.cutoffCheck()),
+      ...cutoffDtoOf(await this.profiles.cutoffCheck(best)),
       added: added ?? 0,
     };
   }

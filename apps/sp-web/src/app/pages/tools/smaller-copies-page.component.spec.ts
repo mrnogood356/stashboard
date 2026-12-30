@@ -167,6 +167,44 @@ describe('SmallerCopiesPageComponent', () => {
     expect(root.querySelector('[data-testid="cutoff-queued"]')?.textContent).toContain('15 on');
   });
 
+  it('says nothing was queued when Whisparr is off by the time Upgrade all is tapped', async () => {
+    const before: CutoffCheck = {
+      available: true,
+      below: 2,
+      byTarget: { '1080p': 2 },
+      queued: 0,
+      problems: [],
+    };
+    const off: CutoffCheck = {
+      available: false,
+      below: 0,
+      byTarget: {},
+      queued: 0,
+      problems: [],
+      added: 0,
+    };
+    const { root, fixture, notifications } = await render(DATA, DATA, false, before, off);
+    (root.querySelector('[data-testid="cutoff-queue"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(notifications.success).not.toHaveBeenCalled();
+    expect(notifications.error).toHaveBeenCalledWith('Nothing queued', expect.any(String));
+    expect(root.querySelector('[data-testid="cutoff-queue"]')).not.toBeNull();
+  });
+
+  it('says how many scenes were left out because their profile couldn’t be read', async () => {
+    const { root } = await render(DATA, DATA, false, {
+      available: true,
+      below: 0,
+      byTarget: {},
+      queued: 0,
+      unresolved: 3,
+      problems: [],
+    });
+    expect(root.querySelector('[data-testid="cutoff-unresolved"]')?.textContent).toContain(
+      '3 scenes left out',
+    );
+  });
+
   it('shows nothing about the cutoff without Whisparr, or with nothing to say', async () => {
     const { root } = await render(DATA, DATA, false, {
       available: true,

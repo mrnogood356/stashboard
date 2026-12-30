@@ -4,12 +4,18 @@ import {
   WhisparrAdapter,
   type WhisparrQualityProfileRules,
 } from '../providers/whisparr/whisparr.adapter';
+import { SceneLifecycle } from '@prisma/client';
 import {
-  fileResolution,
   RANK,
   TARGETS,
   type Target,
 } from '../smaller-copies/smaller-copies.util';
+
+/** Scenes Find missing searches for, whose profile a warning counts. */
+const WANTED: SceneLifecycle[] = [
+  SceneLifecycle.REQUESTED,
+  SceneLifecycle.FAILED,
+];
 import {
   resolutionOfHeight,
   type QualityMode,
@@ -29,6 +35,8 @@ export interface CutoffProblem {
   reason: 'none' | 'lowest';
   /** Library scenes that follow it. */
   scenes: number;
+  /** Wanted scenes that follow it. */
+  wanted: number;
   /** Your default profile, which scenes from other catalogs follow. */
   isDefault: boolean;
 }
@@ -39,6 +47,8 @@ export interface CutoffCheck {
   below: Array<{ sceneId: string; target: Target }>;
   /** Scenes already on the upgrade list. */
   queued: number;
+  /** Library scenes left out: their profile couldn't be read from Whisparr. */
+  unresolved: number;
   problems: CutoffProblem[];
 }
 
@@ -125,59 +135,81 @@ export class QualityProfileService {
   /**
    * Library scenes below their quality profile's cutoff: each scene's own
    * profile in Whisparr, else the default one, else Whisparr's first (as
-   * Find missing picks). A scene counts by its best copy, and only with a
-   * catalog link, which Better copies upgrades by. Null when Whisparr isn't
-   * set up; throws when it can't be read.
+   * Find missing picks). `best` is each catalog scene's best copy in the
+   * library, by rank, across all its files (Better copies reads them).
+   * Null when Whisparr isn't set up; throws when it can't be read.
    */
-  async cutoffCheck(): Promise<CutoffCheck | null> {
+  async cutoffCheck(best: Map<string, number>): Promise<CutoffCheck | null> {
     const config = await this.whisparrConfig();
     if (!config) {
       return null;
     }
-    const [profiles, movies, settings, library, upgrades] = await Promise.all([
-      this.profilesOf(config),
-      this.movieProfilesOf(config),
-      this.prisma.requestSettings.findUnique({ where: { key: 'GLOBAL' } }),
-      this.prisma.librarySceneIndex.findMany({
-        where: { linkedStashId: { not: null } },
-        select: { linkedStashId: true, width: true, height: true },
-      }),
-      this.prisma.qualityUpgrade.findMany({
-        select: { sceneId: true, target: true },
-      }),
-    ]);
-    const fallbackId =
-      settings?.defaultQualityProfileId ?? profiles[0]?.id ?? null;
-    const byId = new Map(profiles.map((profile) => [profile.id, profile]));
-    const profileOf = movies;
-    const best = new Map<string, number>();
-    for (const row of library) {
-      const resolution = fileResolution(row.width, row.height);
-      if (!row.linkedStashId || !resolution) {
-        continue;
-      }
-      const rank = RANK[resolution];
-      if (rank > (best.get(row.linkedStashId) ?? 0)) {
-        best.set(row.linkedStashId, rank);
+    const [initialProfiles, movies, settings, wanted, upgrades] =
+      await Promise.all([
+        this.profilesOf(config),
+        this.movieProfilesOf(config),
+        this.prisma.requestSettings.findUnique({ where: { key: 'GLOBAL' } }),
+        this.prisma.sceneIndex.findMany({
+          where: { computedLifecycle: { in: WANTED } },
+          select: { stashId: true },
+        }),
+        this.prisma.qualityUpgrade.findMany({
+          select: { sceneId: true, target: true },
+        }),
+      ]);
+    let profiles = initialProfiles;
+    const defaultId = settings?.defaultQualityProfileId ?? null;
+    const profileIdOf = (sceneId: string): number | null =>
+      movies.get(sceneId) ?? defaultId ?? profiles[0]?.id ?? null;
+    // A profile named that isn't among those read: read them again once, in
+    // case it's new, as a search does.
+    const named = new Set<number>(defaultId === null ? [] : [defaultId]);
+    for (const sceneId of [
+      ...best.keys(),
+      ...wanted.map((row) => row.stashId),
+    ]) {
+      const id = profileIdOf(sceneId);
+      if (id !== null) {
+        named.add(id);
       }
     }
+    if ([...named].some((id) => !profiles.some((entry) => entry.id === id))) {
+      profiles = await this.profilesOf(config, true);
+    }
+    const byId = new Map(profiles.map((profile) => [profile.id, profile]));
+    const fallbackId = defaultId ?? profiles[0]?.id ?? null;
     const queuedAt = new Map(upgrades.map((row) => [row.sceneId, row.target]));
-    const used = new Map<number, number>();
+    const inLibrary = new Map<number, number>();
+    const inWanted = new Map<number, number>();
     const below: CutoffCheck['below'] = [];
+    let unresolved = 0;
     for (const [sceneId, rank] of best) {
-      const profile = byId.get(profileOf.get(sceneId) ?? fallbackId ?? -1);
+      const profile = byId.get(profileIdOf(sceneId) ?? -1);
       if (!profile) {
+        // Its profile couldn't be read: said, rather than taken as checked.
+        unresolved += 1;
         continue;
       }
-      used.set(profile.id, (used.get(profile.id) ?? 0) + 1);
+      inLibrary.set(profile.id, (inLibrary.get(profile.id) ?? 0) + 1);
       const target = cutoffTarget(profile);
       if (target && rank < RANK[target] && queuedAt.get(sceneId) !== target) {
         below.push({ sceneId, target });
       }
     }
+    for (const { stashId } of wanted) {
+      const id = profileIdOf(stashId);
+      if (id !== null && byId.has(id)) {
+        inWanted.set(id, (inWanted.get(id) ?? 0) + 1);
+      }
+    }
     const problems = profiles.flatMap((profile): CutoffProblem[] => {
       const isDefault = profile.id === fallbackId;
-      if (cutoffTarget(profile) || (!used.has(profile.id) && !isDefault)) {
+      const scenes = inLibrary.get(profile.id) ?? 0;
+      const wantedScenes = inWanted.get(profile.id) ?? 0;
+      if (
+        cutoffTarget(profile) ||
+        (scenes === 0 && wantedScenes === 0 && !isDefault)
+      ) {
         return [];
       }
       return [
@@ -185,7 +217,8 @@ export class QualityProfileService {
           id: profile.id,
           name: profile.name,
           reason: profile.cutoffHeight === null ? 'none' : 'lowest',
-          scenes: used.get(profile.id) ?? 0,
+          scenes,
+          wanted: wantedScenes,
           isDefault,
         },
       ];
@@ -193,6 +226,7 @@ export class QualityProfileService {
     return {
       below,
       queued: [...queuedAt.keys()].filter((id) => best.has(id)).length,
+      unresolved,
       problems,
     };
   }
@@ -202,8 +236,8 @@ export class QualityProfileService {
    * upgrade list, as Find missing's upgrade mode does for what it grabs.
    * Returns how many went on; null when Whisparr isn't set up.
    */
-  async queueBelowCutoff(): Promise<number | null> {
-    const check = await this.cutoffCheck();
+  async queueBelowCutoff(best: Map<string, number>): Promise<number | null> {
+    const check = await this.cutoffCheck(best);
     if (!check) {
       return null;
     }
