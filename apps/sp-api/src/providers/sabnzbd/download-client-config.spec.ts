@@ -42,6 +42,17 @@ describe('readDownloadClientConfig', () => {
     });
   });
 
+  it('never moves sends to NZBGet when SABnzbd is on but its test failed', async () => {
+    const prisma = source({
+      SABNZBD: row({ status: IntegrationStatus.ERROR }),
+      NZBGET: row(),
+    });
+    await expect(readDownloadClientConfig(prisma as never)).resolves.toBeNull();
+    await expect(
+      readDownloadClientConfig(prisma as never, { tested: false }),
+    ).resolves.toMatchObject({ client: 'SABNZBD' });
+  });
+
   it('counts one whose last test failed only when asked to', async () => {
     const prisma = source({ NZBGET: row({ status: IntegrationStatus.ERROR }) });
     await expect(readDownloadClientConfig(prisma as never)).resolves.toBeNull();

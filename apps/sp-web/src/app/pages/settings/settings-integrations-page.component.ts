@@ -305,19 +305,23 @@ export class SettingsIntegrationsPageComponent implements OnInit {
 
   /**
    * The download client Finished downloads uses, and shows its settings
-   * under: SABnzbd when it's ready (it wins when both are), else NZBGet
-   * when that is; with neither ready, the one that's saved (SABnzbd when
+   * under: the first one turned on, SABnzbd before NZBGet, whether or not
+   * its last test passed (a failed one isn't swapped for the other; it's
+   * the one to fix). With neither on, the one that's saved (SABnzbd when
    * both are, or neither).
    */
   protected readonly activeDownloadClient = computed<DownloadClientType>(() => {
-    const sabnzbd = this.readinessState('SABNZBD');
-    const nzbget = this.readinessState('NZBGET');
-    if (sabnzbd === 'READY') {
+    const integrations = this.integrations();
+    const on = (type: DownloadClientType) =>
+      !!integrations[type]?.enabled && this.readinessState(type) !== 'NOT_SAVED';
+    if (on('SABNZBD')) {
       return 'SABNZBD';
     }
-    if (nzbget === 'READY') {
+    if (on('NZBGET')) {
       return 'NZBGET';
     }
+    const sabnzbd = this.readinessState('SABNZBD');
+    const nzbget = this.readinessState('NZBGET');
     return sabnzbd === 'NOT_SAVED' && nzbget !== 'NOT_SAVED' ? 'NZBGET' : 'SABNZBD';
   });
 
@@ -345,7 +349,7 @@ export class SettingsIntegrationsPageComponent implements OnInit {
 
   private catalogProviderHelpText(type: IntegrationType): string | null {
     if (type === 'NZBGET') {
-      return 'Optional, instead of SABnzbd. With NZBGet and Finished downloads turned on below, Find downloads sends usenet releases to NZBGet in a category of their own, and Stashboard moves each finished video into your library and links it to its scene. First add a “stashboard” category in NZBGet (Settings → Categories), with a folder of its own. Use the address you open NZBGet at (like http://192.168.1.10:6789) and the username and password from its Settings → Security (ControlUsername and ControlPassword). With both set up, SABnzbd is used.';
+      return 'Optional, instead of SABnzbd. With NZBGet and Finished downloads turned on below, Find downloads sends usenet releases to NZBGet in a category of their own, and Stashboard moves each finished video into your library and links it to its scene. First add a “stashboard” category in NZBGet (Settings → Categories), with a folder of its own. Use the address you open NZBGet at (like http://192.168.1.10:6789) and the username and password from its Settings → Security (ControlUsername and ControlPassword). With both turned on, SABnzbd is used, even while its test fails: turn it off to use NZBGet.';
     }
 
     if (type === 'SABNZBD') {

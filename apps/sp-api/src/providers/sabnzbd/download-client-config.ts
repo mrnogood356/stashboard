@@ -21,7 +21,8 @@ interface DownloadClientSource {
 
 /**
  * The download client Stashboard sends downloads to: SABnzbd or NZBGet,
- * whichever is turned on and passed its test (SABnzbd when both are).
+ * whichever is turned on (SABnzbd when both are), once it passed its test.
+ * A failed test leaves none, rather than the other one.
  * With `tested: false`, one that's saved counts even if its last test
  * failed (for the setup check, which says what's wrong). Null when there's
  * none, or when a read fails (never the next client instead).
@@ -42,9 +43,15 @@ export async function readDownloadClientConfig(
     } catch {
       return null;
     }
-    const config = downloadClientConfigOf(client, row, options);
+    // The first one turned on is the one used. If its last test failed,
+    // there's none until it's fixed or turned off: sends never move to the
+    // other client on their own.
+    const config = downloadClientConfigOf(client, row, { tested: false });
     if (config) {
-      return config;
+      return options.tested === false ||
+        row?.status === IntegrationStatus.CONFIGURED
+        ? config
+        : null;
     }
   }
   return null;

@@ -586,7 +586,7 @@ describe('SetupCheckService', () => {
       );
     });
 
-    it('checks NZBGet, the client in use, over a saved SABnzbd that failed its test', async () => {
+    it('checks SABnzbd, turned on but failing its test, not NZBGet beside it', async () => {
       prisma.integrationConfig.findUnique.mockImplementation(
         (args: { where: { type: string } }) =>
           Promise.resolve(
@@ -606,9 +606,11 @@ describe('SetupCheckService', () => {
 
       const check = byId((await service.run()).checks, 'sabnzbd');
 
-      expect(check.title).toBe('NZBGet');
+      // Sends don't move to NZBGet on their own, so SABnzbd is what to fix.
+      expect(check.title).toBe('SABnzbd');
+      expect(check.status).toBe('fail');
       expect(sabnzbd.getVersion).toHaveBeenCalledWith(
-        expect.objectContaining({ client: 'NZBGET' }),
+        expect.objectContaining({ client: 'SABNZBD' }),
       );
     });
 
