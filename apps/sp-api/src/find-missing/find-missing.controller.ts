@@ -1,4 +1,10 @@
 import {
+  QualityProfileService,
+  type CutoffCheck,
+  type CutoffProblem,
+} from './quality-profile.service';
+import type { Target } from '../smaller-copies/smaller-copies.util';
+import {
   Body,
   Controller,
   Get,
@@ -103,10 +109,68 @@ export class FindMissingGrabsQueryDto {
   after?: string;
 }
 
+/** How the library stands against each scene's quality profile cutoff. */
+export interface CutoffCheckDto {
+  /** False when Whisparr isn't set up. */
+  available: boolean;
+  /** Scenes below their cutoff, not on the upgrade list yet. */
+  below: number;
+  /** The same, by the resolution they'd be upgraded to. */
+  byTarget: Partial<Record<Target, number>>;
+  /** Library scenes already on the upgrade list. */
+  queued: number;
+  problems: CutoffProblem[];
+  /** After Queue: how many went on the list. */
+  added?: number;
+}
+
+function cutoffDtoOf(check: CutoffCheck | null): CutoffCheckDto {
+  if (!check) {
+    return {
+      available: false,
+      below: 0,
+      byTarget: {},
+      queued: 0,
+      problems: [],
+    };
+  }
+  const byTarget: Partial<Record<Target, number>> = {};
+  for (const { target } of check.below) {
+    byTarget[target] = (byTarget[target] ?? 0) + 1;
+  }
+  return {
+    available: true,
+    below: check.below.length,
+    byTarget,
+    queued: check.queued,
+    problems: check.problems,
+  };
+}
+
 /** Wanted → Find missing. */
 @Controller('api/find-missing')
 export class FindMissingController {
-  constructor(private readonly findMissing: FindMissingService) {}
+  constructor(
+    private readonly findMissing: FindMissingService,
+    private readonly profiles: QualityProfileService,
+  ) {}
+
+  /** Library scenes below their Whisparr profile's cutoff, and profiles with nothing to upgrade to. */
+  @Get('cutoff')
+  async cutoff(): Promise<CutoffCheckDto> {
+    return cutoffDtoOf(await this.profiles.cutoffCheck());
+  }
+
+  /** Puts every library scene below its profile's cutoff on Better copies' upgrade list. */
+  @Post('cutoff/queue')
+  @HttpCode(200)
+  async queueCutoff(): Promise<CutoffCheckDto> {
+    const added = await this.profiles.queueBelowCutoff();
+    return {
+      ...cutoffDtoOf(await this.profiles.cutoffCheck()),
+      added: added ?? 0,
+    };
+  }
 
   @Get()
   status(): Promise<FindMissingDto> {

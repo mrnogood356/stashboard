@@ -3,6 +3,7 @@ import { provideRouter } from '@angular/router';
 import { Subject, of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import { SmallerCopies, SmallerCopiesApiService } from '../../core/api/smaller-copies.service';
+import { CutoffCheck, FindMissingApiService } from '../../core/api/find-missing.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import { ReleaseSearchService } from '../../core/releases/release-search.service';
 import { SmallerCopiesPageComponent } from './smaller-copies-page.component';
@@ -89,7 +90,13 @@ async function render(
   data: SmallerCopies = DATA,
   searched: SmallerCopies = data,
   failFirst = false,
+  cutoff: CutoffCheck = { available: false, below: 0, byTarget: {}, queued: 0, problems: [] },
+  queued: CutoffCheck = cutoff,
 ) {
+  const findMissing = {
+    cutoff: vi.fn(() => of(cutoff)),
+    queueCutoff: vi.fn(() => of(queued)),
+  };
   const api = {
     status: vi.fn(() => of(data)),
     save: vi.fn(() => of(data)),
@@ -106,6 +113,7 @@ async function render(
     providers: [
       provideRouter([]),
       { provide: SmallerCopiesApiService, useValue: api },
+      { provide: FindMissingApiService, useValue: findMissing },
       { provide: AppNotificationsService, useValue: notifications },
     ],
   }).compileComponents();
@@ -122,10 +130,54 @@ async function render(
     fixture.detectChanges();
   };
   const component = (f: typeof fixture) => f.componentInstance;
-  return { fixture, root, api, notifications, openTab, component };
+  return { fixture, root, api, notifications, openTab, component, findMissing };
 }
 
 describe('SmallerCopiesPageComponent', () => {
+  it('counts library scenes below their Whisparr cutoff and upgrades them all', async () => {
+    const before: CutoffCheck = {
+      available: true,
+      below: 15,
+      byTarget: { '1080p': 12, '2160p': 3 },
+      queued: 0,
+      problems: [{ id: 9, name: 'SD', reason: 'lowest', scenes: 4, isDefault: false }],
+    };
+    const after: CutoffCheck = { ...before, below: 0, byTarget: {}, queued: 15, added: 15 };
+    const { root, fixture, findMissing, notifications } = await render(
+      DATA,
+      DATA,
+      false,
+      before,
+      after,
+    );
+    expect(root.querySelector('[data-testid="cutoff-below"]')?.textContent).toContain(
+      '15 scenes are in your library',
+    );
+    expect(root.querySelector('[data-testid="cutoff-below"]')?.textContent).toContain(
+      '3 to 2160p, 12 to 1080p',
+    );
+    expect(root.querySelector('[data-testid="cutoff-problem-9"]')?.textContent).toContain(
+      'cutoff at 480p',
+    );
+    (root.querySelector('[data-testid="cutoff-queue"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(findMissing.queueCutoff).toHaveBeenCalledTimes(1);
+    expect(notifications.success).toHaveBeenCalledWith('15 scenes to upgrade', expect.any(String));
+    expect(root.querySelector('[data-testid="cutoff-queue"]')).toBeNull();
+    expect(root.querySelector('[data-testid="cutoff-queued"]')?.textContent).toContain('15 on');
+  });
+
+  it('shows nothing about the cutoff without Whisparr, or with nothing to say', async () => {
+    const { root } = await render(DATA, DATA, false, {
+      available: true,
+      below: 0,
+      byTarget: {},
+      queued: 0,
+      problems: [],
+    });
+    expect(root.querySelector('[data-testid="cutoff-panel"]')).toBeNull();
+  });
+
   it('says why Search now found nothing to search, instead of doing nothing', async () => {
     const { root, fixture, notifications } = await render(DATA, {
       ...DATA,

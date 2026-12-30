@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   FindMissing,
   FindMissingApiService,
+  CutoffProblem,
   FindMissingGrab,
   FindMissingPicture,
   FindMissingScene,
@@ -48,8 +49,11 @@ function status(overrides: Partial<FindMissing> = {}): FindMissing {
   };
 }
 
-async function render(data: FindMissing) {
+async function render(data: FindMissing, problems: CutoffProblem[] = []) {
   const api = {
+    cutoff: vi
+      .fn()
+      .mockReturnValue(of({ available: true, below: 0, byTarget: {}, queued: 0, problems })),
     status: vi.fn().mockReturnValue(of(data)),
     save: vi.fn().mockReturnValue(of(data)),
     searchNow: vi.fn().mockReturnValue(of(data)),
@@ -766,6 +770,24 @@ describe('FindMissingPageComponent', () => {
       new Event('submit'),
     );
     expect(api.save).toHaveBeenCalledWith(expect.objectContaining({ quality: 'upgrade' }));
+  });
+
+  it('warns, on the upgrade choice only, when a profile’s cutoff leaves nothing to upgrade to', async () => {
+    const { root, open, fixture } = await render(status(), [
+      { id: 11, name: 'Odd', reason: 'none', scenes: 0, isDefault: true },
+    ]);
+    open('settings');
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="find-missing-cutoff-problem-11"]')).toBeNull();
+    const select = root.querySelector('[data-testid="find-missing-quality"]') as HTMLSelectElement;
+    select.value = 'upgrade';
+    select.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(
+      root.querySelector('[data-testid="find-missing-cutoff-problem-11"]')?.textContent,
+    ).toContain('“Odd” (your default profile) has no cutoff');
   });
 
   it('turns it on and off', async () => {

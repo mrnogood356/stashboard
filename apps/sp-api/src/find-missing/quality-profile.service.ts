@@ -5,6 +5,12 @@ import {
   type WhisparrQualityProfileRules,
 } from '../providers/whisparr/whisparr.adapter';
 import {
+  fileResolution,
+  RANK,
+  TARGETS,
+  type Target,
+} from '../smaller-copies/smaller-copies.util';
+import {
   resolutionOfHeight,
   type QualityMode,
   type QualityRule,
@@ -12,6 +18,29 @@ import {
 
 /** Whisparr's profiles change rarely: read again after this long. */
 const PROFILES_TTL = 10 * 60_000;
+/** Each scene's profile, from all of Whisparr's scenes: kept a little while, as it's a big read. */
+const MOVIES_TTL = 5 * 60_000;
+
+/** A quality profile whose cutoff leaves Better copies nothing to upgrade to. */
+export interface CutoffProblem {
+  id: number;
+  name: string;
+  /** "none": no cutoff Stashboard can read; "lowest": the cutoff is 480p or lower. */
+  reason: 'none' | 'lowest';
+  /** Library scenes that follow it. */
+  scenes: number;
+  /** Your default profile, which scenes from other catalogs follow. */
+  isDefault: boolean;
+}
+
+/** How the library stands against each scene's profile cutoff. */
+export interface CutoffCheck {
+  /** Catalog scenes whose best library copy is below their profile's cutoff and not on the upgrade list yet. */
+  below: Array<{ sceneId: string; target: Target }>;
+  /** Scenes already on the upgrade list. */
+  queued: number;
+  problems: CutoffProblem[];
+}
 
 /**
  * The quality profile a wanted scene is searched with: its own in Whisparr,
@@ -24,6 +53,11 @@ export class QualityProfileService {
     at: number;
     baseUrl: string;
     value: WhisparrQualityProfileRules[];
+  } | null = null;
+  private movieProfiles: {
+    at: number;
+    baseUrl: string;
+    value: Map<string, number>;
   } | null = null;
   /** Swapped in tests. */
   now: () => number = Date.now;
@@ -88,6 +122,108 @@ export class QualityProfileService {
     };
   }
 
+  /**
+   * Library scenes below their quality profile's cutoff: each scene's own
+   * profile in Whisparr, else the default one, else Whisparr's first (as
+   * Find missing picks). A scene counts by its best copy, and only with a
+   * catalog link, which Better copies upgrades by. Null when Whisparr isn't
+   * set up; throws when it can't be read.
+   */
+  async cutoffCheck(): Promise<CutoffCheck | null> {
+    const config = await this.whisparrConfig();
+    if (!config) {
+      return null;
+    }
+    const [profiles, movies, settings, library, upgrades] = await Promise.all([
+      this.profilesOf(config),
+      this.movieProfilesOf(config),
+      this.prisma.requestSettings.findUnique({ where: { key: 'GLOBAL' } }),
+      this.prisma.librarySceneIndex.findMany({
+        where: { linkedStashId: { not: null } },
+        select: { linkedStashId: true, width: true, height: true },
+      }),
+      this.prisma.qualityUpgrade.findMany({
+        select: { sceneId: true, target: true },
+      }),
+    ]);
+    const fallbackId =
+      settings?.defaultQualityProfileId ?? profiles[0]?.id ?? null;
+    const byId = new Map(profiles.map((profile) => [profile.id, profile]));
+    const profileOf = movies;
+    const best = new Map<string, number>();
+    for (const row of library) {
+      const resolution = fileResolution(row.width, row.height);
+      if (!row.linkedStashId || !resolution) {
+        continue;
+      }
+      const rank = RANK[resolution];
+      if (rank > (best.get(row.linkedStashId) ?? 0)) {
+        best.set(row.linkedStashId, rank);
+      }
+    }
+    const queuedAt = new Map(upgrades.map((row) => [row.sceneId, row.target]));
+    const used = new Map<number, number>();
+    const below: CutoffCheck['below'] = [];
+    for (const [sceneId, rank] of best) {
+      const profile = byId.get(profileOf.get(sceneId) ?? fallbackId ?? -1);
+      if (!profile) {
+        continue;
+      }
+      used.set(profile.id, (used.get(profile.id) ?? 0) + 1);
+      const target = cutoffTarget(profile);
+      if (target && rank < RANK[target] && queuedAt.get(sceneId) !== target) {
+        below.push({ sceneId, target });
+      }
+    }
+    const problems = profiles.flatMap((profile): CutoffProblem[] => {
+      const isDefault = profile.id === fallbackId;
+      if (cutoffTarget(profile) || (!used.has(profile.id) && !isDefault)) {
+        return [];
+      }
+      return [
+        {
+          id: profile.id,
+          name: profile.name,
+          reason: profile.cutoffHeight === null ? 'none' : 'lowest',
+          scenes: used.get(profile.id) ?? 0,
+          isDefault,
+        },
+      ];
+    });
+    return {
+      below,
+      queued: [...queuedAt.keys()].filter((id) => best.has(id)).length,
+      problems,
+    };
+  }
+
+  /**
+   * Puts every library scene below its profile's cutoff on Better copies'
+   * upgrade list, as Find missing's upgrade mode does for what it grabs.
+   * Returns how many went on; null when Whisparr isn't set up.
+   */
+  async queueBelowCutoff(): Promise<number | null> {
+    const check = await this.cutoffCheck();
+    if (!check) {
+      return null;
+    }
+    if (check.below.length === 0) {
+      return 0;
+    }
+    const sceneIds = check.below.map((row) => row.sceneId);
+    await this.prisma.$transaction([
+      // One on the list for another target takes the profile's cutoff now.
+      this.prisma.qualityUpgrade.deleteMany({
+        where: { sceneId: { in: sceneIds } },
+      }),
+      this.prisma.qualityUpgrade.createMany({
+        data: check.below.map(({ sceneId, target }) => ({ sceneId, target })),
+        skipDuplicates: true,
+      }),
+    ]);
+    return check.below.length;
+  }
+
   /** The profile Whisparr searches the scene with, when it has the scene. */
   private async ownProfileId(
     sceneId: string,
@@ -105,6 +241,34 @@ export class QualityProfileService {
       apiKey: config.apiKey ?? undefined,
     });
     return movie?.qualityProfileId ?? null;
+  }
+
+  /** Each Whisparr scene's quality profile, by its catalog id. */
+  private async movieProfilesOf(config: {
+    baseUrl: string;
+    apiKey: string | null;
+  }): Promise<Map<string, number>> {
+    const kept = this.movieProfiles;
+    if (
+      kept &&
+      kept.baseUrl === config.baseUrl &&
+      this.now() - kept.at < MOVIES_TTL
+    ) {
+      return kept.value;
+    }
+    const movies = await this.whisparr.getMovieSnapshot({
+      baseUrl: config.baseUrl,
+      apiKey: config.apiKey ?? undefined,
+    });
+    const value = new Map(
+      movies.flatMap((movie) =>
+        movie.qualityProfileId === undefined
+          ? []
+          : [[movie.stashId, movie.qualityProfileId] as const],
+      ),
+    );
+    this.movieProfiles = { at: this.now(), baseUrl: config.baseUrl, value };
+    return value;
   }
 
   private async profilesOf(
@@ -149,4 +313,15 @@ export class QualityProfileService {
     }
     return { baseUrl, apiKey: integration.apiKey };
   }
+}
+
+/** What Better copies upgrades to under a profile: its cutoff, when that's 720p or more. */
+function cutoffTarget(profile: WhisparrQualityProfileRules): Target | null {
+  const cutoff =
+    profile.cutoffHeight === null
+      ? null
+      : resolutionOfHeight(profile.cutoffHeight);
+  return (TARGETS as readonly string[]).includes(cutoff ?? '')
+    ? (cutoff as Target)
+    : null;
 }

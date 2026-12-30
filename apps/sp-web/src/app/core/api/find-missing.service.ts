@@ -133,6 +133,44 @@ export interface FindMissingGrab {
   finishedAt: string | null;
 }
 
+/** A quality profile whose cutoff leaves nothing to upgrade to. */
+export interface CutoffProblem {
+  id: number;
+  name: string;
+  /** "none": no cutoff Stashboard can read; "lowest": 480p or lower. */
+  reason: 'none' | 'lowest';
+  /** Library scenes that follow it. */
+  scenes: number;
+  /** The default profile, which scenes from other catalogs follow. */
+  isDefault: boolean;
+}
+
+/** The library against each scene's Whisparr quality profile cutoff. */
+export interface CutoffCheck {
+  /** False when Whisparr isn't set up. */
+  available: boolean;
+  /** Library scenes below their cutoff, not on the upgrade list yet. */
+  below: number;
+  byTarget: Partial<Record<'2160p' | '1080p' | '720p', number>>;
+  /** Library scenes already on the upgrade list. */
+  queued: number;
+  problems: CutoffProblem[];
+  /** After queueing: how many went on the list. */
+  added?: number;
+}
+
+/** A profile cutoff problem, said plainly. */
+export function cutoffProblemText(problem: CutoffProblem): string {
+  const who = problem.isDefault
+    ? problem.scenes > 0
+      ? `your default profile, followed by ${problem.scenes} scene${problem.scenes === 1 ? '' : 's'}`
+      : 'your default profile'
+    : `followed by ${problem.scenes} scene${problem.scenes === 1 ? '' : 's'}`;
+  return problem.reason === 'none'
+    ? `“${problem.name}” (${who}) has no cutoff Stashboard can read, so its scenes aren’t upgraded. Set its “Upgrade until” quality in Whisparr → Settings → Profiles.`
+    : `“${problem.name}” (${who}) has its cutoff at 480p, so there’s nothing to upgrade its scenes to. Raise its “Upgrade until” quality in Whisparr → Settings → Profiles.`;
+}
+
 /** Find missing: searches Prowlarr for wanted scenes, a few an hour. */
 @Injectable({ providedIn: 'root' })
 export class FindMissingApiService {
@@ -140,6 +178,16 @@ export class FindMissingApiService {
 
   status(): Observable<FindMissing> {
     return this.http.get<FindMissing>('/api/find-missing');
+  }
+
+  /** Library scenes below their Whisparr profile's cutoff, and profiles with nothing to reach. */
+  cutoff(): Observable<CutoffCheck> {
+    return this.http.get<CutoffCheck>('/api/find-missing/cutoff');
+  }
+
+  /** Puts every library scene below its cutoff on Better copies' upgrade list. */
+  queueCutoff(): Observable<CutoffCheck> {
+    return this.http.post<CutoffCheck>('/api/find-missing/cutoff/queue', {});
   }
 
   save(settings: FindMissingSettings): Observable<FindMissing> {
