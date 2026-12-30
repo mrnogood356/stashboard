@@ -45,21 +45,42 @@ export function startWithoutClip(info: Pick<PlaybackInfo, 'duration' | 'markers'
  * play it, else Stash's conversion, moving down the list when one fails (as
  * the full player does). One at a time; stop() lets everything go.
  */
+/** What the feed hears back while a full video starts. */
+export interface FeedFullVideoEvents {
+  /** Nothing here can play it. */
+  fail: () => void;
+  /** It's ready but wasn't started (locked, or the browser refused): tap to play. */
+  blocked: () => void;
+  /** App Lock came up before it was even loaded: nothing was attached. */
+  held: () => void;
+  /** Sound was refused, so it plays muted. */
+  muted: () => void;
+}
+
 export class FeedFullVideo {
   private hls: Hls | null = null;
   private video: HTMLVideoElement | null = null;
   private chain: PlaybackCandidate[] = [];
   private index = 0;
   private attempt = 0;
-  private onFail: (() => void) | null = null;
+  private events: FeedFullVideoEvents | null = null;
 
-  constructor(private readonly environment: () => PlayerEnvironment) {}
+  constructor(
+    private readonly environment: () => PlayerEnvironment,
+    /** True while App Lock is up: nothing starts then. */
+    private readonly locked: () => boolean = () => false,
+  ) {}
 
-  /** Starts it at `startAt` seconds; `onFail` when nothing here can play it. */
-  start(video: HTMLVideoElement, info: PlaybackInfo, startAt: number, onFail: () => void): boolean {
+  /** Starts it at `startAt` seconds; false when there's no source to try. */
+  start(
+    video: HTMLVideoElement,
+    info: PlaybackInfo,
+    startAt: number,
+    events: FeedFullVideoEvents,
+  ): boolean {
     this.stop();
     this.video = video;
-    this.onFail = onFail;
+    this.events = events;
     this.chain = buildSourceChain(info, this.environment());
     this.index = 0;
     if (this.chain.length === 0) {
@@ -79,7 +100,7 @@ export class FeedFullVideo {
       releaseVideo(this.video);
     }
     this.video = null;
-    this.onFail = null;
+    this.events = null;
   }
 
   private next(fallbackTime: number): void {
@@ -88,9 +109,9 @@ export class FeedFullVideo {
     this.index += 1;
     const candidate = this.chain[this.index];
     if (!candidate) {
-      const onFail = this.onFail;
+      const events = this.events;
       this.stop();
-      onFail?.();
+      events?.fail();
       return;
     }
     void this.play(candidate, at);
@@ -110,6 +131,10 @@ export class FeedFullVideo {
         if (attempt !== this.attempt) {
           return;
         }
+        if (this.locked()) {
+          this.hold();
+          return;
+        }
         const hls = new HlsClass({ startPosition: startAt, maxBufferLength: 20 });
         hls.on(HlsClass.Events.ERROR, (_event, data) => {
           if (data.fatal && attempt === this.attempt) {
@@ -120,10 +145,17 @@ export class FeedFullVideo {
         hls.attachMedia(video);
         this.hls = hls;
       } catch {
-        this.next(startAt);
+        // A load superseded meanwhile isn't this one's to move on from.
+        if (attempt === this.attempt) {
+          this.next(startAt);
+        }
         return;
       }
     } else {
+      if (this.locked()) {
+        this.hold();
+        return;
+      }
       video.src = candidate.source.url;
       const seek = () => {
         video.removeEventListener('loadedmetadata', seek);
@@ -134,6 +166,42 @@ export class FeedFullVideo {
       video.addEventListener('loadedmetadata', seek);
       video.load();
     }
-    void video.play().catch(() => undefined);
+    this.begin(video, attempt);
+  }
+
+  /** App Lock is up before anything was loaded: let it all go, and say so. */
+  private hold(): void {
+    const events = this.events;
+    this.stop();
+    events?.held();
+  }
+
+  /** Plays it, unless App Lock came up meanwhile; muted if sound is refused. */
+  private begin(video: HTMLVideoElement, attempt: number): void {
+    if (this.locked()) {
+      this.events?.blocked();
+      return;
+    }
+    video.play().catch(() => {
+      if (attempt !== this.attempt) {
+        return;
+      }
+      // A play the lock interrupted isn't tried again while it's up.
+      if (this.locked()) {
+        this.events?.blocked();
+        return;
+      }
+      if (!video.muted) {
+        video.muted = true;
+        this.events?.muted();
+        video.play().catch(() => {
+          if (attempt === this.attempt) {
+            this.events?.blocked();
+          }
+        });
+        return;
+      }
+      this.events?.blocked();
+    });
   }
 }

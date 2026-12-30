@@ -229,7 +229,7 @@ export class WatchPageComponent implements AfterViewInit, OnDestroy {
   /** The click that ends a hold isn't also a tap. */
   private suppressTap = false;
   /** Where a touch began, to tell a pull down (to close) from a tap or hold. */
-  private pullStart: { x: number; y: number } | null = null;
+  private pullStart: { x: number; y: number; pointerId: number } | null = null;
   private pulling = false;
   private scrubbing = false;
   private readonly cleanup: Array<() => void> = [];
@@ -1407,8 +1407,19 @@ export class WatchPageComponent implements AfterViewInit, OnDestroy {
     if (event.pointerType === 'mouse' && event.button !== 0) {
       return;
     }
+    if (this.pullStart && this.pullStart.pointerId !== event.pointerId) {
+      // A second finger: no pull (it could add one finger's distance to the
+      // other's), and what the first had pulled springs back.
+      this.resetPull();
+      this.clearTimer(this.holdTimer);
+      this.holdTimer = null;
+      return;
+    }
     this.pulling = false;
-    this.pullStart = event.pointerType === 'mouse' ? null : { x: event.clientX, y: event.clientY };
+    this.pullStart =
+      event.pointerType === 'mouse'
+        ? null
+        : { x: event.clientX, y: event.clientY, pointerId: event.pointerId };
     // A hold that ended off the picture leaves no click behind to clear this.
     this.suppressTap = false;
     this.clearTimer(this.holdTimer);
@@ -1431,7 +1442,7 @@ export class WatchPageComponent implements AfterViewInit, OnDestroy {
    */
   protected onSurfaceMove(event: PointerEvent): void {
     const start = this.pullStart;
-    if (!start || this.holding()) {
+    if (!start || start.pointerId !== event.pointerId || this.holding()) {
       return;
     }
     const dy = event.clientY - start.y;
@@ -1449,14 +1460,26 @@ export class WatchPageComponent implements AfterViewInit, OnDestroy {
   }
 
   /** The phone took the touch back: no close, the player springs back. */
-  protected onSurfaceCancel(): void {
-    this.pullStart = null;
-    this.pulling = false;
-    this.pullDown.set(0);
+  protected onSurfaceCancel(event?: PointerEvent): void {
+    // Another finger's cancel doesn't end this finger's pull.
+    if (event && this.pullStart && this.pullStart.pointerId !== event.pointerId) {
+      return;
+    }
+    this.resetPull();
     this.onSurfaceUp();
   }
 
-  protected onSurfaceUp(): void {
+  private resetPull(): void {
+    this.pullStart = null;
+    this.pulling = false;
+    this.pullDown.set(0);
+  }
+
+  protected onSurfaceUp(event?: PointerEvent): void {
+    // Another finger letting go doesn't end (or close with) this pull.
+    if (event && this.pullStart && this.pullStart.pointerId !== event.pointerId) {
+      return;
+    }
     if (this.pulling) {
       const height = this.shellRef?.nativeElement.clientHeight || window.innerHeight;
       const far = this.pullDown() > Math.max(100, height * 0.2);

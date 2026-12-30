@@ -36,9 +36,9 @@
     (click)="onSurfaceTap($any($event))"
     (pointerdown)="onSurfaceDown($event)"
     (pointermove)="onSurfaceMove($event)"
-    (pointerup)="onSurfaceUp()"
-    (pointercancel)="onSurfaceCancel()"
-    (pointerleave)="onSurfaceUp()"
+    (pointerup)="onSurfaceUp($event)"
+    (pointercancel)="onSurfaceCancel($event)"
+    (pointerleave)="onSurfaceUp($event)"
     (contextmenu)="holding() && $event.preventDefault()"
     aria-hidden="true"
   ></div>
