@@ -1,4 +1,5 @@
 import { promises as fs } from 'node:fs';
+import { SIDECAR_EXTENSIONS } from './sidecar-files.util';
 import path from 'node:path';
 import { trimTrailingSeparators } from '../path-separators';
 
@@ -85,8 +86,8 @@ export function keepsFolder(kinds: FileKind[]): boolean {
 
 /**
  * What a file means for its folder:
- * - keep: videos, downloads in progress, galleries (images/archives that aren't just artwork) and anything large
- * - leftover: what's left after the video moved (.nfo, .txt, subtitles, artwork, .url, .sfv…)
+ * - keep: videos, subtitles and funscripts, downloads in progress, galleries (images/archives that aren't just artwork) and anything large
+ * - leftover: what's left after the video moved (.nfo, .txt, artwork, .url, .sfv…)
  * - junk: system files
  */
 export function classifyFile(name: string, size: number): FileKind {
@@ -94,7 +95,14 @@ export function classifyFile(name: string, size: number): FileKind {
     return 'junk';
   }
   const ext = path.extname(name).slice(1).toLowerCase();
-  if (VIDEO.has(ext) || ARCHIVE.has(ext) || PARTIAL.has(ext)) {
+  // Subtitles and funscripts are made for a video and often by hand: a
+  // folder holding one is kept, even with its video gone.
+  if (
+    VIDEO.has(ext) ||
+    ARCHIVE.has(ext) ||
+    PARTIAL.has(ext) ||
+    SIDECAR_EXTENSIONS.has(ext)
+  ) {
     return 'keep';
   }
   if (IMAGE.has(ext)) {
@@ -142,7 +150,7 @@ export async function canSee(folder: string): Promise<boolean> {
 
 /**
  * Folders under root with no video (or gallery, or large file) left in them,
- * only leftovers like .nfo files, artwork and subtitles. Never includes root itself or anything protected.
+ * only leftovers like .nfo files and artwork. Never includes root itself or anything protected.
  */
 export async function findEmptyFolders(
   root: string,

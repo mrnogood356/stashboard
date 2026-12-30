@@ -83,6 +83,10 @@
             <p class="state off">
               <i class="pi pi-pause-circle" aria-hidden="true"></i> {{ info.blocked }}
             </p>
+          } @else if (info.paused) {
+            <p class="state off" data-testid="smaller-paused">
+              <i class="pi pi-pause-circle" aria-hidden="true"></i> {{ info.paused }}
+            </p>
           } @else {
             <p class="state on">
               <i class="pi pi-check-circle" aria-hidden="true"></i>

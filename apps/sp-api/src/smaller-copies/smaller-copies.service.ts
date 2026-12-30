@@ -1,3 +1,4 @@
+import { STUCK_JOB_HELP } from '../providers/stash/stash-jobs.api';
 import {
   BadRequestException,
   ConflictException,
@@ -79,6 +80,11 @@ export interface SmallerCopiesDto {
   blocked: string | null;
   /** After Search now: why nothing was searched, if nothing was. */
   notice?: string | null;
+  /**
+   * Why its own searches are paused though it's on (a Stash job stuck at
+   * 100%); Search one now still goes. Null when they aren't.
+   */
+  paused?: string | null;
   /** Scenes the rules say to look for, and how many of them are due. */
   candidates: number;
   due: number;
@@ -194,6 +200,8 @@ function refuseBusy(): never {
 @Injectable()
 export class SmallerCopiesService {
   private readonly logger = new Logger(SmallerCopiesService.name);
+  /** Set by a scheduled search that found Stash's queue stuck at 100%. */
+  private stuckNote: string | null = null;
   private running = false;
   /** Scenes a release you chose is being sent for (see grabChosen). */
   private readonly choosing = new Set<string>();
@@ -327,6 +335,7 @@ export class SmallerCopiesService {
     return {
       settings: settingsOf(settings),
       blocked,
+      paused: blocked ? null : await this.stillStuck(),
       candidates: candidates.length,
       due: due.length,
       lastSearchAt: this.lastSearchAt
@@ -1132,6 +1141,24 @@ export class SmallerCopiesService {
   }
 
   /**
+   * The paused note, read again from Stash's queue while there is one: it
+   * goes as soon as Stash is restarted, not at the next scheduled search.
+   */
+  private async stillStuck(): Promise<string | null> {
+    if (!this.stuckNote || !this.stash) {
+      return this.stuckNote;
+    }
+    const config = await this.handoff.stashConfig().catch(() => null);
+    const queue = config
+      ? await this.stash.getJobQueue(config).catch(() => null)
+      : null;
+    if (queue && !queue.some((job) => job.stuck)) {
+      this.stuckNote = null;
+    }
+    return this.stuckNote;
+  }
+
+  /**
    * Why to hold off: replacements still being brought in (each means a scan,
    * a Generate and an Identify), or, unless you asked, a job waiting its turn
    * in Stash's queue. Null when it's fine to search.
@@ -1156,6 +1183,15 @@ export class SmallerCopiesService {
       return null;
     }
     const queue = await this.stash.getJobQueue(config).catch(() => null);
+    // Kept for the page: its own searches stop until Stash is restarted.
+    if (queue) {
+      this.stuckNote = queue.some((job) => job.stuck)
+        ? `Its own searches are paused: a Stash job is stuck at 100%. ${STUCK_JOB_HELP}`
+        : null;
+    }
+    if (this.stuckNote) {
+      return this.stuckNote;
+    }
     if (!queue || queue.some((job) => job.status === 'READY')) {
       return 'Stash has jobs waiting in its queue.';
     }

@@ -2692,7 +2692,9 @@ export class DownloadHandoffService {
         sleep: this.sleep,
         timeoutMs: SCAN_WAIT_MS,
       });
-      if (result === 'TIMEOUT') {
+      if (result === 'TIMEOUT' || result === 'STUCK') {
+        // Still running, or Stash's queue is stuck behind a job at 100%
+        // (stashapp/stash#7450): waited on again on the next look.
         this.scans.set(file, job);
         throw new StashBusyError(folder);
       }

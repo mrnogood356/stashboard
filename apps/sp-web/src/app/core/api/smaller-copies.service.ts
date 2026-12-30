@@ -58,6 +58,8 @@ export interface SmallerCopyAttempt {
 export interface SmallerCopies {
   settings: SmallerCopySettings;
   blocked: string | null;
+  /** Why its own searches are paused though it's on (a Stash job stuck at 100%); older servers leave it out. */
+  paused?: string | null;
   /** After Search now: why nothing was searched, if nothing was. */
   notice?: string | null;
   candidates: number;
