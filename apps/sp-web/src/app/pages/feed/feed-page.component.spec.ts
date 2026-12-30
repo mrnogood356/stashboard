@@ -736,6 +736,47 @@ describe('FeedPageComponent', () => {
     expect(readToEnd(component)).toEqual(['1', '2', '3', '4', '5', '6', '7']);
   });
 
+  it('drops a page asked for before a save, even while the reread is back at the start', async () => {
+    // Four a page; a page can be held unanswered while ratings save.
+    const rated = Array.from({ length: 10 }, (_, i) => String(i + 1));
+    const held: Array<Subject<object>> = [];
+    let hold = false;
+    const feed = vi.fn((page: number) => {
+      const answer = () => ({
+        total: rated.length,
+        page,
+        hasMore: page * 4 < rated.length,
+        items: rated.slice((page - 1) * 4, page * 4).map(card),
+      });
+      if (hold) {
+        const later = new Subject<object>();
+        held.push(later);
+        return later;
+      }
+      return of(answer());
+    });
+    const { component } = await renderRated(feed as any, new Subject<object>());
+    expect(component.items().length).toBe(4);
+    const first = new Subject<object>();
+    const second = new Subject<object>();
+    component.library.updateScene = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second);
+
+    component.rate(component.items()[0], 1);
+    rated.splice(0, 1);
+    first.next({});
+    // The reread is back at the start; scene 2 comes up, and page 1 is asked for.
+    hold = true;
+    component.activate(1);
+    component.rate(component.items()[1], 1);
+    // Page 1 answers as it stood before the second save.
+    held[0].next({ total: 9, page: 1, hasMore: true, items: ['2', '3', '4', '5'].map(card) });
+    rated.splice(0, 1);
+    hold = false;
+    second.next({});
+
+    expect(readToEnd(component)).toEqual(Array.from({ length: 10 }, (_, i) => String(i + 1)));
+  });
+
   it('keeps its place when reading a page again fails', async () => {
     const rated = ['1', '2', '3', '4', '5'];
     const feed = ratedFeed(rated);

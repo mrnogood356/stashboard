@@ -334,12 +334,11 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
    * drops any page asked for before the save, which could have skipped one.
    */
   private rereadAfterLeaving(pagesRead: number): void {
-    if (pagesRead < 1) {
-      return;
-    }
+    // Even with no page read yet (an earlier rating's reread went back to the
+    // start), a page asked for before this save is dropped.
     this.loadToken += 1;
     this.loading.set(false);
-    this.page = Math.min(this.page, pagesRead - 1);
+    this.page = Math.max(0, Math.min(this.page, pagesRead - 1));
     this.hasMore = true;
     if (this.items().length < this.active() + 4) {
       this.loadMore();
