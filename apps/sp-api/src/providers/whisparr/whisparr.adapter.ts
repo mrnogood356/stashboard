@@ -66,6 +66,24 @@ export interface WhisparrImportProblem {
   added: string | null;
 }
 
+/** A download Whisparr still shows as downloading. */
+export interface WhisparrDownloadingItem {
+  queueId: number;
+  /** The download client's id for it. */
+  downloadId: string;
+  title: string;
+  movieId: number | null;
+  movieTitle: string | null;
+  added: string | null;
+}
+
+/** A download client's folder (remotePath, on host) as Whisparr sees it (localPath). */
+export interface WhisparrRemotePathMapping {
+  host: string;
+  remotePath: string;
+  localPath: string;
+}
+
 /** One file Whisparr's manual import found in a download. */
 export interface WhisparrManualImportFile extends WhisparrManualImportItem {
   name: string;
@@ -664,6 +682,58 @@ export class WhisparrAdapter {
         const problem = this.parseImportProblem(entry);
         return problem ? [problem] : [];
       });
+    });
+  }
+
+  /**
+   * Downloads Whisparr still shows as downloading, with the download
+   * client's id for each: compared with the client's own history to spot
+   * ones Whisparr can't see have finished (Whisparr#1590).
+   */
+  async getDownloadingQueue(
+    config: WhisparrAdapterBaseConfig,
+  ): Promise<WhisparrDownloadingItem[]> {
+    return this.trackRuntimeHealth(async () => {
+      const records = await this.fetchAllQueueRecords(config, true);
+      return records.flatMap((entry) => {
+        const row = (entry ?? {}) as Record<string, unknown>;
+        const queueId = this.readNumber(row.id);
+        const downloadId = this.readString(row.downloadId);
+        const state = this.readString(row.trackedDownloadState)?.toLowerCase();
+        if (queueId === null || !downloadId || state !== 'downloading') {
+          return [];
+        }
+        const movie = (row.movie ?? null) as Record<string, unknown> | null;
+        return [
+          {
+            queueId,
+            downloadId,
+            title: this.readString(row.title) ?? `Download ${queueId}`,
+            movieId: this.readNumber(row.movieId) ?? this.readNumber(movie?.id),
+            movieTitle: this.readString(movie?.title),
+            added: this.readString(row.added),
+          },
+        ];
+      });
+    });
+  }
+
+  /** Whisparr's remote path mappings: a download client's folder as Whisparr sees it. */
+  async getRemotePathMappings(
+    config: WhisparrAdapterBaseConfig,
+  ): Promise<WhisparrRemotePathMapping[]> {
+    const parsed = new URL(config.baseUrl);
+    parsed.pathname = `${parsed.pathname.replace(/\/+$/, '')}/api/v3/remotepathmapping`;
+    parsed.search = '';
+    const payload = await this.fetchJsonPayload(parsed.toString(), config);
+    return (Array.isArray(payload) ? payload : []).flatMap((entry) => {
+      const row = (entry ?? {}) as Record<string, unknown>;
+      const host = this.readString(row.host);
+      const remotePath = this.readString(row.remotePath);
+      const localPath = this.readString(row.localPath);
+      return host && remotePath && localPath
+        ? [{ host, remotePath, localPath }]
+        : [];
     });
   }
 

@@ -7,9 +7,16 @@ import {
 } from '@nestjs/common';
 import { IntegrationStatus, IntegrationType } from '@prisma/client';
 import { IntegrationsService } from '../integrations/integrations.service';
+import { PrismaService } from '../prisma/prisma.service';
+import { readDownloadClientConfig } from '../providers/sabnzbd/download-client-config';
+import {
+  SabnzbdAdapter,
+  downloadClientName,
+} from '../providers/sabnzbd/sabnzbd.adapter';
 import {
   WhisparrAdapter,
   type WhisparrImportProblem,
+  type WhisparrRemotePathMapping,
 } from '../providers/whisparr/whisparr.adapter';
 
 /** Whisparr's queue is asked at most this often; the page refreshes on its own. */
@@ -17,10 +24,22 @@ const LIST_TTL_MS = 20_000;
 /** How long Import waits for Whisparr to finish before saying it's still importing. */
 const IMPORT_WAIT_MS = 20_000;
 const IMPORT_POLL_MS = 2_000;
+/**
+ * A download the client finished this long ago while Whisparr still shows
+ * it downloading: Whisparr can't see it (it reads only the client's newest
+ * 60 history entries, Whisparr#1590), not just slow to look.
+ */
+const HIDDEN_AFTER_MS = 10 * 60_000;
 
 export interface WhisparrImportItemDto extends WhisparrImportProblem {
   /** Whisparr can tell which scene it is, so Import can bring it in. */
   canImport: boolean;
+  /**
+   * Finished in the download client, but Whisparr still shows it
+   * downloading: past the client's history Whisparr reads. Import brings it
+   * in from its folder.
+   */
+  hidden?: boolean;
 }
 
 export interface WhisparrImportsDto {
@@ -56,7 +75,11 @@ export class WhisparrImportsService {
   constructor(
     private readonly integrations: IntegrationsService,
     private readonly whisparr: WhisparrAdapter,
+    private readonly prisma?: PrismaService,
+    private readonly sabnzbd?: SabnzbdAdapter,
   ) {}
+  /** Swapped in tests. */
+  now: () => number = Date.now;
 
   async list(now = Date.now()): Promise<WhisparrImportsDto> {
     if (this.cached && now - this.cached.at < LIST_TTL_MS) {
@@ -74,17 +97,23 @@ export class WhisparrImportsService {
     const whisparrQueueUrl = `${config.baseUrl.replace(/\/+$/, '')}/activity/queue`;
     let value: WhisparrImportsDto;
     try {
-      const problems = await this.whisparr.getImportProblems(config);
+      const [problems, hidden] = await Promise.all([
+        this.whisparr.getImportProblems(config),
+        this.hiddenFinished(config),
+      ]);
       value = {
         configured: true,
         whisparrQueueUrl,
         unreachable: false,
-        items: problems.map((problem) => ({
-          ...problem,
-          // Which files go to which scene is worked out on Import, from
-          // Whisparr's own Manual Import; it says when it can't tell.
-          canImport: problem.downloadId !== null,
-        })),
+        items: [
+          ...problems.map((problem) => ({
+            ...problem,
+            // Which files go to which scene is worked out on Import, from
+            // Whisparr's own Manual Import; it says when it can't tell.
+            canImport: problem.downloadId !== null,
+          })),
+          ...hidden,
+        ],
       };
     } catch (error) {
       this.logger.debug(
@@ -107,6 +136,12 @@ export class WhisparrImportsService {
    */
   async import(queueId: number): Promise<WhisparrImportResultDto> {
     const config = await this.requireConfig();
+    const hidden = (await this.hiddenFinished(config)).find(
+      (entry) => entry.queueId === queueId,
+    );
+    if (hidden) {
+      return this.importHidden(config, hidden);
+    }
     const problem = await this.find(config, queueId);
     if (!problem.downloadId) {
       throw new BadRequestException(
@@ -147,6 +182,128 @@ export class WhisparrImportsService {
       `Asked Whisparr to import “${problem.title}” (${picked.length} file${picked.length === 1 ? '' : 's'}).`,
     );
     const importState = await this.waitForImport(config, commandId, problem);
+    return { ...(await this.refreshed()), importState };
+  }
+
+  /**
+   * Downloads the client finished a while ago that Whisparr still shows
+   * downloading: it reads only the client's newest 60 history entries
+   * (Whisparr#1590), so one that finished below them waits until fewer are
+   * there. Empty when there's no download client or it can't be asked.
+   */
+  private async hiddenFinished(
+    config: WhisparrConfig,
+  ): Promise<WhisparrImportItemDto[]> {
+    if (!this.prisma || !this.sabnzbd) {
+      return [];
+    }
+    try {
+      const downloading = await this.whisparr.getDownloadingQueue(config);
+      if (downloading.length === 0) {
+        return [];
+      }
+      const client = await readDownloadClientConfig(this.prisma);
+      if (!client) {
+        return [];
+      }
+      const { history } = await this.sabnzbd.jobs(
+        client,
+        downloading.map((item) => item.downloadId),
+      );
+      const now = this.now();
+      const finished = new Map(
+        history
+          .filter(
+            (job) =>
+              job.status.toLowerCase() === 'completed' &&
+              job.storage &&
+              job.completedAt &&
+              now - job.completedAt.getTime() >= HIDDEN_AFTER_MS,
+          )
+          .map((job) => [job.nzoId, job]),
+      );
+      if (finished.size === 0) {
+        return [];
+      }
+      const mappings = await this.whisparr
+        .getRemotePathMappings(config)
+        .catch(() => [] as WhisparrRemotePathMapping[]);
+      const clientName = downloadClientName(client);
+      const host = hostOf(client.baseUrl);
+      return downloading.flatMap((item): WhisparrImportItemDto[] => {
+        const job = finished.get(item.downloadId);
+        if (!job?.storage || !job.completedAt) {
+          return [];
+        }
+        const minutes = Math.round((now - job.completedAt.getTime()) / 60_000);
+        return [
+          {
+            queueId: item.queueId,
+            downloadId: item.downloadId,
+            title: item.title,
+            movieId: item.movieId,
+            movieTitle: item.movieTitle,
+            state: 'downloading',
+            status: 'completed',
+            messages: [
+              `${clientName} finished this ${minutes} minutes ago, but Whisparr still shows it downloading: Whisparr reads only ${clientName}’s newest 60 finished downloads, and this one is further down. Import brings it in now.`,
+            ],
+            outputPath: asWhisparrSees(job.storage, host, mappings),
+            added: item.added,
+            canImport: item.movieId !== null,
+            hidden: true,
+          },
+        ];
+      });
+    } catch (error) {
+      this.logger.debug(
+        `Couldn't compare Whisparr's queue with the download client: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return [];
+    }
+  }
+
+  /**
+   * Imports a finished download Whisparr can't see, from its folder, as
+   * Whisparr's Manual Import does for a folder: the files Whisparr finds
+   * there for the scene the download was grabbed for.
+   */
+  private async importHidden(
+    config: WhisparrConfig,
+    item: WhisparrImportItemDto,
+  ): Promise<WhisparrImportResultDto> {
+    if (item.movieId === null || !item.outputPath) {
+      throw new BadRequestException(
+        'Whisparr didn’t say which scene this is. Import it from Whisparr’s Manual Import.',
+      );
+    }
+    const files = (
+      await this.whisparr.getManualImportItems(
+        config,
+        item.outputPath,
+        item.movieId,
+      )
+    ).filter(
+      (file) => !file.rejections.some((reason) => /sample/i.test(reason)),
+    );
+    if (files.length === 0) {
+      throw new BadRequestException(
+        `Whisparr found no videos in ${item.outputPath}. Import it from Whisparr’s Manual Import.`,
+      );
+    }
+    const commandId = await this.whisparr.startManualImport(
+      config,
+      files.map((file) => ({
+        item: file,
+        movieId: item.movieId!,
+        downloadId: item.downloadId ?? undefined,
+      })),
+      'auto',
+    );
+    this.logger.log(
+      `Asked Whisparr to import “${item.title}”, which it couldn’t see had finished (${files.length} file${files.length === 1 ? '' : 's'}).`,
+    );
+    const importState = await this.waitForImport(config, commandId, item);
     return { ...(await this.refreshed()), importState };
   }
 
@@ -241,4 +398,48 @@ export class WhisparrImportsService {
       return null;
     }
   }
+}
+
+function hostOf(baseUrl: string): string | null {
+  try {
+    return new URL(baseUrl).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A download client's folder as Whisparr sees it, through Whisparr's remote
+ * path mappings for that client's host, as Whisparr maps it itself.
+ */
+export function asWhisparrSees(
+  storage: string,
+  host: string | null,
+  mappings: WhisparrRemotePathMapping[],
+): string {
+  const separator = (value: string) => (value.includes('\\') ? '\\' : '/');
+  const withEnd = (value: string) =>
+    value.endsWith('/') || value.endsWith('\\')
+      ? value
+      : value + separator(value);
+  const best = mappings
+    .filter(
+      (mapping) =>
+        host !== null &&
+        mapping.host.toLowerCase() === host &&
+        withEnd(storage)
+          .toLowerCase()
+          .startsWith(withEnd(mapping.remotePath).toLowerCase()),
+    )
+    .sort((a, b) => b.remotePath.length - a.remotePath.length)[0];
+  if (!best) {
+    return storage;
+  }
+  const rest = withEnd(storage).slice(withEnd(best.remotePath).length);
+  const local = withEnd(best.localPath);
+  const joined =
+    local + rest.split(/[\\/]/).filter(Boolean).join(separator(local));
+  return joined.length > 1 && /[\\/]$/.test(joined)
+    ? joined.slice(0, -1)
+    : joined;
 }

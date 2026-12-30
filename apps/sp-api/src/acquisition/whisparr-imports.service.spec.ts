@@ -168,3 +168,175 @@ describe('WhisparrImportsService', () => {
     );
   });
 });
+
+describe('WhisparrImportsService: downloads Whisparr can’t see have finished', () => {
+  const now = Date.parse('2026-12-30T04:00:00Z');
+  function setupHidden(
+    history: Array<{ nzoId: string; status: string; completedAt: Date | null }>,
+    mappings: Array<{
+      host: string;
+      remotePath: string;
+      localPath: string;
+    }> = [],
+  ) {
+    const whisparr = {
+      getImportProblems: jest.fn().mockResolvedValue([]),
+      getDownloadingQueue: jest.fn().mockResolvedValue([
+        {
+          queueId: 11,
+          downloadId: 'SABnzbd_nzo_old',
+          title: 'Jane.Doe.Lake.1080p',
+          movieId: 50,
+          movieTitle: 'Lake',
+          added: null,
+        },
+        {
+          queueId: 12,
+          downloadId: 'SABnzbd_nzo_busy',
+          title: 'Jane.Doe.Garden.1080p',
+          movieId: 51,
+          movieTitle: 'Garden',
+          added: null,
+        },
+      ]),
+      getRemotePathMappings: jest.fn().mockResolvedValue(mappings),
+      getManualImportItems: jest.fn().mockResolvedValue([
+        {
+          path: '/data/downloads/Jane.Doe.Lake.1080p/lake.mp4',
+          quality: {},
+          languages: [],
+          releaseGroup: null,
+          rejections: [],
+        },
+        {
+          path: '/data/downloads/Jane.Doe.Lake.1080p/sample.mp4',
+          quality: {},
+          languages: [],
+          releaseGroup: null,
+          rejections: ['Sample'],
+        },
+      ]),
+      startManualImport: jest.fn().mockResolvedValue(3),
+      getCommandStatus: jest
+        .fn()
+        .mockResolvedValue({ status: 'completed', message: null }),
+    };
+    const integrations = {
+      findOne: jest.fn().mockResolvedValue({
+        enabled: true,
+        status: IntegrationStatus.CONFIGURED,
+        baseUrl: 'http://whisparr:6969',
+        apiKey: 'k',
+      }),
+    };
+    const prisma = {
+      integrationConfig: {
+        findUnique: jest.fn(({ where }: { where: { type: string } }) =>
+          Promise.resolve(
+            where.type === 'SABNZBD'
+              ? {
+                  type: 'SABNZBD',
+                  enabled: true,
+                  status: IntegrationStatus.CONFIGURED,
+                  baseUrl: 'http://sab:8080',
+                  apiKey: 'k',
+                }
+              : null,
+          ),
+        ),
+      },
+    };
+    const sabnzbd = {
+      jobs: jest.fn().mockResolvedValue({
+        queue: [],
+        history: history.map((job) => ({
+          ...job,
+          name: null,
+          category: 'whisparr',
+          storage: `/downloads/complete/${job.nzoId}`,
+          failMessage: null,
+        })),
+      }),
+    };
+    const service = new WhisparrImportsService(
+      integrations as unknown as IntegrationsService,
+      whisparr as unknown as WhisparrAdapter,
+      prisma as never,
+      sabnzbd as never,
+    );
+    service.sleep = () => Promise.resolve();
+    service.now = () => now;
+    return { service, whisparr, sabnzbd };
+  }
+
+  it('lists one the client finished a while ago that Whisparr still shows downloading', async () => {
+    const { service } = setupHidden([
+      {
+        nzoId: 'SABnzbd_nzo_old',
+        status: 'Completed',
+        completedAt: new Date(now - 45 * 60_000),
+      },
+      // Just finished: Whisparr may simply not have looked yet.
+      {
+        nzoId: 'SABnzbd_nzo_busy',
+        status: 'Completed',
+        completedAt: new Date(now - 2 * 60_000),
+      },
+    ]);
+    const result = await service.list(now);
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]).toMatchObject({
+      queueId: 11,
+      hidden: true,
+      canImport: true,
+      outputPath: '/downloads/complete/SABnzbd_nzo_old',
+    });
+    expect(result.items[0].messages[0]).toContain('45 minutes ago');
+  });
+
+  it('imports it from its folder as Whisparr sees it, through its path mappings', async () => {
+    const { service, whisparr } = setupHidden(
+      [
+        {
+          nzoId: 'SABnzbd_nzo_old',
+          status: 'Completed',
+          completedAt: new Date(now - 45 * 60_000),
+        },
+      ],
+      [
+        {
+          host: 'sab',
+          remotePath: '/downloads/complete/',
+          localPath: '/data/downloads/',
+        },
+      ],
+    );
+    await expect(service.import(11)).resolves.toMatchObject({
+      importState: 'done',
+    });
+    expect(whisparr.getManualImportItems).toHaveBeenCalledWith(
+      expect.anything(),
+      '/data/downloads/SABnzbd_nzo_old',
+      50,
+    );
+    expect(whisparr.startManualImport).toHaveBeenCalledWith(
+      expect.anything(),
+      [
+        expect.objectContaining({
+          movieId: 50,
+          downloadId: 'SABnzbd_nzo_old',
+          item: expect.objectContaining({
+            path: '/data/downloads/Jane.Doe.Lake.1080p/lake.mp4',
+          }),
+        }),
+      ],
+      'auto',
+    );
+  });
+
+  it('lists nothing extra without a download client to ask', async () => {
+    const { service, sabnzbd } = setupHidden([]);
+    sabnzbd.jobs.mockRejectedValue(new Error('down'));
+    await expect(service.list(now)).resolves.toMatchObject({ items: [] });
+  });
+});
