@@ -288,10 +288,14 @@ export function movieFor(
   );
 }
 
-/** The folder a folder is in ("/a/movies/X" → "/a/movies"). */
+/**
+ * The folder a folder is in ("/a/movies/X" → "/a/movies"), in the path's
+ * own separators: it goes to Stash's path filter, and a Windows Stash keeps
+ * its paths with backslashes, which a forward-slash path never matches.
+ */
 function parentFolder(folder: string): string {
-  const trimmed = withoutTrailingSlash(folder);
-  const index = trimmed.lastIndexOf('/');
+  const trimmed = folder.replace(/(.)[\\/]+$/, '$1');
+  const index = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
   return index > 0 ? trimmed.slice(0, index) : trimmed;
 }
 

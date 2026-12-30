@@ -12,6 +12,8 @@ export interface CatalogWant {
   /** The catalog's own name, like “FansDB”. */
   providerLabel: string;
   sceneId: string;
+  /** Its other ids in that catalog (ThePornDB's number); older servers leave it out. */
+  otherIds?: string[];
   title: string;
   imageUrl: string | null;
   studio: string | null;

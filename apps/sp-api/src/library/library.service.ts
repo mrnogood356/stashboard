@@ -3,7 +3,7 @@ import type { LibraryKind } from './dto/library-scenes-query.dto';
 import type { LibraryPerformersDto } from './dto/library-performers.dto';
 import { stashMediaUrl } from '../media/media-url.util';
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -22,6 +22,7 @@ import { LibrarySceneQueryService } from './library-scene-query.service';
 
 @Injectable()
 export class LibraryService {
+  private readonly logger = new Logger(LibraryService.name);
   /** Rankings being paged through, by snapshot id, oldest first. */
   private readonly rankings = new Map<string, KeptRanking>();
 
@@ -46,7 +47,19 @@ export class LibraryService {
     resolution?: LibraryResolution,
     kind?: LibraryKind,
   ): Promise<LibraryScenesFeedDto> {
-    const movieFolders = kind ? await this.movieFolder.folders() : [];
+    const movieFolders = !kind
+      ? []
+      : kind === 'SCENES'
+        ? // Whisparr can't be asked and nothing is kept from before (just
+          // after a restart): the scenes are listed, movies among them,
+          // rather than not at all. Only a list: nothing is moved or named.
+          await this.movieFolder.folders().catch((error: unknown) => {
+            this.logger.warn(
+              `Library lists movies among scenes for now: ${error instanceof Error ? error.message : String(error)}`,
+            );
+            return [] as string[];
+          })
+        : await this.movieFolder.folders();
     if (kind === 'MOVIES' && movieFolders.length === 0) {
       // Whisparr has no movie folders (or isn't set up): no file is a movie.
       return {

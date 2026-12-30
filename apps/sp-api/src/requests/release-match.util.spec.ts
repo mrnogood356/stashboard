@@ -42,6 +42,25 @@ describe('matchRelease', () => {
     expect(matchRelease('SSIS-1234.1080p.mp4', jav)?.strength).toBe('weak');
   });
 
+  it('doesn’t call a release strong on its code alone when it’s dated another day', () => {
+    const coded: ReleaseMatchScene = {
+      title: 'Sunset Rendezvous by the Pool',
+      studio: 'Brazzers Exxtra',
+      releaseDate: '2024-03-15',
+      performers: ['Jane Doe'],
+      code: 'AB12',
+    };
+    expect(
+      matchRelease('OtherStudio.22.06.01.AB12.Something.1080p', coded)
+        ?.strength,
+    ).not.toBe('strong');
+    // The same code on the scene's own day still is.
+    expect(matchRelease('OtherStudio.24.03.15.AB12.1080p', coded)).toEqual({
+      strength: 'strong',
+      matched: ['scene code'],
+    });
+  });
+
   it('matches a code written with or without its dash, either way round', () => {
     const jav: ReleaseMatchScene = {
       title: null,
