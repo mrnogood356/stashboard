@@ -359,6 +359,14 @@ describe('LibraryService', () => {
       expect(result.movieFolder).toBe('/media/movies');
     });
 
+    it('still lists scenes when Whisparr can’t be asked, but not movies', async () => {
+      movieFoldersMock.mockRejectedValue(new Error('Whisparr is unreachable'));
+      await expect(feed('SCENES')).resolves.toMatchObject({
+        movieFolder: null,
+      });
+      await expect(feed('MOVIES')).rejects.toThrow('Whisparr is unreachable');
+    });
+
     it('shows as scenes everything else, and files not known yet', async () => {
       await feed('SCENES');
 

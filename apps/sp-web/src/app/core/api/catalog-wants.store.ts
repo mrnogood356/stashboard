@@ -16,6 +16,8 @@ export class CatalogWantsStore {
   private readonly busy = signal<ReadonlySet<string>>(new Set());
   private loadedAt = 0;
   private loading: Promise<void> | null = null;
+  /** Each wanted scene's ids, by every one of them: a removal takes them all. */
+  private groups = new Map<string, readonly string[]>();
   /** Changes made while a list read was on its way: the list may predate them. */
   private changedWhileLoading = new Map<string, boolean>();
 
@@ -26,7 +28,12 @@ export class CatalogWantsStore {
       if (this.loading) {
         this.changedWhileLoading.set(id, wanted);
       }
-      this.wanted.update((current) => withOrWithout(current, id, wanted));
+      if (wanted) {
+        this.wanted.update((current) => withOrWithout(current, id, true));
+      } else {
+        const gone = this.takeGroup(id);
+        this.wanted.update((current) => withoutAll(current, gone));
+      }
     });
   }
 
@@ -43,12 +50,24 @@ export class CatalogWantsStore {
     const loading = new Promise<void>((resolve) => {
       this.api.list().subscribe({
         next: (wants) => {
-          const next = new Set(wants.map((want) => key(want.provider, want.sceneId)));
+          // A card may know a scene by another of its ids (ThePornDB's number).
+          this.groups = new Map();
+          for (const want of wants) {
+            const ids = [want.sceneId, ...(want.otherIds ?? [])].map((id) =>
+              key(want.provider, id),
+            );
+            for (const id of ids) {
+              this.groups.set(id, ids);
+            }
+          }
+          const next = new Set(this.groups.keys());
           for (const [id, wanted] of this.changedWhileLoading) {
             if (wanted) {
               next.add(id);
             } else {
-              next.delete(id);
+              for (const gone of this.takeGroup(id)) {
+                next.delete(gone);
+              }
             }
           }
           settled = true;
@@ -110,6 +129,15 @@ export class CatalogWantsStore {
     }
   }
 
+  /** The ids a scene goes by (just this one if unknown), forgotten as a group. */
+  private takeGroup(id: string): readonly string[] {
+    const ids = this.groups.get(id) ?? [id];
+    for (const other of ids) {
+      this.groups.delete(other);
+    }
+    return ids;
+  }
+
   private setBusy(id: string, busy: boolean): void {
     this.busy.update((current) => withOrWithout(current, id, busy));
   }
@@ -124,6 +152,14 @@ function withOrWithout(set: ReadonlySet<string>, id: string, add: boolean): Read
   if (add) {
     next.add(id);
   } else {
+    next.delete(id);
+  }
+  return next;
+}
+
+function withoutAll(set: ReadonlySet<string>, ids: readonly string[]): ReadonlySet<string> {
+  const next = new Set(set);
+  for (const id of ids) {
     next.delete(id);
   }
   return next;

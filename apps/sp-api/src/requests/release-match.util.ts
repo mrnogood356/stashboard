@@ -187,8 +187,16 @@ export function matchRelease(
   // release is called: JAV releases are mostly just the code. Both sides are
   // split where letters meet digits, so "SSIS123" and "SSIS-123" match, and
   // "SSIS-1234", "XSSIS-123" and "SSIS-123A" don't.
+  // Unless it's dated another day: a code that short or that common
+  // ("AB12") can turn up in another studio's release.
   if (code && hasCode(releaseWords, code)) {
-    return { strength: 'strong', matched: ['scene code'] };
+    const datedOther =
+      date !== null &&
+      datesIn(releaseWords).length > 0 &&
+      !datesIn(releaseWords).some((found) => sameDate(found, date));
+    if (!datedOther) {
+      return { strength: 'strong', matched: ['scene code'] };
+    }
   }
   const releaseWordSet = new Set(releaseWords);
   const releaseText = ` ${releaseWords.join(' ')} `;

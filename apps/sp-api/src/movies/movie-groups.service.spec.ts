@@ -125,6 +125,19 @@ describe('MovieGroupsService', () => {
     (service as unknown as { activity: typeof activity }).activity = activity;
   });
 
+  it('asks a Windows Stash for the movies’ folder with its own backslashes', async () => {
+    movieFolders.mockResolvedValue([
+      'D:\\media\\movies\\Deep Desires (2026)\\',
+    ]);
+    await service.groupNewMovies(config);
+    expect(stash.findUngroupedScenesIn).toHaveBeenCalledWith(
+      config,
+      'D:\\media\\movies',
+      1,
+      expect.any(Number),
+    );
+  });
+
   it('makes a group from ThePornDB’s details and puts the movie’s scene in it', async () => {
     const result = await service.groupNewMovies(config);
 

@@ -35,6 +35,8 @@ export interface CatalogWantDto {
   /** The catalog's own name for it, like “FansDB”. */
   providerLabel: string;
   sceneId: string;
+  /** Its other ids in that catalog (ThePornDB's number), which cards may use. */
+  otherIds: string[];
   title: string;
   imageUrl: string | null;
   studio: string | null;
@@ -468,6 +470,7 @@ export class CatalogWantsService {
         provider,
         providerLabel: getCatalogProviderLabel(provider),
         sceneId: row.sceneId,
+        otherIds: row.otherIds ?? [],
         title: row.title ?? `Scene ${row.sceneId}`,
         imageUrl: row.imageUrl,
         studio: row.studioName,
