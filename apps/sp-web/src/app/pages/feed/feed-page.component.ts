@@ -81,6 +81,10 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
    * waiting to go next (taps made meanwhile are merged into it).
    */
   private readonly ratingSaves = new Map<string, RatingSaves>();
+  /** Counts finished rating saves, so a details read knows which landed after it began. */
+  private savesDone = 0;
+  /** Each scene's last saved rating, and when (in savesDone) it landed. */
+  private readonly lastSaved = new Map<string, { rating: number | null; at: number }>();
   /** Scenes seen lately, held back until the rest have been shown. */
   private deferred: LocalSceneCard[] = [];
   private readonly memory = new FeedMemory();
@@ -341,6 +345,8 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
       next: () => {
         saves.saving = false;
         saves.confirmed = tap.rating;
+        this.savesDone += 1;
+        this.lastSaved.set(id, { rating: tap.rating, at: this.savesDone });
         // The last one saved: show it, even if a details read since had the old one.
         const shown = this.details();
         if (!saves.next && shown?.id === id) {
@@ -829,12 +835,21 @@ export class FeedPageComponent implements AfterViewInit, OnDestroy {
 
   private readDetails(id: string): void {
     const token = ++this.detailsToken;
+    const begun = this.savesDone;
     this.playback.getSceneDetails(id).subscribe({
       next: (details) => {
         if (token === this.detailsToken && this.items()[this.active()]?.id === id) {
-          // A rating still saving is newer than what Stash had when it answered.
+          // A rating still saving, or saved since this read began, is newer than
+          // what Stash had when it answered. A waiting clear (null) counts too.
           const saves = this.ratingSaves.get(id);
-          const rating = saves ? (saves.next?.rating ?? saves.sending) : details.rating100;
+          const saved = this.lastSaved.get(id);
+          const rating = saves
+            ? saves.next
+              ? saves.next.rating
+              : saves.sending
+            : saved && saved.at > begun
+              ? saved.rating
+              : details.rating100;
           this.details.set({ ...details, rating100: rating });
         }
       },

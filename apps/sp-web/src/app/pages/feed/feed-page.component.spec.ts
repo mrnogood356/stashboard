@@ -716,6 +716,51 @@ describe('FeedPageComponent', () => {
     expect(component.stars()).toBe(4);
   });
 
+  it('keeps the saved rating when a read begun before the save answers after it', async () => {
+    const save = new Subject<object>();
+    const reads: Array<Subject<object>> = [];
+    const { component, playback } = await renderFeed([], signal(false), {
+      updateScene: vi.fn(() => save),
+    });
+    playback.getSceneDetails.mockImplementation(() => {
+      const read = new Subject<object>();
+      reads.push(read);
+      return read;
+    });
+    component.activate(0);
+    reads[0].next(sceneDetails('1'));
+    component.rate(component.items()[0], 4);
+    component.activate(1);
+    component.activate(0);
+    // The save lands, then the read begun before it answers with the old rating.
+    save.next({});
+    save.complete();
+    reads[2].next({ ...sceneDetails('1'), rating100: null });
+    expect(component.stars()).toBe(4);
+  });
+
+  it('keeps a waiting clear when the scene is read again', async () => {
+    const first = new Subject<object>();
+    const reads: Array<Subject<object>> = [];
+    const { component, playback } = await renderFeed([], signal(false), {
+      updateScene: vi.fn().mockReturnValueOnce(first).mockReturnValue(of({})),
+    });
+    playback.getSceneDetails.mockImplementation(() => {
+      const read = new Subject<object>();
+      reads.push(read);
+      return read;
+    });
+    component.activate(0);
+    reads[0].next(sceneDetails('1'));
+    // 4 stars, then 4 again (a clear) while the first is saving.
+    component.rate(component.items()[0], 4);
+    component.rate(component.items()[0], 4);
+    component.activate(1);
+    component.activate(0);
+    reads[2].next({ ...sceneDetails('1'), rating100: null });
+    expect(component.stars()).toBe(0);
+  });
+
   it('waits for the scene’s details before it can be rated', async () => {
     const { root, component, playback, settle } = await renderFeed();
     playback.getSceneDetails.mockReturnValue(throwError(() => new Error('down')));
