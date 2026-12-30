@@ -396,11 +396,17 @@ export class NzbgetAdapter {
       this.logger.warn(
         `NZBGet's answer to ${method} couldn't be read: ${error instanceof Error ? error.message : String(error)}`,
       );
-      throw new BadGatewayException(
+      const failure = new BadGatewayException(
         error instanceof ProviderResponseError
           ? error.message
           : 'NZBGet replied with something unreadable.',
       );
+      // An upload answered, then its answer stalled or came garbled: NZBGet
+      // may have taken it.
+      if (method === 'append') {
+        noteClientHasIt(failure);
+      }
+      throw failure;
     }
     const body = (payload ?? {}) as { result?: unknown; error?: unknown };
     if (body.error) {

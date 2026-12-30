@@ -445,11 +445,17 @@ export class SabnzbdAdapter {
       this.logger.warn(
         `SABnzbd's answer to mode=${mode} couldn't be read: ${error instanceof Error ? error.message : String(error)}`,
       );
-      throw new BadGatewayException(
+      const failure = new BadGatewayException(
         error instanceof ProviderResponseError
           ? error.message
           : 'SABnzbd replied with something unreadable.',
       );
+      // An upload answered, then its answer stalled or came garbled: SABnzbd
+      // may have taken it.
+      if (options.body) {
+        noteClientHasIt(failure);
+      }
+      throw failure;
     }
     // SABnzbd answers a bad key with 200 and { status: false, error: "API Key Incorrect" }.
     const error = (payload as { error?: unknown } | null)?.error;
