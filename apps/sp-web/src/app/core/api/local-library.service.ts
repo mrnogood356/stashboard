@@ -220,6 +220,8 @@ export interface StashJob {
   startTime: string | null;
   /** Started by Stashboard; otherwise by Stash, a plugin or another app. */
   byStashboard?: boolean;
+  /** Running at 100% for minutes: done, but Stash never ended it (stashapp/stash#7450). */
+  stuck?: boolean;
 }
 
 export interface SampleScene extends DuplicateScene {

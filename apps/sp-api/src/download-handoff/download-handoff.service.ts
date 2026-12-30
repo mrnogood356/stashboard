@@ -1,3 +1,7 @@
+import {
+  clientMayHaveIt,
+  noteClientHasIt,
+} from '../providers/sabnzbd/client-may-have-it';
 import { readDownloadClientConfig } from '../providers/sabnzbd/download-client-config';
 import {
   DEFAULT_RULES,
@@ -116,6 +120,8 @@ export class StashBusyError extends Error {
  * Try again on a failed download its client no longer has: carries the
  * scene it was for, so a fresh search for another release can follow.
  */
+export { clientMayHaveIt, noteClientHasIt };
+
 export class DownloadGone extends ConflictException {
   constructor(
     message: string,
@@ -124,6 +130,8 @@ export class DownloadGone extends ConflictException {
     readonly releaseTitle: string,
     /** The scene's catalog, for picking another release by hand. */
     readonly provider: string | null = null,
+    /** A Better copies replacement: the library scene it was to replace. */
+    readonly replacesStashSceneId: string | null = null,
   ) {
     super(message);
   }
@@ -394,6 +402,7 @@ export class DownloadHandoffService {
           this.logger.error(
             `${client} took “${releaseTitle}” (job ${nzoId}), but Stashboard couldn’t remember it: ${messageOf(error)}. Remove it from ${client}, or it may be brought in as one added there by hand.`,
           );
+          noteClientHasIt(error);
           throw error;
         }
         await this.sleep(SAVE_RETRY_MS * attempt);
@@ -1038,6 +1047,7 @@ export class DownloadHandoffService {
         row.sceneId,
         row.releaseTitle,
         row.provider,
+        row.replacesStashSceneId,
       );
     }
     if (!row.finalPath && !(await this.sabnzbdStillHas(row))) {
@@ -1047,6 +1057,7 @@ export class DownloadHandoffService {
         row.sceneId,
         row.releaseTitle,
         row.provider,
+        row.replacesStashSceneId,
       );
     }
     this.logger.log(`Trying download “${row.releaseTitle}” again.`);
@@ -2692,7 +2703,9 @@ export class DownloadHandoffService {
         sleep: this.sleep,
         timeoutMs: SCAN_WAIT_MS,
       });
-      if (result === 'TIMEOUT') {
+      if (result === 'TIMEOUT' || result === 'STUCK') {
+        // Still running, or Stash's queue is stuck behind a job at 100%
+        // (stashapp/stash#7450): waited on again on the next look.
         this.scans.set(file, job);
         throw new StashBusyError(folder);
       }

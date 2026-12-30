@@ -18,6 +18,11 @@ import {
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import { ReleaseSearchService } from '../../core/releases/release-search.service';
 import { SmallerCopyTry } from '../../core/api/smaller-copies.service';
+import {
+  CutoffCheck,
+  FindMissingApiService,
+  cutoffProblemText,
+} from '../../core/api/find-missing.service';
 
 const OUTCOMES: Record<string, string> = {
   grabbed: 'Grabbed',
@@ -113,6 +118,20 @@ export class SmallerCopiesPageComponent implements OnInit, OnDestroy {
   private readonly api = inject(SmallerCopiesApiService);
   private readonly notifications = inject(AppNotificationsService);
   private readonly releaseSearch = inject(ReleaseSearchService);
+  private readonly findMissing = inject(FindMissingApiService);
+
+  /** Library scenes below their Whisparr profile's cutoff; null until read (or when it can't be). */
+  protected readonly cutoff = signal<CutoffCheck | null>(null);
+  protected readonly queueingCutoff = signal(false);
+  protected readonly cutoffProblemText = cutoffProblemText;
+  /** "12 to 1080p, 3 to 2160p": what the scenes below their cutoff would be upgraded to. */
+  protected readonly cutoffTargets = computed(() =>
+    Object.entries(this.cutoff()?.byTarget ?? {})
+      .filter(([, count]) => (count ?? 0) > 0)
+      .sort(([a], [b]) => parseInt(b, 10) - parseInt(a, 10))
+      .map(([target, count]) => `${count} to ${target}`)
+      .join(', '),
+  );
 
   protected readonly data = signal<SmallerCopies | null>(null);
   protected readonly error = signal(false);
@@ -217,6 +236,11 @@ export class SmallerCopiesPageComponent implements OnInit, OnDestroy {
     this.api.status().subscribe({
       next: (data) => this.show(data),
       error: () => this.error.set(true),
+    });
+    // Read once: it lists all of Whisparr, so it isn't refreshed with the rest.
+    this.findMissing.cutoff().subscribe({
+      next: (check) => this.cutoff.set(check),
+      error: () => undefined,
     });
     // The total and the lists move while the page is open: read them again,
     // leaving the rules form as it is.
@@ -476,6 +500,47 @@ export class SmallerCopiesPageComponent implements OnInit, OnDestroy {
         this.changes += 1;
         this.recheckingFailed.set(false);
         this.notifications.error("Couldn't do that", 'Try again in a moment.');
+      },
+    });
+  }
+
+  /** Puts every library scene below its profile's cutoff on the upgrade list. */
+  protected queueCutoff(): void {
+    if (this.queueingCutoff()) {
+      return;
+    }
+    this.queueingCutoff.set(true);
+    this.findMissing.queueCutoff().subscribe({
+      next: (check) => {
+        this.queueingCutoff.set(false);
+        const added = check.added ?? 0;
+        if (!check.available && added === 0) {
+          // Whisparr was turned off since the page opened: nothing went on.
+          this.notifications.error(
+            'Nothing queued',
+            'Whisparr isn’t set up now, so the profiles can’t be read.',
+          );
+          return;
+        }
+        // Queued, though Whisparr may have gone since: the count stays as it
+        // was rather than read as empty.
+        if (check.available) {
+          this.cutoff.set(check);
+        }
+        this.notifications.success(
+          `${added} scene${added === 1 ? '' : 's'} to upgrade`,
+          this.data()?.settings.enabled
+            ? 'They’re looked at a few an hour, as usual.'
+            : 'They’re looked at once you turn Better copies on.',
+        );
+        this.refresh();
+      },
+      error: () => {
+        this.queueingCutoff.set(false);
+        this.notifications.error(
+          "Couldn't do that",
+          'Whisparr couldn’t be read. Try again in a moment.',
+        );
       },
     });
   }

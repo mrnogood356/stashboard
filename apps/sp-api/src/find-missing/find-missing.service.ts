@@ -19,6 +19,7 @@ import {
   OPEN_HANDOFF_STATUSES,
 } from '../download-handoff/download-handoff.model';
 import {
+  clientMayHaveIt,
   DownloadHandoffService,
   releaseKeyOf,
 } from '../download-handoff/download-handoff.service';
@@ -247,6 +248,12 @@ export class FindMissingService {
   /** The scene being searched for right now. */
   private current: FindMissingPictureDto | null = null;
   private lastSearchAt: number | null = null;
+  /**
+   * When a failed download's scene last went ahead of the pace. One may go
+   * between two of the pace's searches, never more: "Search again for all
+   * failed" with forty failures mustn't make forty searches in a row.
+   */
+  private lastRetryJumpAt: number | null = null;
   /**
    * Scenes being searched, grabbed or skipped right now. One at a time per
    * scene: a Skip can't land in the middle of a search (and be overwritten,
@@ -675,7 +682,7 @@ export class FindMissingService {
     const blocked = await this.blockedBy(settings);
     const parts = [
       queued > 0
-        ? `${queued} scene${queued === 1 ? '' : 's'} whose download failed ${queued === 1 ? 'is' : 'are'} searched again first, one a minute${blocked ? `, once Find missing can run (${blocked.replace(/\.$/, '')})` : ''}.`
+        ? `${queued} scene${queued === 1 ? '' : 's'} whose download failed ${queued === 1 ? 'is' : 'are'} searched again first, ahead of the others, with one extra search between each of your usual ones${blocked ? `, once Find missing can run (${blocked.replace(/\.$/, '')})` : ''}.`
         : 'No failed download’s scene is waiting to be searched again.',
       notWanted > 0
         ? `${notWanted} ${notWanted === 1 ? 'isn’t' : 'aren’t'} on Wanted, so ${notWanted === 1 ? 'it was' : 'they were'} left; use Try again to pick a release.`
@@ -993,13 +1000,20 @@ export class FindMissingService {
       // the next slot (the pace is for new searches, and the failed release
       // is left out, so this can't repeat on the same one).
       const spacing = HOUR / Math.max(1, settings.scenesPerHour);
-      if (
+      const early =
         !force &&
-        !next.retryFirst &&
         this.lastSearchAt !== null &&
-        this.now() - this.lastSearchAt < spacing
-      ) {
+        this.now() - this.lastSearchAt < spacing;
+      const mayJump =
+        next.retryFirst &&
+        (this.lastRetryJumpAt === null ||
+          this.now() - this.lastRetryJumpAt >= spacing);
+      if (early && !mayJump) {
         return 'Waiting for the next search slot.';
+      }
+      const jumpedBefore = this.lastRetryJumpAt;
+      if (early) {
+        this.lastRetryJumpAt = this.now();
       }
       // The slot counts only once a search takes a scene: if a Grab or Skip
       // takes it first, the schedule's pace is left as it was.
@@ -1011,6 +1025,7 @@ export class FindMissingService {
       } catch (error) {
         if (error instanceof SceneBusy) {
           this.lastSearchAt = before;
+          this.lastRetryJumpAt = jumpedBefore;
         }
         throw error;
       } finally {
@@ -1187,27 +1202,40 @@ export class FindMissingService {
     // search is tried again, rather than a grab whose upgrade is lost. A
     // grab in another mode clears one left by an earlier try that wasn't
     // sent, so it isn't upgraded unasked.
-    await this.noteUpgrade(
-      sceneId,
+    const upgradeTo =
       quality?.mode === 'upgrade'
         ? upgradeTargetFor(quality, release.title)
-        : null,
-    );
-    const sent = await this.downloads.grabRelease(
-      sceneId,
-      {
-        guid: release.guid,
-        indexerId: release.indexerId,
-        title: release.title,
-        indexer: release.indexer,
-      },
-      provider,
-      {
-        expectedTitle: release.title,
-        requestedBy: FIND_MISSING,
-        requireHandoff: true,
-      },
-    );
+        : null;
+    await this.noteUpgrade(sceneId, upgradeTo);
+    let sent: Awaited<ReturnType<DownloadsService['grabRelease']>>;
+    try {
+      sent = await this.downloads.grabRelease(
+        sceneId,
+        {
+          guid: release.guid,
+          indexerId: release.indexerId,
+          title: release.title,
+          indexer: release.indexer,
+        },
+        provider,
+        {
+          expectedTitle: release.title,
+          requestedBy: FIND_MISSING,
+          requireHandoff: true,
+        },
+      );
+    } catch (error) {
+      // Nothing went: the upgrade written for it mustn't apply to whatever
+      // comes in for the scene later (a grab by hand, say). Kept when the
+      // client took the job and only writing it down failed: that download
+      // is still the upgrade asked for.
+      if (upgradeTo && !clientMayHaveIt(error)) {
+        await this.prisma.qualityUpgrade
+          .deleteMany({ where: { sceneId, target: upgradeTo } })
+          .catch(() => undefined);
+      }
+      throw error;
+    }
     // Sent: from here a failure to write it down mustn't read as a failed
     // search (that would lose the download). The open download keeps the
     // scene from being searched again and counts towards the cap.

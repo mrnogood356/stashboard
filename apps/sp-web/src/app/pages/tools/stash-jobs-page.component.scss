@@ -268,3 +268,17 @@ main > .app-back-link {
 .job-source.ours {
   color: var(--text-primary);
 }
+
+.job-stuck {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+  margin: 0.4rem 0 0;
+  font-size: 0.85rem;
+  color: var(--text-primary);
+}
+
+.job-stuck i {
+  color: var(--warning-text);
+  margin-top: 0.15rem;
+}

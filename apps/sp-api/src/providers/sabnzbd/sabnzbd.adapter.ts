@@ -1,3 +1,4 @@
+import { noteClientHasIt } from './client-may-have-it';
 import {
   BadGatewayException,
   Injectable,
@@ -415,11 +416,16 @@ export class SabnzbdAdapter {
       this.logger.warn(
         `SABnzbd request mode=${mode} failed: ${error instanceof Error ? error.message : String(error)}`,
       );
-      throw new BadGatewayException(
+      const failure = new BadGatewayException(
         isAbort(error)
           ? 'SABnzbd took too long to answer.'
           : 'Couldn’t reach SABnzbd. Check that it’s running and its address.',
       );
+      // An upload that timed out may have reached SABnzbd all the same.
+      if (options.body && isAbort(error)) {
+        noteClientHasIt(failure);
+      }
+      throw failure;
     }
 
     if (!response.ok) {
@@ -439,11 +445,17 @@ export class SabnzbdAdapter {
       this.logger.warn(
         `SABnzbd's answer to mode=${mode} couldn't be read: ${error instanceof Error ? error.message : String(error)}`,
       );
-      throw new BadGatewayException(
+      const failure = new BadGatewayException(
         error instanceof ProviderResponseError
           ? error.message
           : 'SABnzbd replied with something unreadable.',
       );
+      // An upload answered, then its answer stalled or came garbled: SABnzbd
+      // may have taken it.
+      if (options.body) {
+        noteClientHasIt(failure);
+      }
+      throw failure;
     }
     // SABnzbd answers a bad key with 200 and { status: false, error: "API Key Incorrect" }.
     const error = (payload as { error?: unknown } | null)?.error;

@@ -3,6 +3,7 @@ import { provideRouter } from '@angular/router';
 import { Subject, of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import { SmallerCopies, SmallerCopiesApiService } from '../../core/api/smaller-copies.service';
+import { CutoffCheck, FindMissingApiService } from '../../core/api/find-missing.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import { ReleaseSearchService } from '../../core/releases/release-search.service';
 import { SmallerCopiesPageComponent } from './smaller-copies-page.component';
@@ -89,7 +90,13 @@ async function render(
   data: SmallerCopies = DATA,
   searched: SmallerCopies = data,
   failFirst = false,
+  cutoff: CutoffCheck = { available: false, below: 0, byTarget: {}, queued: 0, problems: [] },
+  queued: CutoffCheck = cutoff,
 ) {
+  const findMissing = {
+    cutoff: vi.fn(() => of(cutoff)),
+    queueCutoff: vi.fn(() => of(queued)),
+  };
   const api = {
     status: vi.fn(() => of(data)),
     save: vi.fn(() => of(data)),
@@ -106,6 +113,7 @@ async function render(
     providers: [
       provideRouter([]),
       { provide: SmallerCopiesApiService, useValue: api },
+      { provide: FindMissingApiService, useValue: findMissing },
       { provide: AppNotificationsService, useValue: notifications },
     ],
   }).compileComponents();
@@ -122,10 +130,147 @@ async function render(
     fixture.detectChanges();
   };
   const component = (f: typeof fixture) => f.componentInstance;
-  return { fixture, root, api, notifications, openTab, component };
+  return { fixture, root, api, notifications, openTab, component, findMissing };
 }
 
 describe('SmallerCopiesPageComponent', () => {
+  it('says its searches are paused while a Stash job is stuck, and keeps Search one now', async () => {
+    const { root } = await render({
+      ...DATA,
+      paused: 'Its own searches are paused: a Stash job is stuck at 100%. Restart Stash.',
+    });
+    expect(root.querySelector('[data-testid="smaller-paused"]')?.textContent).toContain(
+      'Restart Stash',
+    );
+    expect(
+      (root.querySelector('[data-testid="better-search-now"]') as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it('counts library scenes below their Whisparr cutoff and upgrades them all', async () => {
+    const before: CutoffCheck = {
+      available: true,
+      below: 15,
+      byTarget: { '1080p': 12, '2160p': 3 },
+      queued: 0,
+      problems: [{ id: 9, name: 'SD', reason: 'lowest', scenes: 4, isDefault: false }],
+    };
+    const after: CutoffCheck = { ...before, below: 0, byTarget: {}, queued: 15, added: 15 };
+    const { root, fixture, findMissing, notifications } = await render(
+      DATA,
+      DATA,
+      false,
+      before,
+      after,
+    );
+    expect(root.querySelector('[data-testid="cutoff-below"]')?.textContent).toContain(
+      '15 scenes are in your library',
+    );
+    expect(root.querySelector('[data-testid="cutoff-below"]')?.textContent).toContain(
+      '3 to 2160p, 12 to 1080p',
+    );
+    expect(root.querySelector('[data-testid="cutoff-problem-9"]')?.textContent).toContain(
+      'cutoff at 480p',
+    );
+    (root.querySelector('[data-testid="cutoff-queue"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(findMissing.queueCutoff).toHaveBeenCalledTimes(1);
+    expect(notifications.success).toHaveBeenCalledWith('15 scenes to upgrade', expect.any(String));
+    expect(root.querySelector('[data-testid="cutoff-queue"]')).toBeNull();
+    expect(root.querySelector('[data-testid="cutoff-queued"]')?.textContent).toContain('15 on');
+  });
+
+  it('says nothing was queued when Whisparr is off by the time Upgrade all is tapped', async () => {
+    const before: CutoffCheck = {
+      available: true,
+      below: 2,
+      byTarget: { '1080p': 2 },
+      queued: 0,
+      problems: [],
+    };
+    const off: CutoffCheck = {
+      available: false,
+      below: 0,
+      byTarget: {},
+      queued: 0,
+      problems: [],
+      added: 0,
+    };
+    const { root, fixture, notifications } = await render(DATA, DATA, false, before, off);
+    (root.querySelector('[data-testid="cutoff-queue"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(notifications.success).not.toHaveBeenCalled();
+    expect(notifications.error).toHaveBeenCalledWith('Nothing queued', expect.any(String));
+    expect(root.querySelector('[data-testid="cutoff-queue"]')).not.toBeNull();
+  });
+
+  it('says what it queued even if Whisparr went away right after', async () => {
+    const before: CutoffCheck = {
+      available: true,
+      below: 2,
+      byTarget: { '1080p': 2 },
+      queued: 0,
+      problems: [],
+    };
+    const gone: CutoffCheck = {
+      available: false,
+      below: 0,
+      byTarget: {},
+      queued: 0,
+      problems: [],
+      added: 2,
+    };
+    const { root, fixture, notifications } = await render(DATA, DATA, false, before, gone);
+    (root.querySelector('[data-testid="cutoff-queue"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(notifications.error).not.toHaveBeenCalled();
+    expect(notifications.success).toHaveBeenCalledWith('2 scenes to upgrade', expect.any(String));
+  });
+
+  it('says the counts are missing when Stash couldn’t be read, and still shows the warnings', async () => {
+    const { root } = await render(DATA, DATA, false, {
+      available: true,
+      below: 0,
+      byTarget: {},
+      queued: 0,
+      libraryUnavailable: true,
+      problems: [{ id: 9, name: 'SD', reason: 'lowest', scenes: 0, isDefault: true }],
+    });
+    expect(root.querySelector('[data-testid="cutoff-library-unavailable"]')).not.toBeNull();
+    expect(root.querySelector('[data-testid="cutoff-below"]')).toBeNull();
+    expect(root.querySelector('[data-testid="cutoff-problem-9"]')).not.toBeNull();
+  });
+
+  it('says how many scenes were left out because their profile couldn’t be read', async () => {
+    const { root } = await render(DATA, DATA, false, {
+      available: true,
+      below: 0,
+      byTarget: {},
+      queued: 2,
+      unresolved: 3,
+      problems: [],
+    });
+    expect(root.querySelector('[data-testid="cutoff-unresolved"]')?.textContent).toContain(
+      '3 scenes left out',
+    );
+    // Not "every scene": the ones left out weren't checked.
+    // Only the scenes checked, and those on the list count as fine.
+    expect(root.querySelector('[data-testid="cutoff-below"]')?.textContent).toContain(
+      'Every scene checked is at its profile’s cutoff or already on the list.',
+    );
+  });
+
+  it('shows nothing about the cutoff without Whisparr, or with nothing to say', async () => {
+    const { root } = await render(DATA, DATA, false, {
+      available: true,
+      below: 0,
+      byTarget: {},
+      queued: 0,
+      problems: [],
+    });
+    expect(root.querySelector('[data-testid="cutoff-panel"]')).toBeNull();
+  });
+
   it('says why Search now found nothing to search, instead of doing nothing', async () => {
     const { root, fixture, notifications } = await render(DATA, {
       ...DATA,

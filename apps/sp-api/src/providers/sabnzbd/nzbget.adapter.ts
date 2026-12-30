@@ -1,3 +1,4 @@
+import { noteClientHasIt } from './client-may-have-it';
 import { BadGatewayException, Injectable, Logger } from '@nestjs/common';
 import { fetchWithTimeout } from '../fetch-with-timeout';
 import {
@@ -366,11 +367,16 @@ export class NzbgetAdapter {
       this.logger.warn(
         `NZBGet request ${method} failed: ${error instanceof Error ? error.message : String(error)}`,
       );
-      throw new BadGatewayException(
+      const failure = new BadGatewayException(
         isAbort(error)
           ? 'NZBGet took too long to answer.'
           : 'Couldn’t reach NZBGet. Check that it’s running and its address.',
       );
+      // An upload that timed out may have reached NZBGet all the same.
+      if (method === 'append' && isAbort(error)) {
+        noteClientHasIt(failure);
+      }
+      throw failure;
     }
 
     if (!response.ok) {
@@ -390,11 +396,17 @@ export class NzbgetAdapter {
       this.logger.warn(
         `NZBGet's answer to ${method} couldn't be read: ${error instanceof Error ? error.message : String(error)}`,
       );
-      throw new BadGatewayException(
+      const failure = new BadGatewayException(
         error instanceof ProviderResponseError
           ? error.message
           : 'NZBGet replied with something unreadable.',
       );
+      // An upload answered, then its answer stalled or came garbled: NZBGet
+      // may have taken it.
+      if (method === 'append') {
+        noteClientHasIt(failure);
+      }
+      throw failure;
     }
     const body = (payload ?? {}) as { result?: unknown; error?: unknown };
     if (body.error) {
