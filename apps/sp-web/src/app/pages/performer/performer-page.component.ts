@@ -1,4 +1,8 @@
+import { joinTagNames, splitTagNames } from '../../core/catalog/tag-names-param';
 import { integrationLabel, isCatalogProviderType } from '../../core/api/integrations.types';
+import { ScenePicker } from '../../shared/scene-pick/scene-picker';
+import { ScenePickBarComponent } from '../../shared/scene-pick/scene-pick-bar.component';
+import { ScenePickSlotComponent } from '../../shared/scene-pick/scene-pick-slot.component';
 import { HistoryBackDirective } from '../../core/navigation/history-back.directive';
 import { PendingScenesComponent } from '../../shared/pending-scenes/pending-scenes.component';
 import { backLabelFor } from '../../core/navigation/back-label';
@@ -100,6 +104,8 @@ interface MultiSelectGroup {
 @Component({
   selector: 'app-performer-page',
   imports: [
+    ScenePickSlotComponent,
+    ScenePickBarComponent,
     PendingScenesComponent,
     HistoryBackDirective,
     SkeletonComponent,
@@ -459,6 +465,13 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
     return this.selectedStudios().map((studio) => studio.id);
   }
 
+  /** Picking scenes to request (or put on Wanted) many at once: a box on each card. */
+  protected readonly picker = new ScenePicker({
+    items: () => this.shownScenes(),
+    requestable: (item) => this.isRequestable(item),
+    requested: (id) => this.onRequestSubmitted(id),
+  });
+
   protected isRequestable(item: DiscoverItem): boolean {
     // False for scenes from a browse-only catalog provider.
     return item.requestable !== false && isSceneStatusRequestable(item.status);
@@ -798,6 +811,28 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
     }
   }
 
+  /**
+   * A category picked from an older address (no names in it) is known only
+   * by its id until now: name it, so the Category chip doesn't show the id.
+   */
+  private nameTagsFromFacets(facets: SceneFacets): void {
+    const names = new Map(facets.tags.map((tag) => [tag.id, tag.name]));
+    const picked = this.selectedTags();
+    if (picked.some((tag) => tag.name === tag.id && names.has(tag.id))) {
+      this.selectedTags.set(
+        picked.map((tag) =>
+          tag.name === tag.id && names.has(tag.id) ? { ...tag, name: names.get(tag.id)! } : tag,
+        ),
+      );
+      this.rebuildTagSelectOptions(this.tagOptions());
+      this.syncUrlWithCurrentFilters(true);
+    }
+  }
+
+  private facetTagName(id: string): string | undefined {
+    return this.facets()?.tags.find((tag) => tag.id === id)?.name;
+  }
+
   private loadFacets(performerId: string): void {
     // Cancelled first, so its finishing doesn't end this load's spinner.
     this.facetsRequest?.unsubscribe();
@@ -817,6 +852,7 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
             this.facets.set(facets);
             this.facetsSettled = true;
             this.nameStudiosFromFacets(facets);
+            this.nameTagsFromFacets(facets);
             this.lookUpUnnamedStudios(performerId);
           }
         },
@@ -1122,6 +1158,7 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
     onlyFavoriteStudios: boolean;
     studioIds: string[];
     tagIds: string[];
+    tagNamesById: Map<string, string>;
   } {
     const sortParam = queryParamMap.get('sort');
     const sort: SceneFeedSort =
@@ -1151,12 +1188,20 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
         .filter((value) => value.length > 0),
     );
 
-    const tagIds = this.dedupeStrings(
-      (queryParamMap.get('tags') ?? '')
-        .split(',')
-        .map((value) => value.trim())
-        .filter((value) => value.length > 0),
-    );
+    const rawTagIds = (queryParamMap.get('tags') ?? '')
+      .split(',')
+      .map((value) => value.trim())
+      .filter((value) => value.length > 0);
+    // The names go in the address with the ids, so a reload shows names, not ids.
+    const rawTagNames = splitTagNames(queryParamMap.get('tagNames'));
+    const tagNamesById = new Map<string, string>();
+    rawTagIds.forEach((id, index) => {
+      const name = rawTagNames[index];
+      if (name) {
+        tagNamesById.set(id, name);
+      }
+    });
+    const tagIds = this.dedupeStrings(rawTagIds);
 
     return {
       sort,
@@ -1164,6 +1209,7 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
       onlyFavoriteStudios,
       studioIds,
       tagIds,
+      tagNamesById,
     };
   }
 
@@ -1173,6 +1219,7 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
     onlyFavoriteStudios: boolean;
     studioIds: string[];
     tagIds: string[];
+    tagNamesById: Map<string, string>;
   }): boolean {
     const currentStudioIds = this.selectedStudiosIds();
     const currentTagIds = this.selectedTags().map((tag) => tag.id);
@@ -1226,7 +1273,7 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
 
           return {
             id,
-            name: id,
+            name: state.tagNamesById.get(id) ?? this.facetTagName(id) ?? id,
             description: null,
             aliases: [],
           } satisfies SceneTagOption;
@@ -1254,6 +1301,10 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
               .map((tag) => tag.id)
               .join(',')
           : null,
+      tagNames:
+        this.selectedTags().length > 0
+          ? joinTagNames(this.selectedTags().map((tag) => tag.name))
+          : null,
     };
 
     const missing = this.missingOnly() ? '1' : null;
@@ -1264,7 +1315,8 @@ export class PerformerPageComponent implements OnInit, AfterViewInit, OnDestroy 
       (current.get('dir') ?? null) === next.dir &&
       (current.get('favStudios') ?? null) === next.favStudios &&
       (current.get('studios') ?? null) === next.studios &&
-      (current.get('tags') ?? null) === next.tags
+      (current.get('tags') ?? null) === next.tags &&
+      (current.get('tagNames') ?? null) === next.tagNames
     ) {
       return;
     }

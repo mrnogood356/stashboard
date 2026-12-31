@@ -228,7 +228,7 @@ describe('ScenesPageComponent', () => {
     return { fixture, discoverService, navigateSpy, runtimeHealthService, router, notifications };
   }
 
-  it('requests the scenes picked in Select, and keeps the ones that failed picked', async () => {
+  it('requests the scenes picked with their boxes, and keeps the ones that failed picked', async () => {
     const { fixture, discoverService, notifications } = await renderPage(
       {},
       {
@@ -245,16 +245,23 @@ describe('ScenesPageComponent', () => {
       },
     );
     const root = fixture.nativeElement as HTMLElement;
-    (root.querySelector('[data-testid="scenes-select"]') as HTMLButtonElement).click();
-    fixture.detectChanges();
+    // No Select to switch on: every card that can be picked has its box, and no bar yet.
+    expect(root.querySelector('[data-testid="scenes-select"]')).toBeNull();
+    expect(root.querySelector('[data-testid="scenes-bulk-bar"]')).toBeNull();
     // Only scenes that can be requested can be picked.
     expect(root.querySelector('[data-testid="scenes-pick-scene-3"]')).toBeNull();
-    // Each card has a box, checked once it's picked.
-    const box = () => root.querySelector('[data-testid="scenes-pick-scene-1"] .pick-check');
-    expect(box()?.classList.contains('on')).toBe(false);
-    (root.querySelector('[data-testid="scenes-pick-all"]') as HTMLButtonElement).click();
+    const box = (id: string) => root.querySelector(`[data-testid="scenes-pick-${id}"] .pick-check`);
+    expect(box('scene-1')?.classList.contains('on')).toBe(false);
+    // Ticking one starts picking: the bar shows, and a tap on another card picks it too.
+    (root.querySelector('[data-testid="scenes-pick-scene-1"]') as HTMLButtonElement).click();
     fixture.detectChanges();
-    expect(box()?.classList.contains('on')).toBe(true);
+    expect(box('scene-1')?.classList.contains('on')).toBe(true);
+    expect(root.querySelector('[data-testid="scenes-bulk-bar"]')).not.toBeNull();
+    const covers = root.querySelectorAll<HTMLButtonElement>('app-scene-pick-slot .cover');
+    expect(covers.length).toBe(2);
+    covers[1].click();
+    fixture.detectChanges();
+    expect(box('scene-bad')?.classList.contains('on')).toBe(true);
     const run = root.querySelector('[data-testid="scenes-bulk-run"]') as HTMLButtonElement;
     expect(run.textContent).toContain('Request 2');
     run.click();
@@ -281,7 +288,7 @@ describe('ScenesPageComponent', () => {
       { feedResponse: buildFeedResponse(scenes) },
     );
     const root = fixture.nativeElement as HTMLElement;
-    (root.querySelector('[data-testid="scenes-select"]') as HTMLButtonElement).click();
+    (root.querySelector('[data-testid="scenes-pick-scene-b0"]') as HTMLButtonElement).click();
     fixture.detectChanges();
     (root.querySelector('[data-testid="scenes-pick-all"]') as HTMLButtonElement).click();
     fixture.detectChanges();
@@ -311,8 +318,6 @@ describe('ScenesPageComponent', () => {
     );
     discoverService.bulkRequest.mockReturnValue(pending);
     const root = fixture.nativeElement as HTMLElement;
-    (root.querySelector('[data-testid="scenes-select"]') as HTMLButtonElement).click();
-    fixture.detectChanges();
     (root.querySelector('[data-testid="scenes-pick-scene-1"]') as HTMLButtonElement).click();
     fixture.detectChanges();
     (root.querySelector('[data-testid="scenes-bulk-run"]') as HTMLButtonElement).click();
@@ -320,7 +325,7 @@ describe('ScenesPageComponent', () => {
     const two = root.querySelector('[data-testid="scenes-pick-scene-2"]') as HTMLButtonElement;
     expect(two.disabled).toBe(true);
     expect(
-      (root.querySelector('[data-testid="scenes-select"]') as HTMLButtonElement).disabled,
+      (root.querySelector('[data-testid="scenes-pick-clear"]') as HTMLButtonElement).disabled,
     ).toBe(true);
     pending.next({ requested: ['scene-1'], alreadyHad: [], failed: [] });
     pending.complete();
@@ -369,8 +374,6 @@ describe('ScenesPageComponent', () => {
       },
     );
     const root = fixture.nativeElement as HTMLElement;
-    (root.querySelector('[data-testid="scenes-select"]') as HTMLButtonElement).click();
-    fixture.detectChanges();
     // Already on Wanted: not offered.
     expect(root.querySelector('[data-testid="scenes-pick-scene-2"]')).toBeNull();
     (root.querySelector('[data-testid="scenes-pick-scene-1"]') as HTMLButtonElement).click();

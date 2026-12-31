@@ -317,13 +317,15 @@
     } @else {
       <section class="grid">
         @for (item of shownScenes(); track item.id) {
-          <app-scene-card
-            [item]="item"
-            [requestable]="isRequestable(item)"
-            [sceneQueryParams]="{ returnTo: currentRouteUrl() }"
-            studioBadgeRoute="studio"
-            (request)="openRequestModal($event)"
-          />
+          <app-scene-pick-slot [picker]="picker" [item]="item">
+            <app-scene-card
+              [item]="item"
+              [requestable]="isRequestable(item)"
+              [sceneQueryParams]="{ returnTo: currentRouteUrl() }"
+              studioBadgeRoute="studio"
+              (request)="openRequestModal($event)"
+            />
+          </app-scene-pick-slot>
         }
       </section>
 
@@ -343,6 +345,8 @@
       }
     }
   }
+
+  <app-scene-pick-bar [picker]="picker" />
 
   <app-scene-request-modal
     [open]="requestModalOpen()"

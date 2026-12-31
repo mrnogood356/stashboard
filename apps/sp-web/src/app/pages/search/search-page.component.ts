@@ -1,3 +1,6 @@
+import { ScenePicker } from '../../shared/scene-pick/scene-picker';
+import { ScenePickBarComponent } from '../../shared/scene-pick/scene-pick-bar.component';
+import { ScenePickSlotComponent } from '../../shared/scene-pick/scene-pick-slot.component';
 import {
   Component,
   ElementRef,
@@ -116,6 +119,8 @@ let lastSearch: {
 @Component({
   selector: 'app-search-page',
   imports: [
+    ScenePickSlotComponent,
+    ScenePickBarComponent,
     SectionBackComponent,
     RouterLink,
     SceneCardComponent,
@@ -218,6 +223,12 @@ export class SearchPageComponent implements OnInit, OnDestroy {
   protected readonly catalogScenes = computed(() =>
     this.hideOwned.filter(this.results().catalogScenes),
   );
+  /** Picking catalog scenes to request (or put on Wanted) many at once: a box on each card. */
+  protected readonly picker = new ScenePicker({
+    items: () => this.catalogScenes(),
+    requestable: (item) => (item as SceneExplorerItem).requestable,
+    requested: (id) => this.markRequested(id),
+  });
   /**
    * A performer or studio named exactly what you typed, shown first and
    * larger: the catalog's when it's searched (it says if you have them),
@@ -596,15 +607,16 @@ export class SearchPageComponent implements OnInit, OnDestroy {
   protected onRequested(): void {
     const context = this.requestContext();
     this.requestContext.set(null);
-    if (!context) {
-      return;
+    if (context) {
+      this.markRequested(context.id);
     }
+  }
+
+  private markRequested(id: string): void {
     this.results.update((results) => ({
       ...results,
       catalogScenes: results.catalogScenes.map((scene) =>
-        scene.id === context.id
-          ? { ...scene, requestable: false, status: { state: 'REQUESTED' } }
-          : scene,
+        scene.id === id ? { ...scene, requestable: false, status: { state: 'REQUESTED' } } : scene,
       ),
     }));
     this.keepForBack();

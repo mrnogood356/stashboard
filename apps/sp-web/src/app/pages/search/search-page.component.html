@@ -305,18 +305,19 @@
                   appOverflowX
                 >
                   @for (scene of catalogScenes(); track scene.id) {
-                    <app-scene-card
-                      class="rail-card"
-                      data-testid="search-scene"
-                      [item]="scene"
-                      studioBadgeRoute="studio"
-                      [variant]="filter() === 'all' ? 'rail' : 'default'"
-                      [requestable]="scene.requestable"
-                      [sceneQueryParams]="linkParams()"
-                      [studioQueryParams]="providerParams()"
-                      (request)="openRequest($event)"
-                      (click)="remember()"
-                    />
+                    <app-scene-pick-slot class="rail-card" [picker]="picker" [item]="scene">
+                      <app-scene-card
+                        data-testid="search-scene"
+                        [item]="scene"
+                        studioBadgeRoute="studio"
+                        [variant]="filter() === 'all' ? 'rail' : 'default'"
+                        [requestable]="scene.requestable"
+                        [sceneQueryParams]="linkParams()"
+                        [studioQueryParams]="providerParams()"
+                        (request)="openRequest($event)"
+                        (click)="remember()"
+                      />
+                    </app-scene-pick-slot>
                   }
                 </div>
               </div>
@@ -326,6 +327,8 @@
       }
     }
   }
+
+  <app-scene-pick-bar [picker]="picker" />
 
   <app-scene-request-modal
     [open]="requestContext() !== null"

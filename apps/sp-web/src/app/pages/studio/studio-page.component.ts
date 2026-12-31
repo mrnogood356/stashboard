@@ -1,4 +1,7 @@
 import { integrationLabel, isCatalogProviderType } from '../../core/api/integrations.types';
+import { ScenePicker } from '../../shared/scene-pick/scene-picker';
+import { ScenePickBarComponent } from '../../shared/scene-pick/scene-pick-bar.component';
+import { ScenePickSlotComponent } from '../../shared/scene-pick/scene-pick-slot.component';
 import { HistoryBackDirective } from '../../core/navigation/history-back.directive';
 import { backLabelFor } from '../../core/navigation/back-label';
 import { GlassArtService } from '../../core/theme/glass-art.service';
@@ -84,6 +87,8 @@ interface MultiSelectOption {
 @Component({
   selector: 'app-studio-page',
   imports: [
+    ScenePickSlotComponent,
+    ScenePickBarComponent,
     HistoryBackDirective,
     StudioPerformersComponent,
     PendingScenesComponent,
@@ -640,6 +645,13 @@ export class StudioPageComponent implements OnInit, AfterViewInit, OnDestroy {
   protected isTagSelected(tagId: string): boolean {
     return this.selectedTags().some((tag) => tag.id === tagId);
   }
+
+  /** Picking scenes to request (or put on Wanted) many at once: a box on each card. */
+  protected readonly picker = new ScenePicker({
+    items: () => this.shownScenes(),
+    requestable: (item) => this.isRequestable(item),
+    requested: (id) => this.onRequestSubmitted(id),
+  });
 
   protected isRequestable(item: DiscoverItem): boolean {
     // False for scenes from a browse-only catalog provider.

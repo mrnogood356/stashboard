@@ -11,6 +11,7 @@ import {
 } from '../../core/api/discover.types';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import { PerformerPageComponent } from './performer-page.component';
+import { joinTagNames } from '../../core/catalog/tag-names-param';
 import { LocalLibraryService, LocalMatch } from '../../core/api/local-library.service';
 
 function buildPerformer(overrides: Partial<PerformerDetails> = {}): PerformerDetails {
@@ -165,6 +166,15 @@ describe('PerformerPageComponent', () => {
     fixture.detectChanges();
 
     return { fixture, discoverService, paramMap$, queryParamMap$ };
+  }
+
+  async function renderPageWithRouter(
+    facets: () => Observable<SceneFacets>,
+    query: Record<string, string>,
+  ) {
+    const navigate = vi.spyOn(Router.prototype, 'navigate').mockResolvedValue(true);
+    const view = await renderPage(buildScene(), buildPerformer(), undefined, facets, { query });
+    return { ...view, router: { navigate } };
   }
 
   it('shows one photo at a time, with arrows and a swipe to the others', async () => {
@@ -528,6 +538,48 @@ describe('PerformerPageComponent', () => {
     expect(discoverService.getStudioDetails.mock.calls[0][0]).toBe('studio-old');
     expect(root.querySelector('[data-testid="performer-studio"]')?.textContent).toContain(
       'Old Studio',
+    );
+  });
+
+  it('shows a picked category by its name after a reload, not its id', async () => {
+    // The address keeps the names with the ids.
+    const { fixture } = await renderPage(buildScene(), buildPerformer(), undefined, undefined, {
+      query: { tags: 'tag-1', tagNames: joinTagNames(['Outdoor']) },
+    });
+    const chip = () =>
+      (fixture.nativeElement as HTMLElement).querySelector('[data-testid="performer-category"]')
+        ?.textContent;
+    expect(chip()).toContain('Outdoor');
+    expect(chip()).not.toContain('tag-1');
+  });
+
+  it('names a category from an older address once the performer’s categories load', async () => {
+    const { fixture } = await renderPageWithRouter(
+      () =>
+        of<SceneFacets>({
+          total: 3,
+          scanned: 3,
+          tags: [{ id: 'tag-1', name: 'Outdoor', count: 3 }],
+          studios: [],
+        }),
+      { tags: 'tag-1' },
+    );
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelector('[data-testid="performer-category"]')
+        ?.textContent,
+    ).toContain('Outdoor');
+  });
+
+  it('picks the performer’s scenes with the box on each card, and requests them', async () => {
+    const { fixture } = await renderPage(buildScene(), buildPerformer(), undefined, undefined, {
+      items: [buildScene({ id: 'p-1', title: 'One' }), buildScene({ id: 'p-2', title: 'Two' })],
+    });
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('[data-testid="scenes-bulk-bar"]')).toBeNull();
+    (root.querySelector('[data-testid="scenes-pick-p-1"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="scenes-bulk-run"]')?.textContent).toContain(
+      'Request 1',
     );
   });
 

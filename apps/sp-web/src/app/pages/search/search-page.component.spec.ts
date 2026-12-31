@@ -302,6 +302,51 @@ describe('SearchPageComponent', () => {
     expect(root.textContent).toContain('Catalog Scene');
   });
 
+  it('picks catalog scenes in the results with the box on each card', async () => {
+    vi.useFakeTimers();
+    const scene = (id: string, requestable: boolean) => ({
+      id,
+      title: `Scene ${id}`,
+      description: null,
+      imageUrl: null,
+      cardImageUrl: null,
+      studioId: null,
+      studio: null,
+      studioImageUrl: null,
+      releaseDate: null,
+      duration: null,
+      type: 'SCENE',
+      source: 'STASHDB',
+      status: { state: requestable ? 'NOT_REQUESTED' : 'AVAILABLE' },
+      requestable,
+      localSceneId: null,
+    });
+    discover['searchScenes'] = vi.fn(() =>
+      of({
+        total: 2,
+        page: 1,
+        perPage: 12,
+        hasMore: false,
+        hidden: 0,
+        items: [scene('cat-1', true), scene('cat-2', false)],
+      }),
+    );
+    const { fixture, root } = await render();
+    const input = root.querySelector<HTMLInputElement>('input[type="search"]')!;
+    input.value = 'ana';
+    input.dispatchEvent(new Event('input'));
+    vi.advanceTimersByTime(350);
+    fixture.detectChanges();
+
+    // One you can request has a box; one you have doesn't.
+    expect(root.querySelector('[data-testid="scenes-pick-cat-2"]')).toBeNull();
+    (root.querySelector('[data-testid="scenes-pick-cat-1"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="scenes-bulk-run"]')?.textContent).toContain(
+      'Request 1',
+    );
+  });
+
   it('says the catalog failed, not that nothing was found, when nothing came back', async () => {
     library['getScenesFeed'] = vi.fn().mockReturnValue(of({ total: 0, items: [] }));
     local['search'] = vi.fn().mockReturnValue(of({ performers: [], studios: [] }));
