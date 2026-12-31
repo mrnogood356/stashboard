@@ -345,6 +345,18 @@ describe('SearchPageComponent', () => {
     expect(root.querySelector('[data-testid="scenes-bulk-run"]')?.textContent).toContain(
       'Request 1',
     );
+
+    // Hidden by a filter or by My library: the bar goes, so nothing unseen gets requested.
+    (root.querySelector('[data-testid="search-filter-performers"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="scenes-bulk-bar"]')).toBeNull();
+    (root.querySelector('[data-testid="search-filter-all"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="scenes-bulk-bar"]')).not.toBeNull();
+    (root.querySelector('[data-testid="search-scope-library"]') as HTMLButtonElement).click();
+    vi.advanceTimersByTime(350);
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="scenes-bulk-bar"]')).toBeNull();
   });
 
   it('says the catalog failed, not that nothing was found, when nothing came back', async () => {

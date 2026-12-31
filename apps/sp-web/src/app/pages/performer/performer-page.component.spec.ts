@@ -82,6 +82,7 @@ describe('PerformerPageComponent', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     TestBed.resetTestingModule();
   });
 
@@ -554,20 +555,25 @@ describe('PerformerPageComponent', () => {
   });
 
   it('names a category from an older address once the performer’s categories load', async () => {
-    const { fixture } = await renderPageWithRouter(
-      () =>
-        of<SceneFacets>({
-          total: 3,
-          scanned: 3,
-          tags: [{ id: 'tag-1', name: 'Outdoor', count: 3 }],
-          studios: [],
-        }),
-      { tags: 'tag-1' },
-    );
-    expect(
+    const facets$ = new Subject<SceneFacets>();
+    const { fixture } = await renderPageWithRouter(() => facets$, { tags: 'tag-1' });
+    const chip = () =>
       (fixture.nativeElement as HTMLElement).querySelector('[data-testid="performer-category"]')
-        ?.textContent,
-    ).toContain('Outdoor');
+        ?.textContent;
+    // No name yet: the old address only carries the id.
+    expect(chip()).toContain('tag-1');
+
+    facets$.next({
+      total: 3,
+      scanned: 3,
+      tags: [{ id: 'tag-1', name: 'Outdoor', count: 3 }],
+      studios: [],
+    });
+    facets$.complete();
+    fixture.detectChanges();
+
+    expect(chip()).toContain('Outdoor');
+    expect(chip()).not.toContain('tag-1');
   });
 
   it('picks the performer’s scenes with the box on each card, and requests them', async () => {

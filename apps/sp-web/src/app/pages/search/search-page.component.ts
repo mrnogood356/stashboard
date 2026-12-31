@@ -225,7 +225,8 @@ export class SearchPageComponent implements OnInit, OnDestroy {
   );
   /** Picking catalog scenes to request (or put on Wanted) many at once: a box on each card. */
   protected readonly picker = new ScenePicker({
-    items: () => this.catalogScenes(),
+    // Only the catalog scenes on screen: none under My library or another filter.
+    items: () => (this.showsCatalog() && this.showing('scenes') ? this.catalogScenes() : []),
     requestable: (item) => (item as SceneExplorerItem).requestable,
     requested: (id) => this.markRequested(id),
   });
