@@ -1,0 +1,72 @@
+<app-filter-chip label="Saved" [value]="active()?.name ?? null" [testId]="testId" #chip>
+  <ng-template appFilterPanel>
+    <div class="saved-panel">
+      @if (loadError()) {
+        <p class="saved-note" role="alert">
+          Couldn’t load your saved filters.
+          <button type="button" class="link-button" (click)="load()">Try again</button>
+        </p>
+      } @else if (saved().length === 0) {
+        <p class="saved-note">Set some filters, then save them here to put them back in one tap.</p>
+      }
+      @if (saved().length > 0) {
+        <ul class="saved-list">
+          @for (filter of saved(); track filter.id) {
+            <li class="saved-row" [class.is-active]="active()?.id === filter.id">
+              <button
+                type="button"
+                class="saved-apply"
+                [attr.data-testid]="testId + '-apply'"
+                [attr.aria-current]="active()?.id === filter.id ? 'true' : null"
+                (click)="apply(filter, chip.close.bind(chip))"
+              >
+                @if (active()?.id === filter.id) {
+                  <i class="pi pi-check" aria-hidden="true"></i>
+                }
+                <span class="saved-name">{{ filter.name }}</span>
+              </button>
+              <button
+                type="button"
+                class="saved-remove"
+                [attr.data-testid]="testId + '-remove'"
+                [attr.aria-label]="'Delete ' + filter.name"
+                [disabled]="busy()"
+                (click)="remove(filter)"
+              >
+                <i class="pi pi-trash" aria-hidden="true"></i>
+              </button>
+            </li>
+          }
+        </ul>
+      }
+      @if (hasFilters()) {
+        <form class="saved-form" (ngSubmit)="save()">
+          <label class="visually-hidden" [attr.for]="testId + '-name'">Name these filters</label>
+          <input
+            class="saved-input"
+            [id]="testId + '-name'"
+            name="savedName"
+            autocomplete="off"
+            maxlength="60"
+            placeholder="Name these filters"
+            [attr.data-testid]="testId + '-name'"
+            [ngModel]="name()"
+            (ngModelChange)="name.set($event)"
+          />
+          <button
+            type="submit"
+            class="app-btn app-btn--primary saved-save"
+            [attr.data-testid]="testId + '-save'"
+            [disabled]="busy() || !name().trim()"
+          >
+            Save
+          </button>
+        </form>
+        <p class="saved-hint">Saving under a name you already have replaces it.</p>
+      }
+      @if (error(); as message) {
+        <p class="saved-error" role="alert">{{ message }}</p>
+      }
+    </div>
+  </ng-template>
+</app-filter-chip>

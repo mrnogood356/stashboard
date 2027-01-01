@@ -1,3 +1,4 @@
+import { SavedFiltersComponent } from '../../shared/saved-filters/saved-filters.component';
 import { ImageObscurationToggleComponent } from '../../shared/image-obscuration-toggle/image-obscuration-toggle.component';
 import { SkeletonComponent } from '../../shared/skeleton/skeleton.component';
 import {
@@ -114,11 +115,28 @@ function readOneColumn(): boolean {
     FilterChipComponent,
     FilterPanelDirective,
     FilterOptionsComponent,
+    SavedFiltersComponent,
   ],
   templateUrl: './library-page.component.html',
   styleUrl: './library-page.component.scss',
 })
 export class LibraryPageComponent implements OnInit, AfterViewInit, OnDestroy {
+  /** The address settings a saved filter keeps. */
+  protected readonly savedFilterKeys = [
+    'kind',
+    'query',
+    'sort',
+    'dir',
+    'favoritePerformersOnly',
+    'favoriteStudiosOnly',
+    'favoriteTagsOnly',
+    'resolution',
+    'mode',
+    'tags',
+    'tagNames',
+    'studios',
+    'studioNames',
+  ] as const;
   private static readonly PAGE_SIZE = 24;
   private static readonly SEARCH_DEBOUNCE_MS = 250;
   private static readonly DEFAULT_SORT: LibrarySceneSort = 'RELEASE_DATE';

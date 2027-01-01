@@ -1,3 +1,4 @@
+import { SavedFiltersService } from '../saved-filters/saved-filters.service';
 import { SmallerCopiesService } from '../smaller-copies/smaller-copies.service';
 import { SchedulesService } from '../schedules/schedules.service';
 import { BadRequestException } from '@nestjs/common';
@@ -264,6 +265,15 @@ function setup() {
     restoreFromBackup: jest.fn(),
   };
 
+  const savedFilters = {
+    exportForBackup: jest.fn().mockResolvedValue({
+      savedFilters: [
+        { page: 'browse', name: 'Unwatched 4K', query: { res: '2160p' } },
+      ],
+    }),
+    restoreFromBackup: jest.fn(),
+  };
+
   const service = new BackupService(
     prisma as unknown as PrismaService,
     integrations as unknown as IntegrationsService,
@@ -282,9 +292,11 @@ function setup() {
     catalogWants as unknown as CatalogWantsService,
     findMissing as unknown as FindMissingService,
     home as unknown as HomeService,
+    savedFilters as unknown as SavedFiltersService,
   );
   return {
     service,
+    savedFilters,
     home,
     findMissing,
     catalogWants,
@@ -388,6 +400,11 @@ describe('BackupService', () => {
     expect(file.settings.schedules).toEqual({
       schedules: [
         { job: 'stash-scan', enabled: true, hour: 4, minute: 15, days: [1, 3] },
+      ],
+    });
+    expect(file.settings.savedFilters).toEqual({
+      savedFilters: [
+        { page: 'browse', name: 'Unwatched 4K', query: { res: '2160p' } },
       ],
     });
   });
@@ -530,6 +547,7 @@ describe('BackupService', () => {
       smallerCopies,
       schedules,
       home,
+      savedFilters,
     } = setup();
     const file = await service.export(true);
 
@@ -568,6 +586,11 @@ describe('BackupService', () => {
     expect(home.restoreFromBackup).toHaveBeenCalledWith({
       rows: [
         expect.objectContaining({ key: 'CONTINUE_WATCHING', enabled: false }),
+      ],
+    });
+    expect(savedFilters.restoreFromBackup).toHaveBeenCalledWith({
+      savedFilters: [
+        { page: 'browse', name: 'Unwatched 4K', query: { res: '2160p' } },
       ],
     });
     expect(results.every((result) => result.status === 'restored')).toBe(true);

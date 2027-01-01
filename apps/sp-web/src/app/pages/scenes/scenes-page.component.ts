@@ -1,3 +1,4 @@
+import { SavedFiltersComponent } from '../../shared/saved-filters/saved-filters.component';
 import { PageTabsComponent, BROWSE_TABS } from '../../shared/page-tabs/page-tabs.component';
 import {
   MORE_SCENE_SORT_CHOICES,
@@ -118,12 +119,27 @@ import { HiddenCountComponent } from '../../shared/hidden-count/hidden-count.com
     SceneCardComponent,
     OwnedNoteComponent,
     SceneRequestModalComponent,
+    SavedFiltersComponent,
   ],
   templateUrl: './scenes-page.component.html',
   styleUrl: './scenes-page.component.scss',
 })
 export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
   protected readonly pageTabs = BROWSE_TABS;
+  /** The address settings a saved filter keeps. */
+  protected readonly savedFilterKeys = [
+    'q',
+    'sort',
+    'dir',
+    'fav',
+    'mode',
+    'tags',
+    'tagNames',
+    'studios',
+    'studioNames',
+    'exclude',
+    'showHidden',
+  ] as const;
   private static readonly PAGE_SIZE = 24;
   private static readonly SEARCH_DEBOUNCE_MS = 250;
   private static readonly EXCLUDE_DEBOUNCE_MS = 500;

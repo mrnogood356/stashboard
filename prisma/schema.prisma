@@ -880,6 +880,21 @@ model SmallerCopyTry {
 }
 
 /// Scenes saved to watch later, in the order they'll play.
+/// A set of Browse or Library filters, saved under a name to apply again.
+model SavedFilter {
+  id        String   @id @default(cuid())
+  /// "browse" or "library".
+  page      String
+  name      String
+  /// The page's filters, as its address has them (name → value).
+  query     Json
+  position  Int
+  createdAt DateTime @default(now())
+
+  @@unique([page, name])
+  @@index([page, position])
+}
+
 model WatchLaterItem {
   stashSceneId String   @id
   position     Int

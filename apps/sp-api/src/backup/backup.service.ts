@@ -17,6 +17,8 @@ import { CatalogWantsService } from '../find-missing/catalog-wants.service';
 import { FindMissingSettingsDto } from '../find-missing/find-missing.controller';
 import { FindMissingService } from '../find-missing/find-missing.service';
 import { FollowsService } from '../follows/follows.service';
+import { SavedFiltersService } from '../saved-filters/saved-filters.service';
+import { SavedFiltersBackupDto } from '../saved-filters/saved-filters.dto';
 import { UpdateDownloadHandoffDto } from '../download-handoff/dto/update-download-handoff.dto';
 import { resolveAppVersion } from '../health/health.controller';
 import { UpdateHiddenContentSettingsDto } from '../hidden-content/dto/hidden-content-settings.dto';
@@ -135,6 +137,7 @@ export class BackupService {
     catalogWants: CatalogWantsService,
     findMissing: FindMissingService,
     home: HomeService,
+    savedFilters: SavedFiltersService,
   ) {
     this.sections = [
       defineSection({
@@ -328,6 +331,14 @@ export class BackupService {
         fields: ['follows'],
         read: async () => ({ ...(await follows.exportForBackup()) }),
         write: (values) => follows.restoreFromBackup(values),
+      }),
+      defineSection({
+        id: 'savedFilters',
+        label: 'Saved filters',
+        dto: SavedFiltersBackupDto,
+        fields: ['savedFilters'],
+        read: async () => ({ ...(await savedFilters.exportForBackup()) }),
+        write: (values) => savedFilters.restoreFromBackup(values),
       }),
       defineSection({
         id: 'findMissing',

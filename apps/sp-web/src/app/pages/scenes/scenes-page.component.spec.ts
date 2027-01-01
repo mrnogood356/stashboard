@@ -1,3 +1,4 @@
+import { SavedFiltersApiService } from '../../core/api/saved-filters.service';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import {
@@ -190,6 +191,10 @@ describe('ScenesPageComponent', () => {
       imports: [ScenesPageComponent],
       providers: [
         provideRouter([]),
+        {
+          provide: SavedFiltersApiService,
+          useValue: { list: () => of([]), save: vi.fn(), remove: vi.fn() },
+        },
         {
           provide: DiscoverService,
           useValue: discoverService,
