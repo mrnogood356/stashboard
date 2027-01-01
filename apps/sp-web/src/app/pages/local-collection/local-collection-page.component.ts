@@ -34,6 +34,7 @@ import {
 } from '../../core/catalog/library-catalog-link';
 import { CollectionSwitchComponent } from '../../shared/collection-switch/collection-switch.component';
 import { FollowButtonComponent } from '../../shared/follow-button/follow-button.component';
+import { CollectionEditSheetComponent } from './collection-edit-sheet.component';
 
 export type LocalCollectionKind = 'performer' | 'studio';
 
@@ -49,6 +50,10 @@ interface CollectionHeader {
   details: string | null;
   parent: { id: string; name: string } | null;
   children: Array<{ id: string; name: string }>;
+  /** Other names, shown under the name. */
+  aliases: string[];
+  /** Their page in Stash; older APIs: null. */
+  viewUrl: string | null;
 }
 
 const SORTS: Array<{ value: LocalSceneSort; label: string }> = [
@@ -74,6 +79,7 @@ const SORTS: Array<{ value: LocalSceneSort; label: string }> = [
     FilterOptionsComponent,
     CollectionSwitchComponent,
     FollowButtonComponent,
+    CollectionEditSheetComponent,
   ],
   templateUrl: './local-collection-page.component.html',
   styleUrl: './local-collection-page.component.scss',
@@ -96,6 +102,9 @@ export class LocalCollectionPageComponent implements OnInit, OnDestroy {
   protected readonly kind = signal<LocalCollectionKind>('performer');
   protected readonly id = signal('');
   protected readonly header = signal<CollectionHeader | null>(null);
+  /** Stash's copy, for the Edit sheet. */
+  protected readonly entity = signal<LocalPerformer | LocalStudio | null>(null);
+  protected readonly editing = signal(false);
   protected readonly loading = signal(true);
   protected readonly error = signal<string | null>(null);
   protected readonly items = signal<LocalSceneCard[]>([]);
@@ -210,6 +219,8 @@ export class LocalCollectionPageComponent implements OnInit, OnDestroy {
     this.loading.set(true);
     this.error.set(null);
     this.header.set(null);
+    this.entity.set(null);
+    this.editing.set(false);
     this.detailsExpanded.set(false);
     this.catalogPage.set(null);
     this.noCatalog.set(null);
@@ -228,7 +239,7 @@ export class LocalCollectionPageComponent implements OnInit, OnDestroy {
         if (token !== this.loadToken) {
           return;
         }
-        this.header.set(this.toHeader(entity));
+        this.show(entity);
         this.loading.set(false);
         this.findCatalog(entity, token);
       },
@@ -376,7 +387,7 @@ export class LocalCollectionPageComponent implements OnInit, OnDestroy {
         : this.library.setPerformerFavorite(header.id, favorite);
     request.subscribe({
       next: (entity) => {
-        this.header.set(this.toHeader(entity));
+        this.show(entity);
         this.favoriteBusy.set(false);
       },
       error: () => {
@@ -384,6 +395,17 @@ export class LocalCollectionPageComponent implements OnInit, OnDestroy {
         this.favoriteBusy.set(false);
       },
     });
+  }
+
+  /** The Edit sheet saved: show what Stash has now. */
+  protected onEdited(entity: LocalPerformer | LocalStudio): void {
+    this.editing.set(false);
+    this.show(entity);
+  }
+
+  private show(entity: LocalPerformer | LocalStudio): void {
+    this.entity.set(entity);
+    this.header.set(this.toHeader(entity));
   }
 
   /** Plays a random scene, preferring ones you haven't watched. */
@@ -490,6 +512,8 @@ export class LocalCollectionPageComponent implements OnInit, OnDestroy {
         details: entity.details,
         parent: null,
         children: [],
+        aliases: entity.aliases ?? [],
+        viewUrl: entity.viewUrl ?? null,
       };
     }
     return {
@@ -500,9 +524,11 @@ export class LocalCollectionPageComponent implements OnInit, OnDestroy {
       imageUrl: entity.imageUrl,
       favorite: entity.favorite,
       sceneCount: entity.sceneCount,
-      details: null,
+      details: entity.details ?? null,
       parent: entity.parent,
       children: entity.children,
+      aliases: entity.aliases ?? [],
+      viewUrl: entity.viewUrl ?? null,
     };
   }
 

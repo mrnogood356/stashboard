@@ -3020,6 +3020,132 @@ describe('StashAdapter', () => {
       });
     });
 
+    it('reads a performer’s other names, links and Stash page', async () => {
+      fetchMock.mockResolvedValueOnce(
+        ok({
+          findPerformer: {
+            id: '9',
+            name: 'Ana',
+            scene_count: 4,
+            alias_list: ['Annie', ' ', 'Annie'],
+            urls: ['https://example.com/ana'],
+          },
+        }),
+      );
+
+      await expect(adapter.getLocalPerformer(config, '9')).resolves.toEqual(
+        expect.objectContaining({
+          aliases: ['Annie'],
+          urls: ['https://example.com/ana'],
+          viewUrl: 'http://stash.local/performers/9',
+        }),
+      );
+      expect(sentBody(0).query).toContain('alias_list urls');
+    });
+
+    it('reads a performer without other names on a Stash too old for them', async () => {
+      fetchMock
+        .mockResolvedValueOnce(
+          gqlError('Cannot query field "alias_list" on type "Performer".'),
+        )
+        .mockResolvedValueOnce(
+          ok({ findPerformer: { id: '9', name: 'Ana', country: 'US' } }),
+        );
+
+      await expect(adapter.getLocalPerformer(config, '9')).resolves.toEqual(
+        expect.objectContaining({ country: 'US', aliases: [], urls: [] }),
+      );
+      expect(sentBody(1).query).not.toContain('alias_list');
+      expect(sentBody(1).query).toContain('disambiguation');
+    });
+
+    it('reads a studio’s other names, details, links and Stash page', async () => {
+      fetchMock.mockResolvedValueOnce(
+        ok({
+          findStudio: {
+            id: '3',
+            name: 'Harbor',
+            aliases: ['Harbor Films'],
+            details: ' About Harbor ',
+            urls: ['https://harbor.example'],
+          },
+        }),
+      );
+
+      await expect(adapter.getLocalStudio(config, '3')).resolves.toEqual(
+        expect.objectContaining({
+          aliases: ['Harbor Films'],
+          details: 'About Harbor',
+          urls: ['https://harbor.example'],
+          viewUrl: 'http://stash.local/studios/3',
+        }),
+      );
+    });
+
+    it('saves a performer’s details, clearing text with an empty string', async () => {
+      fetchMock.mockResolvedValue(ok({ performerUpdate: { id: '9' } }));
+
+      await adapter.updateLocalPerformer(config, '9', {
+        name: 'Ana B',
+        disambiguation: null,
+        aliases: ['Annie'],
+        gender: 'FEMALE',
+        birthdate: '1990-02-03',
+        deathDate: null,
+        country: 'US',
+        details: null,
+        urls: ['https://example.com/ana'],
+        imageUrl: 'https://example.com/ana.jpg',
+      });
+
+      expect(sentBody(0).query).toContain('performerUpdate');
+      expect(sentBody(0).variables).toEqual({
+        input: {
+          id: '9',
+          name: 'Ana B',
+          disambiguation: '',
+          alias_list: ['Annie'],
+          gender: 'FEMALE',
+          birthdate: '1990-02-03',
+          death_date: null,
+          country: 'US',
+          details: '',
+          urls: ['https://example.com/ana'],
+          image: 'https://example.com/ana.jpg',
+        },
+      });
+    });
+
+    it('saves only the studio fields that changed', async () => {
+      fetchMock.mockResolvedValue(ok({ studioUpdate: { id: '3' } }));
+
+      await adapter.updateLocalStudio(config, '3', { parentId: null });
+      await adapter.updateLocalStudio(config, '3', {
+        name: 'Harbor',
+        aliases: ['Harbor Films'],
+        details: null,
+        urls: [],
+        parentId: '1',
+        imageUrl: 'https://harbor.example/logo.png',
+      });
+
+      expect(sentBody(0).query).toContain('studioUpdate');
+      expect(sentBody(0).variables).toEqual({
+        input: { id: '3', parent_id: null },
+      });
+      expect(sentBody(1).variables).toEqual({
+        input: {
+          id: '3',
+          name: 'Harbor',
+          aliases: ['Harbor Films'],
+          details: '',
+          urls: [],
+          parent_id: '1',
+          image: 'https://harbor.example/logo.png',
+        },
+      });
+    });
+
     it('falls back to fewer performer fields on older Stash', async () => {
       fetchMock
         .mockResolvedValueOnce(

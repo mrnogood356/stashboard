@@ -1,3 +1,4 @@
+import { applyDecorators } from '@nestjs/common';
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -139,6 +140,145 @@ export class CreatePersonDto {
 export class SceneWatchedDto {
   @IsBoolean()
   watched!: boolean;
+}
+
+const PERFORMER_GENDERS = [
+  'MALE',
+  'FEMALE',
+  'TRANSGENDER_MALE',
+  'TRANSGENDER_FEMALE',
+  'INTERSEX',
+  'NON_BINARY',
+] as const;
+
+/** YYYY-MM-DD that exists on the calendar; null clears it. */
+function OptionalCalendarDate() {
+  return applyDecorators(
+    IsOptional(),
+    ValidateIf((_, value) => value !== null),
+    Matches(/^\d{4}-\d{2}-\d{2}$/, {
+      message: 'Write the date as YYYY-MM-DD.',
+    }),
+    ValidateBy({
+      name: 'isCalendarDate',
+      validator: {
+        validate: (value: unknown) =>
+          typeof value === 'string' && isCalendarDate(value),
+        defaultMessage: () => 'That date doesn’t exist.',
+      },
+    }),
+  );
+}
+
+/** Text that may be cleared with null, up to max characters. */
+function OptionalText(max: number) {
+  return applyDecorators(
+    IsOptional(),
+    ValidateIf((_, value) => value !== null),
+    IsString(),
+    MaxLength(max),
+  );
+}
+
+function OptionalNames() {
+  return applyDecorators(
+    IsOptional(),
+    IsArray(),
+    ArrayMaxSize(100),
+    IsString({ each: true }),
+    MaxLength(200, { each: true }),
+  );
+}
+
+function OptionalLinks() {
+  return applyDecorators(
+    IsOptional(),
+    IsArray(),
+    ArrayMaxSize(50),
+    IsString({ each: true }),
+    MaxLength(2000, { each: true }),
+    Matches(/^https?:\/\/\S+$/, {
+      each: true,
+      message: 'Each link starts with http:// or https://.',
+    }),
+  );
+}
+
+function OptionalPicture() {
+  return applyDecorators(
+    IsOptional(),
+    IsString(),
+    MaxLength(2000),
+    Matches(/^https?:\/\/\S+$/, {
+      message: 'The picture’s address starts with http:// or https://.',
+    }),
+  );
+}
+
+export class UpdateLocalPerformerDto {
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty({ message: 'A performer needs a name.' })
+  @MaxLength(200)
+  name?: string;
+
+  @OptionalText(200)
+  disambiguation?: string | null;
+
+  @OptionalNames()
+  aliases?: string[];
+
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsIn(PERFORMER_GENDERS)
+  gender?: (typeof PERFORMER_GENDERS)[number] | null;
+
+  @OptionalCalendarDate()
+  birthdate?: string | null;
+
+  @OptionalCalendarDate()
+  deathDate?: string | null;
+
+  @OptionalText(100)
+  country?: string | null;
+
+  @OptionalText(20000)
+  details?: string | null;
+
+  @OptionalLinks()
+  urls?: string[];
+
+  /** A picture's address; Stash downloads it. */
+  @OptionalPicture()
+  imageUrl?: string;
+}
+
+export class UpdateLocalStudioDto {
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty({ message: 'A studio needs a name.' })
+  @MaxLength(200)
+  name?: string;
+
+  @OptionalNames()
+  aliases?: string[];
+
+  @OptionalText(20000)
+  details?: string | null;
+
+  @OptionalLinks()
+  urls?: string[];
+
+  /** Null makes it a top-level studio. */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @MaxLength(64)
+  parentId?: string | null;
+
+  /** A logo's address; Stash downloads it. */
+  @OptionalPicture()
+  imageUrl?: string;
 }
 
 export class FavoriteDto {

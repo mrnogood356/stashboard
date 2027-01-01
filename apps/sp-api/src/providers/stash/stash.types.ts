@@ -224,6 +224,12 @@ export interface StashLocalPerformer {
   catalogIds: string[];
   /** Every stash-box they're linked to (StashDB, FansDB, ThePornDB…). */
   catalogLinks: StashCatalogLink[];
+  /** Other names they go by. Older Stash: empty. */
+  aliases: string[];
+  /** Their links (sites, socials). Older Stash: empty. */
+  urls: string[];
+  /** Their page in Stash's own web app. */
+  viewUrl: string;
 }
 
 /** One stash_ids entry: the stash-box's address and the id there. */
@@ -244,6 +250,41 @@ export interface StashLocalStudio {
   catalogIds: string[];
   /** Every stash-box it's linked to (StashDB, FansDB, ThePornDB…). */
   catalogLinks: StashCatalogLink[];
+  /** Other names it goes by. Older Stash: empty. */
+  aliases: string[];
+  /** About the studio. Older Stash: null. */
+  details: string | null;
+  /** Its links. Older Stash: empty. */
+  urls: string[];
+  /** Its page in Stash's own web app. */
+  viewUrl: string;
+}
+
+/** What to change on a library performer; anything left out stays. */
+export interface StashLocalPerformerUpdate {
+  name?: string;
+  disambiguation?: string | null;
+  aliases?: string[];
+  gender?: string | null;
+  birthdate?: string | null;
+  deathDate?: string | null;
+  country?: string | null;
+  details?: string | null;
+  urls?: string[];
+  /** A picture's address, for Stash to download. */
+  imageUrl?: string;
+}
+
+/** What to change on a library studio; anything left out stays. */
+export interface StashLocalStudioUpdate {
+  name?: string;
+  aliases?: string[];
+  details?: string | null;
+  urls?: string[];
+  /** Null makes it a top-level studio. */
+  parentId?: string | null;
+  /** A logo's address, for Stash to download. */
+  imageUrl?: string;
 }
 
 /** A library performer or studio found by its catalog id. */

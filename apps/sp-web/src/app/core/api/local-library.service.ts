@@ -104,6 +104,12 @@ export interface LocalPerformer {
   catalogIds?: string[];
   /** Every catalog they're linked to in Stash. Older APIs: missing. */
   catalogLinks?: CatalogLink[];
+  /** Other names they go by. Older APIs: missing. */
+  aliases?: string[];
+  /** Their links. Older APIs: missing. */
+  urls?: string[];
+  /** Their page in Stash. Older APIs: missing. */
+  viewUrl?: string;
 }
 
 /** One of a library performer's or studio's catalog links. */
@@ -140,6 +146,41 @@ export interface LocalStudio {
   catalogIds?: string[];
   /** Every catalog it's linked to in Stash. Older APIs: missing. */
   catalogLinks?: CatalogLink[];
+  /** Other names it goes by. Older APIs: missing. */
+  aliases?: string[];
+  /** About the studio. Older APIs: missing. */
+  details?: string | null;
+  /** Its links. Older APIs: missing. */
+  urls?: string[];
+  /** Its page in Stash. Older APIs: missing. */
+  viewUrl?: string;
+}
+
+/** What to change on a library performer; anything left out stays. */
+export interface LocalPerformerUpdate {
+  name?: string;
+  disambiguation?: string | null;
+  aliases?: string[];
+  gender?: string | null;
+  birthdate?: string | null;
+  deathDate?: string | null;
+  country?: string | null;
+  details?: string | null;
+  urls?: string[];
+  /** A picture's address, for Stash to download. */
+  imageUrl?: string;
+}
+
+/** What to change on a library studio; anything left out stays. */
+export interface LocalStudioUpdate {
+  name?: string;
+  aliases?: string[];
+  details?: string | null;
+  urls?: string[];
+  /** Null makes it a top-level studio. */
+  parentId?: string | null;
+  /** A logo's address, for Stash to download. */
+  imageUrl?: string;
 }
 
 export interface LocalSceneUpdate {
@@ -347,6 +388,14 @@ export class LocalLibraryService {
 
   setPerformerFavorite(id: string, favorite: boolean): Observable<LocalPerformer> {
     return this.http.put<LocalPerformer>(`/api/local/performers/${enc(id)}/favorite`, { favorite });
+  }
+
+  updatePerformer(id: string, update: LocalPerformerUpdate): Observable<LocalPerformer> {
+    return this.http.patch<LocalPerformer>(`/api/local/performers/${enc(id)}`, update);
+  }
+
+  updateStudio(id: string, update: LocalStudioUpdate): Observable<LocalStudio> {
+    return this.http.patch<LocalStudio>(`/api/local/studios/${enc(id)}`, update);
   }
 
   studio(id: string): Observable<LocalStudio> {

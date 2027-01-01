@@ -1,6 +1,8 @@
 .edit-form {
   display: grid;
   gap: 0.9rem;
+  /* The sheet's body has no padding of its own. */
+  padding: 0.3rem 1rem 1rem;
 }
 
 .field {

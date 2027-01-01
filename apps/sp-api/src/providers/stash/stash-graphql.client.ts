@@ -202,6 +202,15 @@ export abstract class StashGraphqlClient {
     return [...deduped];
   }
 
+  /** The non-empty strings in a list from Stash; anything else: empty. */
+  protected stringList(value: unknown): string[] {
+    return Array.isArray(value)
+      ? this.normalizeStringArray(
+          value.filter((entry): entry is string => typeof entry === 'string'),
+        )
+      : [];
+  }
+
   protected parseAssetUrl(value: unknown): string | null {
     return typeof value === 'string' && value.trim().length > 0
       ? value.trim()
@@ -389,9 +398,18 @@ export abstract class StashGraphqlClient {
   }
 
   protected resolveSceneViewUrl(baseUrl: string, sceneId: string): string {
+    return this.resolveStashPageUrl(baseUrl, 'scenes', sceneId);
+  }
+
+  /** The page for a scene, performer or studio in Stash's own web app. */
+  protected resolveStashPageUrl(
+    baseUrl: string,
+    kind: 'scenes' | 'performers' | 'studios',
+    id: string,
+  ): string {
     const parsed = new URL(baseUrl);
     const cleanPath = parsed.pathname.replace(/\/+$/, '');
-    parsed.pathname = `${cleanPath}/scenes/${encodeURIComponent(sceneId)}`;
+    parsed.pathname = `${cleanPath}/${kind}/${encodeURIComponent(id)}`;
     parsed.search = '';
     return parsed.toString();
   }
