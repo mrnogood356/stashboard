@@ -66,6 +66,13 @@ export class OrganizerController {
     return this.organizer.apply(body.sceneId, body.candidateId);
   }
 
+  /** Sends a library scene's fingerprints to the stash-boxes it's linked to. */
+  @Post('scenes/:sceneId/fingerprints')
+  @HttpCode(200)
+  submitFingerprints(@Param('sceneId') sceneId: string) {
+    return this.organizer.submitSceneFingerprints(sceneId);
+  }
+
   @Post('scrape')
   @HttpCode(200)
   scrape(@Body() body: ScrapeSceneDto) {

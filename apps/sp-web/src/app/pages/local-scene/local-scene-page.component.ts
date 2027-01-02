@@ -1,3 +1,5 @@
+import { OrganizerApiService } from '../../core/api/organizer.service';
+import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import { SceneEditSheetComponent } from './scene-edit-sheet.component';
 import { backLabelFor } from '../../core/navigation/back-label';
 import { HistoryBackDirective } from '../../core/navigation/history-back.directive';
@@ -56,6 +58,12 @@ export class LocalScenePageComponent implements OnInit, OnDestroy {
   private readonly playback = inject(PlaybackService);
   private readonly library = inject(LocalLibraryService);
   protected readonly watchLater = inject(WatchLaterService);
+  private readonly organizer = inject(OrganizerApiService);
+  private readonly notifications = inject(AppNotificationsService);
+  /** Sending the scene's fingerprints to its stash-boxes. */
+  protected readonly fingerprintBusy = signal(false);
+  /** Counts sends and scene loads, so only the latest send touches the page. */
+  private fingerprintRequest = 0;
   protected readonly watchLaterBusy = signal(false);
   /** Settings → Playback: off hides Play, Resume and chapter links. */
   protected readonly playbackOn = inject(PlaybackSettingsService).playbackEnabled;
@@ -115,6 +123,48 @@ export class LocalScenePageComponent implements OnInit, OnDestroy {
       error: () => {
         this.watchLaterBusy.set(false);
         this.actionError.set('Couldn’t change Watch later. Try again in a moment.');
+      },
+    });
+  }
+
+  /** Sends the scene's fingerprints to the stash-boxes it's matched to, as Stash's Tagger does. */
+  protected sendFingerprints(sceneId: string): void {
+    if (this.fingerprintBusy()) {
+      return;
+    }
+    this.fingerprintBusy.set(true);
+    this.actionError.set(null);
+    // The page is reused for other scenes: an answer for one you left is
+    // still said (it went to Stash), but never shown as this scene's error.
+    // Counting requests, not scene ids, covers leaving and coming back.
+    const request = ++this.fingerprintRequest;
+    const stillHere = () => this.fingerprintRequest === request;
+    this.organizer.submitFingerprints(sceneId).subscribe({
+      next: ({ sent, failed }) => {
+        if (stillHere()) {
+          this.fingerprintBusy.set(false);
+        }
+        if (sent.length > 0) {
+          this.notifications.success('Fingerprints sent', `Sent to ${sent.join(' and ')}.`);
+        }
+        for (const entry of failed) {
+          this.notifications.error(`Not sent to ${entry.name}`, entry.reason);
+        }
+      },
+      error: (error: unknown) => {
+        if (!stillHere()) {
+          return;
+        }
+        this.fingerprintBusy.set(false);
+        const message =
+          error instanceof HttpErrorResponse
+            ? (error.error as { message?: unknown } | null)?.message
+            : null;
+        this.actionError.set(
+          typeof message === 'string' && message
+            ? message
+            : 'Couldn’t send the fingerprints. Check that Stash is running.',
+        );
       },
     });
   }
@@ -320,6 +370,9 @@ export class LocalScenePageComponent implements OnInit, OnDestroy {
     this.editing.set(false);
     this.actionError.set(null);
     this.saving.set(false);
+    // A send for the scene left keeps going, but isn't this scene's.
+    this.fingerprintRequest++;
+    this.fingerprintBusy.set(false);
     this.playback.getSceneDetails(sceneId).subscribe({
       next: (scene) => {
         // Tapping two related scenes quickly: only the last one counts.

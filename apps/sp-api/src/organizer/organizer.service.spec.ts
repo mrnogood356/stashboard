@@ -166,6 +166,7 @@ describe('OrganizerService', () => {
       skipWhisparrFiles: true,
       autoMatchNightly: false,
       useStashScrapers: false,
+      submitFingerprints: false,
       tpdbApiKey: null,
       sendToWhisparr: false,
       addToWhisparr: false,
@@ -284,6 +285,7 @@ describe('OrganizerService', () => {
       ensurePerformer: jest.fn().mockResolvedValue('performer-1'),
       ensureTag: jest.fn().mockResolvedValue('tag-1'),
       applySceneMatch: jest.fn().mockResolvedValue(undefined),
+      submitFingerprints: jest.fn().mockResolvedValue(undefined),
       getLibraryRoots: jest.fn().mockResolvedValue(['/data']),
       moveFile: jest.fn().mockResolvedValue(undefined),
       scanPaths: jest.fn().mockResolvedValue('scan-job'),
@@ -962,6 +964,102 @@ describe('OrganizerService', () => {
     expect(stash.moveFile).not.toHaveBeenCalled();
   });
 
+  it('sends the fingerprints of a match you picked, only when that’s switched on', async () => {
+    await service.lookup(['7']);
+    await expect(service.apply('7', 's0-remote-1')).resolves.toMatchObject({
+      fingerprintsSent: false,
+      fingerprintNote: null,
+    });
+    expect(stash.submitFingerprints).not.toHaveBeenCalled();
+
+    settings.submitFingerprints = true;
+    await service.lookup(['7']);
+    await expect(service.apply('7', 's0-remote-1')).resolves.toMatchObject({
+      fingerprintsSent: true,
+    });
+    expect(stash.submitFingerprints).toHaveBeenCalledWith(
+      expect.anything(),
+      ['7'],
+      'https://stashdb.org/graphql',
+    );
+  });
+
+  it('still saves the match when the fingerprints can’t be sent, and says why', async () => {
+    settings.submitFingerprints = true;
+    stash.submitFingerprints.mockRejectedValue(
+      new Error("Stash doesn't have stashdb.org set up."),
+    );
+    await service.lookup(['7']);
+
+    await expect(service.apply('7', 's0-remote-1')).resolves.toMatchObject({
+      fingerprintsSent: false,
+      fingerprintNote: "Stash doesn't have stashdb.org set up.",
+    });
+    expect(stash.applySceneMatch).toHaveBeenCalled();
+  });
+
+  it('sends a linked scene’s fingerprints to each stash-box it’s linked to, when asked', async () => {
+    stash.getOrganizerScene.mockResolvedValue(
+      localScene({
+        stashIds: [
+          { endpoint: 'https://stashdb.org/graphql', stashId: 'a' },
+          { endpoint: 'https://fansdb.cc/graphql', stashId: 'b' },
+        ],
+      }),
+    );
+    stash.submitFingerprints
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('FansDB didn’t take the fingerprints.'));
+
+    const result = await service.submitSceneFingerprints('7');
+
+    expect(result.sent).toHaveLength(1);
+    expect(result.failed).toEqual([
+      {
+        name: expect.any(String),
+        reason: 'FansDB didn’t take the fingerprints.',
+      },
+    ]);
+    expect(stash.submitFingerprints.mock.calls.map((call) => call[2])).toEqual([
+      'https://stashdb.org/graphql',
+      'https://fansdb.cc/graphql',
+    ]);
+  });
+
+  it('says so, and sends nothing, for a scene whose file has no fingerprints yet', async () => {
+    const bare = localScene({
+      stashIds: [{ endpoint: 'https://stashdb.org/graphql', stashId: 'a' }],
+      files: [{ ...localScene().files[0], fingerprints: [] }],
+    });
+    stash.getOrganizerScene.mockResolvedValue(bare);
+
+    await expect(service.submitSceneFingerprints('7')).rejects.toThrow(
+      /has no fingerprints yet/,
+    );
+
+    settings.submitFingerprints = true;
+    stash.getOrganizerScene.mockResolvedValue(localScene());
+    await service.lookup(['7']);
+    // By the time it's saved, Stash has no fingerprints for the file.
+    stash.getOrganizerScene.mockResolvedValue(
+      localScene({ files: [{ ...localScene().files[0], fingerprints: [] }] }),
+    );
+    await expect(service.apply('7', 's0-remote-1')).resolves.toMatchObject({
+      fingerprintsSent: false,
+      fingerprintNote: expect.stringMatching(/has no fingerprints yet/),
+    });
+    // The match itself is kept.
+    expect(stash.applySceneMatch).toHaveBeenCalled();
+    expect(stash.submitFingerprints).not.toHaveBeenCalled();
+  });
+
+  it('won’t send the fingerprints of a scene that isn’t matched', async () => {
+    await expect(service.submitSceneFingerprints('7')).rejects.toThrow(
+      'This scene isn’t linked to a stash-box yet. Match it first.',
+    );
+    expect(stash.submitFingerprints).not.toHaveBeenCalled();
+  });
+
   it('follows Stash’s Identify settings: no male performers, nothing new created', async () => {
     stash.getIdentifyDefaults.mockResolvedValue({
       includeMalePerformers: false,
@@ -1298,12 +1396,19 @@ describe('OrganizerService', () => {
     });
     await expect(service.proposalCount()).resolves.toBe(1);
 
+    settings.submitFingerprints = true;
     await service.startSaveProposals(['7']);
     await waitUntilIdle(service);
     expect(stash.applySceneMatch).toHaveBeenCalledWith(
       expect.anything(),
       '7',
       expect.objectContaining({ title: remote.title }),
+    );
+    // Saving the matches you checked sends their fingerprints too.
+    expect(stash.submitFingerprints).toHaveBeenCalledWith(
+      expect.anything(),
+      ['7'],
+      'https://stashdb.org/graphql',
     );
     await expect(service.matchProposals()).resolves.toEqual([]);
     expect(proposalRows.size).toBe(0);

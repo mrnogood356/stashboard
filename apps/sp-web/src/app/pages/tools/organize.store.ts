@@ -169,6 +169,7 @@ export class OrganizeStore implements OnDestroy {
       | 'skipWhisparrFiles'
       | 'autoMatchNightly'
       | 'useStashScrapers'
+      | 'submitFingerprints'
       | 'sendToWhisparr'
       | 'addToWhisparr',
   ): void {

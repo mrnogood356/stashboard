@@ -222,6 +222,8 @@ export interface OrganizerSettingsDto {
   skipWhisparrFiles: boolean;
   autoMatchNightly: boolean;
   useStashScrapers: boolean;
+  /** After you pick a match, send the scene's fingerprints to that stash-box. */
+  submitFingerprints: boolean;
   hasTpdbKey: boolean;
   sendToWhisparr: boolean;
   addToWhisparr: boolean;
@@ -262,6 +264,7 @@ export interface OrganizerSettingsUpdate {
   skipWhisparrFiles?: boolean;
   autoMatchNightly?: boolean;
   useStashScrapers?: boolean;
+  submitFingerprints?: boolean;
   /** Empty string removes the key. */
   tpdbApiKey?: string;
   sendToWhisparr?: boolean;

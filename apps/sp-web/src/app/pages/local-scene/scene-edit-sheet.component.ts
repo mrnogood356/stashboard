@@ -1,3 +1,4 @@
+import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import { Component, EventEmitter, Input, OnDestroy, Output, inject, signal } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { NgTemplateOutlet } from '@angular/common';
@@ -50,6 +51,7 @@ export class SceneEditSheetComponent implements OnDestroy {
   private readonly library = inject(LocalLibraryService);
   private readonly organizer = inject(OrganizerApiService);
   private readonly playback = inject(PlaybackService);
+  private readonly notifications = inject(AppNotificationsService);
 
   @Input() open = false;
   @Input() set scene(value: LocalSceneDetails | null) {
@@ -257,8 +259,12 @@ export class SceneEditSheetComponent implements OnDestroy {
       this.appliedMatch === key
         ? of(null)
         : this.organizer.apply(scene.id, candidate.id).pipe(
-            tap(() => {
+            tap((result) => {
               this.appliedMatch = key;
+              // The match is saved either way; say why its fingerprints weren't sent.
+              if (result.fingerprintNote) {
+                this.notifications.info('Fingerprints not sent', result.fingerprintNote);
+              }
             }),
           );
     applied.pipe(switchMap(() => this.playback.getSceneDetails(scene.id))).subscribe({

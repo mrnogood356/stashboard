@@ -228,6 +228,9 @@ export class OrganizeListStore implements OnDestroy {
         if (!result.sentToWhisparr && result.whisparrNote) {
           this.notifications.info('Not sent to Whisparr', result.whisparrNote);
         }
+        if (result.fingerprintNote) {
+          this.notifications.info('Fingerprints not sent', result.fingerprintNote);
+        }
       },
       error: (error: { error?: { message?: string } }) => {
         this.setMatch(scene.id, { applying: null });

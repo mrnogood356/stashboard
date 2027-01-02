@@ -109,6 +109,8 @@ export interface LocalSceneDetailsDto {
   files: LocalSceneFileDto[];
   /** StashDB/FansDB scene this copy is linked to, for the catalog scene page. */
   catalogSceneId: string | null;
+  /** How many stash-boxes it's linked to, any of them, for Send fingerprints. */
+  stashBoxLinks: number;
   viewUrl: string;
 }
 
@@ -246,6 +248,7 @@ export class PlaybackService {
       markers: toMarkerDtos(scene.id, scene.markers ?? []),
       files: scene.files,
       catalogSceneId: indexRow?.linkedStashId ?? null,
+      stashBoxLinks: scene.stashBoxLinks ?? 0,
       viewUrl: scene.viewUrl,
     };
   }

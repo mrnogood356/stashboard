@@ -6,6 +6,9 @@ import { LocalLibraryService } from '../../core/api/local-library.service';
 import { PlaybackService, type LocalSceneDetails } from '../../core/api/playback.service';
 import { OrganizerApiService, type MatchCandidate } from '../../core/api/organizer.service';
 import { SceneEditSheetComponent } from './scene-edit-sheet.component';
+import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
+
+const notifications = { success: vi.fn(), error: vi.fn(), info: vi.fn() };
 
 function scene(overrides: Partial<LocalSceneDetails> = {}): LocalSceneDetails {
   return {
@@ -43,6 +46,7 @@ async function render(
       { provide: LocalLibraryService, useValue: library },
       { provide: OrganizerApiService, useValue: services.organizer ?? {} },
       { provide: PlaybackService, useValue: services.playback ?? {} },
+      { provide: AppNotificationsService, useValue: notifications },
     ],
   }).compileComponents();
   const fixture = TestBed.createComponent(SceneEditSheetComponent);
@@ -289,10 +293,18 @@ describe('SceneEditSheetComponent', () => {
               }),
           ),
         )
-        .mockReturnValueOnce(of({ sceneId: '4', renamedTo: null })),
+        .mockReturnValueOnce(
+          of({
+            sceneId: '4',
+            renamedTo: null,
+            fingerprintsSent: false,
+            fingerprintNote: 'Stash doesn’t have stashdb.org set up.',
+          }),
+        ),
     };
     const playback = { getSceneDetails: vi.fn().mockReturnValue(of(matched)) };
     const library = { updateScene: vi.fn(), searchPeople: vi.fn() };
+    notifications.info.mockClear();
     const { fixture, root, click } = await render(library, { organizer, playback });
     const saved = vi.fn();
     fixture.componentInstance.saved.subscribe(saved);
@@ -308,6 +320,11 @@ describe('SceneEditSheetComponent', () => {
     expect(playback.getSceneDetails).toHaveBeenCalledWith('4');
     expect(saved).toHaveBeenCalledWith(matched);
     expect(library.updateScene).not.toHaveBeenCalled();
+    // The match is kept; why its fingerprints weren't sent is said.
+    expect(notifications.info).toHaveBeenCalledWith(
+      'Fingerprints not sent',
+      'Stash doesn’t have stashdb.org set up.',
+    );
   });
 
   it('after a match is saved but the scene fails to load, only loads it again', async () => {

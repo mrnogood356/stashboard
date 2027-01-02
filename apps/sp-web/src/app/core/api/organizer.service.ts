@@ -130,6 +130,8 @@ export interface OrganizerSettings {
   skipWhisparrFiles: boolean;
   autoMatchNightly: boolean;
   useStashScrapers: boolean;
+  /** After you pick a match, send the scene's fingerprints to that stash-box. */
+  submitFingerprints?: boolean;
   hasTpdbKey: boolean;
   sendToWhisparr: boolean;
   addToWhisparr: boolean;
@@ -196,6 +198,16 @@ export interface ApplyResult {
   renamedTo: string | null;
   sentToWhisparr: boolean;
   whisparrNote: string | null;
+  /** Its fingerprints went to the stash-box. Older APIs: missing. */
+  fingerprintsSent?: boolean;
+  /** Why they couldn't be sent. */
+  fingerprintNote?: string | null;
+}
+
+/** Where a scene's fingerprints went, and where they couldn't. */
+export interface FingerprintResult {
+  sent: string[];
+  failed: Array<{ name: string; reason: string }>;
 }
 
 /** A scene still "waiting for import", and why. */
@@ -241,6 +253,7 @@ export type OrganizerSettingsUpdate = Partial<
     | 'skipWhisparrFiles'
     | 'autoMatchNightly'
     | 'useStashScrapers'
+    | 'submitFingerprints'
     | 'sendToWhisparr'
     | 'addToWhisparr'
     | 'whisparrImportMode'
@@ -283,6 +296,14 @@ export class OrganizerApiService {
     return this.http.post<SceneMatches[]>(
       '/api/organizer/lookup',
       query ? { sceneIds, query } : { sceneIds },
+    );
+  }
+
+  /** Sends a library scene's fingerprints to the stash-boxes it's linked to. */
+  submitFingerprints(sceneId: string): Observable<FingerprintResult> {
+    return this.http.post<FingerprintResult>(
+      `/api/organizer/scenes/${encodeURIComponent(sceneId)}/fingerprints`,
+      {},
     );
   }
 

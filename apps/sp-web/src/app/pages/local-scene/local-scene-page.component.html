@@ -203,6 +203,19 @@
                 <span>Catalog page</span>
               </a>
             }
+            @if (scene.catalogSceneId || (scene.stashBoxLinks ?? 0) > 0) {
+              <button
+                type="button"
+                class="action secondary"
+                data-testid="send-fingerprints"
+                title="Send this scene’s video fingerprints to the stash-box it’s matched to"
+                [disabled]="fingerprintBusy()"
+                (click)="sendFingerprints(scene.id)"
+              >
+                <i class="pi pi-upload" aria-hidden="true"></i>
+                <span>{{ fingerprintBusy() ? 'Sending…' : 'Send fingerprints' }}</span>
+              </button>
+            }
             <button
               type="button"
               class="action secondary"

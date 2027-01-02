@@ -139,5 +139,26 @@
         }}
       </p>
     }
+    <div class="switch-row">
+      <span class="row-copy">
+        <strong>Send fingerprints to the stash-box</strong>
+        <small
+          >After you pick a match or save the ones you checked, Stash sends the scene’s video
+          fingerprints to StashDB (or whichever stash-box it matched), as its Tagger does. It helps
+          everyone’s matching. Stash needs that stash-box set up with an API key.</small
+        >
+      </span>
+      <button
+        type="button"
+        class="switch"
+        data-testid="organize-submit-fingerprints"
+        [class.on]="settings.submitFingerprints"
+        aria-label="Send fingerprints to the stash-box"
+        role="switch"
+        [attr.aria-checked]="!!settings.submitFingerprints"
+        [disabled]="store.saving() !== null"
+        (click)="store.toggle('submitFingerprints')"
+      ></button>
+    </div>
   </section>
 }

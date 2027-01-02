@@ -9,6 +9,13 @@ import { WatchLaterService } from '../../core/api/watch-later.service';
 import { LocalLibraryService } from '../../core/api/local-library.service';
 import { DiagnosticsApiService } from '../../core/api/diagnostics.service';
 import { LocalScenePageComponent } from './local-scene-page.component';
+import { OrganizerApiService } from '../../core/api/organizer.service';
+import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
+
+const organizerApi = {
+  submitFingerprints: vi.fn(() => of({ sent: ['StashDB'], failed: [] })),
+};
+const notifications = { success: vi.fn(), error: vi.fn(), info: vi.fn() };
 
 function sceneDetails(overrides: Partial<LocalSceneDetails> = {}): LocalSceneDetails {
   return {
@@ -99,6 +106,8 @@ describe('LocalScenePageComponent', () => {
     await TestBed.configureTestingModule({
       imports: [LocalScenePageComponent],
       providers: [
+        { provide: OrganizerApiService, useValue: organizerApi },
+        { provide: AppNotificationsService, useValue: notifications },
         provideRouter([]),
         { provide: PlaybackService, useValue: { getSceneDetails } },
         { provide: LocalLibraryService, useValue: library },
@@ -136,6 +145,89 @@ describe('LocalScenePageComponent', () => {
     expect(root.querySelector('.back-link')?.textContent).toContain('Back to Home');
     // Not linked to StashDB, so there is no catalog page button.
     expect(root.textContent).not.toContain('Catalog page');
+  });
+
+  it('sends a matched scene’s fingerprints to its stash-box, and says where they went', async () => {
+    organizerApi.submitFingerprints.mockClear();
+    notifications.success.mockClear();
+    const { fixture, root } = await render(
+      vi.fn().mockReturnValue(of(sceneDetails({ catalogSceneId: 'sdb-1' }))),
+    );
+
+    root.querySelector<HTMLButtonElement>('[data-testid="send-fingerprints"]')!.click();
+    fixture.detectChanges();
+
+    expect(organizerApi.submitFingerprints).toHaveBeenCalledWith('12');
+    expect(notifications.success).toHaveBeenCalledWith('Fingerprints sent', 'Sent to StashDB.');
+  });
+
+  it('offers to send fingerprints for a scene linked only to another stash-box', async () => {
+    const { root } = await render(
+      vi.fn().mockReturnValue(of(sceneDetails({ catalogSceneId: null, stashBoxLinks: 1 }))),
+    );
+
+    expect(root.querySelector('[data-testid="send-fingerprints"]')).not.toBeNull();
+    expect(root.textContent).not.toContain('Catalog page');
+  });
+
+  it('doesn’t show a send that fails after you moved to another scene', async () => {
+    const sending = new Subject<{ sent: string[]; failed: [] }>();
+    organizerApi.submitFingerprints.mockReturnValueOnce(sending as never);
+    const getSceneDetails = vi.fn((id: string) =>
+      of(sceneDetails({ id, catalogSceneId: 'sdb-1' })),
+    );
+    const { fixture, root, params } = await render(getSceneDetails);
+    root.querySelector<HTMLButtonElement>('[data-testid="send-fingerprints"]')!.click();
+    fixture.detectChanges();
+
+    params.next(convertToParamMap({ sceneId: '13' }));
+    fixture.detectChanges();
+    expect(
+      root.querySelector<HTMLButtonElement>('[data-testid="send-fingerprints"]')!.disabled,
+    ).toBe(false);
+    sending.error(new HttpErrorResponse({ status: 502, error: { message: 'Stash is down.' } }));
+    fixture.detectChanges();
+
+    expect(root.textContent).not.toContain('Stash is down.');
+  });
+
+  it('keeps a new send busy when an older one for the same scene answers late', async () => {
+    const first = new Subject<{ sent: string[]; failed: [] }>();
+    const second = new Subject<{ sent: string[]; failed: [] }>();
+    organizerApi.submitFingerprints
+      .mockReturnValueOnce(first as never)
+      .mockReturnValueOnce(second as never);
+    const getSceneDetails = vi.fn((id: string) =>
+      of(sceneDetails({ id, catalogSceneId: 'sdb-1' })),
+    );
+    const { fixture, root, params } = await render(getSceneDetails);
+    const button = () =>
+      root.querySelector<HTMLButtonElement>('[data-testid="send-fingerprints"]')!;
+    button().click();
+    fixture.detectChanges();
+
+    params.next(convertToParamMap({ sceneId: '13' }));
+    fixture.detectChanges();
+    params.next(convertToParamMap({ sceneId: '12' }));
+    fixture.detectChanges();
+    button().click();
+    fixture.detectChanges();
+    expect(button().disabled).toBe(true);
+
+    first.error(new HttpErrorResponse({ status: 502, error: { message: 'Stash is down.' } }));
+    fixture.detectChanges();
+    expect(button().disabled).toBe(true);
+    expect(root.textContent).not.toContain('Stash is down.');
+
+    second.next({ sent: ['StashDB'], failed: [] });
+    fixture.detectChanges();
+    expect(button().disabled).toBe(false);
+  });
+
+  it('offers no fingerprints to send for a scene that isn’t matched', async () => {
+    const { root } = await render(vi.fn().mockReturnValue(of(sceneDetails())));
+
+    expect(root.querySelector('[data-testid="send-fingerprints"]')).toBeNull();
   });
 
   it('shows when it was filmed, from Stash 0.32, when that differs from the release date', async () => {
@@ -425,6 +517,8 @@ describe('LocalScenePageComponent with the router', () => {
     const getSceneDetails = vi.fn((id: string) => (id === '12' ? of(sceneDetails()) : thirteen));
     TestBed.configureTestingModule({
       providers: [
+        { provide: OrganizerApiService, useValue: organizerApi },
+        { provide: AppNotificationsService, useValue: notifications },
         provideRouter([{ path: 'library/scene/:sceneId', component: LocalScenePageComponent }]),
         { provide: PlaybackService, useValue: { getSceneDetails } },
         {
