@@ -14,6 +14,8 @@ import type {
   StashCheckScene,
   StashLocalPerformerUpdate,
   StashLocalStudioUpdate,
+  StashLocalTag,
+  StashLocalTagUpdate,
 } from '../providers/stash/stash.types';
 import { resolveCatalogProviderKey } from '../providers/catalog/catalog-provider.util';
 import { labelFor } from '../organizer/organizer-plan.util';
@@ -828,6 +830,51 @@ export class LocalLibraryService {
   async similarTags(): Promise<SimilarTagGroup[]> {
     const config = await this.playback.getStashConfig();
     return groupSimilarTags(await this.stash.listTags(config));
+  }
+
+  /** One tag, for its Edit sheet. */
+  async tag(tagId: string): Promise<StashLocalTag> {
+    const config = await this.playback.getStashConfig();
+    const tag = await this.stash.getLocalTag(config, tagId);
+    if (!tag) {
+      throw new NotFoundException('That tag is not in your Stash library.');
+    }
+    return tag;
+  }
+
+  /** Saves a tag's names, description and parents to Stash, and reads it back. */
+  async updateTag(
+    tagId: string,
+    update: StashLocalTagUpdate,
+  ): Promise<StashLocalTag> {
+    if (update.name !== undefined && !update.name.trim()) {
+      throw new BadRequestException('A tag needs a name.');
+    }
+    if (update.parentIds?.includes(tagId)) {
+      throw new BadRequestException('A tag can’t sit under itself.');
+    }
+    if (update.parentIds?.length || update.description !== undefined) {
+      const current = await this.tag(tagId);
+      // Stash refuses a loop, at any depth; say so plainly.
+      const below = new Set(current.descendantIds);
+      const looped = update.parentIds?.find((id) => below.has(id));
+      if (looped) {
+        const child = current.children.find((entry) => entry.id === looped);
+        throw new BadRequestException(
+          child
+            ? `${child.name} is under this tag, so it can’t be above it too.`
+            : 'That tag is somewhere under this one, so it can’t be above it too.',
+        );
+      }
+      if (update.description !== undefined && !current.descriptionSupported) {
+        throw new BadRequestException(
+          'This version of Stash has no tag descriptions. Update Stash to 0.17 or later to add one.',
+        );
+      }
+    }
+    const config = await this.playback.getStashConfig();
+    await this.stash.updateLocalTag(config, tagId, update);
+    return this.tag(tagId);
   }
 
   /**

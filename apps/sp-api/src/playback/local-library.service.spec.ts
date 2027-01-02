@@ -47,6 +47,8 @@ describe('LocalLibraryService', () => {
     setPerformerFavorite: jest.fn().mockResolvedValue(undefined),
     updateLocalPerformer: jest.fn().mockResolvedValue(undefined),
     updateLocalStudio: jest.fn().mockResolvedValue(undefined),
+    getLocalTag: jest.fn(),
+    updateLocalTag: jest.fn().mockResolvedValue(undefined),
     searchTags: jest.fn(),
     findSampleScenes: jest.fn(),
     listLibraryFiles: jest.fn(),
@@ -128,6 +130,68 @@ describe('LocalLibraryService', () => {
       name: 'Ana B',
       aliases: ['Annie'],
     });
+  });
+
+  it('won’t save a tag without a name, under itself, or under a tag below it', async () => {
+    stash.getLocalTag.mockResolvedValue({
+      id: '4',
+      name: 'Beach',
+      aliases: [],
+      description: null,
+      sceneCount: 1,
+      parents: [],
+      children: [{ id: '9', name: 'Nude beach' }],
+      // 9 is right under it, 12 is under 9.
+      descendantIds: ['9', '12'],
+      descriptionSupported: true,
+    });
+
+    await expect(service.updateTag('4', { name: ' ' })).rejects.toThrow(
+      'A tag needs a name.',
+    );
+    await expect(service.updateTag('4', { parentIds: ['4'] })).rejects.toThrow(
+      'A tag can’t sit under itself.',
+    );
+    await expect(
+      service.updateTag('4', { parentIds: ['1', '9'] }),
+    ).rejects.toThrow(
+      'Nude beach is under this tag, so it can’t be above it too.',
+    );
+    await expect(service.updateTag('4', { parentIds: ['12'] })).rejects.toThrow(
+      'That tag is somewhere under this one, so it can’t be above it too.',
+    );
+    expect(stash.updateLocalTag).not.toHaveBeenCalled();
+
+    await service.updateTag('4', { parentIds: ['1'] });
+    expect(stash.updateLocalTag).toHaveBeenCalledWith(config, '4', {
+      parentIds: ['1'],
+    });
+  });
+
+  it('won’t save a tag description on a Stash that has none', async () => {
+    stash.getLocalTag.mockResolvedValue({
+      id: '4',
+      name: 'Beach',
+      aliases: [],
+      description: null,
+      sceneCount: 1,
+      parents: [],
+      children: [],
+      descendantIds: [],
+      descriptionSupported: false,
+    });
+
+    await expect(
+      service.updateTag('4', { name: 'Sea', description: 'Sand' }),
+    ).rejects.toThrow('This version of Stash has no tag descriptions.');
+    expect(stash.updateLocalTag).not.toHaveBeenCalled();
+  });
+
+  it('says when a tag isn’t in Stash any more', async () => {
+    stash.getLocalTag.mockResolvedValue(null);
+    await expect(service.tag('404')).rejects.toThrow(
+      'That tag is not in your Stash library.',
+    );
   });
 
   it('finds Stash’s performers and studios by name, for putting on a scene', async () => {

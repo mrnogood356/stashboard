@@ -1,0 +1,127 @@
+<app-sheet
+  [open]="open"
+  title="Edit tag"
+  subtitle="Saved straight to Stash."
+  [busy]="saving()"
+  testId="tag-edit-sheet"
+  (closed)="close()"
+>
+  <form class="edit-form" (ngSubmit)="save()">
+    <label class="field">
+      <span class="field-label">Name</span>
+      <input
+        class="text-input"
+        name="name"
+        autocomplete="off"
+        data-testid="tag-edit-name"
+        [ngModel]="name()"
+        (ngModelChange)="name.set($event)"
+      />
+    </label>
+
+    <label class="field">
+      <span class="field-label">Other names</span>
+      <textarea
+        class="text-input text-area"
+        name="aliases"
+        rows="2"
+        placeholder="One a line. Stash matches scenes to these too."
+        data-testid="tag-edit-aliases"
+        [ngModel]="aliases()"
+        (ngModelChange)="aliases.set($event)"
+      ></textarea>
+    </label>
+
+    <div class="field">
+      <span class="field-label">Under</span>
+      <div class="picked-row">
+        @for (parent of parents(); track parent.id) {
+          <span class="app-chip" data-testid="tag-edit-parent">
+            {{ parent.name }}
+            <button
+              type="button"
+              class="chip-remove"
+              [attr.aria-label]="'Take it out from under ' + parent.name"
+              (click)="removeParent(parent.id)"
+            >
+              <i class="pi pi-times" aria-hidden="true"></i>
+            </button>
+          </span>
+        } @empty {
+          <span class="muted">Not under another tag</span>
+        }
+        @if (!picking()) {
+          <button
+            type="button"
+            class="link-button"
+            data-testid="tag-edit-add-parent"
+            (click)="startPicking()"
+          >
+            Put it under a tag
+          </button>
+        }
+      </div>
+      @if (picking()) {
+        <div class="people-picker">
+          <div class="people-search">
+            <i class="pi pi-search" aria-hidden="true"></i>
+            <input
+              type="search"
+              name="parentQuery"
+              autocomplete="off"
+              placeholder="Find a tag in Stash"
+              data-testid="tag-edit-parent-search"
+              [ngModelOptions]="{ standalone: true }"
+              [ngModel]="query()"
+              (ngModelChange)="onQuery($event)"
+            />
+            <button type="button" class="link-button" (click)="stopPicking()">Done</button>
+          </div>
+          @if (searching()) {
+            <p class="muted small" role="status">Looking in Stash…</p>
+          }
+          <ul class="people-results">
+            @for (option of results(); track option.id) {
+              <li>
+                <button type="button" (click)="addParent(option)">{{ option.name }}</button>
+              </li>
+            }
+          </ul>
+        </div>
+      }
+    </div>
+
+    @if (original?.descriptionSupported) {
+      <label class="field">
+        <span class="field-label">Description</span>
+        <textarea
+          class="text-input text-area"
+          name="description"
+          rows="3"
+          data-testid="tag-edit-description"
+          [ngModel]="description()"
+          (ngModelChange)="description.set($event)"
+        ></textarea>
+      </label>
+    }
+
+    @if (problem(); as message) {
+      <p class="form-note" role="status">{{ message }}</p>
+    }
+    @if (error(); as message) {
+      <p class="form-error" role="alert">{{ message }}</p>
+    }
+
+    <div class="form-actions">
+      <button type="button" class="app-btn" [disabled]="saving()" (click)="close()">Cancel</button>
+      <button
+        type="submit"
+        class="app-btn app-btn--primary"
+        data-testid="tag-edit-save"
+        [disabled]="saving() || !!problem()"
+      >
+        {{ saving() ? 'Saving…' : 'Save' }}
+      </button>
+    </div>
+  </form>
+</app-sheet>

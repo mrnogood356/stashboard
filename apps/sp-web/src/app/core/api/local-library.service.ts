@@ -187,6 +187,31 @@ export interface LocalStudioUpdate {
   imageUrl?: string;
 }
 
+/** A library tag, for its Edit sheet. */
+export interface LocalTag {
+  id: string;
+  name: string;
+  aliases: string[];
+  description: string | null;
+  sceneCount: number;
+  /** The tags it sits under. */
+  parents: Array<{ id: string; name: string }>;
+  /** The tags under it. */
+  children: Array<{ id: string; name: string }>;
+  /** Every tag below it, at any depth: none of these can be its parent. */
+  descendantIds: string[];
+  /** False on Stash before 0.17, which has no tag descriptions. */
+  descriptionSupported: boolean;
+}
+
+/** What to change on a tag; anything left out stays. */
+export interface LocalTagUpdate {
+  name?: string;
+  aliases?: string[];
+  description?: string | null;
+  parentIds?: string[];
+}
+
 export interface LocalSceneUpdate {
   rating100?: number | null;
   organized?: boolean;
@@ -634,6 +659,14 @@ export class LocalLibraryService {
 
   merge(kind: MergeKind, keepId: string, mergeIds: string[]): Observable<void> {
     return this.http.post<void>(`/api/local/merge/${kind}`, { keepId, mergeIds });
+  }
+
+  tag(id: string): Observable<LocalTag> {
+    return this.http.get<LocalTag>(`/api/local/tags/${enc(id)}`);
+  }
+
+  updateTag(id: string, update: LocalTagUpdate): Observable<LocalTag> {
+    return this.http.patch<LocalTag>(`/api/local/tags/${enc(id)}`, update);
   }
 
   searchTags(query: string): Observable<Array<{ id: string; name: string }>> {

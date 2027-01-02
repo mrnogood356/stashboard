@@ -2,10 +2,52 @@
   <a class="back-link app-back-link app-back-link--media" routerLink="/tools">Library tools</a>
   <header class="page-head-compact">
     <div class="page-head-compact__title">
-      <h1>Tag cleanup</h1>
-      <p>The same tag written more than one way. Merge them into one.</p>
+      <h1>Tags</h1>
+      <p>Edit a tag, or merge the same tag written more than one way into one.</p>
     </div>
   </header>
+
+  <section class="tag-finder panel" aria-labelledby="tag-finder-title">
+    <h2 id="tag-finder-title">Edit a tag</h2>
+    <p class="muted">Rename it, give it other names, or put it under another tag.</p>
+    <label class="tag-search">
+      <i class="pi pi-search" aria-hidden="true"></i>
+      <span class="visually-hidden">Find a tag</span>
+      <input
+        type="search"
+        autocomplete="off"
+        placeholder="Find a tag"
+        data-testid="tag-find"
+        [ngModel]="findQuery()"
+        (ngModelChange)="onFind($event)"
+      />
+    </label>
+    @if (finding()) {
+      <p class="muted small" role="status">Looking in Stash…</p>
+    } @else if (findQuery().trim() && found().length === 0) {
+      <p class="muted small">No tag called that.</p>
+    }
+    @if (found().length > 0) {
+      <ul class="tag-results">
+        @for (tag of found(); track tag.id) {
+          <li>
+            <button
+              type="button"
+              data-testid="tag-find-result"
+              [disabled]="opening() !== null"
+              (click)="edit(tag.id)"
+            >
+              <span>{{ tag.name }}</span>
+              <i
+                [class]="opening() === tag.id ? 'pi pi-spin pi-spinner' : 'pi pi-pencil'"
+                aria-hidden="true"
+              ></i>
+            </button>
+          </li>
+        }
+      </ul>
+    }
+  </section>
 
   <div class="notice">
     <i class="pi pi-info-circle" aria-hidden="true"></i>
@@ -89,4 +131,11 @@
       }
     </ul>
   }
+
+  <app-tag-edit-sheet
+    [open]="editing() !== null"
+    [tag]="editing()"
+    (closed)="editing.set(null)"
+    (saved)="onTagSaved($event)"
+  />
 </main>

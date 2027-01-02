@@ -1,7 +1,14 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { LocalLibraryService, SimilarTagGroup } from '../../core/api/local-library.service';
+import { Subject, Subscription, catchError, debounceTime, of, switchMap } from 'rxjs';
+import {
+  LocalLibraryService,
+  LocalTag,
+  SimilarTagGroup,
+} from '../../core/api/local-library.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
+import { TagEditSheetComponent } from './tag-edit-sheet.component';
 
 /**
  * Tags written more than one way ("Blonde", "blondes"), side by side. You
@@ -9,13 +16,38 @@ import { AppNotificationsService } from '../../core/notifications/app-notificati
  */
 @Component({
   selector: 'app-tag-cleanup-page',
-  imports: [RouterLink],
+  imports: [RouterLink, FormsModule, TagEditSheetComponent],
   templateUrl: './tag-cleanup-page.component.html',
   styleUrls: ['./tools-shared.scss', './tag-cleanup-page.component.scss'],
 })
-export class TagCleanupPageComponent implements OnInit {
+export class TagCleanupPageComponent implements OnInit, OnDestroy {
   private readonly library = inject(LocalLibraryService);
   private readonly notifications = inject(AppNotificationsService);
+
+  /** Finding a tag to edit. */
+  protected readonly findQuery = signal('');
+  protected readonly found = signal<Array<{ id: string; name: string }>>([]);
+  protected readonly finding = signal(false);
+  /** The tag in the Edit sheet, once it's loaded. */
+  protected readonly editing = signal<LocalTag | null>(null);
+  protected readonly opening = signal<string | null>(null);
+  private readonly findQueries = new Subject<string>();
+  private readonly findSubscription: Subscription = this.findQueries
+    .pipe(
+      debounceTime(250),
+      switchMap((query) => {
+        if (!query.trim()) {
+          this.finding.set(false);
+          return of([]);
+        }
+        this.finding.set(true);
+        return this.library.searchTags(query.trim()).pipe(catchError(() => of([])));
+      }),
+    )
+    .subscribe((tags) => {
+      this.found.set(tags);
+      this.finding.set(false);
+    });
 
   protected readonly groups = signal<SimilarTagGroup[]>([]);
   protected readonly loading = signal(true);
@@ -30,21 +62,82 @@ export class TagCleanupPageComponent implements OnInit {
     this.load();
   }
 
+  ngOnDestroy(): void {
+    this.findSubscription.unsubscribe();
+  }
+
+  protected onFind(value: string): void {
+    this.findQuery.set(value);
+    this.findQueries.next(value);
+  }
+
+  /** Loads a tag as Stash has it now, then opens its Edit sheet. */
+  protected edit(tagId: string): void {
+    if (this.opening()) {
+      return;
+    }
+    this.opening.set(tagId);
+    this.library.tag(tagId).subscribe({
+      next: (tag) => {
+        this.opening.set(null);
+        this.editing.set(tag);
+      },
+      error: () => {
+        this.opening.set(null);
+        this.notifications.error('Couldn’t open that tag', 'Check that Stash is running.');
+      },
+    });
+  }
+
+  protected onTagSaved(tag: LocalTag): void {
+    this.editing.set(null);
+    this.found.update((list) =>
+      list.map((entry) => (entry.id === tag.id ? { id: tag.id, name: tag.name } : entry)),
+    );
+    this.notifications.success('Saved', `${tag.name} is saved in Stash.`);
+    // A new name or other name can change which tags look alike.
+    this.load();
+  }
+
   protected load(): void {
     this.loading.set(true);
     this.error.set(false);
     this.library.similarTags().subscribe({
       next: (groups) => {
+        // A reload after an edit keeps what you picked, tag by tag: a group's
+        // tags can change, and with them its key. A tag you hadn't seen starts
+        // left out. Any first tap on Merge is forgotten: the choices it asked
+        // about may have changed.
+        const seen = new Set<string>();
+        const keptBefore = new Set<string>();
+        const foldedBefore = new Set<string>();
+        for (const group of this.groups()) {
+          const k = key(group);
+          const kept = this.keep()[k] ?? group.keepId;
+          keptBefore.add(kept);
+          for (const tag of group.tags) {
+            seen.add(tag.id);
+          }
+          for (const id of this.fold()[k] ?? []) {
+            if (id !== kept) {
+              foldedBefore.add(id);
+            }
+          }
+        }
+        this.confirming.set(null);
         this.groups.set(groups);
-        this.keep.set(Object.fromEntries(groups.map((group) => [key(group), group.keepId])));
-        this.fold.set(
-          Object.fromEntries(
-            groups.map((group) => [
-              key(group),
-              group.tags.filter((tag) => tag.id !== group.keepId).map((tag) => tag.id),
-            ]),
-          ),
-        );
+        const keep: Record<string, string> = {};
+        const fold: Record<string, string[]> = {};
+        for (const group of groups) {
+          const k = key(group);
+          const ids = group.tags.map((tag) => tag.id);
+          const known = ids.some((id) => seen.has(id));
+          keep[k] = (known && ids.find((id) => keptBefore.has(id))) || group.keepId;
+          const others = ids.filter((id) => id !== keep[k]);
+          fold[k] = known ? others.filter((id) => foldedBefore.has(id)) : others;
+        }
+        this.keep.set(keep);
+        this.fold.set(fold);
         this.loading.set(false);
       },
       error: () => {
