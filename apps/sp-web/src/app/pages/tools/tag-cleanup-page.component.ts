@@ -104,31 +104,40 @@ export class TagCleanupPageComponent implements OnInit, OnDestroy {
     this.error.set(false);
     this.library.similarTags().subscribe({
       next: (groups) => {
-        // A reload after an edit keeps what you picked in each group that's
-        // still there; a tag new to a group starts left out. Any first tap
-        // on Merge is forgotten: the choices it asked about may be gone.
-        const keptBefore = this.keep();
-        const foldedBefore = this.fold();
+        // A reload after an edit keeps what you picked, tag by tag: a group's
+        // tags can change, and with them its key. A tag you hadn't seen starts
+        // left out. Any first tap on Merge is forgotten: the choices it asked
+        // about may have changed.
+        const seen = new Set<string>();
+        const keptBefore = new Set<string>();
+        const foldedBefore = new Set<string>();
+        for (const group of this.groups()) {
+          const k = key(group);
+          const kept = this.keep()[k] ?? group.keepId;
+          keptBefore.add(kept);
+          for (const tag of group.tags) {
+            seen.add(tag.id);
+          }
+          for (const id of this.fold()[k] ?? []) {
+            if (id !== kept) {
+              foldedBefore.add(id);
+            }
+          }
+        }
         this.confirming.set(null);
         this.groups.set(groups);
-        const keep = Object.fromEntries(
-          groups.map((group) => {
-            const before = keptBefore[key(group)];
-            const stillThere = group.tags.some((tag) => tag.id === before);
-            return [key(group), stillThere ? before : group.keepId];
-          }),
-        );
+        const keep: Record<string, string> = {};
+        const fold: Record<string, string[]> = {};
+        for (const group of groups) {
+          const k = key(group);
+          const ids = group.tags.map((tag) => tag.id);
+          const known = ids.some((id) => seen.has(id));
+          keep[k] = (known && ids.find((id) => keptBefore.has(id))) || group.keepId;
+          const others = ids.filter((id) => id !== keep[k]);
+          fold[k] = known ? others.filter((id) => foldedBefore.has(id)) : others;
+        }
         this.keep.set(keep);
-        this.fold.set(
-          Object.fromEntries(
-            groups.map((group) => {
-              const k = key(group);
-              const others = group.tags.map((tag) => tag.id).filter((id) => id !== keep[k]);
-              const before = foldedBefore[k];
-              return [k, before ? others.filter((id) => before.includes(id)) : others];
-            }),
-          ),
-        );
+        this.fold.set(fold);
         this.loading.set(false);
       },
       error: () => {

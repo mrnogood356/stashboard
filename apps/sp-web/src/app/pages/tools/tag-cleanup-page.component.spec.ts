@@ -163,6 +163,63 @@ describe('TagCleanupPageComponent', () => {
     expect(mergeTags).toHaveBeenCalledWith('2', ['1']);
   });
 
+  it('keeps what you left out when an edit adds a tag to the group', async () => {
+    vi.useFakeTimers();
+    const tag = {
+      id: '4',
+      name: 'Blond',
+      aliases: [],
+      description: null,
+      sceneCount: 2,
+      parents: [],
+      children: [],
+      descendantIds: [],
+      descriptionSupported: true,
+    };
+    const grown: SimilarTagGroup[] = [
+      {
+        keepId: '2',
+        tags: [...GROUPS[0].tags, { id: '4', name: 'blonde', aliases: [], sceneCount: 2 }],
+      },
+    ];
+    const similarTags = vi.fn().mockReturnValueOnce(of(GROUPS)).mockReturnValue(of(grown));
+    const mergeTags = vi.fn().mockReturnValue(of(undefined));
+    const { fixture, root } = await render({
+      similarTags,
+      mergeTags,
+      searchTags: () => of([{ id: '4', name: 'Blond' }]),
+      tag: () => of(tag),
+      updateTag: () => of({ ...tag, name: 'blonde' }),
+    });
+    const merge = () => root.querySelector<HTMLButtonElement>('[data-testid="merge-tags"]')!;
+    // Leave "BLONDE" out.
+    root.querySelectorAll<HTMLInputElement>('.fold input')[1].click();
+    fixture.detectChanges();
+
+    // Renaming tag 4 brings it into the group.
+    const find = root.querySelector<HTMLInputElement>('[data-testid="tag-find"]')!;
+    find.value = 'blo';
+    find.dispatchEvent(new Event('input'));
+    vi.advanceTimersByTime(300);
+    fixture.detectChanges();
+    root.querySelector<HTMLButtonElement>('[data-testid="tag-find-result"]')!.click();
+    fixture.detectChanges();
+    const sheet = document.querySelector('[data-testid="tag-edit-sheet"]') as HTMLElement;
+    const name = sheet.querySelector<HTMLInputElement>('[data-testid="tag-edit-name"]')!;
+    name.value = 'blonde';
+    name.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    sheet.querySelector<HTMLButtonElement>('[data-testid="tag-edit-save"]')!.click();
+    fixture.detectChanges();
+
+    // BLONDE is still left out, and the new tag starts left out too.
+    expect(merge().textContent).toContain('Merge 1 into blondes');
+    merge().click();
+    fixture.detectChanges();
+    merge().click();
+    expect(mergeTags).toHaveBeenCalledWith('2', ['1']);
+  });
+
   it('finds a tag by a one-letter name', async () => {
     vi.useFakeTimers();
     const searchTags = vi.fn(() => of([{ id: '7', name: 'X' }]));
