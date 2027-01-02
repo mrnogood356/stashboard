@@ -118,6 +118,10 @@ export class UpdateOrganizerSettingsDto {
   @IsBoolean()
   useStashScrapers?: boolean;
 
+  @IsOptional()
+  @IsBoolean()
+  submitFingerprints?: boolean;
+
   /** Empty removes it. */
   @IsOptional()
   @IsString()

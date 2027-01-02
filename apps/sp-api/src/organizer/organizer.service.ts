@@ -1,3 +1,4 @@
+import { hostLabel } from '../providers/stash/stash-tools.shared';
 import { hasMovieFile } from '../movies/movie-folder';
 import {
   BadRequestException,
@@ -205,6 +206,10 @@ export class OrganizerService
     renamedTo: string | null;
     sentToWhisparr: boolean;
     whisparrNote: string | null;
+    /** Its fingerprints went to the stash-box, when that's switched on. */
+    fingerprintsSent: boolean;
+    /** Why they couldn't be sent. */
+    fingerprintNote: string | null;
   }> {
     const cached = this.candidates.get(cacheKey(sceneId, candidateId));
     if (!cached || cached.expires < Date.now()) {
@@ -227,6 +232,16 @@ export class OrganizerService
     this.candidates.delete(cacheKey(sceneId, candidateId));
     await this.forgetProposals([sceneId]);
     const settings = await this.getSettings();
+    let fingerprintsSent = false;
+    let fingerprintNote: string | null = null;
+    if (settings.submitFingerprints) {
+      fingerprintNote = await this.sendFingerprints(
+        context,
+        [sceneId],
+        cached.source,
+      );
+      fingerprintsSent = fingerprintNote === null;
+    }
     let renamedTo: string | null = null;
     let sentToWhisparr = false;
     let whisparrNote: string | null = null;
@@ -259,7 +274,79 @@ export class OrganizerService
       renamedTo = result?.moved[0]?.to ?? null;
     }
     this.scheduleRefresh();
-    return { sceneId, renamedTo, sentToWhisparr, whisparrNote };
+    return {
+      sceneId,
+      renamedTo,
+      sentToWhisparr,
+      whisparrNote,
+      fingerprintsSent,
+      fingerprintNote,
+    };
+  }
+
+  /**
+   * Sends a library scene's fingerprints to every stash-box it's linked
+   * to, as Stash's Tagger does: for a match you're sure of.
+   */
+  async submitSceneFingerprints(sceneId: string): Promise<{
+    sent: string[];
+    failed: Array<{ name: string; reason: string }>;
+  }> {
+    const context = await this.context();
+    const scene = await this.stash.getOrganizerScene(context.config, sceneId);
+    if (!scene) {
+      throw new NotFoundException('That scene is no longer in Stash.');
+    }
+    const endpoints = [
+      ...new Set(scene.stashIds.map((entry) => entry.endpoint)),
+    ];
+    if (endpoints.length === 0) {
+      throw new ConflictException(
+        'This scene isn’t linked to a stash-box yet. Match it first.',
+      );
+    }
+    const sent: string[] = [];
+    const failed: Array<{ name: string; reason: string }> = [];
+    for (const endpoint of endpoints) {
+      const name =
+        context.sources.find((source) => source.endpoint === endpoint)?.name ??
+        hostLabel(endpoint);
+      const note = await this.sendFingerprints(context, [sceneId], {
+        name,
+        endpoint,
+      });
+      if (note === null) {
+        sent.push(name);
+      } else {
+        failed.push({ name, reason: note });
+      }
+    }
+    return { sent, failed };
+  }
+
+  /** Sends fingerprints to one stash-box; null when sent, else why not. */
+  private async sendFingerprints(
+    context: Context,
+    sceneIds: string[],
+    source: { name: string; endpoint: string },
+  ): Promise<string | null> {
+    try {
+      await this.stash.submitFingerprints(
+        context.config,
+        sceneIds,
+        source.endpoint,
+      );
+      this.logger.log(
+        `Sent the fingerprints of ${sceneIds.length} ${sceneIds.length === 1 ? 'scene' : 'scenes'} to ${source.name}.`,
+      );
+      return null;
+    } catch (error) {
+      const reason = messageOf(error);
+      this.logger.warn(
+        `Couldn't send fingerprints to ${source.name} for Stash ${sceneIds.length === 1 ? 'scene' : 'scenes'} ${sceneIds.join(', ')}: ${reason}`,
+      );
+      return reason;
+    }
   }
 
   /**
@@ -671,6 +758,11 @@ export class OrganizerService
       const settings = await this.getSettings();
       const saved: Array<{ id: string; line: string; primary: boolean }> = [];
       const failed: string[] = [];
+      /** Scenes saved, by the stash-box they matched, for their fingerprints. */
+      const bySource = new Map<
+        string,
+        { source: { name: string; endpoint: string }; ids: string[] }
+      >();
       const store = await this.proposalStore();
       for (const id of sceneIds) {
         const entry = store.get(id);
@@ -697,6 +789,9 @@ export class OrganizerService
           await this.applyMatch(context, scene, chosen.scene, source);
           await this.forgetProposals([id]);
           this.runState.matched += 1;
+          const group = bySource.get(source.endpoint) ?? { source, ids: [] };
+          group.ids.push(id);
+          bySource.set(source.endpoint, group);
           saved.push({
             id,
             line: `${entry.dto.scene.fileName} → ${describeMatch(entry.dto.match)}`,
@@ -708,6 +803,15 @@ export class OrganizerService
         }
         this.runState.processed += 1;
       }
+      const fingerprintFailures: string[] = [];
+      if (settings.submitFingerprints) {
+        for (const { source, ids } of bySource.values()) {
+          const note = await this.sendFingerprints(context, ids, source);
+          if (note !== null) {
+            fingerprintFailures.push(`${source.name}: ${note}`);
+          }
+        }
+      }
       const after = await this.afterMatching(
         context,
         settings,
@@ -717,6 +821,9 @@ export class OrganizerService
       );
       const message =
         `Saved ${saved.length} ${saved.length === 1 ? 'match' : 'matches'}` +
+        (fingerprintFailures.length
+          ? `, but couldn’t send their fingerprints (${fingerprintFailures.join('; ')})`
+          : '') +
         (after.sent ? `, sent ${after.sent} to Whisparr` : '') +
         (after.renamed ? `, renamed ${after.renamed}` : '') +
         '.' +

@@ -1,3 +1,5 @@
+import { OrganizerApiService } from '../../core/api/organizer.service';
+import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import { SceneEditSheetComponent } from './scene-edit-sheet.component';
 import { backLabelFor } from '../../core/navigation/back-label';
 import { HistoryBackDirective } from '../../core/navigation/history-back.directive';
@@ -56,6 +58,10 @@ export class LocalScenePageComponent implements OnInit, OnDestroy {
   private readonly playback = inject(PlaybackService);
   private readonly library = inject(LocalLibraryService);
   protected readonly watchLater = inject(WatchLaterService);
+  private readonly organizer = inject(OrganizerApiService);
+  private readonly notifications = inject(AppNotificationsService);
+  /** Sending the scene's fingerprints to its stash-boxes. */
+  protected readonly fingerprintBusy = signal(false);
   protected readonly watchLaterBusy = signal(false);
   /** Settings → Playback: off hides Play, Resume and chapter links. */
   protected readonly playbackOn = inject(PlaybackSettingsService).playbackEnabled;
@@ -115,6 +121,38 @@ export class LocalScenePageComponent implements OnInit, OnDestroy {
       error: () => {
         this.watchLaterBusy.set(false);
         this.actionError.set('Couldn’t change Watch later. Try again in a moment.');
+      },
+    });
+  }
+
+  /** Sends the scene's fingerprints to the stash-boxes it's matched to, as Stash's Tagger does. */
+  protected sendFingerprints(sceneId: string): void {
+    if (this.fingerprintBusy()) {
+      return;
+    }
+    this.fingerprintBusy.set(true);
+    this.actionError.set(null);
+    this.organizer.submitFingerprints(sceneId).subscribe({
+      next: ({ sent, failed }) => {
+        this.fingerprintBusy.set(false);
+        if (sent.length > 0) {
+          this.notifications.success('Fingerprints sent', `Sent to ${sent.join(' and ')}.`);
+        }
+        for (const entry of failed) {
+          this.notifications.error(`Not sent to ${entry.name}`, entry.reason);
+        }
+      },
+      error: (error: unknown) => {
+        this.fingerprintBusy.set(false);
+        const message =
+          error instanceof HttpErrorResponse
+            ? (error.error as { message?: unknown } | null)?.message
+            : null;
+        this.actionError.set(
+          typeof message === 'string' && message
+            ? message
+            : 'Couldn’t send the fingerprints. Check that Stash is running.',
+        );
       },
     });
   }

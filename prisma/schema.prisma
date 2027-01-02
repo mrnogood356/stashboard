@@ -407,6 +407,8 @@ model OrganizerSettings {
   autoMatchNightly   Boolean   @default(false)
   /// After the stash-boxes, let Stash's own scrapers try what's left.
   useStashScrapers   Boolean   @default(true)
+  /// After you pick a match, send the scene's fingerprints to that stash-box.
+  submitFingerprints Boolean   @default(false)
   /// ThePornDB key, used when Stash doesn't already have ThePornDB set up.
   tpdbApiKey         String?
   /// Hand matched scenes Whisparr is missing to Whisparr (Manual Import).

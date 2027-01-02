@@ -218,6 +218,9 @@ export abstract class OrganizerCore {
         ...(update.useStashScrapers !== undefined
           ? { useStashScrapers: update.useStashScrapers }
           : {}),
+        ...(update.submitFingerprints !== undefined
+          ? { submitFingerprints: update.submitFingerprints }
+          : {}),
         ...(update.tpdbApiKey !== undefined
           ? { tpdbApiKey: update.tpdbApiKey.trim() || null }
           : {}),
@@ -741,6 +744,7 @@ export abstract class OrganizerCore {
       skipWhisparrFiles: settings.skipWhisparrFiles,
       autoMatchNightly: settings.autoMatchNightly,
       useStashScrapers: settings.useStashScrapers,
+      submitFingerprints: settings.submitFingerprints,
       hasTpdbKey: Boolean(settings.tpdbApiKey),
       sendToWhisparr: settings.sendToWhisparr,
       addToWhisparr: settings.addToWhisparr,

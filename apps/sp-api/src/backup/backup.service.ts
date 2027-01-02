@@ -186,6 +186,7 @@ export class BackupService {
           'skipWhisparrFiles',
           'autoMatchNightly',
           'useStashScrapers',
+          'submitFingerprints',
           'tpdbApiKey',
           'sendToWhisparr',
           'addToWhisparr',

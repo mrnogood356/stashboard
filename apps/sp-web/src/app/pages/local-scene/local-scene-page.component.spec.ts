@@ -9,6 +9,13 @@ import { WatchLaterService } from '../../core/api/watch-later.service';
 import { LocalLibraryService } from '../../core/api/local-library.service';
 import { DiagnosticsApiService } from '../../core/api/diagnostics.service';
 import { LocalScenePageComponent } from './local-scene-page.component';
+import { OrganizerApiService } from '../../core/api/organizer.service';
+import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
+
+const organizerApi = {
+  submitFingerprints: vi.fn(() => of({ sent: ['StashDB'], failed: [] })),
+};
+const notifications = { success: vi.fn(), error: vi.fn(), info: vi.fn() };
 
 function sceneDetails(overrides: Partial<LocalSceneDetails> = {}): LocalSceneDetails {
   return {
@@ -99,6 +106,8 @@ describe('LocalScenePageComponent', () => {
     await TestBed.configureTestingModule({
       imports: [LocalScenePageComponent],
       providers: [
+        { provide: OrganizerApiService, useValue: organizerApi },
+        { provide: AppNotificationsService, useValue: notifications },
         provideRouter([]),
         { provide: PlaybackService, useValue: { getSceneDetails } },
         { provide: LocalLibraryService, useValue: library },
@@ -136,6 +145,26 @@ describe('LocalScenePageComponent', () => {
     expect(root.querySelector('.back-link')?.textContent).toContain('Back to Home');
     // Not linked to StashDB, so there is no catalog page button.
     expect(root.textContent).not.toContain('Catalog page');
+  });
+
+  it('sends a matched scene’s fingerprints to its stash-box, and says where they went', async () => {
+    organizerApi.submitFingerprints.mockClear();
+    notifications.success.mockClear();
+    const { fixture, root } = await render(
+      vi.fn().mockReturnValue(of(sceneDetails({ catalogSceneId: 'sdb-1' }))),
+    );
+
+    root.querySelector<HTMLButtonElement>('[data-testid="send-fingerprints"]')!.click();
+    fixture.detectChanges();
+
+    expect(organizerApi.submitFingerprints).toHaveBeenCalledWith('12');
+    expect(notifications.success).toHaveBeenCalledWith('Fingerprints sent', 'Sent to StashDB.');
+  });
+
+  it('offers no fingerprints to send for a scene that isn’t matched', async () => {
+    const { root } = await render(vi.fn().mockReturnValue(of(sceneDetails())));
+
+    expect(root.querySelector('[data-testid="send-fingerprints"]')).toBeNull();
   });
 
   it('shows when it was filmed, from Stash 0.32, when that differs from the release date', async () => {
@@ -425,6 +454,8 @@ describe('LocalScenePageComponent with the router', () => {
     const getSceneDetails = vi.fn((id: string) => (id === '12' ? of(sceneDetails()) : thirteen));
     TestBed.configureTestingModule({
       providers: [
+        { provide: OrganizerApiService, useValue: organizerApi },
+        { provide: AppNotificationsService, useValue: notifications },
         provideRouter([{ path: 'library/scene/:sceneId', component: LocalScenePageComponent }]),
         { provide: PlaybackService, useValue: { getSceneDetails } },
         {

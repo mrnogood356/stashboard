@@ -435,6 +435,25 @@ describe('OrganizePageComponent', () => {
     expect(api.update).toHaveBeenCalledWith({ autoMatchNightly: true });
   });
 
+  it('turns on sending fingerprints after a match', async () => {
+    const api = {
+      settings: vi.fn().mockReturnValue(of({ ...settings, submitFingerprints: false })),
+      unmatched: vi.fn().mockReturnValue(of({ total: 0, page: 1, hasMore: false, items: [] })),
+      update: vi.fn().mockReturnValue(of({ ...settings, submitFingerprints: true })),
+    };
+    const { fixture, root } = await render(api, 'settings', 'match');
+    const toggle = root.querySelector<HTMLButtonElement>(
+      '[data-testid="organize-submit-fingerprints"]',
+    )!;
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+
+    toggle.click();
+    fixture.detectChanges();
+
+    expect(api.update).toHaveBeenCalledWith({ submitFingerprints: true });
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+  });
+
   it('searches, filters and sorts the list, keeping the unmatched count', async () => {
     const api = {
       settings: vi.fn().mockReturnValue(of(settings)),

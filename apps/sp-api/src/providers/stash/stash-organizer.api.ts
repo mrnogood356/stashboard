@@ -513,6 +513,59 @@ export abstract class StashOrganizerApi extends StashChecksApi {
     };
   }
 
+  /**
+   * Sends scenes' fingerprints to one of the stash-boxes set up in Stash
+   * (what Stash's Tagger does with "Submit fingerprints"): Stash uses its
+   * own key for that box. Throws with a plain reason when it can't.
+   */
+  async submitFingerprints(
+    config: StashAdapterBaseConfig,
+    sceneIds: string[],
+    endpoint: string,
+  ): Promise<void> {
+    const ids = sceneIds
+      .map((id) => this.normalizeEntityId(id))
+      .filter((id): id is string => !!id);
+    if (ids.length === 0) {
+      return;
+    }
+    const boxes = await this.listStashBoxes(config);
+    const index = boxes.findIndex((box) =>
+      sameEndpoint(box.endpoint, endpoint),
+    );
+    if (index < 0) {
+      throw new BadGatewayException(
+        `Stash doesn't have ${hostLabel(endpoint)} set up. Add it in Stash under Settings → Metadata Providers, with its API key.`,
+      );
+    }
+    const send = async (input: Record<string, unknown>) => {
+      const payload = (await this.executeQuery(
+        config,
+        `mutation SubmitFingerprints($input: StashBoxFingerprintSubmissionInput!) { submitStashBoxFingerprints(input: $input) }`,
+        { input },
+        false,
+      )) as unknown as { data?: { submitStashBoxFingerprints?: unknown } };
+      if (payload.data?.submitStashBoxFingerprints !== true) {
+        throw new BadGatewayException(
+          `${boxes[index].name} didn't take the fingerprints.`,
+        );
+      }
+    };
+    try {
+      await send({ scene_ids: ids, stash_box_endpoint: boxes[index].endpoint });
+    } catch (error) {
+      // Stash before 0.24 names the box by its place in the list.
+      if (
+        !/stash_box_endpoint|unknown field|not defined/i.test(
+          this.errorMessage(error),
+        )
+      ) {
+        throw error;
+      }
+      await send({ scene_ids: ids, stash_box_index: index });
+    }
+  }
+
   /** Saves a StashDB match onto a local scene. */
   async applySceneMatch(
     config: StashAdapterBaseConfig,
@@ -1099,4 +1152,11 @@ function linkedElsewhere(
       value.stash_id !== link.stashId
     );
   });
+}
+
+/** The same stash-box address, whatever the case or a trailing slash. */
+function sameEndpoint(a: string, b: string): boolean {
+  const clean = (value: string) =>
+    value.trim().replace(/\/+$/, '').toLowerCase();
+  return clean(a) === clean(b);
 }
