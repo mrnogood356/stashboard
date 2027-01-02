@@ -2,6 +2,7 @@ import { Component, Input, OnDestroy, OnInit, computed, inject, signal } from '@
 import { HttpErrorResponse } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, ParamMap, Router } from '@angular/router';
+import { FilterRestoreService } from '../../core/navigation/filter-restore.service';
 import { Subscription } from 'rxjs';
 import {
   SavedFilter,
@@ -26,6 +27,7 @@ export class SavedFiltersComponent implements OnInit, OnDestroy {
   private readonly api = inject(SavedFiltersApiService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
+  private readonly restore = inject(FilterRestoreService);
 
   @Input({ required: true }) page!: SavedFilterPage;
   /** The address settings that make up the page's filters. */
@@ -80,6 +82,8 @@ export class SavedFiltersComponent implements OnInit, OnDestroy {
       queryParams[key] = filter.query[key] ?? null;
     }
     close();
+    // Typing still waiting to apply mustn't then undo this.
+    this.restore.restored();
     void this.router.navigate([], {
       relativeTo: this.route,
       queryParams,

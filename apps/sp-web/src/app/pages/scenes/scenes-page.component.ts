@@ -1,3 +1,4 @@
+import { FilterRestoreService } from '../../core/navigation/filter-restore.service';
 import { SavedFiltersComponent } from '../../shared/saved-filters/saved-filters.component';
 import { PageTabsComponent, BROWSE_TABS } from '../../shared/page-tabs/page-tabs.component';
 import {
@@ -195,6 +196,7 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
   private readonly runtimeHealthService = inject(RuntimeHealthService);
   private readonly setupStatusStore = inject(SetupStatusStore);
   private readonly router = inject(Router);
+  private readonly filterRestore = inject(FilterRestoreService);
   private readonly route = inject(ActivatedRoute);
   private readonly searchCache = inject(ScenesSearchCacheService);
   /** Hide words as typed; null drops what's still waiting. */
@@ -205,6 +207,7 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
   private tagSearchSubscription: Subscription | null = null;
   private queryParamSubscription: Subscription | null = null;
   private excludeInputSubscription: Subscription | null = null;
+  private excludeRestoreSubscription: Subscription | null = null;
   private scrollRestoreSubscription: Subscription | null = null;
   private observer: IntersectionObserver | null = null;
   private sentinelElement: HTMLDivElement | null = null;
@@ -432,6 +435,7 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
     this.tagSearchSubscription?.unsubscribe();
     this.queryParamSubscription?.unsubscribe();
     this.excludeInputSubscription?.unsubscribe();
+    this.excludeRestoreSubscription?.unsubscribe();
     this.scrollRestoreSubscription?.unsubscribe();
   }
 
@@ -1274,6 +1278,13 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   private setupExcludeInput(): void {
+    // Filters put back all at once (a saved filter): Hide words still
+    // waiting is dropped, and the box shows what's in force, even where
+    // the saved filter's words are the same as before.
+    this.excludeRestoreSubscription = this.filterRestore.restored$.subscribe(() => {
+      this.excludeInputChanges.next(null);
+      this.excludeInput.set(this.excludeTerms().join(', '));
+    });
     this.excludeInputSubscription = this.excludeInputChanges
       .pipe(
         switchMap((value) =>

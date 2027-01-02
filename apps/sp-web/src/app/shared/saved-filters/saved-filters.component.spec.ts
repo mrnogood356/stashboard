@@ -1,3 +1,4 @@
+import { FilterRestoreService } from '../../core/navigation/filter-restore.service';
 import { TestBed } from '@angular/core/testing';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
@@ -69,8 +70,11 @@ describe('SavedFiltersComponent', () => {
     );
     await open();
 
+    const restored = vi.spyOn(TestBed.inject(FilterRestoreService), 'restored');
     root.querySelector<HTMLButtonElement>('[data-testid="saved-filters-apply"]')!.click();
 
+    // Boxes still waiting to apply typing drop it.
+    expect(restored).toHaveBeenCalled();
     expect(navigate).toHaveBeenCalledWith([], {
       relativeTo: expect.anything(),
       queryParams: { sort: 'date', tags: 't1', tagNames: 'Outdoor', q: null },

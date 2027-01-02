@@ -1,3 +1,4 @@
+import { FilterRestoreService } from '../../core/navigation/filter-restore.service';
 import { TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { Router, provideRouter } from '@angular/router';
@@ -136,6 +137,28 @@ describe('PageTabsComponent', () => {
 
       expect(navigate).not.toHaveBeenCalled();
       expect(router.url).toBe('/?q=beach');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a saved filter with the same words still drops typing that was waiting', async () => {
+    vi.useFakeTimers();
+    try {
+      const { type, fixture, input } = await renderFixture();
+      const router = TestBed.inject(Router);
+      await router.navigateByUrl('/?q=beach');
+      fixture.detectChanges();
+      type('golden');
+      const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+
+      TestBed.inject(FilterRestoreService).restored();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      vi.advanceTimersByTime(1000);
+
+      expect(navigate).not.toHaveBeenCalled();
+      expect(input.value).toBe('beach');
     } finally {
       vi.useRealTimers();
     }

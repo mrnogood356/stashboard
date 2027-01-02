@@ -1,3 +1,4 @@
+import { FilterRestoreService } from '../../core/navigation/filter-restore.service';
 import { ImageObscurationToggleComponent } from '../image-obscuration-toggle/image-obscuration-toggle.component';
 import {
   Component,
@@ -102,6 +103,7 @@ export class PageTabsComponent implements OnInit {
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly restore = inject(FilterRestoreService);
   private readonly catalogs = inject(CatalogBrowseService);
   /** What's typed, and whether to search now (Enter, Clear) or once typing pauses. */
   /** What's typed; null drops anything still waiting. */
@@ -160,6 +162,14 @@ export class PageTabsComponent implements OnInit {
       if (this.query().trim() !== words) {
         this.query.set(words);
       }
+    });
+    // Filters put back all at once (a saved filter): drop what's waiting,
+    // and show the words the address has, even if they didn't change.
+    this.restore.restored$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+      this.typed.next(null);
+      const words = this.urlWords ?? '';
+      this.draft.set(words);
+      this.query.set(words);
     });
     // Each new input replaces whatever was waiting: a Clear or Enter can't be
     // undone by typing from just before it, and the same words can be

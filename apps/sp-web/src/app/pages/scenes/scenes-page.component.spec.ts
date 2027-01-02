@@ -1,3 +1,4 @@
+import { FilterRestoreService } from '../../core/navigation/filter-restore.service';
 import { SavedFiltersApiService } from '../../core/api/saved-filters.service';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
@@ -792,6 +793,35 @@ describe('ScenesPageComponent', () => {
         (call) => (call as unknown[])[8],
       );
       expect(excluded.at(-1)).toEqual(['bar']);
+      expect(excluded).not.toContainEqual(['foo']);
+      expect(navigateSpy).not.toHaveBeenCalledWith(
+        [],
+        expect.objectContaining({
+          queryParams: expect.objectContaining({ exclude: 'foo' }),
+        }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops Hide words still waiting when a saved filter with the same words is put back', async () => {
+    const { fixture, discoverService, navigateSpy } = await renderPage();
+    const input = await openExclude(fixture);
+    vi.useFakeTimers();
+    try {
+      input.value = 'foo';
+      input.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      // The saved filter has no Hide words either: the address doesn't change them.
+      TestBed.inject(FilterRestoreService).restored();
+      fixture.detectChanges();
+      vi.advanceTimersByTime(1000);
+      fixture.detectChanges();
+
+      const excluded = discoverService.getScenesFeed.mock.calls.map(
+        (call) => (call as unknown[])[8],
+      );
       expect(excluded).not.toContainEqual(['foo']);
       expect(navigateSpy).not.toHaveBeenCalledWith(
         [],
