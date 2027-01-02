@@ -2778,6 +2778,10 @@ describe('StashAdapter', () => {
           },
         }),
       );
+      // Everything below it, not just the next level: 12 is under 9.
+      fetchMock.mockResolvedValueOnce(
+        ok({ findTags: { tags: [{ id: '9' }, { id: '12' }, { id: '4' }] } }),
+      );
 
       await expect(adapter.getLocalTag(config, '4')).resolves.toEqual({
         id: '4',
@@ -2787,7 +2791,48 @@ describe('StashAdapter', () => {
         sceneCount: 12,
         parents: [{ id: '1', name: 'Outdoor' }],
         children: [{ id: '9', name: 'Nude beach' }],
+        descendantIds: ['9', '12'],
+        descriptionSupported: true,
       });
+      expect(sentBody(1).variables).toEqual(
+        expect.objectContaining({
+          tag_filter: {
+            parents: { value: ['4'], modifier: 'INCLUDES', depth: -1 },
+          },
+        }),
+      );
+    });
+
+    it('keeps a tag’s parents on a Stash without descriptions', async () => {
+      fetchMock
+        .mockResolvedValueOnce(
+          gqlError('Cannot query field "description" on type "Tag".'),
+        )
+        .mockResolvedValueOnce(
+          ok({
+            findTag: {
+              id: '4',
+              name: 'Beach',
+              scene_count: 2,
+              parents: [{ id: '1', name: 'Outdoor' }],
+              children: [{ id: '9', name: 'Nude beach' }],
+            },
+          }),
+        )
+        .mockResolvedValueOnce(
+          gqlError('Unknown field "depth" on HierarchicalMultiCriterionInput'),
+        );
+
+      await expect(adapter.getLocalTag(config, '4')).resolves.toEqual(
+        expect.objectContaining({
+          parents: [{ id: '1', name: 'Outdoor' }],
+          children: [{ id: '9', name: 'Nude beach' }],
+          descendantIds: ['9'],
+          descriptionSupported: false,
+        }),
+      );
+      expect(sentBody(1).query).toContain('parents');
+      expect(sentBody(1).query).not.toContain('description');
     });
 
     it('reads a tag on an older Stash without parents or descriptions', async () => {
@@ -2796,17 +2841,22 @@ describe('StashAdapter', () => {
           gqlError('Cannot query field "description" on type "Tag".'),
         )
         .mockResolvedValueOnce(
+          gqlError('Cannot query field "parents" on type "Tag".'),
+        )
+        .mockResolvedValueOnce(
           ok({ findTag: { id: '4', name: 'Beach', scene_count: 2 } }),
-        );
+        )
+        .mockResolvedValueOnce(ok({ findTags: { tags: [] } }));
 
       await expect(adapter.getLocalTag(config, '4')).resolves.toEqual(
         expect.objectContaining({
           parents: [],
           children: [],
           description: null,
+          descriptionSupported: false,
         }),
       );
-      expect(sentBody(1).query).not.toContain('parents');
+      expect(sentBody(2).query).not.toContain('parents');
     });
 
     it('saves a tag’s changes, clearing the description with an empty string', async () => {

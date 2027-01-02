@@ -141,6 +141,9 @@ describe('LocalLibraryService', () => {
       sceneCount: 1,
       parents: [],
       children: [{ id: '9', name: 'Nude beach' }],
+      // 9 is right under it, 12 is under 9.
+      descendantIds: ['9', '12'],
+      descriptionSupported: true,
     });
 
     await expect(service.updateTag('4', { name: ' ' })).rejects.toThrow(
@@ -154,12 +157,34 @@ describe('LocalLibraryService', () => {
     ).rejects.toThrow(
       'Nude beach is under this tag, so it can’t be above it too.',
     );
+    await expect(service.updateTag('4', { parentIds: ['12'] })).rejects.toThrow(
+      'That tag is somewhere under this one, so it can’t be above it too.',
+    );
     expect(stash.updateLocalTag).not.toHaveBeenCalled();
 
     await service.updateTag('4', { parentIds: ['1'] });
     expect(stash.updateLocalTag).toHaveBeenCalledWith(config, '4', {
       parentIds: ['1'],
     });
+  });
+
+  it('won’t save a tag description on a Stash that has none', async () => {
+    stash.getLocalTag.mockResolvedValue({
+      id: '4',
+      name: 'Beach',
+      aliases: [],
+      description: null,
+      sceneCount: 1,
+      parents: [],
+      children: [],
+      descendantIds: [],
+      descriptionSupported: false,
+    });
+
+    await expect(
+      service.updateTag('4', { name: 'Sea', description: 'Sand' }),
+    ).rejects.toThrow('This version of Stash has no tag descriptions.');
+    expect(stash.updateLocalTag).not.toHaveBeenCalled();
   });
 
   it('says when a tag isn’t in Stash any more', async () => {

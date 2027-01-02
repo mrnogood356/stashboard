@@ -82,6 +82,11 @@
   margin: 0;
 }
 
+.tag-search:focus-within {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 .tag-search {
   display: flex;
   align-items: center;

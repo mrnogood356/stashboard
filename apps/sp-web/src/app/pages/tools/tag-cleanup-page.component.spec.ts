@@ -46,6 +46,8 @@ describe('TagCleanupPageComponent', () => {
       sceneCount: 12,
       parents: [],
       children: [],
+      descendantIds: [],
+      descriptionSupported: true,
     };
     const library = {
       similarTags: vi.fn(() => of([])),
@@ -106,6 +108,73 @@ describe('TagCleanupPageComponent', () => {
     expect(notifications.success).toHaveBeenCalledWith('Merged', '1 tag merged into blondes.');
     // blondes and BLONDE are still two ways of writing it.
     expect(root.querySelectorAll('.tag-row').length).toBe(2);
+  });
+
+  it('asks again before merging after an edit reloads the groups', async () => {
+    vi.useFakeTimers();
+    const tag = {
+      id: '4',
+      name: 'Beach',
+      aliases: [],
+      description: null,
+      sceneCount: 12,
+      parents: [],
+      children: [],
+      descendantIds: [],
+      descriptionSupported: true,
+    };
+    const mergeTags = vi.fn().mockReturnValue(of(undefined));
+    const { fixture, root } = await render({
+      similarTags: () => of(GROUPS),
+      mergeTags,
+      searchTags: () => of([{ id: '4', name: 'Beach' }]),
+      tag: () => of(tag),
+      updateTag: () => of({ ...tag, name: 'Beaches' }),
+    });
+    const merge = () => root.querySelector<HTMLButtonElement>('[data-testid="merge-tags"]')!;
+    // Leave "BLONDE" out, then tap Merge once.
+    root.querySelectorAll<HTMLInputElement>('.fold input')[1].click();
+    fixture.detectChanges();
+    merge().click();
+    fixture.detectChanges();
+
+    // Edit and save another tag, which reloads the groups.
+    const find = root.querySelector<HTMLInputElement>('[data-testid="tag-find"]')!;
+    find.value = 'bea';
+    find.dispatchEvent(new Event('input'));
+    vi.advanceTimersByTime(300);
+    fixture.detectChanges();
+    root.querySelector<HTMLButtonElement>('[data-testid="tag-find-result"]')!.click();
+    fixture.detectChanges();
+    const sheet = document.querySelector('[data-testid="tag-edit-sheet"]') as HTMLElement;
+    const name = sheet.querySelector<HTMLInputElement>('[data-testid="tag-edit-name"]')!;
+    name.value = 'Beaches';
+    name.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    sheet.querySelector<HTMLButtonElement>('[data-testid="tag-edit-save"]')!.click();
+    fixture.detectChanges();
+
+    // The old first tap no longer counts, and BLONDE is still left out.
+    expect(merge().textContent).toContain('Merge 1 into blondes');
+    merge().click();
+    fixture.detectChanges();
+    expect(mergeTags).not.toHaveBeenCalled();
+    merge().click();
+    expect(mergeTags).toHaveBeenCalledWith('2', ['1']);
+  });
+
+  it('finds a tag by a one-letter name', async () => {
+    vi.useFakeTimers();
+    const searchTags = vi.fn(() => of([{ id: '7', name: 'X' }]));
+    const { fixture, root } = await render({ similarTags: () => of([]), searchTags });
+
+    const find = root.querySelector<HTMLInputElement>('[data-testid="tag-find"]')!;
+    find.value = 'x';
+    find.dispatchEvent(new Event('input'));
+    vi.advanceTimersByTime(300);
+    fixture.detectChanges();
+
+    expect(searchTags).toHaveBeenCalledWith('x');
   });
 
   it('keeps another tag when picked, and never merges a tag into itself', async () => {

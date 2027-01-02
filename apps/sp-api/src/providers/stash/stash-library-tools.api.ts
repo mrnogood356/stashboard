@@ -17,7 +17,6 @@ export type { StashChapter, StashMergeCandidate } from './stash-tools.shared';
 
 /** Tags, chapters and merging performers, studios and tags. */
 export abstract class StashLibraryToolsApi extends StashOrganizerApi {
-  /** Every tag with its aliases and how many scenes use it. */
   /** One library tag: its names, description and where it sits among the others. */
   async getLocalTag(
     config: StashAdapterBaseConfig,
@@ -27,12 +26,16 @@ export abstract class StashLibraryToolsApi extends StashOrganizerApi {
     if (!id) {
       return null;
     }
-    const full = `id name aliases description scene_count parents { id name } children { id name }`;
+    const family = `parents { id name } children { id name }`;
+    const full = `id name aliases description scene_count ${family}`;
+    // Stash 0.10–0.16 has parents but no description; keep the parents,
+    // or a save would send a parent list missing the ones it has.
+    const withoutDescription = `id name aliases scene_count ${family}`;
     const basic = `id name aliases scene_count`;
     const tag = await this.queryWithFallback(
       config,
       (fields) => `query LocalTag($id: ID!) { findTag(id: $id) { ${fields} } }`,
-      [full, basic],
+      [full, withoutDescription, basic],
       { id },
       (data) => (data as { findTag?: Record<string, unknown> | null }).findTag,
     );
@@ -49,6 +52,7 @@ export abstract class StashLibraryToolsApi extends StashOrganizerApi {
             return refId && refName ? [{ id: refId, name: refName }] : [];
           })
         : [];
+    const children = refs(tag['children']);
     return {
       id,
       name,
@@ -63,8 +67,50 @@ export abstract class StashLibraryToolsApi extends StashOrganizerApi {
       sceneCount:
         typeof tag['scene_count'] === 'number' ? tag['scene_count'] : 0,
       parents: refs(tag['parents']),
-      children: refs(tag['children']),
+      children,
+      descendantIds: await this.tagDescendantIds(
+        config,
+        id,
+        children.map((child) => child.id),
+      ),
+      descriptionSupported: 'description' in tag,
     };
+  }
+
+  /**
+   * Every tag below this one, however deep. Stash's `children` lists only
+   * the next level down. Falls back to those on a Stash without the
+   * hierarchical tag filter.
+   */
+  private async tagDescendantIds(
+    config: StashAdapterBaseConfig,
+    id: string,
+    children: string[],
+  ): Promise<string[]> {
+    try {
+      const payload = (await this.executeQuery(
+        config,
+        `query TagDescendants($tag_filter: TagFilterType, $filter: FindFilterType) {
+          findTags(tag_filter: $tag_filter, filter: $filter) { tags { id } }
+        }`,
+        {
+          tag_filter: {
+            parents: { value: [id], modifier: 'INCLUDES', depth: -1 },
+          },
+          filter: { per_page: -1 },
+        },
+        false,
+      )) as unknown as {
+        data?: { findTags?: { tags?: Array<{ id?: unknown }> } };
+      };
+      const found = (payload.data?.findTags?.tags ?? []).flatMap((entry) => {
+        const tagId = this.normalizeEntityId(idText(entry.id));
+        return tagId && tagId !== id ? [tagId] : [];
+      });
+      return [...new Set([...children, ...found])];
+    } catch {
+      return children;
+    }
   }
 
   /** A library tag's names, description and parents, saved straight to Stash. */

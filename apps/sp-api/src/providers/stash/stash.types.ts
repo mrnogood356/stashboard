@@ -677,6 +677,10 @@ export interface StashLocalTag {
   parents: Array<{ id: string; name: string }>;
   /** The tags under it. */
   children: Array<{ id: string; name: string }>;
+  /** Every tag below it, at any depth: none of these can be its parent. */
+  descendantIds: string[];
+  /** False on Stash before 0.17, which has no tag descriptions. */
+  descriptionSupported: boolean;
 }
 
 /** What to change on a library tag; anything left out stays. */

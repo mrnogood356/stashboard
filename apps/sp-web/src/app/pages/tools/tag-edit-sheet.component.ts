@@ -34,7 +34,7 @@ export class TagEditSheetComponent implements OnDestroy {
   @Output() readonly closed = new EventEmitter<void>();
   @Output() readonly saved = new EventEmitter<LocalTag>();
 
-  private original: LocalTag | null = null;
+  protected original: LocalTag | null = null;
 
   protected readonly name = signal('');
   protected readonly aliases = signal('');
@@ -52,7 +52,7 @@ export class TagEditSheetComponent implements OnDestroy {
     .pipe(
       debounceTime(250),
       switchMap((query) => {
-        if (query.trim().length < 2) {
+        if (!query.trim()) {
           this.searching.set(false);
           return of([] as Named[]);
         }
@@ -61,9 +61,12 @@ export class TagEditSheetComponent implements OnDestroy {
       }),
     )
     .subscribe((tags) => {
-      // Not itself, nor a tag under it: Stash won't make a loop.
+      // Not itself, nor a tag anywhere under it: Stash won't make a loop.
       const self = this.original;
-      const below = new Set(self?.children.map((child) => child.id) ?? []);
+      const below = new Set([
+        ...(self?.children.map((child) => child.id) ?? []),
+        ...(self?.descendantIds ?? []),
+      ]);
       this.results.set(tags.filter((tag) => tag.id !== self?.id && !below.has(tag.id)));
       this.searching.set(false);
     });
@@ -131,7 +134,7 @@ export class TagEditSheetComponent implements OnDestroy {
       update.aliases = aliases;
     }
     const description = this.description().trim() || null;
-    if (description !== (tag.description ?? null)) {
+    if (tag.descriptionSupported && description !== (tag.description ?? null)) {
       update.description = description;
     }
     const parentIds = this.parents().map((entry) => entry.id);

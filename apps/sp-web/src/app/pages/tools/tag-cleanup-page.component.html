@@ -24,7 +24,7 @@
     </label>
     @if (finding()) {
       <p class="muted small" role="status">Looking in Stash…</p>
-    } @else if (findQuery().trim().length >= 2 && found().length === 0) {
+    } @else if (findQuery().trim() && found().length === 0) {
       <p class="muted small">No tag called that.</p>
     }
     @if (found().length > 0) {

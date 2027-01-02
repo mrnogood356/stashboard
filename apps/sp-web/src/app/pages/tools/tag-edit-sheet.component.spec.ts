@@ -14,6 +14,8 @@ function tag(overrides: Partial<LocalTag> = {}): LocalTag {
     sceneCount: 12,
     parents: [{ id: '1', name: 'Outdoor' }],
     children: [{ id: '9', name: 'Nude beach' }],
+    descendantIds: ['9', '12'],
+    descriptionSupported: true,
     ...overrides,
   };
 }
@@ -64,6 +66,8 @@ describe('TagEditSheetComponent', () => {
       of([
         { id: '4', name: 'Beach' },
         { id: '9', name: 'Nude beach' },
+        // Under Nude beach, so under Beach too.
+        { id: '12', name: 'Nude beach at night' },
         { id: '2', name: 'Summer' },
       ]),
     );
@@ -86,6 +90,35 @@ describe('TagEditSheetComponent', () => {
     save().click();
 
     expect(updateTag).toHaveBeenCalledWith('4', { parentIds: ['2'] });
+  });
+
+  it('has no Description on a Stash without tag descriptions, and never sends one', async () => {
+    const updateTag = vi.fn().mockReturnValue(of(tag()));
+    const { root, type, save } = await render(
+      { updateTag },
+      tag({ description: null, descriptionSupported: false }),
+    );
+
+    expect(root().querySelector('textarea[name="description"]')).toBeNull();
+    expect(root().textContent).not.toContain('Description');
+    type('tag-edit-name', 'Beaches');
+    save().click();
+
+    expect(updateTag).toHaveBeenCalledWith('4', { name: 'Beaches' });
+  });
+
+  it('finds a parent by a one-letter name', async () => {
+    vi.useFakeTimers();
+    const searchTags = vi.fn().mockReturnValue(of([{ id: '7', name: 'X' }]));
+    const { fixture, root, type } = await render({ searchTags });
+
+    root().querySelector<HTMLButtonElement>('[data-testid="tag-edit-add-parent"]')!.click();
+    fixture.detectChanges();
+    type('tag-edit-parent-search', 'x');
+    vi.advanceTimersByTime(300);
+    fixture.detectChanges();
+
+    expect(searchTags).toHaveBeenCalledWith('x');
   });
 
   it('won’t save without a name, and says why Stash refused', async () => {

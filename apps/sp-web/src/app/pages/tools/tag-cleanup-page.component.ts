@@ -36,7 +36,7 @@ export class TagCleanupPageComponent implements OnInit, OnDestroy {
     .pipe(
       debounceTime(250),
       switchMap((query) => {
-        if (query.trim().length < 2) {
+        if (!query.trim()) {
           this.finding.set(false);
           return of([]);
         }
@@ -104,14 +104,29 @@ export class TagCleanupPageComponent implements OnInit, OnDestroy {
     this.error.set(false);
     this.library.similarTags().subscribe({
       next: (groups) => {
+        // A reload after an edit keeps what you picked in each group that's
+        // still there; a tag new to a group starts left out. Any first tap
+        // on Merge is forgotten: the choices it asked about may be gone.
+        const keptBefore = this.keep();
+        const foldedBefore = this.fold();
+        this.confirming.set(null);
         this.groups.set(groups);
-        this.keep.set(Object.fromEntries(groups.map((group) => [key(group), group.keepId])));
+        const keep = Object.fromEntries(
+          groups.map((group) => {
+            const before = keptBefore[key(group)];
+            const stillThere = group.tags.some((tag) => tag.id === before);
+            return [key(group), stillThere ? before : group.keepId];
+          }),
+        );
+        this.keep.set(keep);
         this.fold.set(
           Object.fromEntries(
-            groups.map((group) => [
-              key(group),
-              group.tags.filter((tag) => tag.id !== group.keepId).map((tag) => tag.id),
-            ]),
+            groups.map((group) => {
+              const k = key(group);
+              const others = group.tags.map((tag) => tag.id).filter((id) => id !== keep[k]);
+              const before = foldedBefore[k];
+              return [k, before ? others.filter((id) => before.includes(id)) : others];
+            }),
           ),
         );
         this.loading.set(false);

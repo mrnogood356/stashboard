@@ -832,10 +832,6 @@ export class LocalLibraryService {
     return groupSimilarTags(await this.stash.listTags(config));
   }
 
-  /**
-   * Merges tags into one, after you pick them. Only tags Stash still has, and
-   * never a tag into itself.
-   */
   /** One tag, for its Edit sheet. */
   async tag(tagId: string): Promise<StashLocalTag> {
     const config = await this.playback.getStashConfig();
@@ -857,15 +853,22 @@ export class LocalLibraryService {
     if (update.parentIds?.includes(tagId)) {
       throw new BadRequestException('A tag can’t sit under itself.');
     }
-    if (update.parentIds?.length) {
-      // Stash refuses a loop; say which tag it is, plainly.
+    if (update.parentIds?.length || update.description !== undefined) {
       const current = await this.tag(tagId);
-      const child = current.children.find((entry) =>
-        update.parentIds!.includes(entry.id),
-      );
-      if (child) {
+      // Stash refuses a loop, at any depth; say so plainly.
+      const below = new Set(current.descendantIds);
+      const looped = update.parentIds?.find((id) => below.has(id));
+      if (looped) {
+        const child = current.children.find((entry) => entry.id === looped);
         throw new BadRequestException(
-          `${child.name} is under this tag, so it can’t be above it too.`,
+          child
+            ? `${child.name} is under this tag, so it can’t be above it too.`
+            : 'That tag is somewhere under this one, so it can’t be above it too.',
+        );
+      }
+      if (update.description !== undefined && !current.descriptionSupported) {
+        throw new BadRequestException(
+          'This version of Stash has no tag descriptions. Update Stash to 0.17 or later to add one.',
         );
       }
     }
@@ -874,6 +877,10 @@ export class LocalLibraryService {
     return this.tag(tagId);
   }
 
+  /**
+   * Merges tags into one, after you pick them. Only tags Stash still has, and
+   * never a tag into itself.
+   */
   async mergeTags(destinationId: string, sourceIds: string[]): Promise<void> {
     const sources = [...new Set(sourceIds)].filter(
       (id) => id !== destinationId,
