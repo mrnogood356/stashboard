@@ -1,3 +1,4 @@
+import type { StashLocalTag } from '../providers/stash/stash.types';
 import type { SimilarTagGroup } from './tag-cleanup.util';
 import type { LibraryStatsDto } from './library-stats.util';
 import {
@@ -40,6 +41,7 @@ import {
   FavoriteDto,
   UpdateLocalPerformerDto,
   UpdateLocalStudioDto,
+  UpdateLocalTagDto,
   LocalCollectionScenesQueryDto,
   FeedQueryDto,
   SceneWatchedDto,
@@ -208,6 +210,35 @@ export class LocalLibraryController {
   @HttpCode(204)
   async mergeTags(@Body() body: MergeTagsDto): Promise<void> {
     await this.library.mergeTags(body.destinationId, body.sourceIds);
+  }
+
+  @Get('tags/:tagId')
+  tag(@Param('tagId') tagId: string): Promise<StashLocalTag> {
+    return this.library.tag(tagId);
+  }
+
+  @Patch('tags/:tagId')
+  updateTag(
+    @Param('tagId') tagId: string,
+    @Body() body: UpdateLocalTagDto,
+  ): Promise<StashLocalTag> {
+    return this.library.updateTag(tagId, {
+      name: body.name?.trim(),
+      aliases:
+        body.aliases === undefined
+          ? undefined
+          : [
+              ...new Set(
+                body.aliases.map((alias) => alias.trim()).filter(Boolean),
+              ),
+            ],
+      description:
+        body.description === undefined
+          ? undefined
+          : body.description?.trim() || null,
+      parentIds:
+        body.parentIds === undefined ? undefined : [...new Set(body.parentIds)],
+    });
   }
 
   @Get('problems')

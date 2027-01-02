@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of, throwError } from 'rxjs';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LocalLibraryService, SimilarTagGroup } from '../../core/api/local-library.service';
 import { AppNotificationsService } from '../../core/notifications/app-notifications.service';
 import { TagCleanupPageComponent } from './tag-cleanup-page.component';
@@ -34,6 +34,54 @@ async function render(library: Record<string, unknown>) {
 }
 
 describe('TagCleanupPageComponent', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('finds a tag, opens it as Stash has it, and saves a new name', async () => {
+    vi.useFakeTimers();
+    const tag = {
+      id: '4',
+      name: 'Beach',
+      aliases: [],
+      description: null,
+      sceneCount: 12,
+      parents: [],
+      children: [],
+    };
+    const library = {
+      similarTags: vi.fn(() => of([])),
+      searchTags: vi.fn(() => of([{ id: '4', name: 'Beach' }])),
+      tag: vi.fn(() => of(tag)),
+      updateTag: vi.fn(() => of({ ...tag, name: 'Beaches' })),
+    };
+    const { fixture, root, notifications } = await render(library);
+
+    const find = root.querySelector<HTMLInputElement>('[data-testid="tag-find"]')!;
+    find.value = 'bea';
+    find.dispatchEvent(new Event('input'));
+    vi.advanceTimersByTime(300);
+    fixture.detectChanges();
+    expect(library.searchTags).toHaveBeenCalledWith('bea');
+    root.querySelector<HTMLButtonElement>('[data-testid="tag-find-result"]')!.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(library.tag).toHaveBeenCalledWith('4');
+
+    const sheet = document.querySelector('[data-testid="tag-edit-sheet"]') as HTMLElement;
+    const name = sheet.querySelector<HTMLInputElement>('[data-testid="tag-edit-name"]')!;
+    name.value = 'Beaches';
+    name.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    sheet.querySelector<HTMLButtonElement>('[data-testid="tag-edit-save"]')!.click();
+    fixture.detectChanges();
+
+    expect(library.updateTag).toHaveBeenCalledWith('4', { name: 'Beaches' });
+    expect(notifications.success).toHaveBeenCalledWith('Saved', 'Beaches is saved in Stash.');
+    expect(root.querySelector('[data-testid="tag-find-result"]')?.textContent).toContain('Beaches');
+    expect(document.querySelector('[data-testid="tag-edit-sheet"]')).toBeNull();
+    // Reloaded: a new name can change which tags look alike.
+    expect(library.similarTags).toHaveBeenCalledTimes(2);
+  });
+
   it('merges the picked tags into the kept one only after a second tap', async () => {
     const mergeTags = vi.fn().mockReturnValue(of(undefined));
     const { fixture, root, notifications } = await render({

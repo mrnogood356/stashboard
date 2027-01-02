@@ -665,3 +665,24 @@ export interface StashCheckScene {
   }>;
   markerIds: string[];
 }
+
+/** A library tag, as its Edit sheet shows it. */
+export interface StashLocalTag {
+  id: string;
+  name: string;
+  aliases: string[];
+  description: string | null;
+  sceneCount: number;
+  /** The tags it sits under. */
+  parents: Array<{ id: string; name: string }>;
+  /** The tags under it. */
+  children: Array<{ id: string; name: string }>;
+}
+
+/** What to change on a library tag; anything left out stays. */
+export interface StashLocalTagUpdate {
+  name?: string;
+  aliases?: string[];
+  description?: string | null;
+  parentIds?: string[];
+}

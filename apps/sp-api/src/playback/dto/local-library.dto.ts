@@ -624,3 +624,34 @@ export function isCalendarDate(value: string): boolean {
     date.getUTCDate() === day
   );
 }
+
+/** A library tag's Edit sheet; anything left out stays as it is. */
+export class UpdateLocalTagDto {
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty({ message: 'A tag needs a name.' })
+  @MaxLength(200)
+  name?: string;
+
+  /** Left out is left alone; null isn't a list. */
+  @ValidateIf((_, value) => value !== undefined)
+  @IsArray()
+  @ArrayMaxSize(100)
+  @IsString({ each: true })
+  @MaxLength(200, { each: true })
+  aliases?: string[];
+
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @MaxLength(20000)
+  description?: string | null;
+
+  /** The tags it sits under; empty takes it out from under all of them. */
+  @ValidateIf((_, value) => value !== undefined)
+  @IsArray()
+  @ArrayMaxSize(100)
+  @IsString({ each: true })
+  @MaxLength(64, { each: true })
+  parentIds?: string[];
+}

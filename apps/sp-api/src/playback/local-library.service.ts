@@ -14,6 +14,8 @@ import type {
   StashCheckScene,
   StashLocalPerformerUpdate,
   StashLocalStudioUpdate,
+  StashLocalTag,
+  StashLocalTagUpdate,
 } from '../providers/stash/stash.types';
 import { resolveCatalogProviderKey } from '../providers/catalog/catalog-provider.util';
 import { labelFor } from '../organizer/organizer-plan.util';
@@ -834,6 +836,44 @@ export class LocalLibraryService {
    * Merges tags into one, after you pick them. Only tags Stash still has, and
    * never a tag into itself.
    */
+  /** One tag, for its Edit sheet. */
+  async tag(tagId: string): Promise<StashLocalTag> {
+    const config = await this.playback.getStashConfig();
+    const tag = await this.stash.getLocalTag(config, tagId);
+    if (!tag) {
+      throw new NotFoundException('That tag is not in your Stash library.');
+    }
+    return tag;
+  }
+
+  /** Saves a tag's names, description and parents to Stash, and reads it back. */
+  async updateTag(
+    tagId: string,
+    update: StashLocalTagUpdate,
+  ): Promise<StashLocalTag> {
+    if (update.name !== undefined && !update.name.trim()) {
+      throw new BadRequestException('A tag needs a name.');
+    }
+    if (update.parentIds?.includes(tagId)) {
+      throw new BadRequestException('A tag can’t sit under itself.');
+    }
+    if (update.parentIds?.length) {
+      // Stash refuses a loop; say which tag it is, plainly.
+      const current = await this.tag(tagId);
+      const child = current.children.find((entry) =>
+        update.parentIds!.includes(entry.id),
+      );
+      if (child) {
+        throw new BadRequestException(
+          `${child.name} is under this tag, so it can’t be above it too.`,
+        );
+      }
+    }
+    const config = await this.playback.getStashConfig();
+    await this.stash.updateLocalTag(config, tagId, update);
+    return this.tag(tagId);
+  }
+
   async mergeTags(destinationId: string, sourceIds: string[]): Promise<void> {
     const sources = [...new Set(sourceIds)].filter(
       (id) => id !== destinationId,
