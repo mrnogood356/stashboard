@@ -21,6 +21,7 @@ import { DiagnosticsModule } from './diagnostics/diagnostics.module';
 import { DownloadsModule } from './downloads/downloads.module';
 import { HealthModule } from './health/health.module';
 import { HiddenContentModule } from './hidden-content/hidden-content.module';
+import { SavedFiltersModule } from './saved-filters/saved-filters.module';
 import { HomeModule } from './home/home.module';
 import { IndexingModule } from './indexing/indexing.module';
 import { IntegrationsModule } from './integrations/integrations.module';
@@ -70,6 +71,7 @@ import { StudiosModule } from './studios/studios.module';
     StudiosModule,
     NotificationsModule,
     HiddenContentModule,
+    SavedFiltersModule,
     PlaybackModule,
     SchedulesModule,
     ClientLogModule,

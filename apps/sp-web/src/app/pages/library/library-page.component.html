@@ -201,6 +201,7 @@
           />
         </ng-template>
       </app-filter-chip>
+      <app-saved-filters page="library" [keys]="savedFilterKeys" testId="library-saved" />
       @if (hasActiveFilters()) {
         <button
           type="button"

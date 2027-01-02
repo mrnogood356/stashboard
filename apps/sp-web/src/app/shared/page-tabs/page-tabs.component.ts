@@ -1,3 +1,4 @@
+import { FilterRestoreService } from '../../core/navigation/filter-restore.service';
 import { ImageObscurationToggleComponent } from '../image-obscuration-toggle/image-obscuration-toggle.component';
 import {
   Component,
@@ -11,7 +12,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink, RouterLinkActive } from '@angular/router';
-import { Subject, map, of, switchMap, timer } from 'rxjs';
+import { EMPTY, Subject, map, of, switchMap, timer } from 'rxjs';
 import {
   CatalogBrowseService,
   type CatalogProviderKey,
@@ -102,9 +103,11 @@ export class PageTabsComponent implements OnInit {
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly restore = inject(FilterRestoreService);
   private readonly catalogs = inject(CatalogBrowseService);
   /** What's typed, and whether to search now (Enter, Clear) or once typing pauses. */
-  private readonly typed = new Subject<{ value: string; now: boolean }>();
+  /** What's typed; null drops anything still waiting. */
+  private readonly typed = new Subject<{ value: string; now: boolean } | null>();
 
   @Input({ required: true }) title = '';
   @Input({ required: true })
@@ -150,6 +153,9 @@ export class PageTabsComponent implements OnInit {
         return;
       }
       this.urlWords = words;
+      // The address changed from elsewhere (a saved filter put back, say):
+      // words typed just before mustn't then replace it.
+      this.typed.next(null);
       this.draft.set(words);
       // The box already says it (maybe with a space typed after): left as
       // typed, or the space would vanish once the search runs.
@@ -157,12 +163,26 @@ export class PageTabsComponent implements OnInit {
         this.query.set(words);
       }
     });
+    // Filters put back all at once (a saved filter): drop what's waiting,
+    // and show the words the address has, even if they didn't change.
+    this.restore.restored$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+      this.typed.next(null);
+      const words = this.urlWords ?? '';
+      this.draft.set(words);
+      this.query.set(words);
+    });
     // Each new input replaces whatever was waiting: a Clear or Enter can't be
     // undone by typing from just before it, and the same words can be
     // searched again after a Clear (apply skips what the address has already).
     this.typed
       .pipe(
-        switchMap(({ value, now }) => (now ? of(value) : timer(350).pipe(map(() => value)))),
+        switchMap((input) =>
+          input === null
+            ? EMPTY
+            : input.now
+              ? of(input.value)
+              : timer(350).pipe(map(() => input.value)),
+        ),
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe((value) => this.apply(value));
