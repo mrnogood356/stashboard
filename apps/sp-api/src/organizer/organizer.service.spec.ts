@@ -3515,6 +3515,25 @@ describe('OrganizerService', () => {
     );
   });
 
+  it('stops the Whisparr repair before moving any file when old ThePornDB links can’t be moved', async () => {
+    handoff.repairPlan.mockResolvedValue({
+      whisparrDestination: '/data/scenes',
+      withFiles: [
+        { id: 11, path: '/data/scenes/scenes/S', target: '/data/scenes/S/x' },
+      ],
+      missing: [],
+      lost: [],
+      total: 1,
+    });
+    handoff.catalogLinksRepaired.mockResolvedValueOnce(false);
+    service.startWhisparrRepair();
+    await waitUntilIdle(service);
+    expect(handoff.resetPaths).not.toHaveBeenCalled();
+    expect(service.status().message).toContain(
+      'Couldn’t move old ThePornDB links',
+    );
+  });
+
   it('repairs scenes Whisparr lost: resets paths, rescans, re-imports the rest', async () => {
     handoff.repairPlan.mockResolvedValue({
       whisparrDestination: '/data/scenes',

@@ -783,8 +783,11 @@ export abstract class StashOrganizerApi extends StashChecksApi {
               data?: Record<string, { stash_ids?: unknown } | null | undefined>;
             };
             const links = current.data?.[findOne]?.stash_ids;
+            // Left on purpose only while still beside another id: one that
+            // could move now sends it round again.
             if (
               Array.isArray(links) &&
+              !relinked(links, from, to) &&
               links.some(
                 (entry: unknown) =>
                   (entry as { endpoint?: unknown } | null)?.endpoint === from,

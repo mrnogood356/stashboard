@@ -927,16 +927,18 @@ export abstract class OrganizerFiles extends OrganizerCore {
           await this.record('whisparr', 'DONE', message);
           return;
         }
-        this.runState.message = `Putting ${plan.withFiles.length + plan.missing.length} scenes in their folders in ${found.destination}…`;
-        const reset = await this.handoff.resetPaths(plan, (message) => {
-          this.runState.message = message;
-        });
-        // Every link under one address first: these search Stash by it.
+        // Every link under one address first: the searches below go by it.
+        // Checked before Whisparr moves anything, so a stop here leaves no
+        // moved file unscanned.
         if (!(await this.handoff.catalogLinksRepaired(config))) {
           throw new Error(
             'Couldn’t move old ThePornDB links to the address Stash has, so some scenes can’t be found yet. Check that Stash is running, then try again.',
           );
         }
+        this.runState.message = `Putting ${plan.withFiles.length + plan.missing.length} scenes in their folders in ${found.destination}…`;
+        const reset = await this.handoff.resetPaths(plan, (message) => {
+          this.runState.message = message;
+        });
         const endpoint = await this.handoff.catalogEndpoint(config);
         const scenes: StashOrganizerScene[] = endpoint
           ? [

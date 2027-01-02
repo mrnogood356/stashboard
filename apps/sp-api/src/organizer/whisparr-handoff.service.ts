@@ -1341,9 +1341,9 @@ export class WhisparrHandoffService {
     }
     const base = provider.baseUrl.trim().replace(/\/+$/, '');
     const from = base.endsWith('/graphql') ? base : `${base}/graphql`;
-    const boxes = await this.stash
-      .listStashBoxes(config)
-      .catch(() => [] as Array<{ endpoint: string }>);
+    // Not caught: not knowing Stash's boxes isn't knowing there's nothing to
+    // move, so it counts as a failed move (see catalogLinksRepaired).
+    const boxes = await this.stash.listStashBoxes(config);
     const to = boxes.find(
       (box) => hostOf(box.endpoint) === 'theporndb.net',
     )?.endpoint;

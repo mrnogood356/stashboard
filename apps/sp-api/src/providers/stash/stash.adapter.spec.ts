@@ -3916,6 +3916,47 @@ describe('StashAdapter', () => {
       });
     });
 
+    it('moves a row left beside another id once that id is gone', async () => {
+      const from = 'https://api.theporndb.net/graphql';
+      const to = 'https://theporndb.net/graphql';
+      const beside = ok({
+        findScene: {
+          stash_ids: [
+            { endpoint: from, stash_id: 'b' },
+            { endpoint: to, stash_id: 'c' },
+          ],
+        },
+      });
+      const alone = ok({
+        findScene: { stash_ids: [{ endpoint: from, stash_id: 'b' }] },
+      });
+      fetchMock
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [{ id: '6' }] } }))
+        .mockResolvedValueOnce(beside)
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [{ id: '6' }] } }))
+        // The count check: 6 is still under the old address, but the other
+        // id is gone by now, so it can move.
+        .mockResolvedValueOnce(ok({ findScenes: { count: 1 } }))
+        .mockResolvedValueOnce(alone)
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [{ id: '6' }] } }))
+        .mockResolvedValueOnce(alone)
+        .mockResolvedValueOnce(ok({ sceneUpdate: { id: '6' } }))
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [] } }))
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [] } }))
+        .mockResolvedValueOnce(ok({ findScenes: { count: 0 } }))
+        .mockResolvedValueOnce(ok({ findPerformers: { performers: [] } }))
+        .mockResolvedValueOnce(ok({ findPerformers: { count: 0 } }))
+        .mockResolvedValueOnce(ok({ findStudios: { studios: [] } }))
+        .mockResolvedValueOnce(ok({ findStudios: { count: 0 } }));
+
+      await expect(
+        adapter.moveStashBoxLinksEverywhere(config, from, to),
+      ).resolves.toBe(1);
+      expect(sentBody(7).variables).toEqual({
+        input: { id: '6', stash_ids: [{ endpoint: to, stash_id: 'b' }] },
+      });
+    });
+
     it('stops the link move when Stash doesn’t keep it, rather than going round', async () => {
       const from = 'https://api.theporndb.net/graphql';
       const to = 'https://theporndb.net/graphql';
