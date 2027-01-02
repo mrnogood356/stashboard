@@ -3752,6 +3752,359 @@ describe('StashAdapter', () => {
       });
     });
 
+    it('moves a ThePornDB link saved under its API’s address to Stash’s, then sends', async () => {
+      fetchMock
+        .mockResolvedValueOnce(
+          ok({
+            configuration: {
+              general: {
+                stashBoxes: [
+                  {
+                    name: 'ThePornDB',
+                    endpoint: 'https://theporndb.net/graphql',
+                  },
+                ],
+              },
+            },
+          }),
+        )
+        .mockResolvedValueOnce(
+          ok({
+            findScene: {
+              stash_ids: [
+                {
+                  endpoint: 'https://api.theporndb.net/graphql',
+                  stash_id: 'tp-1',
+                },
+                { endpoint: 'https://theporndb.net/graphql', stash_id: 'tp-1' },
+                { endpoint: 'https://stashdb.org/graphql', stash_id: 'sdb-1' },
+              ],
+            },
+          }),
+        )
+        .mockResolvedValueOnce(ok({ sceneUpdate: { id: '5' } }))
+        .mockResolvedValueOnce(ok({ submitStashBoxFingerprints: true }));
+
+      await adapter.submitFingerprints(
+        config,
+        ['5'],
+        'https://api.theporndb.net/graphql',
+      );
+
+      expect(sentBody(2).variables).toEqual({
+        input: {
+          id: '5',
+          stash_ids: [
+            { endpoint: 'https://theporndb.net/graphql', stash_id: 'tp-1' },
+            { endpoint: 'https://stashdb.org/graphql', stash_id: 'sdb-1' },
+          ],
+        },
+      });
+      expect(sentBody(3).variables).toEqual({
+        input: {
+          scene_ids: ['5'],
+          stash_box_endpoint: 'https://theporndb.net/graphql',
+        },
+      });
+    });
+
+    it('moves every old-address ThePornDB link to Stash’s, but not beside another id', async () => {
+      const from = 'https://api.theporndb.net/graphql';
+      const to = 'https://theporndb.net/graphql';
+      const conflicting = {
+        findScene: {
+          stash_ids: [
+            { endpoint: from, stash_id: 'b' },
+            { endpoint: to, stash_id: 'c' },
+          ],
+        },
+      };
+      fetchMock
+        // Scenes under the old address.
+        .mockResolvedValueOnce(
+          ok({ findScenes: { scenes: [{ id: '5' }, { id: '6' }] } }),
+        )
+        // 5, read again just before writing, moves.
+        .mockResolvedValueOnce(
+          ok({ findScene: { stash_ids: [{ endpoint: from, stash_id: 'a' }] } }),
+        )
+        .mockResolvedValueOnce(ok({ sceneUpdate: { id: '5' } }))
+        // 6 already has another id under Stash's address: left as it is.
+        .mockResolvedValueOnce(ok(conflicting))
+        // Only 6 is still there, and nothing past it.
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [{ id: '6' }] } }))
+        // A second pass, as the first moved one: nothing more to move.
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [{ id: '6' }] } }))
+        .mockResolvedValueOnce(ok(conflicting))
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [{ id: '6' }] } }))
+        // Stash counts one still there, and it's 6, still beside another id.
+        .mockResolvedValueOnce(ok({ findScenes: { count: 1 } }))
+        .mockResolvedValueOnce(ok(conflicting))
+        .mockResolvedValueOnce(
+          ok({ findPerformers: { performers: [{ id: '9' }] } }),
+        )
+        .mockResolvedValueOnce(
+          ok({
+            findPerformer: { stash_ids: [{ endpoint: from, stash_id: 'p' }] },
+          }),
+        )
+        .mockResolvedValueOnce(ok({ performerUpdate: { id: '9' } }))
+        .mockResolvedValueOnce(ok({ findPerformers: { performers: [] } }))
+        .mockResolvedValueOnce(ok({ findPerformers: { performers: [] } }))
+        .mockResolvedValueOnce(ok({ findPerformers: { count: 0 } }))
+        .mockResolvedValueOnce(ok({ findStudios: { studios: [] } }))
+        .mockResolvedValueOnce(ok({ findStudios: { count: 0 } }));
+
+      await expect(
+        adapter.moveStashBoxLinksEverywhere(config, from, to),
+      ).resolves.toBe(2);
+
+      expect(sentBody(0).variables).toEqual(
+        expect.objectContaining({
+          linked: {
+            stash_id_endpoint: { endpoint: from, modifier: 'NOT_NULL' },
+          },
+        }),
+      );
+      expect(sentBody(2).variables).toEqual({
+        input: { id: '5', stash_ids: [{ endpoint: to, stash_id: 'a' }] },
+      });
+      // The second page starts at page 1 again: 5 has left the search.
+      expect(sentBody(4).variables).toEqual(
+        expect.objectContaining({
+          filter: expect.objectContaining({ page: 1 }),
+        }),
+      );
+      expect(sentBody(12).query).toContain('performerUpdate');
+      expect(sentBody(12).variables).toEqual({
+        input: { id: '9', stash_ids: [{ endpoint: to, stash_id: 'p' }] },
+      });
+      // 6 was never changed: one scene update in all.
+      const updates = fetchMock.mock.calls
+        .map((_, index) => sentBody(index).query)
+        .filter((query) => query.includes('sceneUpdate'));
+      expect(updates).toHaveLength(1);
+      expect(fetchMock).toHaveBeenCalledTimes(18);
+    });
+
+    it('goes round again when Stash counts more under the old address than were left', async () => {
+      const from = 'https://api.theporndb.net/graphql';
+      const to = 'https://theporndb.net/graphql';
+      fetchMock
+        // First pass finds nothing (the pages shifted)…
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [] } }))
+        // …but Stash still counts one under the old address.
+        .mockResolvedValueOnce(ok({ findScenes: { count: 1 } }))
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [{ id: '7' }] } }))
+        .mockResolvedValueOnce(
+          ok({ findScene: { stash_ids: [{ endpoint: from, stash_id: 'z' }] } }),
+        )
+        .mockResolvedValueOnce(ok({ sceneUpdate: { id: '7' } }))
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [] } }))
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [] } }))
+        .mockResolvedValueOnce(ok({ findScenes: { count: 0 } }))
+        .mockResolvedValueOnce(ok({ findPerformers: { performers: [] } }))
+        .mockResolvedValueOnce(ok({ findPerformers: { count: 0 } }))
+        .mockResolvedValueOnce(ok({ findStudios: { studios: [] } }))
+        .mockResolvedValueOnce(ok({ findStudios: { count: 0 } }));
+
+      await expect(
+        adapter.moveStashBoxLinksEverywhere(config, from, to),
+      ).resolves.toBe(1);
+      expect(sentBody(4).variables).toEqual({
+        input: { id: '7', stash_ids: [{ endpoint: to, stash_id: 'z' }] },
+      });
+    });
+
+    it('moves a row left beside another id once that id is gone', async () => {
+      const from = 'https://api.theporndb.net/graphql';
+      const to = 'https://theporndb.net/graphql';
+      const beside = ok({
+        findScene: {
+          stash_ids: [
+            { endpoint: from, stash_id: 'b' },
+            { endpoint: to, stash_id: 'c' },
+          ],
+        },
+      });
+      const alone = ok({
+        findScene: { stash_ids: [{ endpoint: from, stash_id: 'b' }] },
+      });
+      fetchMock
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [{ id: '6' }] } }))
+        .mockResolvedValueOnce(beside)
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [{ id: '6' }] } }))
+        // The count check: 6 is still under the old address, but the other
+        // id is gone by now, so it can move.
+        .mockResolvedValueOnce(ok({ findScenes: { count: 1 } }))
+        .mockResolvedValueOnce(alone)
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [{ id: '6' }] } }))
+        .mockResolvedValueOnce(alone)
+        .mockResolvedValueOnce(ok({ sceneUpdate: { id: '6' } }))
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [] } }))
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [] } }))
+        .mockResolvedValueOnce(ok({ findScenes: { count: 0 } }))
+        .mockResolvedValueOnce(ok({ findPerformers: { performers: [] } }))
+        .mockResolvedValueOnce(ok({ findPerformers: { count: 0 } }))
+        .mockResolvedValueOnce(ok({ findStudios: { studios: [] } }))
+        .mockResolvedValueOnce(ok({ findStudios: { count: 0 } }));
+
+      await expect(
+        adapter.moveStashBoxLinksEverywhere(config, from, to),
+      ).resolves.toBe(1);
+      expect(sentBody(7).variables).toEqual({
+        input: { id: '6', stash_ids: [{ endpoint: to, stash_id: 'b' }] },
+      });
+    });
+
+    it('stops the link move when Stash doesn’t keep it, rather than going round', async () => {
+      const from = 'https://api.theporndb.net/graphql';
+      const to = 'https://theporndb.net/graphql';
+      const still = ok({
+        findScene: { stash_ids: [{ endpoint: from, stash_id: 'a' }] },
+      });
+      fetchMock
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [{ id: '5' }] } }))
+        .mockResolvedValueOnce(still)
+        .mockResolvedValueOnce(ok({ sceneUpdate: { id: '5' } }))
+        // Stash still lists 5 under the old address.
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [{ id: '5' }] } }));
+
+      await expect(
+        adapter.moveStashBoxLinksEverywhere(config, from, to),
+      ).rejects.toThrow(/kept scene 5 under/);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    });
+
+    it('won’t send for a scene with another ThePornDB id under Stash’s address', async () => {
+      fetchMock
+        .mockResolvedValueOnce(
+          ok({
+            configuration: {
+              general: {
+                stashBoxes: [
+                  {
+                    name: 'ThePornDB',
+                    endpoint: 'https://theporndb.net/graphql',
+                  },
+                ],
+              },
+            },
+          }),
+        )
+        .mockResolvedValueOnce(
+          ok({
+            findScene: {
+              stash_ids: [
+                {
+                  endpoint: 'https://api.theporndb.net/graphql',
+                  stash_id: 'A',
+                },
+                { endpoint: 'https://theporndb.net/graphql', stash_id: 'B' },
+              ],
+            },
+          }),
+        );
+
+      await expect(
+        adapter.submitFingerprints(
+          config,
+          ['5'],
+          'https://api.theporndb.net/graphql',
+        ),
+      ).rejects.toThrow(/one ThePornDB id under .* and another under/);
+      // Nothing was changed or sent.
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      {
+        name: 'A and B onto A',
+        before: [
+          ['old', 'A'],
+          ['old', 'B'],
+          ['new', 'A'],
+        ],
+      },
+      {
+        name: 'A onto A and B',
+        before: [
+          ['old', 'A'],
+          ['new', 'A'],
+          ['new', 'B'],
+        ],
+      },
+    ])(
+      'moves old-address ThePornDB ids when one side has no id of its own ($name)',
+      async ({ before }) => {
+        const from = 'https://api.theporndb.net/graphql';
+        const to = 'https://theporndb.net/graphql';
+        const links = before.map(([where, id]) => ({
+          endpoint: where === 'old' ? from : to,
+          stash_id: id,
+        }));
+        fetchMock
+          .mockResolvedValueOnce(ok({ findScenes: { scenes: [{ id: '5' }] } }))
+          .mockResolvedValueOnce(ok({ findScene: { stash_ids: links } }))
+          .mockResolvedValueOnce(ok({ sceneUpdate: { id: '5' } }))
+          .mockResolvedValueOnce(ok({ findScenes: { scenes: [] } }))
+          .mockResolvedValueOnce(ok({ findScenes: { scenes: [] } }))
+          .mockResolvedValueOnce(ok({ findScenes: { count: 0 } }))
+          .mockResolvedValueOnce(ok({ findPerformers: { performers: [] } }))
+          .mockResolvedValueOnce(ok({ findPerformers: { count: 0 } }))
+          .mockResolvedValueOnce(ok({ findStudios: { studios: [] } }))
+          .mockResolvedValueOnce(ok({ findStudios: { count: 0 } }));
+
+        await expect(
+          adapter.moveStashBoxLinksEverywhere(config, from, to),
+        ).resolves.toBe(1);
+        const written = (
+          sentBody(2).variables['input'] as {
+            stash_ids: Array<{ endpoint: string; stash_id: string }>;
+          }
+        ).stash_ids;
+        expect(written.every((link) => link.endpoint === to)).toBe(true);
+        expect(written.map((link) => link.stash_id).sort()).toEqual(['A', 'B']);
+      },
+    );
+
+    it('moves two old-address ThePornDB ids when Stash’s address has none', async () => {
+      const from = 'https://api.theporndb.net/graphql';
+      const to = 'https://theporndb.net/graphql';
+      const two = ok({
+        findScene: {
+          stash_ids: [
+            { endpoint: from, stash_id: 'a' },
+            { endpoint: from, stash_id: 'b' },
+          ],
+        },
+      });
+      fetchMock
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [{ id: '5' }] } }))
+        .mockResolvedValueOnce(two)
+        .mockResolvedValueOnce(ok({ sceneUpdate: { id: '5' } }))
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [] } }))
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [] } }))
+        .mockResolvedValueOnce(ok({ findScenes: { count: 0 } }))
+        .mockResolvedValueOnce(ok({ findPerformers: { performers: [] } }))
+        .mockResolvedValueOnce(ok({ findPerformers: { count: 0 } }))
+        .mockResolvedValueOnce(ok({ findStudios: { studios: [] } }))
+        .mockResolvedValueOnce(ok({ findStudios: { count: 0 } }));
+
+      await expect(
+        adapter.moveStashBoxLinksEverywhere(config, from, to),
+      ).resolves.toBe(1);
+      expect(sentBody(2).variables).toEqual({
+        input: {
+          id: '5',
+          stash_ids: [
+            { endpoint: to, stash_id: 'a' },
+            { endpoint: to, stash_id: 'b' },
+          ],
+        },
+      });
+    });
+
     it('won’t claim to send when the scene’s link is spelled unlike Stash’s', async () => {
       fetchMock.mockResolvedValueOnce(boxes);
 
@@ -4282,6 +4635,40 @@ describe('StashAdapter', () => {
 
       await expect(adapter.ensureStudio(config, studio)).resolves.toBe('42');
       expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+
+    it('finds a ThePornDB studio still linked under its API’s address', async () => {
+      fetchMock
+        .mockResolvedValueOnce(
+          respond({ data: { findStudios: { studios: [] } } }),
+        )
+        .mockResolvedValueOnce(
+          respond({ data: { findStudios: { studios: [{ id: '42' }] } } }),
+        );
+
+      await expect(
+        adapter.ensureStudio(config, {
+          name: 'Brand',
+          stashId: 'tp-studio',
+          endpoint: 'https://theporndb.net/graphql',
+        }),
+      ).resolves.toBe('42');
+      const second = JSON.parse(
+        String(
+          (
+            fetchMock.mock.calls[1] as unknown[] as [unknown, { body: string }]
+          )[1].body,
+        ),
+      ) as { variables: unknown };
+      expect(second.variables).toEqual({
+        filter: {
+          stash_id_endpoint: {
+            endpoint: 'https://api.theporndb.net/graphql',
+            stash_id: 'tp-studio',
+            modifier: 'EQUALS',
+          },
+        },
+      });
     });
 
     it('falls back to the studio Stash names when creating one is refused', async () => {

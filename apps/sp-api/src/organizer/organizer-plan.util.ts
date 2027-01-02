@@ -523,12 +523,65 @@ export function cacheKey(sceneId: string, candidateId: string): string {
   return `${sceneId}:${candidateId}`;
 }
 
+/**
+ * Which catalog an address belongs to, for telling two addresses apart.
+ * ThePornDB answers on more than one host: its REST API (api.theporndb.net),
+ * which a ThePornDB catalog uses, and its stash-box (theporndb.net/graphql),
+ * which Stash has. Both are ThePornDB.
+ */
 export function hostOf(url: string): string | null {
   try {
-    return new URL(url).host.toLowerCase();
+    const host = new URL(url).host.toLowerCase();
+    return host === 'theporndb.net' || host.endsWith('.theporndb.net')
+      ? 'theporndb.net'
+      : host;
   } catch {
     return null;
   }
+}
+
+/**
+ * True when two stash-box addresses are the same catalog: the same address,
+ * or both ThePornDB's (its API's and Stash's spellings, see hostOf). Other
+ * boxes on one host stay apart.
+ */
+export function sameCatalog(a: string, b: string): boolean {
+  if (a === b) {
+    return true;
+  }
+  return hostOf(a) === 'theporndb.net' && hostOf(b) === 'theporndb.net';
+}
+
+/**
+ * A scene's link to a catalog: the one under this exact address first, else
+ * one under another of that catalog's addresses (see sameCatalog).
+ */
+export function linkTo<T extends { endpoint: string }>(
+  links: readonly T[] | undefined,
+  endpoint: string | undefined,
+): T | undefined {
+  if (!links || !endpoint) {
+    return undefined;
+  }
+  return (
+    links.find((link) => link.endpoint === endpoint) ??
+    links.find((link) => sameCatalog(link.endpoint, endpoint))
+  );
+}
+
+/**
+ * A dismissal as it's looked up: ThePornDB's under one name, whichever of
+ * its addresses it was saved with (see hostOf), so one said no to before
+ * its address here changed still counts.
+ */
+export function dismissedAs(key: string): string {
+  const bar = key.lastIndexOf('|');
+  if (bar < 0) {
+    return key;
+  }
+  return hostOf(key.slice(0, bar)) === 'theporndb.net'
+    ? `theporndb.net${key.slice(bar)}`
+    : key;
 }
 
 export function messageOf(error: unknown): string {

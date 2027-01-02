@@ -310,6 +310,8 @@ describe('OrganizerService', () => {
       requestImmediateRefresh: jest.fn().mockResolvedValue(undefined),
     };
     handoff = {
+      repairCatalogLinks: jest.fn(),
+      catalogLinksRepaired: jest.fn().mockResolvedValue(true),
       movieFolders: jest.fn().mockResolvedValue([]),
       noteNotInStash: jest.fn(),
       noteSharedFile: jest.fn(),
@@ -485,6 +487,113 @@ describe('OrganizerService', () => {
       await service.unlinkDownloadedScene('7', {
         provider: 'FANSDB',
         sceneId: 'remote-1',
+      });
+      expect(stash.setSceneStashIds).toHaveBeenCalledWith(
+        expect.anything(),
+        '7',
+        [{ endpoint: 'https://stashdb.org/graphql', stashId: 'remote-1' }],
+      );
+    });
+
+    it('takes off a ThePornDB link saved under its API’s address', async () => {
+      catalog.getInstanceCatalogProvider.mockResolvedValue({
+        baseUrl: 'https://api.theporndb.net',
+        apiKey: 't',
+      });
+      stash.listStashBoxes.mockResolvedValue([
+        {
+          name: 'ThePornDB',
+          endpoint: 'https://theporndb.net/graphql',
+          apiKey: 't',
+        },
+        {
+          name: 'StashDB',
+          endpoint: 'https://stashdb.org/graphql',
+          apiKey: 'k',
+        },
+      ]);
+      const others =
+        prisma.integrationConfig.findUnique.getMockImplementation()!;
+      prisma.integrationConfig.findUnique.mockImplementation(
+        (args: { where: { type: string } }) =>
+          args.where.type === 'THEPORNDB'
+            ? Promise.resolve({
+                type: 'THEPORNDB',
+                enabled: true,
+                status: 'CONFIGURED',
+                baseUrl: 'https://api.theporndb.net',
+                apiKey: 't',
+              })
+            : (others(args) as Promise<unknown>),
+      );
+      stash.setSceneStashIds = jest.fn().mockResolvedValue(undefined);
+      stash.getOrganizerScene.mockResolvedValue(
+        localScene({
+          stashIds: [
+            { endpoint: 'https://api.theporndb.net/graphql', stashId: 'tp-1' },
+            { endpoint: 'https://stashdb.org/graphql', stashId: 'remote-1' },
+          ],
+        }),
+      );
+      await service.unlinkDownloadedScene('7', {
+        provider: 'THEPORNDB',
+        sceneId: 'tp-1',
+      });
+      expect(stash.setSceneStashIds).toHaveBeenCalledWith(
+        expect.anything(),
+        '7',
+        [{ endpoint: 'https://stashdb.org/graphql', stashId: 'remote-1' }],
+      );
+    });
+
+    it('takes off the old id and the one it was merged into, under either ThePornDB address', async () => {
+      catalog.getInstanceCatalogProvider.mockResolvedValue({
+        baseUrl: 'https://api.theporndb.net',
+        apiKey: 't',
+      });
+      stash.listStashBoxes.mockResolvedValue([
+        {
+          name: 'ThePornDB',
+          endpoint: 'https://theporndb.net/graphql',
+          apiKey: 't',
+        },
+        {
+          name: 'StashDB',
+          endpoint: 'https://stashdb.org/graphql',
+          apiKey: 'k',
+        },
+      ]);
+      const others =
+        prisma.integrationConfig.findUnique.getMockImplementation()!;
+      prisma.integrationConfig.findUnique.mockImplementation(
+        (args: { where: { type: string } }) =>
+          args.where.type === 'THEPORNDB'
+            ? Promise.resolve({
+                type: 'THEPORNDB',
+                enabled: true,
+                status: 'CONFIGURED',
+                baseUrl: 'https://api.theporndb.net',
+                apiKey: 't',
+              })
+            : (others(args) as Promise<unknown>),
+      );
+      stash.setSceneStashIds = jest.fn().mockResolvedValue(undefined);
+      stash.getOrganizerScene.mockResolvedValue(
+        localScene({
+          stashIds: [
+            { endpoint: 'https://api.theporndb.net/graphql', stashId: 'tp-1' },
+            { endpoint: 'https://theporndb.net/graphql', stashId: 'tp-2' },
+            { endpoint: 'https://stashdb.org/graphql', stashId: 'remote-1' },
+          ],
+        }),
+      );
+      // ThePornDB merged tp-1 into tp-2.
+      stashdb.getMatchScenesById.mockResolvedValue(
+        new Map([['tp-1', { id: 'tp-2' }]]),
+      );
+      await service.unlinkDownloadedScene('7', {
+        provider: 'THEPORNDB',
+        sceneId: 'tp-1',
       });
       expect(stash.setSceneStashIds).toHaveBeenCalledWith(
         expect.anything(),
@@ -1756,6 +1865,46 @@ describe('OrganizerService', () => {
     await expect(service.proposalCount()).resolves.toBe(1);
   });
 
+  it('links ThePornDB matches under Stash’s own address when ThePornDB is the main catalog', async () => {
+    catalog.getInstanceCatalogProvider.mockResolvedValue({
+      baseUrl: 'https://api.theporndb.net',
+      apiKey: 't',
+    });
+    stash.listStashBoxes.mockResolvedValue([
+      {
+        name: 'ThePornDB',
+        endpoint: 'https://theporndb.net/graphql',
+        apiKey: 't',
+      },
+      { name: 'StashDB', endpoint: 'https://stashdb.org/graphql', apiKey: 'k' },
+    ]);
+
+    const sources = await (
+      service as unknown as {
+        buildSources(
+          config: unknown,
+          settings: unknown,
+        ): Promise<
+          Array<{
+            name: string;
+            endpoint: string;
+            primary: boolean;
+            api: { baseUrl: string };
+          }>
+        >;
+      }
+    ).buildSources({}, { tpdbApiKey: null });
+
+    // Once, as the main catalog, still searched through its REST API.
+    expect(
+      sources.map((source) => [source.name, source.endpoint, source.primary]),
+    ).toEqual([
+      ['ThePornDB', 'https://theporndb.net/graphql', true],
+      ['StashDB', 'https://stashdb.org/graphql', false],
+    ]);
+    expect(sources[0].api.baseUrl).toBe('https://api.theporndb.net');
+  });
+
   it('keeps a card whose match ids now mean another site’s matches', async () => {
     service.startAutoMatch();
     await waitUntilIdle(service);
@@ -1929,6 +2078,17 @@ describe('OrganizerService', () => {
       kind: 'whisparr',
     });
     expect(service.status().message).toBe('Sent 1 to Whisparr.');
+  });
+
+  it('won’t call Send all done when old ThePornDB links couldn’t be moved', async () => {
+    handoff.catalogLinksRepaired.mockResolvedValueOnce(false);
+    handoff.missingInWhisparr.mockResolvedValue(['remote-1']);
+    service.startSendAll();
+    await waitUntilIdle(service);
+    expect(handoff.send).not.toHaveBeenCalled();
+    expect(service.status().message).toContain(
+      'Couldn’t move old ThePornDB links',
+    );
   });
 
   it('sends the file of a scene you said is the same as another, to Whisparr’s entry', async () => {
@@ -3352,6 +3512,25 @@ describe('OrganizerService', () => {
 
     expect(preview.changes[0]?.to).toBe(
       '/data/scenes/Mr. Anal/2023-08-14 - Who’s Next! Part 2/Mr.Anal.Whos.Next.Part.2.2023-08-14.WEBDL-1080p.mp4',
+    );
+  });
+
+  it('stops the Whisparr repair before moving any file when old ThePornDB links can’t be moved', async () => {
+    handoff.repairPlan.mockResolvedValue({
+      whisparrDestination: '/data/scenes',
+      withFiles: [
+        { id: 11, path: '/data/scenes/scenes/S', target: '/data/scenes/S/x' },
+      ],
+      missing: [],
+      lost: [],
+      total: 1,
+    });
+    handoff.catalogLinksRepaired.mockResolvedValueOnce(false);
+    service.startWhisparrRepair();
+    await waitUntilIdle(service);
+    expect(handoff.resetPaths).not.toHaveBeenCalled();
+    expect(service.status().message).toContain(
+      'Couldn’t move old ThePornDB links',
     );
   });
 

@@ -58,6 +58,7 @@ describe('WhisparrHandoffService', () => {
   let indexing: Record<string, jest.Mock>;
   let movieFolder: { folders: jest.Mock };
   let service: WhisparrHandoffService;
+  let catalog: { getInstanceCatalogProvider: jest.Mock };
 
   let prisma: Record<string, unknown>;
 
@@ -141,7 +142,7 @@ describe('WhisparrHandoffService', () => {
         }),
       },
     };
-    const catalog = {
+    catalog = {
       getInstanceCatalogProvider: jest
         .fn()
         .mockResolvedValue({ baseUrl: 'https://stashdb.org', apiKey: null }),
@@ -155,6 +156,87 @@ describe('WhisparrHandoffService', () => {
       movieFolder as unknown as MovieFolderService,
     );
     service.sleep = () => Promise.resolve();
+  });
+
+  it('finds Stash’s ThePornDB box for a ThePornDB catalog on its API’s address', async () => {
+    catalog.getInstanceCatalogProvider.mockResolvedValue({
+      baseUrl: 'https://api.theporndb.net',
+      apiKey: 't',
+    });
+    stash.listStashBoxes.mockResolvedValue([
+      { name: 'StashDB', endpoint: 'https://stashdb.org/graphql' },
+      { name: 'ThePornDB', endpoint: 'https://theporndb.net/graphql' },
+    ]);
+
+    await expect(service.catalogEndpoint({} as never)).resolves.toBe(
+      'https://theporndb.net/graphql',
+    );
+  });
+
+  it('moves old ThePornDB links to Stash’s address once, in the background', async () => {
+    catalog.getInstanceCatalogProvider.mockResolvedValue({
+      baseUrl: 'https://api.theporndb.net',
+      apiKey: 't',
+    });
+    stash.listStashBoxes.mockResolvedValue([
+      { name: 'ThePornDB', endpoint: 'https://theporndb.net/graphql' },
+    ]);
+    stash.moveStashBoxLinksEverywhere = jest.fn().mockResolvedValue(3);
+
+    service.repairCatalogLinks({} as never);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    service.repairCatalogLinks({} as never);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(stash.moveStashBoxLinksEverywhere).toHaveBeenCalledTimes(1);
+    expect(stash.moveStashBoxLinksEverywhere).toHaveBeenCalledWith(
+      {},
+      'https://api.theporndb.net/graphql',
+      'https://theporndb.net/graphql',
+    );
+  });
+
+  it('moves links again for another Stash, and says when a move failed', async () => {
+    catalog.getInstanceCatalogProvider.mockResolvedValue({
+      baseUrl: 'https://api.theporndb.net',
+      apiKey: 't',
+    });
+    stash.listStashBoxes.mockResolvedValue([
+      { name: 'ThePornDB', endpoint: 'https://theporndb.net/graphql' },
+    ]);
+    stash.moveStashBoxLinksEverywhere = jest
+      .fn()
+      .mockResolvedValueOnce(1)
+      .mockRejectedValueOnce(new Error('Stash refused'));
+
+    await expect(
+      service.catalogLinksRepaired({ baseUrl: 'http://stash-a' }),
+    ).resolves.toBe(true);
+    await expect(
+      service.catalogLinksRepaired({ baseUrl: 'http://stash-b' }),
+    ).resolves.toBe(false);
+    expect(stash.moveStashBoxLinksEverywhere).toHaveBeenCalledTimes(2);
+  });
+
+  it('counts not being able to read Stash’s stash-boxes as a failed move', async () => {
+    catalog.getInstanceCatalogProvider.mockResolvedValue({
+      baseUrl: 'https://api.theporndb.net',
+      apiKey: 't',
+    });
+    stash.listStashBoxes.mockRejectedValue(new Error('Stash is down'));
+    stash.moveStashBoxLinksEverywhere = jest.fn();
+
+    await expect(
+      service.catalogLinksRepaired({ baseUrl: 'http://stash' }),
+    ).resolves.toBe(false);
+    expect(stash.moveStashBoxLinksEverywhere).not.toHaveBeenCalled();
+  });
+
+  it('leaves links alone when the main catalog isn’t ThePornDB', async () => {
+    stash.moveStashBoxLinksEverywhere = jest.fn();
+    service.repairCatalogLinks({} as never);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(stash.moveStashBoxLinksEverywhere).not.toHaveBeenCalled();
   });
 
   it('counts every scene Whisparr is missing, past the list’s 5,000', async () => {
@@ -298,6 +380,34 @@ describe('WhisparrHandoffService', () => {
     ).resolves.toEqual({ status: 'sent' });
     expect(whisparr.refreshMovies).toHaveBeenCalledWith(expect.anything(), [5]);
     expect(whisparr.startManualImport).toHaveBeenCalled();
+  });
+
+  it('asks Whisparr about the link under Stash’s own ThePornDB address first', async () => {
+    catalog.getInstanceCatalogProvider.mockResolvedValue({
+      baseUrl: 'https://api.theporndb.net',
+      apiKey: 't',
+    });
+    stash.listStashBoxes.mockResolvedValue([
+      { name: 'ThePornDB', endpoint: 'https://theporndb.net/graphql' },
+    ]);
+    stash.moveStashBoxLinksEverywhere = jest.fn().mockResolvedValue(0);
+    whisparr.findMovieByStashId = jest.fn().mockResolvedValue(null);
+
+    await service.adoptReplacedFile(
+      { baseUrl: 'http://stash' },
+      {
+        ...scene(),
+        stashIds: [
+          { endpoint: 'https://api.theporndb.net/graphql', stashId: 'A' },
+          { endpoint: 'https://theporndb.net/graphql', stashId: 'B' },
+        ],
+      },
+      settings,
+    );
+    expect(whisparr.findMovieByStashId).toHaveBeenCalledWith(
+      'B',
+      expect.anything(),
+    );
   });
 
   it('says so when Whisparr still lists the old file after looking again', async () => {

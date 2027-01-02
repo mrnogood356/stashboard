@@ -1,6 +1,11 @@
 import type { StashdbMatchScene } from '../providers/stashdb/stashdb.adapter';
 import { parseFileName, scoreByName } from './match-scoring.util';
-import { fingerprintGroup } from './organizer-plan.util';
+import {
+  dismissedAs,
+  fingerprintGroup,
+  linkTo,
+  sameCatalog,
+} from './organizer-plan.util';
 import {
   dedupeTargets,
   inSceneFolder,
@@ -523,5 +528,53 @@ describe('fingerprintGroup', () => {
       { hash: 'm2', algorithm: 'MD5' },
     ]);
     expect(fingerprintGroup([])).toEqual([]);
+  });
+});
+
+describe('sameCatalog', () => {
+  it('counts ThePornDB’s API and stash-box addresses as one catalog', () => {
+    expect(
+      sameCatalog(
+        'https://api.theporndb.net/graphql',
+        'https://theporndb.net/graphql',
+      ),
+    ).toBe(true);
+  });
+
+  it('keeps other stash-boxes on one host apart', () => {
+    expect(
+      sameCatalog(
+        'https://boxes.example/one/graphql',
+        'https://boxes.example/two/graphql',
+      ),
+    ).toBe(false);
+    expect(
+      sameCatalog('https://stashdb.org/graphql', 'https://stashdb.org/graphql'),
+    ).toBe(true);
+  });
+});
+
+describe('linkTo', () => {
+  it('takes the link under the exact address before another spelling', () => {
+    const links = [
+      { endpoint: 'https://api.theporndb.net/graphql', stashId: 'A' },
+      { endpoint: 'https://theporndb.net/graphql', stashId: 'B' },
+    ];
+    expect(linkTo(links, 'https://theporndb.net/graphql')?.stashId).toBe('B');
+    expect(
+      linkTo(links.slice(0, 1), 'https://theporndb.net/graphql')?.stashId,
+    ).toBe('A');
+    expect(linkTo(links, 'https://stashdb.org/graphql')).toBeUndefined();
+  });
+});
+
+describe('dismissedAs', () => {
+  it('finds a ThePornDB dismissal under either address', () => {
+    expect(dismissedAs('https://api.theporndb.net/graphql|x1')).toBe(
+      dismissedAs('https://theporndb.net/graphql|x1'),
+    );
+    expect(dismissedAs('https://stashdb.org/graphql|x1')).toBe(
+      'https://stashdb.org/graphql|x1',
+    );
   });
 });

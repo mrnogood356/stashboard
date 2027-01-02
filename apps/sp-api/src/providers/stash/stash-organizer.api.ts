@@ -1,3 +1,4 @@
+import { THEPORNDB_API_URL } from '../theporndb/theporndb-address';
 import { BadGatewayException } from '@nestjs/common';
 import { stashImageVersion } from './stash-image-version.util';
 import {
@@ -530,9 +531,26 @@ export abstract class StashOrganizerApi extends StashChecksApi {
       return;
     }
     const boxes = await this.listStashBoxes(config);
-    const index = boxes.findIndex((box) =>
-      sameEndpoint(box.endpoint, endpoint),
-    );
+    let index = boxes.findIndex((box) => sameEndpoint(box.endpoint, endpoint));
+    if (index < 0) {
+      // Stashboard once saved ThePornDB links under its API's address
+      // (api.theporndb.net) rather than Stash's (theporndb.net/graphql).
+      // Stash only sends for links under its own, so those are moved over.
+      index = boxes.findIndex(
+        (box) => catalogService(box.endpoint) === catalogService(endpoint),
+      );
+      if (index >= 0 && catalogService(endpoint) === 'theporndb.net') {
+        await this.moveStashBoxLinks(
+          config,
+          ids,
+          endpoint.trim(),
+          boxes[index].endpoint,
+        );
+        endpoint = boxes[index].endpoint;
+      } else {
+        index = -1;
+      }
+    }
     if (index < 0) {
       throw new BadGatewayException(
         `Stash doesn't have ${hostLabel(endpoint)} set up. Add it in Stash under Settings → Metadata Providers, with its API key.`,
@@ -574,6 +592,243 @@ export abstract class StashOrganizerApi extends StashChecksApi {
   }
 
   /** Saves a StashDB match onto a local scene. */
+  /**
+   * Moves these scenes' links from one spelling of a stash-box's address to
+   * Stash's own, keeping each id (see relinked). Throws, sending nothing,
+   * for a scene with another id already under Stash's spelling.
+   */
+  private async moveStashBoxLinks(
+    config: StashAdapterBaseConfig,
+    sceneIds: string[],
+    from: string,
+    to: string,
+  ): Promise<void> {
+    const conflicts: string[] = [];
+    for (const id of sceneIds) {
+      const payload = (await this.executeQuery(
+        config,
+        `query SceneLinks($id: ID!) { findScene(id: $id) { stash_ids { endpoint stash_id } } }`,
+        { id },
+        false,
+      )) as unknown as {
+        data?: { findScene?: { stash_ids?: unknown } | null };
+      };
+      const before = payload.data?.findScene?.stash_ids;
+      const links = relinked(before, from, to);
+      if (links) {
+        await this.executeQuery(
+          config,
+          `mutation MoveLinks($input: SceneUpdateInput!) { sceneUpdate(input: $input) { id } }`,
+          { input: { id, stash_ids: links } },
+          false,
+        );
+      } else if (
+        Array.isArray(before) &&
+        before.some(
+          (entry: unknown) =>
+            (entry as { endpoint?: unknown } | null)?.endpoint === from,
+        )
+      ) {
+        conflicts.push(id);
+      }
+    }
+    if (conflicts.length > 0) {
+      // Sending under Stash's address would send for the other id.
+      throw new BadGatewayException(
+        `Stash scene ${conflicts.join(', ')} has one ThePornDB id under ${from} and another under ${to}. Remove the wrong one in Stash, then send the fingerprints again.`,
+      );
+    }
+  }
+
+  /**
+   * Moves every scene's, performer's and studio's links from one spelling of
+   * a stash-box's address to Stash's own, keeping each id. One that already
+   * has another id under Stash's spelling is left as it is. Returns how many
+   * were moved; throws when Stash doesn't keep a move.
+   */
+  async moveStashBoxLinksEverywhere(
+    config: StashAdapterBaseConfig,
+    from: string,
+    to: string,
+  ): Promise<number> {
+    const kinds = [
+      [
+        'findScenes',
+        'scene_filter',
+        'SceneFilterType',
+        'scenes',
+        'findScene',
+        'sceneUpdate',
+        'SceneUpdateInput',
+      ],
+      [
+        'findPerformers',
+        'performer_filter',
+        'PerformerFilterType',
+        'performers',
+        'findPerformer',
+        'performerUpdate',
+        'PerformerUpdateInput',
+      ],
+      [
+        'findStudios',
+        'studio_filter',
+        'StudioFilterType',
+        'studios',
+        'findStudio',
+        'studioUpdate',
+        'StudioUpdateInput',
+      ],
+    ] as const;
+    let moved = 0;
+    for (const [
+      find,
+      filterArg,
+      filterType,
+      list,
+      findOne,
+      update,
+      inputType,
+    ] of kinds) {
+      // Moved ones drop out of the search. Ones left as they are stay, and
+      // come first (by id), so each page starts past them. Every page moves
+      // or leaves at least one it hadn't seen, so this ends.
+      // A row that changes meanwhile can shift the pages, so it goes round
+      // again until a whole pass moves nothing, and Stash's own count agrees
+      // that only the rows left are still under the old address.
+      let recounts = 0;
+      for (let movedThisPass = -1; movedThisPass !== 0;) {
+        movedThisPass = 0;
+        const left = new Set<string>();
+        const done = new Set<string>();
+        for (;;) {
+          const payload = (await this.executeQuery(
+            config,
+            `query LinkedUnder($filter: FindFilterType, $linked: ${filterType}) { ${find}(filter: $filter, ${filterArg}: $linked) { ${list} { id } } }`,
+            {
+              filter: {
+                page: Math.floor(left.size / 100) + 1,
+                per_page: 100,
+                sort: 'id',
+                direction: 'ASC',
+              },
+              linked: {
+                stash_id_endpoint: { endpoint: from, modifier: 'NOT_NULL' },
+              },
+            },
+            false,
+          )) as unknown as {
+            data?: Record<
+              string,
+              Record<string, Array<{ id?: unknown }>> | undefined
+            >;
+          };
+          const ids = (payload.data?.[find]?.[list] ?? []).flatMap((row) => {
+            const id = this.idOf(row.id);
+            return id && !left.has(id) ? [id] : [];
+          });
+          if (ids.length === 0) {
+            break;
+          }
+          for (const id of ids) {
+            if (done.has(id)) {
+              // Moved, yet still under the old address: Stash didn't keep it.
+              throw new Error(
+                `Stash kept ${list.slice(0, -1)} ${id} under ${from} after moving it`,
+              );
+            }
+            // Its links as they are now, just before writing: Stash replaces
+            // the whole list, so an older copy would undo a match saved since.
+            const current = (await this.executeQuery(
+              config,
+              `query LinksOf($id: ID!) { ${findOne}(id: $id) { stash_ids { endpoint stash_id } } }`,
+              { id },
+              false,
+            )) as unknown as {
+              data?: Record<string, { stash_ids?: unknown } | null | undefined>;
+            };
+            const before = current.data?.[findOne]?.stash_ids;
+            const links = relinked(before, from, to);
+            if (!links) {
+              // Still under the old address beside another id: it stays in
+              // the search, so it's counted. Already moved: it's gone from it.
+              if (
+                Array.isArray(before) &&
+                before.some(
+                  (entry: unknown) =>
+                    (entry as { endpoint?: unknown } | null)?.endpoint === from,
+                )
+              ) {
+                left.add(id);
+              }
+              continue;
+            }
+            await this.executeQuery(
+              config,
+              `mutation MoveLinks($input: ${inputType}!) { ${update}(input: $input) { id } }`,
+              { input: { id, stash_ids: links } },
+              false,
+            );
+            done.add(id);
+            moved += 1;
+            movedThisPass += 1;
+          }
+        }
+        if (movedThisPass === 0) {
+          const counted = (await this.executeQuery(
+            config,
+            `query CountUnder($filter: FindFilterType, $linked: ${filterType}) { ${find}(filter: $filter, ${filterArg}: $linked) { count } }`,
+            {
+              filter: { per_page: 1 },
+              linked: {
+                stash_id_endpoint: { endpoint: from, modifier: 'NOT_NULL' },
+              },
+            },
+            false,
+          )) as unknown as {
+            data?: Record<string, { count?: unknown } | undefined>;
+          };
+          const total = Number(counted.data?.[find]?.count ?? 0);
+          let stillLeft = 0;
+          for (const id of left) {
+            const current = (await this.executeQuery(
+              config,
+              `query LinksOf($id: ID!) { ${findOne}(id: $id) { stash_ids { endpoint stash_id } } }`,
+              { id },
+              false,
+            )) as unknown as {
+              data?: Record<string, { stash_ids?: unknown } | null | undefined>;
+            };
+            const links = current.data?.[findOne]?.stash_ids;
+            // Left on purpose only while still beside another id: one that
+            // could move now sends it round again.
+            if (
+              Array.isArray(links) &&
+              !relinked(links, from, to) &&
+              links.some(
+                (entry: unknown) =>
+                  (entry as { endpoint?: unknown } | null)?.endpoint === from,
+              )
+            ) {
+              stillLeft += 1;
+            }
+          }
+          if (total > stillLeft) {
+            // One was missed while the pages shifted: go round again.
+            recounts += 1;
+            if (recounts > 10) {
+              throw new Error(
+                `${total - stillLeft} ${list} still under ${from} after going round again`,
+              );
+            }
+            movedThisPass = -1;
+          }
+        }
+      }
+    }
+    return moved;
+  }
+
   async applySceneMatch(
     config: StashAdapterBaseConfig,
     sceneId: string,
@@ -627,6 +882,29 @@ export abstract class StashOrganizerApi extends StashChecksApi {
   }
 
   protected async findEntityByStashId(
+    config: StashAdapterBaseConfig,
+    kind: 'studio' | 'performer',
+    endpoint: string,
+    stashId: string,
+  ): Promise<string | null> {
+    const found = await this.findEntityLinkedAt(
+      config,
+      kind,
+      endpoint,
+      stashId,
+    );
+    if (found || catalogService(endpoint) !== 'theporndb.net') {
+      return found;
+    }
+    // Also under ThePornDB's API address, where Stashboard once linked them
+    // (see moveStashBoxLinksEverywhere), until they've been moved.
+    const legacy = `${THEPORNDB_API_URL}/graphql`;
+    return endpoint.trim() === legacy
+      ? null
+      : this.findEntityLinkedAt(config, kind, legacy, stashId);
+  }
+
+  private async findEntityLinkedAt(
     config: StashAdapterBaseConfig,
     kind: 'studio' | 'performer',
     endpoint: string,
@@ -1159,6 +1437,66 @@ function linkedElsewhere(
       value.stash_id !== link.stashId
     );
   });
+}
+
+/**
+ * The links with those under one spelling of an address moved to another,
+ * each keeping its id, or null to leave them as they are: when none is under
+ * it, or when one would land beside another id already there (which is
+ * right can't be told from here).
+ */
+function relinked(
+  value: unknown,
+  from: string,
+  to: string,
+): Array<{ endpoint: string; stash_id: string }> | null {
+  const links = (Array.isArray(value) ? value : []).flatMap(
+    (entry: unknown) => {
+      const link = entry as { endpoint?: unknown; stash_id?: unknown } | null;
+      return typeof link?.endpoint === 'string' &&
+        typeof link.stash_id === 'string'
+        ? [{ endpoint: link.endpoint, stash_id: link.stash_id }]
+        : [];
+    },
+  );
+  const moving = links.filter((link) => link.endpoint === from);
+  if (moving.length === 0) {
+    return null;
+  }
+  const there = new Set(
+    links.filter((link) => link.endpoint === to).map((link) => link.stash_id),
+  );
+  // Every id moves over, and one already under Stash's spelling is kept
+  // once. Left as it is only when each side has an id the other hasn't:
+  // which of those is right can't be told from here.
+  const movingIds = new Set(moving.map((link) => link.stash_id));
+  if (
+    moving.some((link) => !there.has(link.stash_id)) &&
+    [...there].some((id) => !movingIds.has(id))
+  ) {
+    return null;
+  }
+  const out = new Map<string, { endpoint: string; stash_id: string }>();
+  for (const link of links) {
+    const endpoint = link.endpoint === from ? to : link.endpoint;
+    out.set(`${endpoint}\n${link.stash_id}`, {
+      endpoint,
+      stash_id: link.stash_id,
+    });
+  }
+  return [...out.values()];
+}
+
+/** Which catalog an address is: ThePornDB's hosts count as one. */
+function catalogService(url: string): string | null {
+  try {
+    const host = new URL(url.trim()).host.toLowerCase();
+    return host === 'theporndb.net' || host.endsWith('.theporndb.net')
+      ? 'theporndb.net'
+      : host;
+  } catch {
+    return null;
+  }
 }
 
 /** The same stash-box address, whatever the case or a trailing slash. */

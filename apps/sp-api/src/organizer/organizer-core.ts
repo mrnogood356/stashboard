@@ -580,6 +580,8 @@ export abstract class OrganizerCore {
     const config = await this.stashConfig();
     const settings = await this.getSettings();
     const sources = await this.buildSources(config, settings);
+    // Old ThePornDB links, under its API's address, move to Stash's.
+    this.handoff.repairCatalogLinks(config);
     if (sources.length === 0) {
       throw new ConflictException(
         'Nothing to match against. Set up StashDB in Settings → Integrations, or add a stash-box in Stash.',

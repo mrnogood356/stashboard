@@ -18,6 +18,7 @@ import {
 } from '../providers/whisparr/whisparr.adapter';
 import { trimTrailingSeparators } from '../path-separators';
 import { mapPath } from './map-path';
+import { hostOf, linkTo } from './organizer-plan.util';
 
 export { mapPath };
 
@@ -264,6 +265,8 @@ export class WhisparrHandoffService {
       return result;
     }
     const catalogHost = await this.catalogHost();
+    // Its link under Stash's own address first (see linkTo).
+    const catalogBox = await this.catalogEndpoint(config);
     const movieFolders = await this.movieFolder.folders();
     const files: Array<{
       item: WhisparrManualImportItem;
@@ -285,8 +288,9 @@ export class WhisparrHandoffService {
     for (const [index, scene] of scenes.entries()) {
       onProgress?.(index);
       const title = scene.title ?? `Scene #${scene.id}`;
-      const stashId = scene.stashIds.find(
-        (entry) => hostOf(entry.endpoint) === catalogHost,
+      const stashId = (
+        linkTo(scene.stashIds, catalogBox ?? undefined) ??
+        scene.stashIds.find((entry) => hostOf(entry.endpoint) === catalogHost)
       )?.stashId;
       const file = scene.files[0];
       if (!stashId) {
@@ -819,8 +823,10 @@ export class WhisparrHandoffService {
       return { status: 'skipped', reason: 'Whisparr isn’t set up.' };
     }
     const catalogHost = await this.catalogHost();
-    const stashId = scene.stashIds.find(
-      (entry) => hostOf(entry.endpoint) === catalogHost,
+    const catalogBox = await this.catalogEndpoint(config);
+    const stashId = (
+      linkTo(scene.stashIds, catalogBox ?? undefined) ??
+      scene.stashIds.find((entry) => hostOf(entry.endpoint) === catalogHost)
     )?.stashId;
     if (!stashId) {
       return { status: 'skipped', reason: 'Not linked to your main catalog.' };
@@ -1261,7 +1267,87 @@ export class WhisparrHandoffService {
     const boxes = await this.stash
       .listStashBoxes(config)
       .catch(() => [] as Array<{ endpoint: string }>);
-    return boxes.find((box) => hostOf(box.endpoint) === host)?.endpoint ?? null;
+    const endpoint =
+      boxes.find((box) => hostOf(box.endpoint) === host)?.endpoint ?? null;
+    if (endpoint) {
+      this.repairCatalogLinks(config);
+    }
+    return endpoint;
+  }
+
+  private readonly linkRepairs = new Map<string, Promise<boolean>>();
+
+  /**
+   * With ThePornDB as the main catalog, Stashboard used to link scenes,
+   * performers and studios under its API's address
+   * (api.theporndb.net/graphql) instead of Stash's (theporndb.net/graphql).
+   * Stash's own tools, and Stash's searches by address, only know Stash's.
+   * This moves them over, once each time the app starts, in the background.
+   * A link is kept if another ThePornDB id is already under Stash's address.
+   */
+  repairCatalogLinks(config: StashAdapterBaseConfig): void {
+    void this.catalogLinksRepaired(config);
+  }
+
+  /**
+   * The move above, started if it hasn't been, for a job that searches Stash
+   * by the catalog's address and must see every link. True once there's
+   * nothing left to move (or nothing to do); false when the move failed.
+   * Never rejects.
+   */
+  catalogLinksRepaired(config: StashAdapterBaseConfig): Promise<boolean> {
+    return this.findLinksToRepair(config)
+      .then((pair) => {
+        if (!pair) {
+          return true;
+        }
+        // Per Stash: another one set up later needs its own move.
+        const key = `${config.baseUrl}\n${pair.from}\n${pair.to}`;
+        const running = this.linkRepairs.get(key);
+        if (running) {
+          return running;
+        }
+        const run = this.stash
+          .moveStashBoxLinksEverywhere(config, pair.from, pair.to)
+          .then((moved) => {
+            if (moved > 0) {
+              this.logger.log(
+                `Moved ${moved} ThePornDB ${moved === 1 ? 'link' : 'links'} from ${pair.from} to ${pair.to}, the address Stash knows.`,
+              );
+            }
+            return true;
+          })
+          .catch((error: unknown) => {
+            this.linkRepairs.delete(key);
+            this.logger.warn(
+              `Couldn't move ThePornDB links to ${pair.to}: ${messageOf(error)}`,
+            );
+            return false;
+          });
+        this.linkRepairs.set(key, run);
+        return run;
+      })
+      .catch(() => false);
+  }
+
+  private async findLinksToRepair(
+    config: StashAdapterBaseConfig,
+  ): Promise<{ from: string; to: string } | null> {
+    const provider = await this.catalogProvider
+      .getInstanceCatalogProvider()
+      .catch(() => null);
+    if (!provider?.baseUrl || hostOf(provider.baseUrl) !== 'theporndb.net') {
+      return null;
+    }
+    const base = provider.baseUrl.trim().replace(/\/+$/, '');
+    const from = base.endsWith('/graphql') ? base : `${base}/graphql`;
+    // Not caught: not knowing Stash's boxes isn't knowing there's nothing to
+    // move, so it counts as a failed move (see catalogLinksRepaired).
+    const boxes = await this.stash.listStashBoxes(config);
+    const to = boxes.find(
+      (box) => hostOf(box.endpoint) === 'theporndb.net',
+    )?.endpoint;
+    return to && to !== from ? { from, to } : null;
   }
 
   private async addMovie(
@@ -1436,14 +1522,6 @@ function samePath(left: string, right: string): boolean {
     left.replace(/\\/g, '/').toLowerCase() ===
     right.replace(/\\/g, '/').toLowerCase()
   );
-}
-
-function hostOf(url: string): string | null {
-  try {
-    return new URL(url).host.toLowerCase();
-  } catch {
-    return null;
-  }
 }
 
 function messageOf(error: unknown): string {
