@@ -62,6 +62,11 @@
           @if (header.subtitle) {
             <p class="subtitle">{{ header.subtitle }}</p>
           }
+          @if (header.aliases.length > 0) {
+            <p class="subtitle aliases" data-testid="collection-aliases">
+              Also known as {{ header.aliases.join(', ') }}
+            </p>
+          }
           @if (header.parent; as parent) {
             <p class="subtitle">
               Part of
@@ -118,6 +123,30 @@
               >
                 <i class="pi pi-list" aria-hidden="true"></i>
                 Their chapters
+              </a>
+            }
+            @if (entity()) {
+              <button
+                type="button"
+                class="action secondary"
+                data-testid="collection-edit"
+                [disabled]="favoriteBusy()"
+                (click)="editing.set(true)"
+              >
+                <i class="pi pi-pencil" aria-hidden="true"></i>
+                Edit
+              </button>
+            }
+            @if (header.viewUrl; as viewUrl) {
+              <a
+                class="action secondary"
+                data-testid="collection-open-in-stash"
+                [href]="viewUrl"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <i class="pi pi-external-link" aria-hidden="true"></i>
+                Open in Stash
               </a>
             }
           </div>
@@ -243,4 +272,11 @@
       </div>
     }
   }
+
+  <app-collection-edit-sheet
+    [open]="editing()"
+    [entity]="entity()"
+    (closed)="editing.set(false)"
+    (saved)="onEdited($event)"
+  />
 </main>

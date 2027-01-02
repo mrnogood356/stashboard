@@ -146,6 +146,7 @@
         </div>
       </ng-template>
     </app-filter-chip>
+    <app-saved-filters page="browse" [keys]="savedFilterKeys" testId="scenes-saved" />
     @if (hasActiveFilters()) {
       <button
         type="button"

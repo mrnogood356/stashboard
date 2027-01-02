@@ -38,6 +38,8 @@ import {
   LocalBulkScenesDto,
   LIBRARY_TASKS,
   FavoriteDto,
+  UpdateLocalPerformerDto,
+  UpdateLocalStudioDto,
   LocalCollectionScenesQueryDto,
   FeedQueryDto,
   SceneWatchedDto,
@@ -380,6 +382,25 @@ export class LocalLibraryController {
     );
   }
 
+  @Patch('performers/:performerId')
+  updatePerformer(
+    @Param('performerId') performerId: string,
+    @Body() body: UpdateLocalPerformerDto,
+  ): Promise<LocalPerformerDto> {
+    return this.library.updatePerformer(performerId, {
+      name: body.name?.trim(),
+      disambiguation: clearable(body.disambiguation),
+      aliases: cleanList(body.aliases),
+      gender: body.gender,
+      birthdate: body.birthdate,
+      deathDate: body.deathDate,
+      country: clearable(body.country),
+      details: clearable(body.details),
+      urls: cleanList(body.urls),
+      imageUrl: body.imageUrl?.trim(),
+    });
+  }
+
   @Put('performers/:performerId/favorite')
   setPerformerFavorite(
     @Param('performerId') performerId: string,
@@ -405,6 +426,21 @@ export class LocalLibraryController {
       query.seed,
       { tagIds: query.tagIds, studioIds: query.studioIds },
     );
+  }
+
+  @Patch('studios/:studioId')
+  updateStudio(
+    @Param('studioId') studioId: string,
+    @Body() body: UpdateLocalStudioDto,
+  ): Promise<LocalStudioDto> {
+    return this.library.updateStudio(studioId, {
+      name: body.name?.trim(),
+      aliases: cleanList(body.aliases),
+      details: clearable(body.details),
+      urls: cleanList(body.urls),
+      parentId: body.parentId,
+      imageUrl: body.imageUrl?.trim(),
+    });
   }
 
   @Put('studios/:studioId/favorite')
@@ -448,4 +484,19 @@ function mergeKind(kind: string): 'performer' | 'studio' {
     return 'studio';
   }
   throw new BadRequestException('Merge performers or studios.');
+}
+
+/** Trimmed text; empty means clear it. Left out stays left out. */
+function clearable(
+  value: string | null | undefined,
+): string | null | undefined {
+  return value === undefined ? undefined : value?.trim() || null;
+}
+
+/** Trimmed, without blanks or repeats. Left out stays left out. */
+function cleanList(values: string[] | undefined): string[] | undefined {
+  if (values === undefined) {
+    return undefined;
+  }
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }

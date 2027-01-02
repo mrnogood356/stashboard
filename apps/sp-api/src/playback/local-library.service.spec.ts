@@ -45,6 +45,8 @@ describe('LocalLibraryService', () => {
     countUnlinked: jest.fn(),
     getLocalStudio: jest.fn(),
     setPerformerFavorite: jest.fn().mockResolvedValue(undefined),
+    updateLocalPerformer: jest.fn().mockResolvedValue(undefined),
+    updateLocalStudio: jest.fn().mockResolvedValue(undefined),
     searchTags: jest.fn(),
     findSampleScenes: jest.fn(),
     listLibraryFiles: jest.fn(),
@@ -83,6 +85,49 @@ describe('LocalLibraryService', () => {
       'A scene needs a title.',
     );
     expect(stash.updateLocalScene).not.toHaveBeenCalled();
+  });
+
+  it('won’t save a performer or studio without a name', async () => {
+    await expect(service.updatePerformer('7', { name: '  ' })).rejects.toThrow(
+      'A performer needs a name.',
+    );
+    await expect(service.updateStudio('2', { name: '' })).rejects.toThrow(
+      'A studio needs a name.',
+    );
+    expect(stash.updateLocalPerformer).not.toHaveBeenCalled();
+    expect(stash.updateLocalStudio).not.toHaveBeenCalled();
+  });
+
+  it('won’t make a studio its own parent', async () => {
+    await expect(service.updateStudio('2', { parentId: '2' })).rejects.toThrow(
+      'A studio can’t be its own parent.',
+    );
+    expect(stash.updateLocalStudio).not.toHaveBeenCalled();
+  });
+
+  it('saves a performer’s details to Stash and reads them back', async () => {
+    stash.getLocalPerformer.mockResolvedValue({
+      id: '7',
+      name: 'Ana B',
+      imageVersion: null,
+      catalogLinks: [],
+      aliases: ['Annie'],
+      urls: [],
+      viewUrl: 'http://stash.local/performers/7',
+    });
+    await expect(
+      service.updatePerformer('7', { name: 'Ana B', aliases: ['Annie'] }),
+    ).resolves.toEqual(
+      expect.objectContaining({
+        name: 'Ana B',
+        aliases: ['Annie'],
+        viewUrl: 'http://stash.local/performers/7',
+      }),
+    );
+    expect(stash.updateLocalPerformer).toHaveBeenCalledWith(config, '7', {
+      name: 'Ana B',
+      aliases: ['Annie'],
+    });
   });
 
   it('finds Stash’s performers and studios by name, for putting on a scene', async () => {

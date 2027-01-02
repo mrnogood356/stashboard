@@ -35,13 +35,17 @@ export abstract class StashGraphqlClient {
     pick: (data: unknown) => Record<string, unknown> | null | undefined,
   ): Promise<Record<string, unknown> | null> {
     let lastError: unknown = null;
+    // Each field set asked for is a probe of what this Stash knows: only
+    // how the read ends counts towards whether Stash is up.
     for (const fields of fieldSets) {
       try {
         const payload = await this.executeQuery(
           config,
           build(fields),
           variables,
+          false,
         );
+        await this.reportRuntimeSuccess();
         return pick(payload.data ?? {}) ?? null;
       } catch (error) {
         lastError = error;
@@ -50,10 +54,12 @@ export abstract class StashGraphqlClient {
             this.errorMessage(error),
           )
         ) {
+          await this.reportRuntimeFailure(error);
           throw error;
         }
       }
     }
+    await this.reportRuntimeFailure(lastError);
     throw lastError;
   }
 
@@ -200,6 +206,15 @@ export abstract class StashGraphqlClient {
     }
 
     return [...deduped];
+  }
+
+  /** The non-empty strings in a list from Stash; anything else: empty. */
+  protected stringList(value: unknown): string[] {
+    return Array.isArray(value)
+      ? this.normalizeStringArray(
+          value.filter((entry): entry is string => typeof entry === 'string'),
+        )
+      : [];
   }
 
   protected parseAssetUrl(value: unknown): string | null {
@@ -389,9 +404,21 @@ export abstract class StashGraphqlClient {
   }
 
   protected resolveSceneViewUrl(baseUrl: string, sceneId: string): string {
+    return this.resolveStashPageUrl(baseUrl, 'scenes', sceneId);
+  }
+
+  /** The page for a scene, performer or studio in Stash's own web app. */
+  protected resolveStashPageUrl(
+    baseUrl: string,
+    kind: 'scenes' | 'performers' | 'studios',
+    id: string,
+  ): string {
     const parsed = new URL(baseUrl);
-    const cleanPath = parsed.pathname.replace(/\/+$/, '');
-    parsed.pathname = `${cleanPath}/scenes/${encodeURIComponent(sceneId)}`;
+    // An address given as Stash's /graphql endpoint: its pages are beside it.
+    const cleanPath = parsed.pathname
+      .replace(/\/+$/, '')
+      .replace(/\/graphql$/i, '');
+    parsed.pathname = `${cleanPath}/${kind}/${encodeURIComponent(id)}`;
     parsed.search = '';
     return parsed.toString();
   }

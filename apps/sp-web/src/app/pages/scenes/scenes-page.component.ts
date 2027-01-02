@@ -1,3 +1,5 @@
+import { FilterRestoreService } from '../../core/navigation/filter-restore.service';
+import { SavedFiltersComponent } from '../../shared/saved-filters/saved-filters.component';
 import { PageTabsComponent, BROWSE_TABS } from '../../shared/page-tabs/page-tabs.component';
 import {
   MORE_SCENE_SORT_CHOICES,
@@ -37,6 +39,7 @@ import {
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, ParamMap, Router, RouterLink, Scroll } from '@angular/router';
 import {
+  EMPTY,
   Subject,
   Subscription,
   catchError,
@@ -48,6 +51,7 @@ import {
   of,
   switchMap,
   take,
+  timer,
 } from 'rxjs';
 import { Message } from 'primeng/message';
 import { InputText } from 'primeng/inputtext';
@@ -118,12 +122,27 @@ import { HiddenCountComponent } from '../../shared/hidden-count/hidden-count.com
     SceneCardComponent,
     OwnedNoteComponent,
     SceneRequestModalComponent,
+    SavedFiltersComponent,
   ],
   templateUrl: './scenes-page.component.html',
   styleUrl: './scenes-page.component.scss',
 })
 export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
   protected readonly pageTabs = BROWSE_TABS;
+  /** The address settings a saved filter keeps. */
+  protected readonly savedFilterKeys = [
+    'q',
+    'sort',
+    'dir',
+    'fav',
+    'mode',
+    'tags',
+    'tagNames',
+    'studios',
+    'studioNames',
+    'exclude',
+    'showHidden',
+  ] as const;
   private static readonly PAGE_SIZE = 24;
   private static readonly SEARCH_DEBOUNCE_MS = 250;
   private static readonly EXCLUDE_DEBOUNCE_MS = 500;
@@ -177,15 +196,18 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
   private readonly runtimeHealthService = inject(RuntimeHealthService);
   private readonly setupStatusStore = inject(SetupStatusStore);
   private readonly router = inject(Router);
+  private readonly filterRestore = inject(FilterRestoreService);
   private readonly route = inject(ActivatedRoute);
   private readonly searchCache = inject(ScenesSearchCacheService);
-  private readonly excludeInputChanges = new Subject<string>();
+  /** Hide words as typed; null drops what's still waiting. */
+  private readonly excludeInputChanges = new Subject<string | null>();
   private readonly studioSearchTerms = new Subject<string>();
   private readonly tagSearchTerms = new Subject<string>();
   private studioSearchSubscription: Subscription | null = null;
   private tagSearchSubscription: Subscription | null = null;
   private queryParamSubscription: Subscription | null = null;
   private excludeInputSubscription: Subscription | null = null;
+  private excludeRestoreSubscription: Subscription | null = null;
   private scrollRestoreSubscription: Subscription | null = null;
   private observer: IntersectionObserver | null = null;
   private sentinelElement: HTMLDivElement | null = null;
@@ -413,6 +435,7 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
     this.tagSearchSubscription?.unsubscribe();
     this.queryParamSubscription?.unsubscribe();
     this.excludeInputSubscription?.unsubscribe();
+    this.excludeRestoreSubscription?.unsubscribe();
     this.scrollRestoreSubscription?.unsubscribe();
   }
 
@@ -1147,6 +1170,9 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
     }
 
     if (excludeChanged) {
+      // From the address (a saved filter put back, say): words typed just
+      // before mustn't then replace these.
+      this.excludeInputChanges.next(null);
       this.excludeTerms.set(state.excludeTerms);
       this.excludeInput.set(state.excludeTerms.join(', '));
     }
@@ -1252,8 +1278,21 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   private setupExcludeInput(): void {
+    // Filters put back all at once (a saved filter): Hide words still
+    // waiting is dropped, and the box shows what's in force, even where
+    // the saved filter's words are the same as before.
+    this.excludeRestoreSubscription = this.filterRestore.restored$.subscribe(() => {
+      this.excludeInputChanges.next(null);
+      this.excludeInput.set(this.excludeTerms().join(', '));
+    });
     this.excludeInputSubscription = this.excludeInputChanges
-      .pipe(debounceTime(ScenesPageComponent.EXCLUDE_DEBOUNCE_MS))
+      .pipe(
+        switchMap((value) =>
+          value === null
+            ? EMPTY
+            : timer(ScenesPageComponent.EXCLUDE_DEBOUNCE_MS).pipe(map(() => value)),
+        ),
+      )
       .subscribe((value) => this.applyExcludeTerms(this.parseExcludeTerms(value)));
   }
 

@@ -3020,22 +3020,286 @@ describe('StashAdapter', () => {
       });
     });
 
-    it('falls back to fewer performer fields on older Stash', async () => {
-      fetchMock
-        .mockResolvedValueOnce(
-          gqlError('Cannot query field "disambiguation" on type "Performer".'),
-        )
-        .mockResolvedValueOnce(
-          ok({
-            findPerformer: {
-              id: '9',
-              name: 'Ana',
-              favorite: true,
-              image_path: 'http://stash/performer/1/image?t=1',
-              scene_count: 4,
-            },
-          }),
+    it('reads a performer’s other names, links and Stash page', async () => {
+      fetchMock.mockResolvedValueOnce(
+        ok({
+          findPerformer: {
+            id: '9',
+            name: 'Ana',
+            scene_count: 4,
+            alias_list: ['Annie', ' ', 'Annie'],
+            urls: ['https://example.com/ana'],
+          },
+        }),
+      );
+
+      await expect(adapter.getLocalPerformer(config, '9')).resolves.toEqual(
+        expect.objectContaining({
+          aliases: ['Annie'],
+          urls: ['https://example.com/ana'],
+          viewUrl: 'http://stash.local/performers/9',
+        }),
+      );
+      expect(sentBody(0).query).toContain('alias_list urls');
+    });
+
+    /** Answers like a Stash that doesn't know these fields. */
+    const olderStash = (unknown: string[], answer: Record<string, unknown>) =>
+      fetchMock.mockImplementation((_url, init) => {
+        const query = (JSON.parse(String(init?.body)) as { query: string })
+          .query;
+        const missing = unknown.find((field) =>
+          new RegExp(`\\b${field}\\b`).test(query),
         );
+        return Promise.resolve(
+          missing
+            ? gqlError(`Cannot query field "${missing}" on type "Performer".`)
+            : ok(answer),
+        );
+      });
+
+    it('reads an older Stash’s single link, and says it keeps only one', async () => {
+      olderStash(['urls'], {
+        findPerformer: {
+          id: '9',
+          name: 'Ana',
+          alias_list: ['Annie'],
+          url: 'https://example.com/ana',
+        },
+      });
+
+      await expect(adapter.getLocalPerformer(config, '9')).resolves.toEqual(
+        expect.objectContaining({
+          aliases: ['Annie'],
+          urls: ['https://example.com/ana'],
+          oneLinkOnly: true,
+        }),
+      );
+      expect(sentBody(1).query).toContain('alias_list url');
+    });
+
+    it('counts only how a read ends towards Stash being up, not the fields it tried', async () => {
+      olderStash(['disambiguation'], {
+        findPerformer: { id: '9', name: 'Ana' },
+      });
+
+      await adapter.getLocalPerformer(config, '9');
+
+      expect(runtimeHealthService.recordFailure).not.toHaveBeenCalled();
+      expect(runtimeHealthService.recordSuccess).toHaveBeenCalledTimes(1);
+    });
+
+    it('still counts a read that fails for another reason as Stash failing', async () => {
+      fetchMock.mockResolvedValue(gqlError('database is locked'));
+
+      await expect(adapter.getLocalPerformer(config, '9')).rejects.toThrow(
+        'database is locked',
+      );
+      expect(runtimeHealthService.recordFailure).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps a studio’s other names, details and link on a Stash before studio favorites', async () => {
+      olderStash(['favorite'], {
+        findStudio: {
+          id: '3',
+          name: 'Harbor',
+          aliases: ['Harbor Films'],
+          details: 'About Harbor',
+          url: 'https://harbor.example',
+        },
+      });
+
+      await expect(adapter.getLocalStudio(config, '3')).resolves.toEqual(
+        expect.objectContaining({
+          aliases: ['Harbor Films'],
+          details: 'About Harbor',
+          urls: ['https://harbor.example'],
+          oneLinkOnly: true,
+        }),
+      );
+      expect(sentBody(3).query).not.toContain('favorite');
+      expect(runtimeHealthService.recordFailure).not.toHaveBeenCalled();
+    });
+
+    it('reads a performer without other names on a Stash too old for them', async () => {
+      olderStash(['alias_list'], {
+        findPerformer: { id: '9', name: 'Ana', country: 'US' },
+      });
+
+      await expect(adapter.getLocalPerformer(config, '9')).resolves.toEqual(
+        expect.objectContaining({ country: 'US', aliases: [], urls: [] }),
+      );
+      expect(sentBody(2).query).not.toContain('alias_list');
+      expect(sentBody(2).query).toContain('disambiguation');
+    });
+
+    it('keeps a studio’s other names and details when only its links are too new', async () => {
+      olderStash(['urls'], {
+        findStudio: {
+          id: '3',
+          name: 'Harbor',
+          aliases: ['Harbor Films'],
+          details: 'About Harbor',
+          url: '',
+        },
+      });
+
+      await expect(adapter.getLocalStudio(config, '3')).resolves.toEqual(
+        expect.objectContaining({
+          aliases: ['Harbor Films'],
+          details: 'About Harbor',
+          urls: [],
+          oneLinkOnly: true,
+        }),
+      );
+    });
+
+    it('opens pages beside Stash’s address when it was given as its /graphql endpoint', async () => {
+      fetchMock.mockResolvedValueOnce(
+        ok({ findPerformer: { id: '9', name: 'Ana' } }),
+      );
+
+      await expect(
+        adapter.getLocalPerformer(
+          { ...config, baseUrl: 'https://media.example/stash/graphql' },
+          '9',
+        ),
+      ).resolves.toEqual(
+        expect.objectContaining({
+          viewUrl: 'https://media.example/stash/performers/9',
+        }),
+      );
+    });
+
+    it('saves one link in an older Stash’s single url, and refuses more', async () => {
+      fetchMock.mockImplementation((_url, init) => {
+        const input = (
+          JSON.parse(String(init?.body)) as {
+            variables: { input: Record<string, unknown> };
+          }
+        ).variables.input;
+        return Promise.resolve(
+          'urls' in input
+            ? gqlError(
+                'Field "urls" is not defined by type "PerformerUpdateInput".',
+              )
+            : ok({ performerUpdate: { id: '9' } }),
+        );
+      });
+
+      await adapter.updateLocalPerformer(config, '9', {
+        name: 'Ana',
+        urls: ['https://example.com/ana'],
+      });
+      expect(sentBody(1).variables).toEqual({
+        input: { id: '9', name: 'Ana', url: 'https://example.com/ana' },
+      });
+
+      await expect(
+        adapter.updateLocalStudio(config, '3', {
+          urls: ['https://a.example', 'https://b.example'],
+        }),
+      ).rejects.toThrow('This version of Stash keeps only one link.');
+    });
+
+    it('reads a studio’s other names, details, links and Stash page', async () => {
+      fetchMock.mockResolvedValueOnce(
+        ok({
+          findStudio: {
+            id: '3',
+            name: 'Harbor',
+            aliases: ['Harbor Films'],
+            details: ' About Harbor ',
+            urls: ['https://harbor.example'],
+          },
+        }),
+      );
+
+      await expect(adapter.getLocalStudio(config, '3')).resolves.toEqual(
+        expect.objectContaining({
+          aliases: ['Harbor Films'],
+          details: 'About Harbor',
+          urls: ['https://harbor.example'],
+          viewUrl: 'http://stash.local/studios/3',
+        }),
+      );
+    });
+
+    it('saves a performer’s details, clearing text with an empty string', async () => {
+      fetchMock.mockResolvedValue(ok({ performerUpdate: { id: '9' } }));
+
+      await adapter.updateLocalPerformer(config, '9', {
+        name: 'Ana B',
+        disambiguation: null,
+        aliases: ['Annie'],
+        gender: 'FEMALE',
+        birthdate: '1990-02-03',
+        deathDate: null,
+        country: 'US',
+        details: null,
+        urls: ['https://example.com/ana'],
+        imageUrl: 'https://example.com/ana.jpg',
+      });
+
+      expect(sentBody(0).query).toContain('performerUpdate');
+      expect(sentBody(0).variables).toEqual({
+        input: {
+          id: '9',
+          name: 'Ana B',
+          disambiguation: '',
+          alias_list: ['Annie'],
+          gender: 'FEMALE',
+          birthdate: '1990-02-03',
+          death_date: null,
+          country: 'US',
+          details: '',
+          urls: ['https://example.com/ana'],
+          image: 'https://example.com/ana.jpg',
+        },
+      });
+    });
+
+    it('saves only the studio fields that changed', async () => {
+      fetchMock.mockResolvedValue(ok({ studioUpdate: { id: '3' } }));
+
+      await adapter.updateLocalStudio(config, '3', { parentId: null });
+      await adapter.updateLocalStudio(config, '3', {
+        name: 'Harbor',
+        aliases: ['Harbor Films'],
+        details: null,
+        urls: [],
+        parentId: '1',
+        imageUrl: 'https://harbor.example/logo.png',
+      });
+
+      expect(sentBody(0).query).toContain('studioUpdate');
+      expect(sentBody(0).variables).toEqual({
+        input: { id: '3', parent_id: null },
+      });
+      expect(sentBody(1).variables).toEqual({
+        input: {
+          id: '3',
+          name: 'Harbor',
+          aliases: ['Harbor Films'],
+          details: '',
+          urls: [],
+          parent_id: '1',
+          image: 'https://harbor.example/logo.png',
+        },
+      });
+    });
+
+    it('falls back to fewer performer fields on older Stash', async () => {
+      olderStash(['disambiguation'], {
+        findPerformer: {
+          id: '9',
+          name: 'Ana',
+          favorite: true,
+          image_path: 'http://stash/performer/1/image?t=1',
+          scene_count: 4,
+        },
+      });
 
       await expect(adapter.getLocalPerformer(config, '9')).resolves.toEqual(
         expect.objectContaining({
@@ -3046,7 +3310,9 @@ describe('StashAdapter', () => {
           sceneCount: 4,
         }),
       );
-      expect(fetchMock).toHaveBeenCalledTimes(2);
+      // Every richer set asks for disambiguation; only the basic one works.
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+      expect(sentBody(3).query).not.toContain('disambiguation');
     });
 
     it('sorts chapters and names untitled ones after their tag', async () => {

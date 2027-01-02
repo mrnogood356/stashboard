@@ -1,3 +1,5 @@
+import { FilterRestoreService } from '../../core/navigation/filter-restore.service';
+import { SavedFiltersApiService } from '../../core/api/saved-filters.service';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import {
@@ -191,6 +193,10 @@ describe('ScenesPageComponent', () => {
       providers: [
         provideRouter([]),
         {
+          provide: SavedFiltersApiService,
+          useValue: { list: () => of([]), save: vi.fn(), remove: vi.fn() },
+        },
+        {
           provide: DiscoverService,
           useValue: discoverService,
         },
@@ -225,7 +231,15 @@ describe('ScenesPageComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
 
-    return { fixture, discoverService, navigateSpy, runtimeHealthService, router, notifications };
+    return {
+      fixture,
+      discoverService,
+      navigateSpy,
+      runtimeHealthService,
+      router,
+      notifications,
+      queryParamMap$,
+    };
   }
 
   it('requests the scenes picked with their boxes, and keeps the ones that failed picked', async () => {
@@ -759,6 +773,65 @@ describe('ScenesPageComponent', () => {
         queryParams: expect.objectContaining({ exclude: 'trans,transgender' }),
       }),
     );
+  });
+
+  it('drops Hide words still waiting when the address brings other ones', async () => {
+    const { fixture, discoverService, navigateSpy, queryParamMap$ } = await renderPage();
+    const input = await openExclude(fixture);
+    vi.useFakeTimers();
+    try {
+      input.value = 'foo';
+      input.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      // A saved filter put back before the typing applied.
+      queryParamMap$.next(convertToParamMap({ exclude: 'bar' }));
+      fixture.detectChanges();
+      vi.advanceTimersByTime(1000);
+      fixture.detectChanges();
+
+      const excluded = discoverService.getScenesFeed.mock.calls.map(
+        (call) => (call as unknown[])[8],
+      );
+      expect(excluded.at(-1)).toEqual(['bar']);
+      expect(excluded).not.toContainEqual(['foo']);
+      expect(navigateSpy).not.toHaveBeenCalledWith(
+        [],
+        expect.objectContaining({
+          queryParams: expect.objectContaining({ exclude: 'foo' }),
+        }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops Hide words still waiting when a saved filter with the same words is put back', async () => {
+    const { fixture, discoverService, navigateSpy } = await renderPage();
+    const input = await openExclude(fixture);
+    vi.useFakeTimers();
+    try {
+      input.value = 'foo';
+      input.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      // The saved filter has no Hide words either: the address doesn't change them.
+      TestBed.inject(FilterRestoreService).restored();
+      fixture.detectChanges();
+      vi.advanceTimersByTime(1000);
+      fixture.detectChanges();
+
+      const excluded = discoverService.getScenesFeed.mock.calls.map(
+        (call) => (call as unknown[])[8],
+      );
+      expect(excluded).not.toContainEqual(['foo']);
+      expect(navigateSpy).not.toHaveBeenCalledWith(
+        [],
+        expect.objectContaining({
+          queryParams: expect.objectContaining({ exclude: 'foo' }),
+        }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('says how many scenes the hidden list left out, and shows them on request', async () => {

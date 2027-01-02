@@ -1,3 +1,4 @@
+import { SavedFiltersApiService } from '../../core/api/saved-filters.service';
 import { DebugElement, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
@@ -177,6 +178,10 @@ describe('LibraryPageComponent', () => {
       imports: [LibraryPageComponent],
       providers: [
         provideRouter([]),
+        {
+          provide: SavedFiltersApiService,
+          useValue: { list: () => of([]), save: vi.fn(), remove: vi.fn() },
+        },
         { provide: LocalLibraryService, useValue: localLibrary },
         {
           provide: WatchLaterService,
@@ -609,8 +614,8 @@ describe('LibraryPageComponent', () => {
     expect(
       fixture.nativeElement.querySelector('.library-search input[type="search"]'),
     ).toBeTruthy();
-    // Categories, studios, resolution and sort.
-    expect(fixture.nativeElement.querySelectorAll('.filter-bar app-filter-chip')).toHaveLength(4);
+    // Categories, studios, resolution, sort and saved filters.
+    expect(fixture.nativeElement.querySelectorAll('.filter-bar app-filter-chip')).toHaveLength(5);
     expect(fixture.nativeElement.querySelector('.grid')).toBeTruthy();
   });
 

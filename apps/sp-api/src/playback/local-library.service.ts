@@ -12,6 +12,8 @@ import type {
   StashCatalogLink,
   StashProblemKind,
   StashCheckScene,
+  StashLocalPerformerUpdate,
+  StashLocalStudioUpdate,
 } from '../providers/stash/stash.types';
 import { resolveCatalogProviderKey } from '../providers/catalog/catalog-provider.util';
 import { labelFor } from '../organizer/organizer-plan.util';
@@ -472,6 +474,35 @@ export class LocalLibraryService {
     const config = await this.playback.getStashConfig();
     await this.stash.setPerformerFavorite(config, performerId, favorite);
     return this.performer(performerId);
+  }
+
+  /** Saves a library performer's details to Stash, and reads them back. */
+  async updatePerformer(
+    performerId: string,
+    update: StashLocalPerformerUpdate,
+  ): Promise<LocalPerformerDto> {
+    if (update.name !== undefined && !update.name.trim()) {
+      throw new BadRequestException('A performer needs a name.');
+    }
+    const config = await this.playback.getStashConfig();
+    await this.stash.updateLocalPerformer(config, performerId, update);
+    return this.performer(performerId);
+  }
+
+  /** Saves a library studio's details to Stash, and reads them back. */
+  async updateStudio(
+    studioId: string,
+    update: StashLocalStudioUpdate,
+  ): Promise<LocalStudioDto> {
+    if (update.name !== undefined && !update.name.trim()) {
+      throw new BadRequestException('A studio needs a name.');
+    }
+    if (update.parentId === studioId) {
+      throw new BadRequestException('A studio can’t be its own parent.');
+    }
+    const config = await this.playback.getStashConfig();
+    await this.stash.updateLocalStudio(config, studioId, update);
+    return this.studio(studioId);
   }
 
   async setStudioFavorite(

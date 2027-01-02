@@ -1,0 +1,112 @@
+:host {
+  display: contents;
+}
+
+.saved-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.6rem;
+  min-width: 0;
+  min-height: 0;
+  padding: 0.5rem 0.75rem 0.75rem;
+  overflow-y: auto;
+}
+
+.saved-note,
+.saved-hint,
+.saved-error {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--text-muted);
+}
+
+.saved-error {
+  color: var(--danger-text, var(--danger));
+}
+
+.saved-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.saved-row {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.saved-apply {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0 0.25rem;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.95rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.saved-apply:hover {
+  background: var(--chip-bg);
+}
+
+.saved-row.is-active .saved-apply {
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.saved-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.saved-remove {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.saved-remove:hover {
+  color: var(--danger-text, var(--danger));
+}
+
+.saved-form {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.saved-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 2.6rem;
+  padding: 0 0.75rem;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 70%, transparent);
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  font: inherit;
+  /* 16px or more, so iOS doesn't zoom in on focus. */
+  font-size: max(16px, 1rem);
+}
+
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--focus-ring);
+  font: inherit;
+  cursor: pointer;
+}
