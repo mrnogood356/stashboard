@@ -297,9 +297,19 @@ export class OrganizerService
     if (!scene) {
       throw new NotFoundException('That scene is no longer in Stash.');
     }
-    const endpoints = [
-      ...new Set(scene.stashIds.map((entry) => entry.endpoint)),
-    ];
+    // One send per catalog: a scene can carry ThePornDB under two spellings
+    // (see hostOf), and Stash's own is the one that gets sent.
+    const byCatalog = new Map<string, string>();
+    for (const { endpoint } of scene.stashIds) {
+      const key = hostOf(endpoint) ?? endpoint;
+      const ours = context.sources.some(
+        (source) => source.endpoint === endpoint,
+      );
+      if (!byCatalog.has(key) || ours) {
+        byCatalog.set(key, endpoint);
+      }
+    }
+    const endpoints = [...byCatalog.values()];
     if (endpoints.length === 0) {
       throw new ConflictException(
         'This scene isn’t linked to a stash-box yet. Match it first.',

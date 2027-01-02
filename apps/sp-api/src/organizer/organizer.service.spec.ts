@@ -1756,6 +1756,46 @@ describe('OrganizerService', () => {
     await expect(service.proposalCount()).resolves.toBe(1);
   });
 
+  it('links ThePornDB matches under Stash’s own address when ThePornDB is the main catalog', async () => {
+    catalog.getInstanceCatalogProvider.mockResolvedValue({
+      baseUrl: 'https://api.theporndb.net',
+      apiKey: 't',
+    });
+    stash.listStashBoxes.mockResolvedValue([
+      {
+        name: 'ThePornDB',
+        endpoint: 'https://theporndb.net/graphql',
+        apiKey: 't',
+      },
+      { name: 'StashDB', endpoint: 'https://stashdb.org/graphql', apiKey: 'k' },
+    ]);
+
+    const sources = await (
+      service as unknown as {
+        buildSources(
+          config: unknown,
+          settings: unknown,
+        ): Promise<
+          Array<{
+            name: string;
+            endpoint: string;
+            primary: boolean;
+            api: { baseUrl: string };
+          }>
+        >;
+      }
+    ).buildSources({}, { tpdbApiKey: null });
+
+    // Once, as the main catalog, still searched through its REST API.
+    expect(
+      sources.map((source) => [source.name, source.endpoint, source.primary]),
+    ).toEqual([
+      ['ThePornDB', 'https://theporndb.net/graphql', true],
+      ['StashDB', 'https://stashdb.org/graphql', false],
+    ]);
+    expect(sources[0].api.baseUrl).toBe('https://api.theporndb.net');
+  });
+
   it('keeps a card whose match ids now mean another site’s matches', async () => {
     service.startAutoMatch();
     await waitUntilIdle(service);

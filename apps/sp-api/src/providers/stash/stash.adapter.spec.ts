@@ -3752,6 +3752,62 @@ describe('StashAdapter', () => {
       });
     });
 
+    it('moves a ThePornDB link saved under its API’s address to Stash’s, then sends', async () => {
+      fetchMock
+        .mockResolvedValueOnce(
+          ok({
+            configuration: {
+              general: {
+                stashBoxes: [
+                  {
+                    name: 'ThePornDB',
+                    endpoint: 'https://theporndb.net/graphql',
+                  },
+                ],
+              },
+            },
+          }),
+        )
+        .mockResolvedValueOnce(
+          ok({
+            findScene: {
+              stash_ids: [
+                {
+                  endpoint: 'https://api.theporndb.net/graphql',
+                  stash_id: 'tp-1',
+                },
+                { endpoint: 'https://theporndb.net/graphql', stash_id: 'tp-1' },
+                { endpoint: 'https://stashdb.org/graphql', stash_id: 'sdb-1' },
+              ],
+            },
+          }),
+        )
+        .mockResolvedValueOnce(ok({ sceneUpdate: { id: '5' } }))
+        .mockResolvedValueOnce(ok({ submitStashBoxFingerprints: true }));
+
+      await adapter.submitFingerprints(
+        config,
+        ['5'],
+        'https://api.theporndb.net/graphql',
+      );
+
+      expect(sentBody(2).variables).toEqual({
+        input: {
+          id: '5',
+          stash_ids: [
+            { endpoint: 'https://theporndb.net/graphql', stash_id: 'tp-1' },
+            { endpoint: 'https://stashdb.org/graphql', stash_id: 'sdb-1' },
+          ],
+        },
+      });
+      expect(sentBody(3).variables).toEqual({
+        input: {
+          scene_ids: ['5'],
+          stash_box_endpoint: 'https://theporndb.net/graphql',
+        },
+      });
+    });
+
     it('won’t claim to send when the scene’s link is spelled unlike Stash’s', async () => {
       fetchMock.mockResolvedValueOnce(boxes);
 

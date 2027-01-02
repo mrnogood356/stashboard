@@ -530,9 +530,26 @@ export abstract class StashOrganizerApi extends StashChecksApi {
       return;
     }
     const boxes = await this.listStashBoxes(config);
-    const index = boxes.findIndex((box) =>
-      sameEndpoint(box.endpoint, endpoint),
-    );
+    let index = boxes.findIndex((box) => sameEndpoint(box.endpoint, endpoint));
+    if (index < 0) {
+      // Stashboard once saved ThePornDB links under its API's address
+      // (api.theporndb.net) rather than Stash's (theporndb.net/graphql).
+      // Stash only sends for links under its own, so those are moved over.
+      index = boxes.findIndex(
+        (box) => catalogService(box.endpoint) === catalogService(endpoint),
+      );
+      if (index >= 0 && catalogService(endpoint) === 'theporndb.net') {
+        await this.moveStashBoxLinks(
+          config,
+          ids,
+          endpoint.trim(),
+          boxes[index].endpoint,
+        );
+        endpoint = boxes[index].endpoint;
+      } else {
+        index = -1;
+      }
+    }
     if (index < 0) {
       throw new BadGatewayException(
         `Stash doesn't have ${hostLabel(endpoint)} set up. Add it in Stash under Settings → Metadata Providers, with its API key.`,
@@ -574,6 +591,56 @@ export abstract class StashOrganizerApi extends StashChecksApi {
   }
 
   /** Saves a StashDB match onto a local scene. */
+  /**
+   * Moves these scenes' links from one spelling of a stash-box's address to
+   * Stash's own, keeping each id. A link already there is kept once.
+   */
+  private async moveStashBoxLinks(
+    config: StashAdapterBaseConfig,
+    sceneIds: string[],
+    from: string,
+    to: string,
+  ): Promise<void> {
+    for (const id of sceneIds) {
+      const payload = (await this.executeQuery(
+        config,
+        `query SceneLinks($id: ID!) { findScene(id: $id) { stash_ids { endpoint stash_id } } }`,
+        { id },
+        false,
+      )) as unknown as {
+        data?: {
+          findScene?: {
+            stash_ids?: Array<{ endpoint?: unknown; stash_id?: unknown }>;
+          } | null;
+        };
+      };
+      const links = (payload.data?.findScene?.stash_ids ?? []).flatMap(
+        (entry) =>
+          typeof entry.endpoint === 'string' &&
+          typeof entry.stash_id === 'string'
+            ? [{ endpoint: entry.endpoint, stash_id: entry.stash_id }]
+            : [],
+      );
+      if (!links.some((link) => link.endpoint === from)) {
+        continue;
+      }
+      const moved = new Map<string, { endpoint: string; stash_id: string }>();
+      for (const link of links) {
+        const endpoint = link.endpoint === from ? to : link.endpoint;
+        moved.set(`${endpoint}\n${link.stash_id}`, {
+          endpoint,
+          stash_id: link.stash_id,
+        });
+      }
+      await this.executeQuery(
+        config,
+        `mutation MoveLinks($input: SceneUpdateInput!) { sceneUpdate(input: $input) { id } }`,
+        { input: { id, stash_ids: [...moved.values()] } },
+        false,
+      );
+    }
+  }
+
   async applySceneMatch(
     config: StashAdapterBaseConfig,
     sceneId: string,
@@ -1159,6 +1226,18 @@ function linkedElsewhere(
       value.stash_id !== link.stashId
     );
   });
+}
+
+/** Which catalog an address is: ThePornDB's hosts count as one. */
+function catalogService(url: string): string | null {
+  try {
+    const host = new URL(url.trim()).host.toLowerCase();
+    return host === 'theporndb.net' || host.endsWith('.theporndb.net')
+      ? 'theporndb.net'
+      : host;
+  } catch {
+    return null;
+  }
 }
 
 /** The same stash-box address, whatever the case or a trailing slash. */

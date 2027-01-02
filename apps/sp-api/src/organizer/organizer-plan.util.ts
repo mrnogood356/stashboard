@@ -523,9 +523,18 @@ export function cacheKey(sceneId: string, candidateId: string): string {
   return `${sceneId}:${candidateId}`;
 }
 
+/**
+ * Which catalog an address belongs to, for telling two addresses apart.
+ * ThePornDB answers on more than one host: its REST API (api.theporndb.net),
+ * which a ThePornDB catalog uses, and its stash-box (theporndb.net/graphql),
+ * which Stash has. Both are ThePornDB.
+ */
 export function hostOf(url: string): string | null {
   try {
-    return new URL(url).host.toLowerCase();
+    const host = new URL(url).host.toLowerCase();
+    return host === 'theporndb.net' || host.endsWith('.theporndb.net')
+      ? 'theporndb.net'
+      : host;
   } catch {
     return null;
   }

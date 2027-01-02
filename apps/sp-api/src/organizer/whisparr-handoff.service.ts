@@ -18,6 +18,7 @@ import {
 } from '../providers/whisparr/whisparr.adapter';
 import { trimTrailingSeparators } from '../path-separators';
 import { mapPath } from './map-path';
+import { hostOf } from './organizer-plan.util';
 
 export { mapPath };
 
@@ -1436,14 +1437,6 @@ function samePath(left: string, right: string): boolean {
     left.replace(/\\/g, '/').toLowerCase() ===
     right.replace(/\\/g, '/').toLowerCase()
   );
-}
-
-function hostOf(url: string): string | null {
-  try {
-    return new URL(url).host.toLowerCase();
-  } catch {
-    return null;
-  }
 }
 
 function messageOf(error: unknown): string {

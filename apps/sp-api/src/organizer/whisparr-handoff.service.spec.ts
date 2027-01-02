@@ -58,6 +58,7 @@ describe('WhisparrHandoffService', () => {
   let indexing: Record<string, jest.Mock>;
   let movieFolder: { folders: jest.Mock };
   let service: WhisparrHandoffService;
+  let catalog: { getInstanceCatalogProvider: jest.Mock };
 
   let prisma: Record<string, unknown>;
 
@@ -141,7 +142,7 @@ describe('WhisparrHandoffService', () => {
         }),
       },
     };
-    const catalog = {
+    catalog = {
       getInstanceCatalogProvider: jest
         .fn()
         .mockResolvedValue({ baseUrl: 'https://stashdb.org', apiKey: null }),
@@ -155,6 +156,21 @@ describe('WhisparrHandoffService', () => {
       movieFolder as unknown as MovieFolderService,
     );
     service.sleep = () => Promise.resolve();
+  });
+
+  it('finds Stash’s ThePornDB box for a ThePornDB catalog on its API’s address', async () => {
+    catalog.getInstanceCatalogProvider.mockResolvedValue({
+      baseUrl: 'https://api.theporndb.net',
+      apiKey: 't',
+    });
+    stash.listStashBoxes.mockResolvedValue([
+      { name: 'StashDB', endpoint: 'https://stashdb.org/graphql' },
+      { name: 'ThePornDB', endpoint: 'https://theporndb.net/graphql' },
+    ]);
+
+    await expect(service.catalogEndpoint({} as never)).resolves.toBe(
+      'https://theporndb.net/graphql',
+    );
   });
 
   it('counts every scene Whisparr is missing, past the list’s 5,000', async () => {
