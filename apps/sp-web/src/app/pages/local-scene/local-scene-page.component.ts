@@ -62,6 +62,8 @@ export class LocalScenePageComponent implements OnInit, OnDestroy {
   private readonly notifications = inject(AppNotificationsService);
   /** Sending the scene's fingerprints to its stash-boxes. */
   protected readonly fingerprintBusy = signal(false);
+  /** Counts sends and scene loads, so only the latest send touches the page. */
+  private fingerprintRequest = 0;
   protected readonly watchLaterBusy = signal(false);
   /** Settings → Playback: off hides Play, Resume and chapter links. */
   protected readonly playbackOn = inject(PlaybackSettingsService).playbackEnabled;
@@ -134,7 +136,9 @@ export class LocalScenePageComponent implements OnInit, OnDestroy {
     this.actionError.set(null);
     // The page is reused for other scenes: an answer for one you left is
     // still said (it went to Stash), but never shown as this scene's error.
-    const stillHere = () => this.sceneId === sceneId;
+    // Counting requests, not scene ids, covers leaving and coming back.
+    const request = ++this.fingerprintRequest;
+    const stillHere = () => this.fingerprintRequest === request;
     this.organizer.submitFingerprints(sceneId).subscribe({
       next: ({ sent, failed }) => {
         if (stillHere()) {
@@ -367,6 +371,7 @@ export class LocalScenePageComponent implements OnInit, OnDestroy {
     this.actionError.set(null);
     this.saving.set(false);
     // A send for the scene left keeps going, but isn't this scene's.
+    this.fingerprintRequest++;
     this.fingerprintBusy.set(false);
     this.playback.getSceneDetails(sceneId).subscribe({
       next: (scene) => {

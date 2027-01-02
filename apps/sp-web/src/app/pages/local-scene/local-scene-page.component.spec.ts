@@ -191,6 +191,39 @@ describe('LocalScenePageComponent', () => {
     expect(root.textContent).not.toContain('Stash is down.');
   });
 
+  it('keeps a new send busy when an older one for the same scene answers late', async () => {
+    const first = new Subject<{ sent: string[]; failed: [] }>();
+    const second = new Subject<{ sent: string[]; failed: [] }>();
+    organizerApi.submitFingerprints
+      .mockReturnValueOnce(first as never)
+      .mockReturnValueOnce(second as never);
+    const getSceneDetails = vi.fn((id: string) =>
+      of(sceneDetails({ id, catalogSceneId: 'sdb-1' })),
+    );
+    const { fixture, root, params } = await render(getSceneDetails);
+    const button = () =>
+      root.querySelector<HTMLButtonElement>('[data-testid="send-fingerprints"]')!;
+    button().click();
+    fixture.detectChanges();
+
+    params.next(convertToParamMap({ sceneId: '13' }));
+    fixture.detectChanges();
+    params.next(convertToParamMap({ sceneId: '12' }));
+    fixture.detectChanges();
+    button().click();
+    fixture.detectChanges();
+    expect(button().disabled).toBe(true);
+
+    first.error(new HttpErrorResponse({ status: 502, error: { message: 'Stash is down.' } }));
+    fixture.detectChanges();
+    expect(button().disabled).toBe(true);
+    expect(root.textContent).not.toContain('Stash is down.');
+
+    second.next({ sent: ['StashDB'], failed: [] });
+    fixture.detectChanges();
+    expect(button().disabled).toBe(false);
+  });
+
   it('offers no fingerprints to send for a scene that isn’t matched', async () => {
     const { root } = await render(vi.fn().mockReturnValue(of(sceneDetails())));
 
