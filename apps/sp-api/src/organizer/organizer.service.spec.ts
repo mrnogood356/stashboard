@@ -311,6 +311,7 @@ describe('OrganizerService', () => {
     };
     handoff = {
       repairCatalogLinks: jest.fn(),
+      catalogLinksRepaired: jest.fn().mockResolvedValue(undefined),
       movieFolders: jest.fn().mockResolvedValue([]),
       noteNotInStash: jest.fn(),
       noteSharedFile: jest.fn(),

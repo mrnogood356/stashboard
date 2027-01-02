@@ -490,6 +490,8 @@ export abstract class OrganizerFiles extends OrganizerCore {
       try {
         const config = await this.stashConfig();
         const settings = await this.getSettings();
+        // Every link under one address first: these search Stash by it.
+        await this.handoff.catalogLinksRepaired(config);
         const endpoint = await this.handoff.catalogEndpoint(config);
         if (!endpoint) {
           throw new ConflictException(
@@ -669,6 +671,32 @@ export abstract class OrganizerFiles extends OrganizerCore {
   }
 
   /** Finds and saves where Whisparr sees your media, by trying real files. */
+  /**
+   * A few scenes for an example. None under the catalog's address, as while
+   * old ThePornDB links are still being moved over (see
+   * repairCatalogLinks): any matched scene will do instead.
+   */
+  private async sampleScenes(
+    config: StashAdapterBaseConfig,
+    sceneFilter: Record<string, unknown>,
+    options: { perPage: number; sort?: string },
+    fallback: Record<string, unknown> = MATCHED_FILTER,
+  ): Promise<{ total: number; items: StashOrganizerScene[] }> {
+    const find = (filter: Record<string, unknown>) =>
+      this.stash
+        .findOrganizerScenes(config, {
+          page: 1,
+          perPage: options.perPage,
+          sceneFilter: filter,
+          ...(options.sort ? { sort: options.sort } : {}),
+        })
+        .catch(() => ({ total: 0, items: [] as StashOrganizerScene[] }));
+    const found = await find(sceneFilter);
+    return found.items.length > 0 || sceneFilter === fallback
+      ? found
+      : find(fallback);
+  }
+
   async detectWhisparrPath(): Promise<{
     found: boolean;
     from: string;
@@ -681,14 +709,10 @@ export abstract class OrganizerFiles extends OrganizerCore {
     const filter = endpoint
       ? { stash_id_endpoint: { endpoint, modifier: 'NOT_NULL' } }
       : MATCHED_FILTER;
-    const sample = await this.stash
-      .findOrganizerScenes(config, {
-        page: 1,
-        perPage: 3,
-        sceneFilter: filter,
-        sort: 'random',
-      })
-      .catch(() => ({ total: 0, items: [] as StashOrganizerScene[] }));
+    const sample = await this.sampleScenes(config, filter, {
+      perPage: 3,
+      sort: 'random',
+    });
     const found = await this.handoff.detectMapping(sample.items);
     if (!found) {
       return {
@@ -903,6 +927,8 @@ export abstract class OrganizerFiles extends OrganizerCore {
         const reset = await this.handoff.resetPaths(plan, (message) => {
           this.runState.message = message;
         });
+        // Every link under one address first: these search Stash by it.
+        await this.handoff.catalogLinksRepaired(config);
         const endpoint = await this.handoff.catalogEndpoint(config);
         const scenes: StashOrganizerScene[] = endpoint
           ? [
@@ -1002,9 +1028,7 @@ export abstract class OrganizerFiles extends OrganizerCore {
     const filter = endpoint
       ? { stash_id_endpoint: { endpoint, modifier: 'NOT_NULL' } }
       : MATCHED_FILTER;
-    const sample = await this.stash
-      .findOrganizerScenes(config, { page: 1, perPage: 1, sceneFilter: filter })
-      .catch(() => ({ total: 0, items: [] as StashOrganizerScene[] }));
+    const sample = await this.sampleScenes(config, filter, { perPage: 1 });
     return this.handoff.checkPath(config, sample.items[0] ?? null, settings);
   }
 
@@ -1079,19 +1103,21 @@ export abstract class OrganizerFiles extends OrganizerCore {
     const config = await this.stashConfig();
     const endpoint = await this.handoff.catalogEndpoint(config);
     // A few, as one without a file (a scene whose file went) can't show it.
-    const sample = await this.stash
-      .findOrganizerScenes(config, {
-        page: 1,
-        perPage: 10,
-        sceneFilter: {
-          ...(endpoint
-            ? { stash_id_endpoint: { endpoint, modifier: 'NOT_NULL' } }
-            : MATCHED_FILTER),
-          studios: { modifier: 'NOT_NULL' },
-          file_count: { modifier: 'GREATER_THAN', value: 0 },
-        },
-      })
-      .catch(() => ({ total: 0, items: [] as StashOrganizerScene[] }));
+    const withFile = {
+      studios: { modifier: 'NOT_NULL' },
+      file_count: { modifier: 'GREATER_THAN', value: 0 },
+    };
+    const sample = await this.sampleScenes(
+      config,
+      {
+        ...(endpoint
+          ? { stash_id_endpoint: { endpoint, modifier: 'NOT_NULL' } }
+          : MATCHED_FILTER),
+        ...withFile,
+      },
+      { perPage: 10 },
+      { ...MATCHED_FILTER, ...withFile },
+    );
     const scene = sample.items.find((item) => item.files.length > 0);
     const file = scene?.files[0];
     if (!scene || !file) {

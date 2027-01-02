@@ -3833,6 +3833,10 @@ describe('StashAdapter', () => {
         .mockResolvedValueOnce(ok(conflicting))
         // Only 6 is still there, and nothing past it.
         .mockResolvedValueOnce(ok({ findScenes: { scenes: [{ id: '6' }] } }))
+        // A second pass, as the first moved one: nothing more to move.
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [{ id: '6' }] } }))
+        .mockResolvedValueOnce(ok(conflicting))
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [{ id: '6' }] } }))
         .mockResolvedValueOnce(
           ok({ findPerformers: { performers: [{ id: '9' }] } }),
         )
@@ -3842,6 +3846,7 @@ describe('StashAdapter', () => {
           }),
         )
         .mockResolvedValueOnce(ok({ performerUpdate: { id: '9' } }))
+        .mockResolvedValueOnce(ok({ findPerformers: { performers: [] } }))
         .mockResolvedValueOnce(ok({ findPerformers: { performers: [] } }))
         .mockResolvedValueOnce(ok({ findStudios: { studios: [] } }));
 
@@ -3865,8 +3870,8 @@ describe('StashAdapter', () => {
           filter: expect.objectContaining({ page: 1 }),
         }),
       );
-      expect(sentBody(7).query).toContain('performerUpdate');
-      expect(sentBody(7).variables).toEqual({
+      expect(sentBody(10).query).toContain('performerUpdate');
+      expect(sentBody(10).variables).toEqual({
         input: { id: '9', stash_ids: [{ endpoint: to, stash_id: 'p' }] },
       });
       // 6 was never changed: one scene update in all.
@@ -3874,7 +3879,7 @@ describe('StashAdapter', () => {
         .map((_, index) => sentBody(index).query)
         .filter((query) => query.includes('sceneUpdate'));
       expect(updates).toHaveLength(1);
-      expect(fetchMock).toHaveBeenCalledTimes(10);
+      expect(fetchMock).toHaveBeenCalledTimes(14);
     });
 
     it('stops the link move when Stash doesn’t keep it, rather than going round', async () => {
@@ -4426,6 +4431,40 @@ describe('StashAdapter', () => {
 
       await expect(adapter.ensureStudio(config, studio)).resolves.toBe('42');
       expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+
+    it('finds a ThePornDB studio still linked under its API’s address', async () => {
+      fetchMock
+        .mockResolvedValueOnce(
+          respond({ data: { findStudios: { studios: [] } } }),
+        )
+        .mockResolvedValueOnce(
+          respond({ data: { findStudios: { studios: [{ id: '42' }] } } }),
+        );
+
+      await expect(
+        adapter.ensureStudio(config, {
+          name: 'Brand',
+          stashId: 'tp-studio',
+          endpoint: 'https://theporndb.net/graphql',
+        }),
+      ).resolves.toBe('42');
+      const second = JSON.parse(
+        String(
+          (
+            fetchMock.mock.calls[1] as unknown[] as [unknown, { body: string }]
+          )[1].body,
+        ),
+      ) as { variables: unknown };
+      expect(second.variables).toEqual({
+        filter: {
+          stash_id_endpoint: {
+            endpoint: 'https://api.theporndb.net/graphql',
+            stash_id: 'tp-studio',
+            modifier: 'EQUALS',
+          },
+        },
+      });
     });
 
     it('falls back to the studio Stash names when creating one is refused', async () => {

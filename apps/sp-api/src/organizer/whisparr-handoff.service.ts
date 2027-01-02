@@ -18,7 +18,7 @@ import {
 } from '../providers/whisparr/whisparr.adapter';
 import { trimTrailingSeparators } from '../path-separators';
 import { mapPath } from './map-path';
-import { hostOf } from './organizer-plan.util';
+import { hostOf, linkTo } from './organizer-plan.util';
 
 export { mapPath };
 
@@ -265,6 +265,8 @@ export class WhisparrHandoffService {
       return result;
     }
     const catalogHost = await this.catalogHost();
+    // Its link under Stash's own address first (see linkTo).
+    const catalogBox = await this.catalogEndpoint(config);
     const movieFolders = await this.movieFolder.folders();
     const files: Array<{
       item: WhisparrManualImportItem;
@@ -286,8 +288,9 @@ export class WhisparrHandoffService {
     for (const [index, scene] of scenes.entries()) {
       onProgress?.(index);
       const title = scene.title ?? `Scene #${scene.id}`;
-      const stashId = scene.stashIds.find(
-        (entry) => hostOf(entry.endpoint) === catalogHost,
+      const stashId = (
+        linkTo(scene.stashIds, catalogBox ?? undefined) ??
+        scene.stashIds.find((entry) => hostOf(entry.endpoint) === catalogHost)
       )?.stashId;
       const file = scene.files[0];
       if (!stashId) {
@@ -820,8 +823,10 @@ export class WhisparrHandoffService {
       return { status: 'skipped', reason: 'Whisparr isn’t set up.' };
     }
     const catalogHost = await this.catalogHost();
-    const stashId = scene.stashIds.find(
-      (entry) => hostOf(entry.endpoint) === catalogHost,
+    const catalogBox = await this.catalogEndpoint(config);
+    const stashId = (
+      linkTo(scene.stashIds, catalogBox ?? undefined) ??
+      scene.stashIds.find((entry) => hostOf(entry.endpoint) === catalogHost)
     )?.stashId;
     if (!stashId) {
       return { status: 'skipped', reason: 'Not linked to your main catalog.' };
@@ -1281,14 +1286,23 @@ export class WhisparrHandoffService {
    * A link is kept if another ThePornDB id is already under Stash's address.
    */
   repairCatalogLinks(config: StashAdapterBaseConfig): void {
-    void this.findLinksToRepair(config)
+    void this.catalogLinksRepaired(config);
+  }
+
+  /**
+   * The move above, started if it hasn't been, for a job that searches Stash
+   * by the catalog's address and must see every link. Never rejects.
+   */
+  catalogLinksRepaired(config: StashAdapterBaseConfig): Promise<void> {
+    return this.findLinksToRepair(config)
       .then((pair) => {
         if (!pair) {
           return;
         }
         const key = `${pair.from}\n${pair.to}`;
-        if (this.linkRepairs.has(key)) {
-          return;
+        const running = this.linkRepairs.get(key);
+        if (running) {
+          return running;
         }
         const run = this.stash
           .moveStashBoxLinksEverywhere(config, pair.from, pair.to)
@@ -1306,6 +1320,7 @@ export class WhisparrHandoffService {
             );
           });
         this.linkRepairs.set(key, run);
+        return run;
       })
       .catch(() => undefined);
   }

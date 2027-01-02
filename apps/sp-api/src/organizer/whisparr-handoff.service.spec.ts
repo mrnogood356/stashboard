@@ -346,6 +346,34 @@ describe('WhisparrHandoffService', () => {
     expect(whisparr.startManualImport).toHaveBeenCalled();
   });
 
+  it('asks Whisparr about the link under Stash’s own ThePornDB address first', async () => {
+    catalog.getInstanceCatalogProvider.mockResolvedValue({
+      baseUrl: 'https://api.theporndb.net',
+      apiKey: 't',
+    });
+    stash.listStashBoxes.mockResolvedValue([
+      { name: 'ThePornDB', endpoint: 'https://theporndb.net/graphql' },
+    ]);
+    stash.moveStashBoxLinksEverywhere = jest.fn().mockResolvedValue(0);
+    whisparr.findMovieByStashId = jest.fn().mockResolvedValue(null);
+
+    await service.adoptReplacedFile(
+      { baseUrl: 'http://stash' },
+      {
+        ...scene(),
+        stashIds: [
+          { endpoint: 'https://api.theporndb.net/graphql', stashId: 'A' },
+          { endpoint: 'https://theporndb.net/graphql', stashId: 'B' },
+        ],
+      },
+      settings,
+    );
+    expect(whisparr.findMovieByStashId).toHaveBeenCalledWith(
+      'B',
+      expect.anything(),
+    );
+  });
+
   it('says so when Whisparr still lists the old file after looking again', async () => {
     whisparr.refreshMovies = jest.fn().mockResolvedValue(undefined);
     whisparr.findMovieByStashId = jest
