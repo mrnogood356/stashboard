@@ -4017,6 +4017,57 @@ describe('StashAdapter', () => {
       expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
+    it.each([
+      {
+        name: 'A and B onto A',
+        before: [
+          ['old', 'A'],
+          ['old', 'B'],
+          ['new', 'A'],
+        ],
+      },
+      {
+        name: 'A onto A and B',
+        before: [
+          ['old', 'A'],
+          ['new', 'A'],
+          ['new', 'B'],
+        ],
+      },
+    ])(
+      'moves old-address ThePornDB ids when one side has no id of its own ($name)',
+      async ({ before }) => {
+        const from = 'https://api.theporndb.net/graphql';
+        const to = 'https://theporndb.net/graphql';
+        const links = before.map(([where, id]) => ({
+          endpoint: where === 'old' ? from : to,
+          stash_id: id,
+        }));
+        fetchMock
+          .mockResolvedValueOnce(ok({ findScenes: { scenes: [{ id: '5' }] } }))
+          .mockResolvedValueOnce(ok({ findScene: { stash_ids: links } }))
+          .mockResolvedValueOnce(ok({ sceneUpdate: { id: '5' } }))
+          .mockResolvedValueOnce(ok({ findScenes: { scenes: [] } }))
+          .mockResolvedValueOnce(ok({ findScenes: { scenes: [] } }))
+          .mockResolvedValueOnce(ok({ findScenes: { count: 0 } }))
+          .mockResolvedValueOnce(ok({ findPerformers: { performers: [] } }))
+          .mockResolvedValueOnce(ok({ findPerformers: { count: 0 } }))
+          .mockResolvedValueOnce(ok({ findStudios: { studios: [] } }))
+          .mockResolvedValueOnce(ok({ findStudios: { count: 0 } }));
+
+        await expect(
+          adapter.moveStashBoxLinksEverywhere(config, from, to),
+        ).resolves.toBe(1);
+        const written = (
+          sentBody(2).variables['input'] as {
+            stash_ids: Array<{ endpoint: string; stash_id: string }>;
+          }
+        ).stash_ids;
+        expect(written.every((link) => link.endpoint === to)).toBe(true);
+        expect(written.map((link) => link.stash_id).sort()).toEqual(['A', 'B']);
+      },
+    );
+
     it('moves two old-address ThePornDB ids when Stash’s address has none', async () => {
       const from = 'https://api.theporndb.net/graphql';
       const to = 'https://theporndb.net/graphql';

@@ -1466,9 +1466,14 @@ function relinked(
   const there = new Set(
     links.filter((link) => link.endpoint === to).map((link) => link.stash_id),
   );
-  // Nothing under Stash's spelling yet: every id moves over. Already an id
-  // there that isn't one of these: which is right can't be told, so leave it.
-  if (there.size > 0 && moving.some((link) => !there.has(link.stash_id))) {
+  // Every id moves over, and one already under Stash's spelling is kept
+  // once. Left as it is only when each side has an id the other hasn't:
+  // which of those is right can't be told from here.
+  const movingIds = new Set(moving.map((link) => link.stash_id));
+  if (
+    moving.some((link) => !there.has(link.stash_id)) &&
+    [...there].some((id) => !movingIds.has(id))
+  ) {
     return null;
   }
   const out = new Map<string, { endpoint: string; stash_id: string }>();
