@@ -173,6 +173,36 @@ describe('WhisparrHandoffService', () => {
     );
   });
 
+  it('moves old ThePornDB links to Stash’s address once, in the background', async () => {
+    catalog.getInstanceCatalogProvider.mockResolvedValue({
+      baseUrl: 'https://api.theporndb.net',
+      apiKey: 't',
+    });
+    stash.listStashBoxes.mockResolvedValue([
+      { name: 'ThePornDB', endpoint: 'https://theporndb.net/graphql' },
+    ]);
+    stash.moveStashBoxLinksEverywhere = jest.fn().mockResolvedValue(3);
+
+    service.repairCatalogLinks({} as never);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    service.repairCatalogLinks({} as never);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(stash.moveStashBoxLinksEverywhere).toHaveBeenCalledTimes(1);
+    expect(stash.moveStashBoxLinksEverywhere).toHaveBeenCalledWith(
+      {},
+      'https://api.theporndb.net/graphql',
+      'https://theporndb.net/graphql',
+    );
+  });
+
+  it('leaves links alone when the main catalog isn’t ThePornDB', async () => {
+    stash.moveStashBoxLinksEverywhere = jest.fn();
+    service.repairCatalogLinks({} as never);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(stash.moveStashBoxLinksEverywhere).not.toHaveBeenCalled();
+  });
+
   it('counts every scene Whisparr is missing, past the list’s 5,000', async () => {
     await expect(service.countMissingInWhisparr()).resolves.toBe(5001);
   });

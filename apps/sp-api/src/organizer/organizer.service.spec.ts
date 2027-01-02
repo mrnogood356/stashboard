@@ -310,6 +310,7 @@ describe('OrganizerService', () => {
       requestImmediateRefresh: jest.fn().mockResolvedValue(undefined),
     };
     handoff = {
+      repairCatalogLinks: jest.fn(),
       movieFolders: jest.fn().mockResolvedValue([]),
       noteNotInStash: jest.fn(),
       noteSharedFile: jest.fn(),
@@ -485,6 +486,57 @@ describe('OrganizerService', () => {
       await service.unlinkDownloadedScene('7', {
         provider: 'FANSDB',
         sceneId: 'remote-1',
+      });
+      expect(stash.setSceneStashIds).toHaveBeenCalledWith(
+        expect.anything(),
+        '7',
+        [{ endpoint: 'https://stashdb.org/graphql', stashId: 'remote-1' }],
+      );
+    });
+
+    it('takes off a ThePornDB link saved under its API’s address', async () => {
+      catalog.getInstanceCatalogProvider.mockResolvedValue({
+        baseUrl: 'https://api.theporndb.net',
+        apiKey: 't',
+      });
+      stash.listStashBoxes.mockResolvedValue([
+        {
+          name: 'ThePornDB',
+          endpoint: 'https://theporndb.net/graphql',
+          apiKey: 't',
+        },
+        {
+          name: 'StashDB',
+          endpoint: 'https://stashdb.org/graphql',
+          apiKey: 'k',
+        },
+      ]);
+      const others =
+        prisma.integrationConfig.findUnique.getMockImplementation()!;
+      prisma.integrationConfig.findUnique.mockImplementation(
+        (args: { where: { type: string } }) =>
+          args.where.type === 'THEPORNDB'
+            ? Promise.resolve({
+                type: 'THEPORNDB',
+                enabled: true,
+                status: 'CONFIGURED',
+                baseUrl: 'https://api.theporndb.net',
+                apiKey: 't',
+              })
+            : (others(args) as Promise<unknown>),
+      );
+      stash.setSceneStashIds = jest.fn().mockResolvedValue(undefined);
+      stash.getOrganizerScene.mockResolvedValue(
+        localScene({
+          stashIds: [
+            { endpoint: 'https://api.theporndb.net/graphql', stashId: 'tp-1' },
+            { endpoint: 'https://stashdb.org/graphql', stashId: 'remote-1' },
+          ],
+        }),
+      );
+      await service.unlinkDownloadedScene('7', {
+        provider: 'THEPORNDB',
+        sceneId: 'tp-1',
       });
       expect(stash.setSceneStashIds).toHaveBeenCalledWith(
         expect.anything(),

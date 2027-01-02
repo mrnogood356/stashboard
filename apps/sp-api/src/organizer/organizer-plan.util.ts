@@ -540,6 +540,18 @@ export function hostOf(url: string): string | null {
   }
 }
 
+/**
+ * True when two stash-box addresses are the same catalog: the same address,
+ * or both ThePornDB's (its API's and Stash's spellings, see hostOf). Other
+ * boxes on one host stay apart.
+ */
+export function sameCatalog(a: string, b: string): boolean {
+  if (a === b) {
+    return true;
+  }
+  return hostOf(a) === 'theporndb.net' && hostOf(b) === 'theporndb.net';
+}
+
 export function messageOf(error: unknown): string {
   return error instanceof Error && error.message
     ? error.message

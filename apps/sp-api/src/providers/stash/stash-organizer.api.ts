@@ -593,7 +593,7 @@ export abstract class StashOrganizerApi extends StashChecksApi {
   /** Saves a StashDB match onto a local scene. */
   /**
    * Moves these scenes' links from one spelling of a stash-box's address to
-   * Stash's own, keeping each id. A link already there is kept once.
+   * Stash's own, keeping each id (see relinked).
    */
   private async moveStashBoxLinks(
     config: StashAdapterBaseConfig,
@@ -608,37 +608,116 @@ export abstract class StashOrganizerApi extends StashChecksApi {
         { id },
         false,
       )) as unknown as {
-        data?: {
-          findScene?: {
-            stash_ids?: Array<{ endpoint?: unknown; stash_id?: unknown }>;
-          } | null;
-        };
+        data?: { findScene?: { stash_ids?: unknown } | null };
       };
-      const links = (payload.data?.findScene?.stash_ids ?? []).flatMap(
-        (entry) =>
-          typeof entry.endpoint === 'string' &&
-          typeof entry.stash_id === 'string'
-            ? [{ endpoint: entry.endpoint, stash_id: entry.stash_id }]
-            : [],
-      );
-      if (!links.some((link) => link.endpoint === from)) {
-        continue;
+      const links = relinked(payload.data?.findScene?.stash_ids, from, to);
+      if (links) {
+        await this.executeQuery(
+          config,
+          `mutation MoveLinks($input: SceneUpdateInput!) { sceneUpdate(input: $input) { id } }`,
+          { input: { id, stash_ids: links } },
+          false,
+        );
       }
-      const moved = new Map<string, { endpoint: string; stash_id: string }>();
-      for (const link of links) {
-        const endpoint = link.endpoint === from ? to : link.endpoint;
-        moved.set(`${endpoint}\n${link.stash_id}`, {
-          endpoint,
-          stash_id: link.stash_id,
-        });
-      }
-      await this.executeQuery(
-        config,
-        `mutation MoveLinks($input: SceneUpdateInput!) { sceneUpdate(input: $input) { id } }`,
-        { input: { id, stash_ids: [...moved.values()] } },
-        false,
-      );
     }
+  }
+
+  /**
+   * Moves every scene's, performer's and studio's links from one spelling of
+   * a stash-box's address to Stash's own, keeping each id. One that already
+   * has another id under Stash's spelling is left as it is. Returns how many
+   * were moved.
+   */
+  async moveStashBoxLinksEverywhere(
+    config: StashAdapterBaseConfig,
+    from: string,
+    to: string,
+  ): Promise<number> {
+    const kinds = [
+      [
+        'findScenes',
+        'scene_filter',
+        'SceneFilterType',
+        'scenes',
+        'sceneUpdate',
+        'SceneUpdateInput',
+      ],
+      [
+        'findPerformers',
+        'performer_filter',
+        'PerformerFilterType',
+        'performers',
+        'performerUpdate',
+        'PerformerUpdateInput',
+      ],
+      [
+        'findStudios',
+        'studio_filter',
+        'StudioFilterType',
+        'studios',
+        'studioUpdate',
+        'StudioUpdateInput',
+      ],
+    ] as const;
+    let moved = 0;
+    for (const [
+      find,
+      filterArg,
+      filterType,
+      list,
+      update,
+      inputType,
+    ] of kinds) {
+      // Moved ones drop out of the search; ones left as they are stay, and
+      // come first (by id), so the next page starts past them.
+      const left = new Set<string>();
+      for (let round = 0; round < 1000; round += 1) {
+        const payload = (await this.executeQuery(
+          config,
+          `query LinkedUnder($filter: FindFilterType, $linked: ${filterType}) { ${find}(filter: $filter, ${filterArg}: $linked) { ${list} { id stash_ids { endpoint stash_id } } } }`,
+          {
+            filter: {
+              page: Math.floor(left.size / 100) + 1,
+              per_page: 100,
+              sort: 'id',
+              direction: 'ASC',
+            },
+            linked: {
+              stash_id_endpoint: { endpoint: from, modifier: 'NOT_NULL' },
+            },
+          },
+          false,
+        )) as unknown as {
+          data?: Record<
+            string,
+            | Record<string, Array<{ id?: unknown; stash_ids?: unknown }>>
+            | undefined
+          >;
+        };
+        const rows = (payload.data?.[find]?.[list] ?? []).flatMap((row) => {
+          const id = this.idOf(row.id);
+          return id && !left.has(id) ? [{ id, stashIds: row.stash_ids }] : [];
+        });
+        if (rows.length === 0) {
+          break;
+        }
+        for (const row of rows) {
+          const links = relinked(row.stashIds, from, to);
+          if (!links) {
+            left.add(row.id);
+            continue;
+          }
+          await this.executeQuery(
+            config,
+            `mutation MoveLinks($input: ${inputType}!) { ${update}(input: $input) { id } }`,
+            { input: { id: row.id, stash_ids: links } },
+            false,
+          );
+          moved += 1;
+        }
+      }
+    }
+    return moved;
   }
 
   async applySceneMatch(
@@ -1226,6 +1305,48 @@ function linkedElsewhere(
       value.stash_id !== link.stashId
     );
   });
+}
+
+/**
+ * The links with those under one spelling of an address moved to another,
+ * each keeping its id, or null to leave them as they are: when none is under
+ * it, or when one would land beside another id already there (which is
+ * right can't be told from here).
+ */
+function relinked(
+  value: unknown,
+  from: string,
+  to: string,
+): Array<{ endpoint: string; stash_id: string }> | null {
+  const links = (Array.isArray(value) ? value : []).flatMap(
+    (entry: unknown) => {
+      const link = entry as { endpoint?: unknown; stash_id?: unknown } | null;
+      return typeof link?.endpoint === 'string' &&
+        typeof link.stash_id === 'string'
+        ? [{ endpoint: link.endpoint, stash_id: link.stash_id }]
+        : [];
+    },
+  );
+  const moving = links.filter((link) => link.endpoint === from);
+  if (moving.length === 0) {
+    return null;
+  }
+  const there = new Set(
+    links.filter((link) => link.endpoint === to).map((link) => link.stash_id),
+  );
+  const ids = new Set([...there, ...moving.map((link) => link.stash_id)]);
+  if (ids.size > 1) {
+    return null;
+  }
+  const out = new Map<string, { endpoint: string; stash_id: string }>();
+  for (const link of links) {
+    const endpoint = link.endpoint === from ? to : link.endpoint;
+    out.set(`${endpoint}\n${link.stash_id}`, {
+      endpoint,
+      stash_id: link.stash_id,
+    });
+  }
+  return [...out.values()];
 }
 
 /** Which catalog an address is: ThePornDB's hosts count as one. */

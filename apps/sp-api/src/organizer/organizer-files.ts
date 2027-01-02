@@ -55,6 +55,7 @@ import {
   isUnmatched,
   planRename,
   planUnmatchedMove,
+  sameCatalog,
   samePath,
   staticPrefix,
   whisparrFolderFor,
@@ -437,7 +438,7 @@ export abstract class OrganizerFiles extends OrganizerCore {
             ...viaOther,
             stashIds: [
               ...viaOther.stashIds.filter(
-                (entry) => entry.endpoint !== endpoint,
+                (entry) => !sameCatalog(entry.endpoint, endpoint),
               ),
               { endpoint, stashId },
             ],
@@ -546,8 +547,9 @@ export abstract class OrganizerFiles extends OrganizerCore {
             // Ones already going to a scene Whisparr is missing stay so.
             for (const scene of result.items) {
               const own =
-                scene.stashIds.find((entry) => entry.endpoint === endpoint)
-                  ?.stashId ?? `stash:${scene.id}`;
+                scene.stashIds.find((entry) =>
+                  sameCatalog(entry.endpoint, endpoint),
+                )?.stashId ?? `stash:${scene.id}`;
               // Nor does a scene Whisparr is missing that has its file from
               // a partner: its own (fileless) scene mustn't replace that.
               if (sending.has(scene.id) || scenes.has(own)) {
@@ -1387,7 +1389,8 @@ export abstract class OrganizerFiles extends OrganizerCore {
     const clash = other?.stashIds.find((entry) =>
       mine?.stashIds.some(
         (own) =>
-          own.endpoint === entry.endpoint && own.stashId !== entry.stashId,
+          sameCatalog(own.endpoint, entry.endpoint) &&
+          own.stashId !== entry.stashId,
       ),
     );
     if (clash) {

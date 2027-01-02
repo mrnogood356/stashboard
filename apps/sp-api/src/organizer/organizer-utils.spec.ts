@@ -1,6 +1,6 @@
 import type { StashdbMatchScene } from '../providers/stashdb/stashdb.adapter';
 import { parseFileName, scoreByName } from './match-scoring.util';
-import { fingerprintGroup } from './organizer-plan.util';
+import { fingerprintGroup, sameCatalog } from './organizer-plan.util';
 import {
   dedupeTargets,
   inSceneFolder,
@@ -523,5 +523,28 @@ describe('fingerprintGroup', () => {
       { hash: 'm2', algorithm: 'MD5' },
     ]);
     expect(fingerprintGroup([])).toEqual([]);
+  });
+});
+
+describe('sameCatalog', () => {
+  it('counts ThePornDB’s API and stash-box addresses as one catalog', () => {
+    expect(
+      sameCatalog(
+        'https://api.theporndb.net/graphql',
+        'https://theporndb.net/graphql',
+      ),
+    ).toBe(true);
+  });
+
+  it('keeps other stash-boxes on one host apart', () => {
+    expect(
+      sameCatalog(
+        'https://boxes.example/one/graphql',
+        'https://boxes.example/two/graphql',
+      ),
+    ).toBe(false);
+    expect(
+      sameCatalog('https://stashdb.org/graphql', 'https://stashdb.org/graphql'),
+    ).toBe(true);
   });
 });

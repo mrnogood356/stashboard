@@ -13,6 +13,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import type { StashOrganizerScene } from '../providers/stash/stash.adapter';
 import { sameSceneIds } from './same-scene.util';
+import { sameCatalog } from '../organizer/organizer-plan.util';
 import type {
   EvidenceFact,
   EvidenceGroup,
@@ -143,7 +144,9 @@ export class SceneEvidenceService {
     // Stash's own link first; the library index remembers it when Stash can't be asked.
     const linked =
       scene.value?.stashIds.find(
-        (entry) => entry.endpoint === catalog.value?.endpoint,
+        (entry) =>
+          !!catalog.value &&
+          sameCatalog(entry.endpoint, catalog.value.endpoint),
       )?.stashId ??
       projected?.linkedStashId ??
       null;

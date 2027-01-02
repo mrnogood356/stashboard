@@ -69,6 +69,7 @@ import {
   candidateId,
   fingerprintGroup,
   hostOf,
+  sameCatalog,
   lastFolderName,
   looksTheSame,
   messageOf,
@@ -301,7 +302,9 @@ export class OrganizerService
     // (see hostOf), and Stash's own is the one that gets sent.
     const byCatalog = new Map<string, string>();
     for (const { endpoint } of scene.stashIds) {
-      const key = hostOf(endpoint) ?? endpoint;
+      // ThePornDB's spellings count once; other boxes by their address.
+      const key =
+        hostOf(endpoint) === 'theporndb.net' ? 'theporndb.net' : endpoint;
       const ours = context.sources.some(
         (source) => source.endpoint === endpoint,
       );
@@ -1453,7 +1456,9 @@ export class OrganizerService
       tagIds: [...tagIds],
       coverImageUrl: match.imageUrl,
       stashIds: [
-        ...scene.stashIds.filter((entry) => entry.endpoint !== endpoint),
+        ...scene.stashIds.filter(
+          (entry) => !sameCatalog(entry.endpoint, endpoint),
+        ),
         { endpoint, stashId: match.id },
       ],
       // Stash's Identify setting: this source's own, else the default.
@@ -1555,7 +1560,9 @@ export class OrganizerService
         .filter(
           (scene) =>
             primary &&
-            scene.stashIds.some((entry) => entry.endpoint === primary.endpoint),
+            scene.stashIds.some((entry) =>
+              sameCatalog(entry.endpoint, primary.endpoint),
+            ),
         )
         .map((scene) => scene.id),
     );
@@ -2055,8 +2062,8 @@ export class OrganizerService
     if (!scene) {
       throw new NotFoundException('Stash has no file at this path.');
     }
-    const linkedTo = scene.stashIds.find(
-      (entry) => entry.endpoint === primary.endpoint,
+    const linkedTo = scene.stashIds.find((entry) =>
+      sameCatalog(entry.endpoint, primary.endpoint),
     )?.stashId;
     if (!linkedTo) {
       throw new ConflictException(
@@ -2219,12 +2226,14 @@ export class OrganizerService
         file.filePath,
       );
       const linkedTo = scene?.stashIds.find(
-        (entry) => entry.endpoint === primary?.endpoint,
+        (entry) => !!primary && sameCatalog(entry.endpoint, primary.endpoint),
       )?.stashId;
       const problem = this.linkProblems.get(row.stashId);
       const linkedHere = scene?.stashIds.some(
         (entry) =>
-          entry.endpoint === primary?.endpoint && entry.stashId === row.stashId,
+          !!primary &&
+          sameCatalog(entry.endpoint, primary.endpoint) &&
+          entry.stashId === row.stashId,
       );
       const other = !linkedHere && linkedTo ? linkedTo : null;
       if (!scene) {
@@ -2324,7 +2333,8 @@ export class OrganizerService
       const has = (stashId: string) =>
         scene.stashIds.some(
           (entry) =>
-            entry.endpoint === primary.endpoint && entry.stashId === stashId,
+            sameCatalog(entry.endpoint, primary.endpoint) &&
+            entry.stashId === stashId,
         );
       if (owner && !has(owner.stashId)) {
         linkTo.set(scene.id, owner.stashId);
@@ -2358,8 +2368,8 @@ export class OrganizerService
         );
         continue;
       }
-      const current = scene.stashIds.filter(
-        (entry) => entry.endpoint === primary.endpoint,
+      const current = scene.stashIds.filter((entry) =>
+        sameCatalog(entry.endpoint, primary.endpoint),
       );
       try {
         if (current.length === 0) {
@@ -2539,10 +2549,14 @@ export class OrganizerService
     const source = await this.sourceForProvider(context, catalog.provider);
     const ids = new Set([catalog.sceneId]);
     const ours = (link: { endpoint: string; stashId: string }) =>
-      link.endpoint === source.endpoint && ids.has(link.stashId);
+      sameCatalog(link.endpoint, source.endpoint) && ids.has(link.stashId);
     // No link to this catalog at all: nothing to take off, and no need to
     // ask it about merged scenes.
-    if (!scene.stashIds.some((link) => link.endpoint === source.endpoint)) {
+    if (
+      !scene.stashIds.some((link) =>
+        sameCatalog(link.endpoint, source.endpoint),
+      )
+    ) {
       return;
     }
     if (!scene.stashIds.some(ours)) {
@@ -2832,8 +2846,9 @@ function findSource(
   stored: StoredSource,
 ): MatchSource | undefined {
   return (
-    context.sources.find((source) => source.endpoint === stored.endpoint) ??
-    context.sources.find((source) => source.name === stored.name)
+    context.sources.find((source) =>
+      sameCatalog(source.endpoint, stored.endpoint),
+    ) ?? context.sources.find((source) => source.name === stored.name)
   );
 }
 

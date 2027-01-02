@@ -3808,6 +3808,82 @@ describe('StashAdapter', () => {
       });
     });
 
+    it('moves every old-address ThePornDB link to Stash’s, but not beside another id', async () => {
+      const from = 'https://api.theporndb.net/graphql';
+      const to = 'https://theporndb.net/graphql';
+      fetchMock
+        // Scenes: 5 moves; 6 already has another id under Stash's address.
+        .mockResolvedValueOnce(
+          ok({
+            findScenes: {
+              scenes: [
+                { id: '5', stash_ids: [{ endpoint: from, stash_id: 'a' }] },
+                {
+                  id: '6',
+                  stash_ids: [
+                    { endpoint: from, stash_id: 'b' },
+                    { endpoint: to, stash_id: 'c' },
+                  ],
+                },
+              ],
+            },
+          }),
+        )
+        .mockResolvedValueOnce(ok({ sceneUpdate: { id: '5' } }))
+        // Only 6 is left: nothing new on the page past it.
+        .mockResolvedValueOnce(
+          ok({
+            findScenes: {
+              scenes: [
+                {
+                  id: '6',
+                  stash_ids: [
+                    { endpoint: from, stash_id: 'b' },
+                    { endpoint: to, stash_id: 'c' },
+                  ],
+                },
+              ],
+            },
+          }),
+        )
+        .mockResolvedValueOnce(
+          ok({
+            findPerformers: {
+              performers: [
+                { id: '9', stash_ids: [{ endpoint: from, stash_id: 'p' }] },
+              ],
+            },
+          }),
+        )
+        .mockResolvedValueOnce(ok({ performerUpdate: { id: '9' } }))
+        .mockResolvedValueOnce(ok({ findPerformers: { performers: [] } }))
+        .mockResolvedValueOnce(ok({ findStudios: { studios: [] } }));
+
+      await expect(
+        adapter.moveStashBoxLinksEverywhere(config, from, to),
+      ).resolves.toBe(2);
+
+      expect(sentBody(0).variables).toEqual(
+        expect.objectContaining({
+          linked: {
+            stash_id_endpoint: { endpoint: from, modifier: 'NOT_NULL' },
+          },
+        }),
+      );
+      expect(sentBody(1).variables).toEqual({
+        input: { id: '5', stash_ids: [{ endpoint: to, stash_id: 'a' }] },
+      });
+      expect(sentBody(4).query).toContain('performerUpdate');
+      expect(sentBody(4).variables).toEqual({
+        input: { id: '9', stash_ids: [{ endpoint: to, stash_id: 'p' }] },
+      });
+      // 6 was never changed: one scene update in all.
+      const updates = fetchMock.mock.calls
+        .map((_, index) => sentBody(index).query)
+        .filter((query) => query.includes('sceneUpdate'));
+      expect(updates).toHaveLength(1);
+    });
+
     it('won’t claim to send when the scene’s link is spelled unlike Stash’s', async () => {
       fetchMock.mockResolvedValueOnce(boxes);
 

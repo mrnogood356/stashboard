@@ -1262,7 +1262,72 @@ export class WhisparrHandoffService {
     const boxes = await this.stash
       .listStashBoxes(config)
       .catch(() => [] as Array<{ endpoint: string }>);
-    return boxes.find((box) => hostOf(box.endpoint) === host)?.endpoint ?? null;
+    const endpoint =
+      boxes.find((box) => hostOf(box.endpoint) === host)?.endpoint ?? null;
+    if (endpoint) {
+      this.repairCatalogLinks(config);
+    }
+    return endpoint;
+  }
+
+  private readonly linkRepairs = new Map<string, Promise<void>>();
+
+  /**
+   * With ThePornDB as the main catalog, Stashboard used to link scenes,
+   * performers and studios under its API's address
+   * (api.theporndb.net/graphql) instead of Stash's (theporndb.net/graphql).
+   * Stash's own tools, and Stash's searches by address, only know Stash's.
+   * This moves them over, once each time the app starts, in the background.
+   * A link is kept if another ThePornDB id is already under Stash's address.
+   */
+  repairCatalogLinks(config: StashAdapterBaseConfig): void {
+    void this.findLinksToRepair(config)
+      .then((pair) => {
+        if (!pair) {
+          return;
+        }
+        const key = `${pair.from}\n${pair.to}`;
+        if (this.linkRepairs.has(key)) {
+          return;
+        }
+        const run = this.stash
+          .moveStashBoxLinksEverywhere(config, pair.from, pair.to)
+          .then((moved) => {
+            if (moved > 0) {
+              this.logger.log(
+                `Moved ${moved} ThePornDB ${moved === 1 ? 'link' : 'links'} from ${pair.from} to ${pair.to}, the address Stash knows.`,
+              );
+            }
+          })
+          .catch((error: unknown) => {
+            this.linkRepairs.delete(key);
+            this.logger.warn(
+              `Couldn't move ThePornDB links to ${pair.to}: ${messageOf(error)}`,
+            );
+          });
+        this.linkRepairs.set(key, run);
+      })
+      .catch(() => undefined);
+  }
+
+  private async findLinksToRepair(
+    config: StashAdapterBaseConfig,
+  ): Promise<{ from: string; to: string } | null> {
+    const provider = await this.catalogProvider
+      .getInstanceCatalogProvider()
+      .catch(() => null);
+    if (!provider?.baseUrl || hostOf(provider.baseUrl) !== 'theporndb.net') {
+      return null;
+    }
+    const base = provider.baseUrl.trim().replace(/\/+$/, '');
+    const from = base.endsWith('/graphql') ? base : `${base}/graphql`;
+    const boxes = await this.stash
+      .listStashBoxes(config)
+      .catch(() => [] as Array<{ endpoint: string }>);
+    const to = boxes.find(
+      (box) => hostOf(box.endpoint) === 'theporndb.net',
+    )?.endpoint;
+    return to && to !== from ? { from, to } : null;
   }
 
   private async addMovie(
