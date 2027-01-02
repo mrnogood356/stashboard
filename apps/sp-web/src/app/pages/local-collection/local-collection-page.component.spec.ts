@@ -112,6 +112,26 @@ describe('LocalCollectionPageComponent', () => {
         }),
       ),
       setStudioFavorite: vi.fn(),
+      updatePerformer: vi.fn((_id: string, update: object) =>
+        of({
+          id: 'p1',
+          name: 'Ana Rivers',
+          disambiguation: null,
+          gender: 'FEMALE',
+          birthdate: null,
+          country: 'US',
+          details: null,
+          favorite: false,
+          imageUrl: '/img',
+          sceneCount: 30,
+          aliases: [],
+          urls: [],
+          viewUrl: 'http://stash.local/performers/p1',
+          ...update,
+        }),
+      ),
+      updateStudio: vi.fn(),
+      searchPeople: vi.fn().mockReturnValue(of({ performers: [], studios: [] })),
     };
     await TestBed.configureTestingModule({
       imports: [LocalCollectionPageComponent],
@@ -154,6 +174,162 @@ describe('LocalCollectionPageComponent', () => {
     fixture.detectChanges();
     expect(library.performerScenes).toHaveBeenLastCalledWith('p1', 2, 'DATE', 0, NO_NARROWING);
     expect(root.querySelectorAll('app-scene-card').length).toBe(3);
+  });
+
+  it('opens the performer in Stash and shows their other names', async () => {
+    const { root } = await render(
+      'performer',
+      {},
+      {
+        performer: {
+          aliases: ['Annie', 'A. Rivers'],
+          viewUrl: 'http://stash.local/performers/p1',
+        },
+      },
+    );
+
+    const link = root.querySelector<HTMLAnchorElement>('[data-testid="collection-open-in-stash"]')!;
+    expect(link.href).toBe('http://stash.local/performers/p1');
+    expect(link.target).toBe('_blank');
+    expect(root.querySelector('[data-testid="collection-aliases"]')?.textContent).toContain(
+      'Also known as Annie, A. Rivers',
+    );
+  });
+
+  it('has no Open in Stash on an older server that doesn’t say where', async () => {
+    const { root } = await render('performer');
+
+    expect(root.querySelector('[data-testid="collection-open-in-stash"]')).toBeNull();
+    expect(root.querySelector('[data-testid="collection-aliases"]')).toBeNull();
+  });
+
+  it('edits the performer and shows what Stash saved', async () => {
+    const { fixture, root, library } = await render(
+      'performer',
+      {},
+      {
+        performer: { aliases: [], urls: [], viewUrl: 'http://stash.local/performers/p1' },
+      },
+    );
+
+    root.querySelector<HTMLButtonElement>('[data-testid="collection-edit"]')!.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const sheet = document.querySelector('[data-testid="collection-edit-sheet"]') as HTMLElement;
+    const name = sheet.querySelector<HTMLInputElement>('[data-testid="collection-edit-name"]')!;
+    name.value = 'Ana R.';
+    name.dispatchEvent(new Event('input'));
+    const aliases = sheet.querySelector<HTMLTextAreaElement>(
+      '[data-testid="collection-edit-aliases"]',
+    )!;
+    aliases.value = 'Annie\n\nAnnie';
+    aliases.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    sheet.querySelector<HTMLButtonElement>('[data-testid="collection-edit-save"]')!.click();
+    fixture.detectChanges();
+
+    expect(library.updatePerformer).toHaveBeenCalledWith('p1', {
+      name: 'Ana R.',
+      aliases: ['Annie'],
+    });
+    expect(root.querySelector('h1')?.textContent).toContain('Ana R.');
+    expect(root.querySelector('[data-testid="collection-aliases"]')?.textContent).toContain(
+      'Annie',
+    );
+    expect(document.querySelector('[data-testid="collection-edit-sheet"]')).toBeNull();
+  });
+
+  it('can’t open Edit while a favorite is saving', async () => {
+    const pending = new Subject<object>();
+    const { fixture, root, library } = await render('performer');
+    library.setPerformerFavorite.mockReturnValue(pending as never);
+
+    root.querySelector<HTMLButtonElement>('.action.favorite')!.click();
+    fixture.detectChanges();
+    expect(root.querySelector<HTMLButtonElement>('[data-testid="collection-edit"]')!.disabled).toBe(
+      true,
+    );
+  });
+
+  it('doesn’t let a late favorite answer replace the performer you moved on to', async () => {
+    const pending = new Subject<object>();
+    const { fixture, root, library } = await render('performer');
+    library.setPerformerFavorite.mockReturnValue(pending as never);
+    root.querySelector<HTMLButtonElement>('.action.favorite')!.click();
+    fixture.detectChanges();
+
+    library.performer.mockReturnValue(
+      of({
+        id: 'p2',
+        name: 'Bea Lake',
+        disambiguation: null,
+        gender: 'FEMALE',
+        birthdate: null,
+        country: null,
+        details: null,
+        favorite: false,
+        imageUrl: null,
+        sceneCount: 4,
+      }),
+    );
+    (TestBed.inject(ActivatedRoute).paramMap as BehaviorSubject<unknown>).next(
+      convertToParamMap({ id: 'p2' }),
+    );
+    fixture.detectChanges();
+    pending.next({
+      id: 'p1',
+      name: 'Ana Rivers',
+      gender: 'FEMALE',
+      favorite: true,
+      sceneCount: 30,
+    });
+    fixture.detectChanges();
+
+    expect(root.querySelector('h1')?.textContent).toContain('Bea Lake');
+    expect(root.querySelector<HTMLButtonElement>('[data-testid="collection-edit"]')!.disabled).toBe(
+      false,
+    );
+  });
+
+  it('doesn’t show a save that comes back after you moved to another performer', async () => {
+    const saving = new Subject<object>();
+    const { fixture, root, library } = await render('performer');
+    library.updatePerformer.mockReturnValue(saving as never);
+    root.querySelector<HTMLButtonElement>('[data-testid="collection-edit"]')!.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const sheet = document.querySelector('[data-testid="collection-edit-sheet"]') as HTMLElement;
+    const name = sheet.querySelector<HTMLInputElement>('[data-testid="collection-edit-name"]')!;
+    name.value = 'Ana R.';
+    name.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    sheet.querySelector<HTMLButtonElement>('[data-testid="collection-edit-save"]')!.click();
+
+    // On to another performer before Stash answers.
+    library.performer.mockReturnValue(
+      of({
+        id: 'p2',
+        name: 'Bea Lake',
+        disambiguation: null,
+        gender: 'FEMALE',
+        birthdate: null,
+        country: null,
+        details: null,
+        favorite: false,
+        imageUrl: null,
+        sceneCount: 4,
+      }),
+    );
+    (TestBed.inject(ActivatedRoute).paramMap as BehaviorSubject<unknown>).next(
+      convertToParamMap({ id: 'p2' }),
+    );
+    fixture.detectChanges();
+    expect(root.querySelector('h1')?.textContent).toContain('Bea Lake');
+
+    saving.next({ id: 'p1', name: 'Ana R.', gender: 'FEMALE', favorite: false, sceneCount: 30 });
+    fixture.detectChanges();
+
+    expect(root.querySelector('h1')?.textContent).toContain('Bea Lake');
   });
 
   it('changes the sort', async () => {

@@ -1,5 +1,5 @@
 import { fileFingerprints } from './fingerprints.util';
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import {
   type CatalogProviderKey,
   findCatalogExternalIdForProvider,
@@ -17,6 +17,7 @@ import {
   type StashCatalogLink,
   type StashLocalMatch,
   type StashLocalPerformer,
+  type StashLocalPerformerUpdate,
   type StashLocalSceneCard,
   type StashLocalSceneDetails,
   type StashLocalSceneFeed,
@@ -26,6 +27,7 @@ import {
   type StashLocalSceneRecord,
   type StashLocalSceneUpdate,
   type StashLocalStudio,
+  type StashLocalStudioUpdate,
   type StashLocalStudioOption,
   type StashLocalTagOption,
   type StashProtectedAssetResponse,
@@ -919,12 +921,15 @@ export class StashAdapter extends StashLibraryToolsApi {
       return null;
     }
     const full = `id name disambiguation gender birthdate death_date country details favorite image_path scene_count stash_ids { endpoint stash_id }`;
+    // urls: Stash 0.25 and later; before that, one url.
+    const withLinks = `${full} alias_list urls`;
+    const withOneLink = `${full} alias_list url`;
     const basic = `id name gender favorite image_path scene_count`;
     const performer = await this.queryWithFallback(
       config,
       (fields) =>
         `query LocalPerformer($id: ID!) { findPerformer(id: $id) { ${fields} } }`,
-      [full, basic],
+      [withLinks, withOneLink, full, basic],
       { id },
       (data) =>
         (data as { findPerformer?: Record<string, unknown> | null })
@@ -949,6 +954,9 @@ export class StashAdapter extends StashLibraryToolsApi {
       sceneCount:
         typeof performer.scene_count === 'number' ? performer.scene_count : 0,
       ...this.catalogLinksOf(performer.stash_ids),
+      aliases: this.stringList(performer.alias_list),
+      ...this.linksOf(performer),
+      viewUrl: this.resolveStashPageUrl(config.baseUrl, 'performers', id),
     };
   }
 
@@ -961,12 +969,17 @@ export class StashAdapter extends StashLibraryToolsApi {
       return null;
     }
     const full = `id name favorite image_path scene_count stash_ids { endpoint stash_id } parent_studio { id name } child_studios { id name }`;
+    // urls: Stash 0.28 and later; before that, one url.
+    const withLinks = `${full} aliases details urls`;
+    const withOneLink = `${full} aliases details url`;
     const basic = `id name image_path scene_count parent_studio { id name } child_studios { id name }`;
+    // Stash before studio favorites still has their other names and link.
+    const withoutFavorite = `${basic} stash_ids { endpoint stash_id } aliases details url`;
     const studio = await this.queryWithFallback(
       config,
       (fields) =>
         `query LocalStudio($id: ID!) { findStudio(id: $id) { ${fields} } }`,
-      [full, basic],
+      [withLinks, withOneLink, full, withoutFavorite, basic],
       { id },
       (data) =>
         (data as { findStudio?: Record<string, unknown> | null }).findStudio,
@@ -997,7 +1010,29 @@ export class StashAdapter extends StashLibraryToolsApi {
           })
         : [],
       ...this.catalogLinksOf(studio.stash_ids),
+      aliases: this.stringList(studio.aliases),
+      details: this.normalizeOptionalString(studio.details),
+      ...this.linksOf(studio),
+      viewUrl: this.resolveStashPageUrl(config.baseUrl, 'studios', id),
     };
+  }
+
+  /**
+   * A performer's or studio's links: its urls list, or an older Stash's
+   * single url, which can hold only one.
+   */
+  private linksOf(entity: Record<string, unknown>): {
+    urls: string[];
+    oneLinkOnly: boolean;
+  } {
+    if ('urls' in entity) {
+      return { urls: this.stringList(entity.urls), oneLinkOnly: false };
+    }
+    if ('url' in entity) {
+      const url = this.normalizeOptionalString(entity.url);
+      return { urls: url ? [url] : [], oneLinkOnly: true };
+    }
+    return { urls: [], oneLinkOnly: false };
   }
 
   /** Their stash_ids: the ids alone (for the catalog page) and where each is from. */
@@ -1112,6 +1147,122 @@ export class StashAdapter extends StashLibraryToolsApi {
       { input: { id, favorite } },
       false,
     );
+  }
+
+  /** A library performer's details, saved straight to Stash. */
+  async updateLocalPerformer(
+    config: StashAdapterBaseConfig,
+    performerId: string,
+    update: StashLocalPerformerUpdate,
+  ): Promise<void> {
+    const id = this.normalizeEntityId(performerId);
+    if (!id) {
+      return;
+    }
+    const input: Record<string, unknown> = { id };
+    if (update.name !== undefined) {
+      input['name'] = update.name;
+    }
+    // Stash clears a text field given an empty string, not null.
+    for (const [key, field] of [
+      ['disambiguation', 'disambiguation'],
+      ['country', 'country'],
+      ['details', 'details'],
+    ] as const) {
+      if (update[key] !== undefined) {
+        input[field] = update[key] ?? '';
+      }
+    }
+    if (update.gender !== undefined) {
+      input['gender'] = update.gender;
+    }
+    if (update.birthdate !== undefined) {
+      input['birthdate'] = update.birthdate;
+    }
+    if (update.deathDate !== undefined) {
+      input['death_date'] = update.deathDate;
+    }
+    if (update.aliases !== undefined) {
+      input['alias_list'] = update.aliases;
+    }
+    if (update.urls !== undefined) {
+      input['urls'] = update.urls;
+    }
+    if (update.imageUrl !== undefined) {
+      input['image'] = update.imageUrl;
+    }
+    await this.saveWithLinks(input, (body) =>
+      this.executeQuery(
+        config,
+        `mutation UpdatePerformer($input: PerformerUpdateInput!) { performerUpdate(input: $input) { id } }`,
+        { input: body },
+        false,
+      ),
+    );
+  }
+
+  /** A library studio's details, saved straight to Stash. */
+  async updateLocalStudio(
+    config: StashAdapterBaseConfig,
+    studioId: string,
+    update: StashLocalStudioUpdate,
+  ): Promise<void> {
+    const id = this.normalizeEntityId(studioId);
+    if (!id) {
+      return;
+    }
+    const input: Record<string, unknown> = { id };
+    if (update.name !== undefined) {
+      input['name'] = update.name;
+    }
+    if (update.details !== undefined) {
+      input['details'] = update.details ?? '';
+    }
+    if (update.aliases !== undefined) {
+      input['aliases'] = update.aliases;
+    }
+    if (update.urls !== undefined) {
+      input['urls'] = update.urls;
+    }
+    if (update.parentId !== undefined) {
+      input['parent_id'] = update.parentId;
+    }
+    if (update.imageUrl !== undefined) {
+      input['image'] = update.imageUrl;
+    }
+    await this.saveWithLinks(input, (body) =>
+      this.executeQuery(
+        config,
+        `mutation UpdateStudio($input: StudioUpdateInput!) { studioUpdate(input: $input) { id } }`,
+        { input: body },
+        false,
+      ),
+    );
+  }
+
+  /**
+   * Saves a performer or studio. An older Stash keeps a single url: the
+   * links go there when there's at most one, and more is refused, not cut.
+   */
+  private async saveWithLinks(
+    input: Record<string, unknown>,
+    send: (body: Record<string, unknown>) => Promise<unknown>,
+  ): Promise<void> {
+    try {
+      await send(input);
+    } catch (error) {
+      const urls = input['urls'];
+      if (!Array.isArray(urls) || !/\burls\b/.test(this.errorMessage(error))) {
+        throw error;
+      }
+      if (urls.length > 1) {
+        throw new BadRequestException(
+          'This version of Stash keeps only one link. Keep one, or update Stash for more.',
+        );
+      }
+      const { urls: _urls, ...rest } = input;
+      await send({ ...rest, url: (urls[0] as string | undefined) ?? '' });
+    }
   }
 
   async setStudioFavorite(
