@@ -3078,6 +3078,50 @@ describe('StashAdapter', () => {
       expect(sentBody(1).query).toContain('alias_list url');
     });
 
+    it('counts only how a read ends towards Stash being up, not the fields it tried', async () => {
+      olderStash(['disambiguation'], {
+        findPerformer: { id: '9', name: 'Ana' },
+      });
+
+      await adapter.getLocalPerformer(config, '9');
+
+      expect(runtimeHealthService.recordFailure).not.toHaveBeenCalled();
+      expect(runtimeHealthService.recordSuccess).toHaveBeenCalledTimes(1);
+    });
+
+    it('still counts a read that fails for another reason as Stash failing', async () => {
+      fetchMock.mockResolvedValue(gqlError('database is locked'));
+
+      await expect(adapter.getLocalPerformer(config, '9')).rejects.toThrow(
+        'database is locked',
+      );
+      expect(runtimeHealthService.recordFailure).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps a studio’s other names, details and link on a Stash before studio favorites', async () => {
+      olderStash(['favorite'], {
+        findStudio: {
+          id: '3',
+          name: 'Harbor',
+          aliases: ['Harbor Films'],
+          details: 'About Harbor',
+          url: 'https://harbor.example',
+        },
+      });
+
+      await expect(adapter.getLocalStudio(config, '3')).resolves.toEqual(
+        expect.objectContaining({
+          aliases: ['Harbor Films'],
+          details: 'About Harbor',
+          urls: ['https://harbor.example'],
+          oneLinkOnly: true,
+        }),
+      );
+      expect(sentBody(3).query).not.toContain('favorite');
+      expect(runtimeHealthService.recordFailure).not.toHaveBeenCalled();
+    });
+
     it('reads a performer without other names on a Stash too old for them', async () => {
       olderStash(['alias_list'], {
         findPerformer: { id: '9', name: 'Ana', country: 'US' },

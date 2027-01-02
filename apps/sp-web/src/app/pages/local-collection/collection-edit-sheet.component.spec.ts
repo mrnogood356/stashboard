@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { HttpErrorResponse } from '@angular/common/http';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   LocalLibraryService,
@@ -158,6 +158,25 @@ describe('CollectionEditSheetComponent', () => {
 
     type('collection-edit-urls', 'https://example.com/other');
     expect(save().disabled).toBe(false);
+  });
+
+  it('doesn’t show an earlier performer’s failed save on the next one', async () => {
+    const saving = new Subject<LocalPerformer>();
+    const updatePerformer = vi.fn().mockReturnValue(saving);
+    const { fixture, root, type, save } = await render(performer(), { updatePerformer });
+    type('collection-edit-name', 'Ana B');
+    save().click();
+    fixture.detectChanges();
+    expect(save().textContent).toContain('Saving…');
+
+    fixture.componentRef.setInput('entity', performer({ id: 'p2', name: 'Bea Lake' }));
+    fixture.detectChanges();
+    saving.error(new HttpErrorResponse({ status: 500, error: { message: 'Stash is down.' } }));
+    fixture.detectChanges();
+
+    expect(root().querySelector('[role="alert"]')).toBeNull();
+    expect(save().textContent).toContain('Save');
+    expect(save().textContent).not.toContain('Saving');
   });
 
   it('says what went wrong when Stash refuses, and stays open', async () => {

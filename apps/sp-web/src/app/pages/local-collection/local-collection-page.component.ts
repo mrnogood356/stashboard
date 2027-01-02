@@ -379,6 +379,8 @@ export class LocalCollectionPageComponent implements OnInit, OnDestroy {
       return;
     }
     const favorite = !header.favorite;
+    // The page this was asked on: a late answer mustn't land on another.
+    const token = this.loadToken;
     this.favoriteBusy.set(true);
     this.header.set({ ...header, favorite });
     const request: Observable<LocalPerformer | LocalStudio> =
@@ -387,12 +389,16 @@ export class LocalCollectionPageComponent implements OnInit, OnDestroy {
         : this.library.setPerformerFavorite(header.id, favorite);
     request.subscribe({
       next: (entity) => {
-        this.show(entity);
         this.favoriteBusy.set(false);
+        if (token === this.loadToken) {
+          this.show(entity);
+        }
       },
       error: () => {
-        this.header.set(header);
         this.favoriteBusy.set(false);
+        if (token === this.loadToken) {
+          this.header.set(header);
+        }
       },
     });
   }

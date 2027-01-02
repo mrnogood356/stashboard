@@ -251,6 +251,46 @@ describe('LocalCollectionPageComponent', () => {
     );
   });
 
+  it('doesn’t let a late favorite answer replace the performer you moved on to', async () => {
+    const pending = new Subject<object>();
+    const { fixture, root, library } = await render('performer');
+    library.setPerformerFavorite.mockReturnValue(pending as never);
+    root.querySelector<HTMLButtonElement>('.action.favorite')!.click();
+    fixture.detectChanges();
+
+    library.performer.mockReturnValue(
+      of({
+        id: 'p2',
+        name: 'Bea Lake',
+        disambiguation: null,
+        gender: 'FEMALE',
+        birthdate: null,
+        country: null,
+        details: null,
+        favorite: false,
+        imageUrl: null,
+        sceneCount: 4,
+      }),
+    );
+    (TestBed.inject(ActivatedRoute).paramMap as BehaviorSubject<unknown>).next(
+      convertToParamMap({ id: 'p2' }),
+    );
+    fixture.detectChanges();
+    pending.next({
+      id: 'p1',
+      name: 'Ana Rivers',
+      gender: 'FEMALE',
+      favorite: true,
+      sceneCount: 30,
+    });
+    fixture.detectChanges();
+
+    expect(root.querySelector('h1')?.textContent).toContain('Bea Lake');
+    expect(root.querySelector<HTMLButtonElement>('[data-testid="collection-edit"]')!.disabled).toBe(
+      false,
+    );
+  });
+
   it('doesn’t show a save that comes back after you moved to another performer', async () => {
     const saving = new Subject<object>();
     const { fixture, root, library } = await render('performer');

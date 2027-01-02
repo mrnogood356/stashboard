@@ -52,6 +52,9 @@ export class CollectionEditSheetComponent implements OnDestroy {
   @Output() readonly saved = new EventEmitter<LocalPerformer | LocalStudio>();
 
   private original: LocalPerformer | LocalStudio | null = null;
+  /** Bumped whenever the sheet starts over: a save for what it showed before is ignored. */
+  private generation = 0;
+  private savingFor: string | null = null;
 
   protected readonly genders = PERFORMER_GENDERS;
   protected readonly isPerformer = signal(true);
@@ -116,6 +119,12 @@ export class CollectionEditSheetComponent implements OnDestroy {
     this.urls.set((entity.urls ?? []).join('\n'));
     this.imageUrl.set('');
     this.parent.set(studio?.parent ? { id: studio.parent.id, name: studio.parent.name } : null);
+    if (this.original?.id !== this.savingFor) {
+      // Another performer or studio: an earlier save is no longer this sheet's.
+      this.generation += 1;
+      this.saving.set(false);
+      this.savingFor = null;
+    }
     this.error.set(null);
     this.stopPickingParent();
   }
@@ -228,17 +237,27 @@ export class CollectionEditSheetComponent implements OnDestroy {
       return;
     }
     this.saving.set(true);
+    this.savingFor = entity.id;
     this.error.set(null);
+    const generation = this.generation;
     const request: Observable<LocalPerformer | LocalStudio> = isPerformer(entity)
       ? this.library.updatePerformer(entity.id, update as LocalPerformerUpdate)
       : this.library.updateStudio(entity.id, update as LocalStudioUpdate);
     request.subscribe({
       next: (saved) => {
+        if (generation !== this.generation) {
+          return;
+        }
         this.saving.set(false);
+        this.savingFor = null;
         this.saved.emit(saved);
       },
       error: (error: unknown) => {
+        if (generation !== this.generation) {
+          return;
+        }
         this.saving.set(false);
+        this.savingFor = null;
         this.error.set(`Couldn’t save that to Stash. ${describe(error)}`);
       },
     });

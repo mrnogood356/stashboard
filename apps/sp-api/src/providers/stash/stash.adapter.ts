@@ -973,11 +973,13 @@ export class StashAdapter extends StashLibraryToolsApi {
     const withLinks = `${full} aliases details urls`;
     const withOneLink = `${full} aliases details url`;
     const basic = `id name image_path scene_count parent_studio { id name } child_studios { id name }`;
+    // Stash before studio favorites still has their other names and link.
+    const withoutFavorite = `${basic} stash_ids { endpoint stash_id } aliases details url`;
     const studio = await this.queryWithFallback(
       config,
       (fields) =>
         `query LocalStudio($id: ID!) { findStudio(id: $id) { ${fields} } }`,
-      [withLinks, withOneLink, full, basic],
+      [withLinks, withOneLink, full, withoutFavorite, basic],
       { id },
       (data) =>
         (data as { findStudio?: Record<string, unknown> | null }).findStudio,

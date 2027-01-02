@@ -35,13 +35,17 @@ export abstract class StashGraphqlClient {
     pick: (data: unknown) => Record<string, unknown> | null | undefined,
   ): Promise<Record<string, unknown> | null> {
     let lastError: unknown = null;
+    // Each field set asked for is a probe of what this Stash knows: only
+    // how the read ends counts towards whether Stash is up.
     for (const fields of fieldSets) {
       try {
         const payload = await this.executeQuery(
           config,
           build(fields),
           variables,
+          false,
         );
+        await this.reportRuntimeSuccess();
         return pick(payload.data ?? {}) ?? null;
       } catch (error) {
         lastError = error;
@@ -50,10 +54,12 @@ export abstract class StashGraphqlClient {
             this.errorMessage(error),
           )
         ) {
+          await this.reportRuntimeFailure(error);
           throw error;
         }
       }
     }
+    await this.reportRuntimeFailure(lastError);
     throw lastError;
   }
 
