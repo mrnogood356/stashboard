@@ -3837,6 +3837,9 @@ describe('StashAdapter', () => {
         .mockResolvedValueOnce(ok({ findScenes: { scenes: [{ id: '6' }] } }))
         .mockResolvedValueOnce(ok(conflicting))
         .mockResolvedValueOnce(ok({ findScenes: { scenes: [{ id: '6' }] } }))
+        // Stash counts one still there, and it's 6, still beside another id.
+        .mockResolvedValueOnce(ok({ findScenes: { count: 1 } }))
+        .mockResolvedValueOnce(ok(conflicting))
         .mockResolvedValueOnce(
           ok({ findPerformers: { performers: [{ id: '9' }] } }),
         )
@@ -3848,7 +3851,9 @@ describe('StashAdapter', () => {
         .mockResolvedValueOnce(ok({ performerUpdate: { id: '9' } }))
         .mockResolvedValueOnce(ok({ findPerformers: { performers: [] } }))
         .mockResolvedValueOnce(ok({ findPerformers: { performers: [] } }))
-        .mockResolvedValueOnce(ok({ findStudios: { studios: [] } }));
+        .mockResolvedValueOnce(ok({ findPerformers: { count: 0 } }))
+        .mockResolvedValueOnce(ok({ findStudios: { studios: [] } }))
+        .mockResolvedValueOnce(ok({ findStudios: { count: 0 } }));
 
       await expect(
         adapter.moveStashBoxLinksEverywhere(config, from, to),
@@ -3870,8 +3875,8 @@ describe('StashAdapter', () => {
           filter: expect.objectContaining({ page: 1 }),
         }),
       );
-      expect(sentBody(10).query).toContain('performerUpdate');
-      expect(sentBody(10).variables).toEqual({
+      expect(sentBody(12).query).toContain('performerUpdate');
+      expect(sentBody(12).variables).toEqual({
         input: { id: '9', stash_ids: [{ endpoint: to, stash_id: 'p' }] },
       });
       // 6 was never changed: one scene update in all.
@@ -3879,7 +3884,36 @@ describe('StashAdapter', () => {
         .map((_, index) => sentBody(index).query)
         .filter((query) => query.includes('sceneUpdate'));
       expect(updates).toHaveLength(1);
-      expect(fetchMock).toHaveBeenCalledTimes(14);
+      expect(fetchMock).toHaveBeenCalledTimes(18);
+    });
+
+    it('goes round again when Stash counts more under the old address than were left', async () => {
+      const from = 'https://api.theporndb.net/graphql';
+      const to = 'https://theporndb.net/graphql';
+      fetchMock
+        // First pass finds nothing (the pages shifted)…
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [] } }))
+        // …but Stash still counts one under the old address.
+        .mockResolvedValueOnce(ok({ findScenes: { count: 1 } }))
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [{ id: '7' }] } }))
+        .mockResolvedValueOnce(
+          ok({ findScene: { stash_ids: [{ endpoint: from, stash_id: 'z' }] } }),
+        )
+        .mockResolvedValueOnce(ok({ sceneUpdate: { id: '7' } }))
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [] } }))
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [] } }))
+        .mockResolvedValueOnce(ok({ findScenes: { count: 0 } }))
+        .mockResolvedValueOnce(ok({ findPerformers: { performers: [] } }))
+        .mockResolvedValueOnce(ok({ findPerformers: { count: 0 } }))
+        .mockResolvedValueOnce(ok({ findStudios: { studios: [] } }))
+        .mockResolvedValueOnce(ok({ findStudios: { count: 0 } }));
+
+      await expect(
+        adapter.moveStashBoxLinksEverywhere(config, from, to),
+      ).resolves.toBe(1);
+      expect(sentBody(4).variables).toEqual({
+        input: { id: '7', stash_ids: [{ endpoint: to, stash_id: 'z' }] },
+      });
     });
 
     it('stops the link move when Stash doesn’t keep it, rather than going round', async () => {

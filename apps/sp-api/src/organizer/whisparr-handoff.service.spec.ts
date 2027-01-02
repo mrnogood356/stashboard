@@ -196,6 +196,28 @@ describe('WhisparrHandoffService', () => {
     );
   });
 
+  it('moves links again for another Stash, and says when a move failed', async () => {
+    catalog.getInstanceCatalogProvider.mockResolvedValue({
+      baseUrl: 'https://api.theporndb.net',
+      apiKey: 't',
+    });
+    stash.listStashBoxes.mockResolvedValue([
+      { name: 'ThePornDB', endpoint: 'https://theporndb.net/graphql' },
+    ]);
+    stash.moveStashBoxLinksEverywhere = jest
+      .fn()
+      .mockResolvedValueOnce(1)
+      .mockRejectedValueOnce(new Error('Stash refused'));
+
+    await expect(
+      service.catalogLinksRepaired({ baseUrl: 'http://stash-a' }),
+    ).resolves.toBe(true);
+    await expect(
+      service.catalogLinksRepaired({ baseUrl: 'http://stash-b' }),
+    ).resolves.toBe(false);
+    expect(stash.moveStashBoxLinksEverywhere).toHaveBeenCalledTimes(2);
+  });
+
   it('leaves links alone when the main catalog isn’t ThePornDB', async () => {
     stash.moveStashBoxLinksEverywhere = jest.fn();
     service.repairCatalogLinks({} as never);

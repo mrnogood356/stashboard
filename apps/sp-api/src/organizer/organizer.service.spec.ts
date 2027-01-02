@@ -311,7 +311,7 @@ describe('OrganizerService', () => {
     };
     handoff = {
       repairCatalogLinks: jest.fn(),
-      catalogLinksRepaired: jest.fn().mockResolvedValue(undefined),
+      catalogLinksRepaired: jest.fn().mockResolvedValue(true),
       movieFolders: jest.fn().mockResolvedValue([]),
       noteNotInStash: jest.fn(),
       noteSharedFile: jest.fn(),
@@ -2078,6 +2078,17 @@ describe('OrganizerService', () => {
       kind: 'whisparr',
     });
     expect(service.status().message).toBe('Sent 1 to Whisparr.');
+  });
+
+  it('won’t call Send all done when old ThePornDB links couldn’t be moved', async () => {
+    handoff.catalogLinksRepaired.mockResolvedValueOnce(false);
+    handoff.missingInWhisparr.mockResolvedValue(['remote-1']);
+    service.startSendAll();
+    await waitUntilIdle(service);
+    expect(handoff.send).not.toHaveBeenCalled();
+    expect(service.status().message).toContain(
+      'Couldn’t move old ThePornDB links',
+    );
   });
 
   it('sends the file of a scene you said is the same as another, to Whisparr’s entry', async () => {

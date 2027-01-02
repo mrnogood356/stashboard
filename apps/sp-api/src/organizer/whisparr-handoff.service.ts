@@ -1275,7 +1275,7 @@ export class WhisparrHandoffService {
     return endpoint;
   }
 
-  private readonly linkRepairs = new Map<string, Promise<void>>();
+  private readonly linkRepairs = new Map<string, Promise<boolean>>();
 
   /**
    * With ThePornDB as the main catalog, Stashboard used to link scenes,
@@ -1291,15 +1291,18 @@ export class WhisparrHandoffService {
 
   /**
    * The move above, started if it hasn't been, for a job that searches Stash
-   * by the catalog's address and must see every link. Never rejects.
+   * by the catalog's address and must see every link. True once there's
+   * nothing left to move (or nothing to do); false when the move failed.
+   * Never rejects.
    */
-  catalogLinksRepaired(config: StashAdapterBaseConfig): Promise<void> {
+  catalogLinksRepaired(config: StashAdapterBaseConfig): Promise<boolean> {
     return this.findLinksToRepair(config)
       .then((pair) => {
         if (!pair) {
-          return;
+          return true;
         }
-        const key = `${pair.from}\n${pair.to}`;
+        // Per Stash: another one set up later needs its own move.
+        const key = `${config.baseUrl}\n${pair.from}\n${pair.to}`;
         const running = this.linkRepairs.get(key);
         if (running) {
           return running;
@@ -1312,17 +1315,19 @@ export class WhisparrHandoffService {
                 `Moved ${moved} ThePornDB ${moved === 1 ? 'link' : 'links'} from ${pair.from} to ${pair.to}, the address Stash knows.`,
               );
             }
+            return true;
           })
           .catch((error: unknown) => {
             this.linkRepairs.delete(key);
             this.logger.warn(
               `Couldn't move ThePornDB links to ${pair.to}: ${messageOf(error)}`,
             );
+            return false;
           });
         this.linkRepairs.set(key, run);
         return run;
       })
-      .catch(() => undefined);
+      .catch(() => false);
   }
 
   private async findLinksToRepair(

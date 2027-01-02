@@ -677,7 +677,9 @@ export abstract class StashOrganizerApi extends StashChecksApi {
       // come first (by id), so each page starts past them. Every page moves
       // or leaves at least one it hadn't seen, so this ends.
       // A row that changes meanwhile can shift the pages, so it goes round
-      // again until a whole pass moves nothing.
+      // again until a whole pass moves nothing, and Stash's own count agrees
+      // that only the rows left are still under the old address.
+      let recounts = 0;
       for (let movedThisPass = -1; movedThisPass !== 0;) {
         movedThisPass = 0;
         const left = new Set<string>();
@@ -753,6 +755,53 @@ export abstract class StashOrganizerApi extends StashChecksApi {
             done.add(id);
             moved += 1;
             movedThisPass += 1;
+          }
+        }
+        if (movedThisPass === 0) {
+          const counted = (await this.executeQuery(
+            config,
+            `query CountUnder($filter: FindFilterType, $linked: ${filterType}) { ${find}(filter: $filter, ${filterArg}: $linked) { count } }`,
+            {
+              filter: { per_page: 1 },
+              linked: {
+                stash_id_endpoint: { endpoint: from, modifier: 'NOT_NULL' },
+              },
+            },
+            false,
+          )) as unknown as {
+            data?: Record<string, { count?: unknown } | undefined>;
+          };
+          const total = Number(counted.data?.[find]?.count ?? 0);
+          let stillLeft = 0;
+          for (const id of left) {
+            const current = (await this.executeQuery(
+              config,
+              `query LinksOf($id: ID!) { ${findOne}(id: $id) { stash_ids { endpoint stash_id } } }`,
+              { id },
+              false,
+            )) as unknown as {
+              data?: Record<string, { stash_ids?: unknown } | null | undefined>;
+            };
+            const links = current.data?.[findOne]?.stash_ids;
+            if (
+              Array.isArray(links) &&
+              links.some(
+                (entry: unknown) =>
+                  (entry as { endpoint?: unknown } | null)?.endpoint === from,
+              )
+            ) {
+              stillLeft += 1;
+            }
+          }
+          if (total > stillLeft) {
+            // One was missed while the pages shifted: go round again.
+            recounts += 1;
+            if (recounts > 10) {
+              throw new Error(
+                `${total - stillLeft} ${list} still under ${from} after going round again`,
+              );
+            }
+            movedThisPass = -1;
           }
         }
       }

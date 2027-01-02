@@ -491,7 +491,11 @@ export abstract class OrganizerFiles extends OrganizerCore {
         const config = await this.stashConfig();
         const settings = await this.getSettings();
         // Every link under one address first: these search Stash by it.
-        await this.handoff.catalogLinksRepaired(config);
+        if (!(await this.handoff.catalogLinksRepaired(config))) {
+          throw new Error(
+            'Couldn’t move old ThePornDB links to the address Stash has, so some scenes can’t be found yet. Check that Stash is running, then try again.',
+          );
+        }
         const endpoint = await this.handoff.catalogEndpoint(config);
         if (!endpoint) {
           throw new ConflictException(
@@ -928,7 +932,11 @@ export abstract class OrganizerFiles extends OrganizerCore {
           this.runState.message = message;
         });
         // Every link under one address first: these search Stash by it.
-        await this.handoff.catalogLinksRepaired(config);
+        if (!(await this.handoff.catalogLinksRepaired(config))) {
+          throw new Error(
+            'Couldn’t move old ThePornDB links to the address Stash has, so some scenes can’t be found yet. Check that Stash is running, then try again.',
+          );
+        }
         const endpoint = await this.handoff.catalogEndpoint(config);
         const scenes: StashOrganizerScene[] = endpoint
           ? [
