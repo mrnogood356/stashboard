@@ -552,6 +552,38 @@ export function sameCatalog(a: string, b: string): boolean {
   return hostOf(a) === 'theporndb.net' && hostOf(b) === 'theporndb.net';
 }
 
+/**
+ * A scene's link to a catalog: the one under this exact address first, else
+ * one under another of that catalog's addresses (see sameCatalog).
+ */
+export function linkTo<T extends { endpoint: string }>(
+  links: readonly T[] | undefined,
+  endpoint: string | undefined,
+): T | undefined {
+  if (!links || !endpoint) {
+    return undefined;
+  }
+  return (
+    links.find((link) => link.endpoint === endpoint) ??
+    links.find((link) => sameCatalog(link.endpoint, endpoint))
+  );
+}
+
+/**
+ * A dismissal as it's looked up: ThePornDB's under one name, whichever of
+ * its addresses it was saved with (see hostOf), so one said no to before
+ * its address here changed still counts.
+ */
+export function dismissedAs(key: string): string {
+  const bar = key.lastIndexOf('|');
+  if (bar < 0) {
+    return key;
+  }
+  return hostOf(key.slice(0, bar)) === 'theporndb.net'
+    ? `theporndb.net${key.slice(bar)}`
+    : key;
+}
+
 export function messageOf(error: unknown): string {
   return error instanceof Error && error.message
     ? error.message

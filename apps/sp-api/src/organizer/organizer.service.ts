@@ -69,6 +69,8 @@ import {
   candidateId,
   fingerprintGroup,
   hostOf,
+  dismissedAs,
+  linkTo,
   sameCatalog,
   lastFolderName,
   looksTheSame,
@@ -643,7 +645,9 @@ export class OrganizerService
       const cached = this.candidates.get(cacheKey(scene.id, candidate.id));
       if (
         cached &&
-        dismissed.has(dismissKey(cached.source.endpoint, cached.scene.id))
+        dismissed.has(
+          dismissedAs(dismissKey(cached.source.endpoint, cached.scene.id)),
+        )
       ) {
         return false;
       }
@@ -687,7 +691,7 @@ export class OrganizerService
         where: { sceneId },
         select: { candidateId: true },
       });
-      return new Set(rows.map((row) => row.candidateId));
+      return new Set(rows.map((row) => dismissedAs(row.candidateId)));
     } catch (error) {
       this.logger.warn(
         `Couldn't read the dismissed matches: ${messageOf(error)}`,
@@ -1113,7 +1117,9 @@ export class OrganizerService
       source: MatchSource,
       match: StashdbMatchScene,
     ) =>
-      !!dismissedFor.get(scene.id)?.has(dismissKey(source.endpoint, match.id));
+      !!dismissedFor
+        .get(scene.id)
+        ?.has(dismissedAs(dismissKey(source.endpoint, match.id)));
     // Scene index → every source that knows its fingerprint, and what each
     // found that you haven't said no to. All sources are asked at once: a
     // scene StashDB knows may be on FansDB or ThePornDB too, and one StashDB
@@ -1633,7 +1639,11 @@ export class OrganizerService
             const dismissed = await this.dismissedFor(scene.id);
             if (
               !dismissed ||
-              dismissed.has(dismissKey(cached.source.endpoint, cached.scene.id))
+              dismissed.has(
+                dismissedAs(
+                  dismissKey(cached.source.endpoint, cached.scene.id),
+                ),
+              )
             ) {
               return false;
             }
@@ -2062,9 +2072,7 @@ export class OrganizerService
     if (!scene) {
       throw new NotFoundException('Stash has no file at this path.');
     }
-    const linkedTo = scene.stashIds.find((entry) =>
-      sameCatalog(entry.endpoint, primary.endpoint),
-    )?.stashId;
+    const linkedTo = linkTo(scene.stashIds, primary.endpoint)?.stashId;
     if (!linkedTo) {
       throw new ConflictException(
         `Stash hasn’t linked this file to ${primary.name} yet. Match it in Library Tools first.`,
@@ -2225,9 +2233,7 @@ export class OrganizerService
         context.config,
         file.filePath,
       );
-      const linkedTo = scene?.stashIds.find(
-        (entry) => !!primary && sameCatalog(entry.endpoint, primary.endpoint),
-      )?.stashId;
+      const linkedTo = linkTo(scene?.stashIds, primary?.endpoint)?.stashId;
       const problem = this.linkProblems.get(row.stashId);
       const linkedHere = scene?.stashIds.some(
         (entry) =>
@@ -2559,7 +2565,15 @@ export class OrganizerService
     ) {
       return;
     }
-    if (!scene.stashIds.some(ours)) {
+    // Another id under this catalog may be the one it was merged into: a
+    // scene can have the old id under one spelling of ThePornDB's address
+    // and the merged one under the other.
+    if (
+      scene.stashIds.some(
+        (link) =>
+          sameCatalog(link.endpoint, source.endpoint) && !ids.has(link.stashId),
+      )
+    ) {
       const current = (
         await this.stashdb.getMatchScenesById(source.api, [catalog.sceneId])
       ).get(catalog.sceneId);

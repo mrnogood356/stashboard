@@ -545,6 +545,62 @@ describe('OrganizerService', () => {
       );
     });
 
+    it('takes off the old id and the one it was merged into, under either ThePornDB address', async () => {
+      catalog.getInstanceCatalogProvider.mockResolvedValue({
+        baseUrl: 'https://api.theporndb.net',
+        apiKey: 't',
+      });
+      stash.listStashBoxes.mockResolvedValue([
+        {
+          name: 'ThePornDB',
+          endpoint: 'https://theporndb.net/graphql',
+          apiKey: 't',
+        },
+        {
+          name: 'StashDB',
+          endpoint: 'https://stashdb.org/graphql',
+          apiKey: 'k',
+        },
+      ]);
+      const others =
+        prisma.integrationConfig.findUnique.getMockImplementation()!;
+      prisma.integrationConfig.findUnique.mockImplementation(
+        (args: { where: { type: string } }) =>
+          args.where.type === 'THEPORNDB'
+            ? Promise.resolve({
+                type: 'THEPORNDB',
+                enabled: true,
+                status: 'CONFIGURED',
+                baseUrl: 'https://api.theporndb.net',
+                apiKey: 't',
+              })
+            : (others(args) as Promise<unknown>),
+      );
+      stash.setSceneStashIds = jest.fn().mockResolvedValue(undefined);
+      stash.getOrganizerScene.mockResolvedValue(
+        localScene({
+          stashIds: [
+            { endpoint: 'https://api.theporndb.net/graphql', stashId: 'tp-1' },
+            { endpoint: 'https://theporndb.net/graphql', stashId: 'tp-2' },
+            { endpoint: 'https://stashdb.org/graphql', stashId: 'remote-1' },
+          ],
+        }),
+      );
+      // ThePornDB merged tp-1 into tp-2.
+      stashdb.getMatchScenesById.mockResolvedValue(
+        new Map([['tp-1', { id: 'tp-2' }]]),
+      );
+      await service.unlinkDownloadedScene('7', {
+        provider: 'THEPORNDB',
+        sceneId: 'tp-1',
+      });
+      expect(stash.setSceneStashIds).toHaveBeenCalledWith(
+        expect.anything(),
+        '7',
+        [{ endpoint: 'https://stashdb.org/graphql', stashId: 'remote-1' }],
+      );
+    });
+
     it('judges only the downloaded file when the Stash scene holds others', async () => {
       const scene = localScene();
       stash.getOrganizerScene.mockResolvedValue({

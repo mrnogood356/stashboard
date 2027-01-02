@@ -55,6 +55,7 @@ import {
   isUnmatched,
   planRename,
   planUnmatchedMove,
+  linkTo,
   sameCatalog,
   samePath,
   staticPrefix,
@@ -547,9 +548,8 @@ export abstract class OrganizerFiles extends OrganizerCore {
             // Ones already going to a scene Whisparr is missing stay so.
             for (const scene of result.items) {
               const own =
-                scene.stashIds.find((entry) =>
-                  sameCatalog(entry.endpoint, endpoint),
-                )?.stashId ?? `stash:${scene.id}`;
+                linkTo(scene.stashIds, endpoint)?.stashId ??
+                `stash:${scene.id}`;
               // Nor does a scene Whisparr is missing that has its file from
               // a partner: its own (fileless) scene mustn't replace that.
               if (sending.has(scene.id) || scenes.has(own)) {

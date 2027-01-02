@@ -1,6 +1,11 @@
 import type { StashdbMatchScene } from '../providers/stashdb/stashdb.adapter';
 import { parseFileName, scoreByName } from './match-scoring.util';
-import { fingerprintGroup, sameCatalog } from './organizer-plan.util';
+import {
+  dismissedAs,
+  fingerprintGroup,
+  linkTo,
+  sameCatalog,
+} from './organizer-plan.util';
 import {
   dedupeTargets,
   inSceneFolder,
@@ -546,5 +551,30 @@ describe('sameCatalog', () => {
     expect(
       sameCatalog('https://stashdb.org/graphql', 'https://stashdb.org/graphql'),
     ).toBe(true);
+  });
+});
+
+describe('linkTo', () => {
+  it('takes the link under the exact address before another spelling', () => {
+    const links = [
+      { endpoint: 'https://api.theporndb.net/graphql', stashId: 'A' },
+      { endpoint: 'https://theporndb.net/graphql', stashId: 'B' },
+    ];
+    expect(linkTo(links, 'https://theporndb.net/graphql')?.stashId).toBe('B');
+    expect(
+      linkTo(links.slice(0, 1), 'https://theporndb.net/graphql')?.stashId,
+    ).toBe('A');
+    expect(linkTo(links, 'https://stashdb.org/graphql')).toBeUndefined();
+  });
+});
+
+describe('dismissedAs', () => {
+  it('finds a ThePornDB dismissal under either address', () => {
+    expect(dismissedAs('https://api.theporndb.net/graphql|x1')).toBe(
+      dismissedAs('https://theporndb.net/graphql|x1'),
+    );
+    expect(dismissedAs('https://stashdb.org/graphql|x1')).toBe(
+      'https://stashdb.org/graphql|x1',
+    );
   });
 });

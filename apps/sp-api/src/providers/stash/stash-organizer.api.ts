@@ -626,7 +626,7 @@ export abstract class StashOrganizerApi extends StashChecksApi {
    * Moves every scene's, performer's and studio's links from one spelling of
    * a stash-box's address to Stash's own, keeping each id. One that already
    * has another id under Stash's spelling is left as it is. Returns how many
-   * were moved.
+   * were moved; throws when it couldn't get through them all.
    */
   async moveStashBoxLinksEverywhere(
     config: StashAdapterBaseConfig,
@@ -639,6 +639,7 @@ export abstract class StashOrganizerApi extends StashChecksApi {
         'scene_filter',
         'SceneFilterType',
         'scenes',
+        'findScene',
         'sceneUpdate',
         'SceneUpdateInput',
       ],
@@ -647,6 +648,7 @@ export abstract class StashOrganizerApi extends StashChecksApi {
         'performer_filter',
         'PerformerFilterType',
         'performers',
+        'findPerformer',
         'performerUpdate',
         'PerformerUpdateInput',
       ],
@@ -655,6 +657,7 @@ export abstract class StashOrganizerApi extends StashChecksApi {
         'studio_filter',
         'StudioFilterType',
         'studios',
+        'findStudio',
         'studioUpdate',
         'StudioUpdateInput',
       ],
@@ -665,16 +668,19 @@ export abstract class StashOrganizerApi extends StashChecksApi {
       filterArg,
       filterType,
       list,
+      findOne,
       update,
       inputType,
     ] of kinds) {
-      // Moved ones drop out of the search; ones left as they are stay, and
-      // come first (by id), so the next page starts past them.
+      // Moved ones drop out of the search. Ones left as they are stay, and
+      // come first (by id), so each page starts past them. Every page moves
+      // or leaves at least one, so this ends.
       const left = new Set<string>();
-      for (let round = 0; round < 1000; round += 1) {
+      let finished = false;
+      for (let round = 0; round < 100_000; round += 1) {
         const payload = (await this.executeQuery(
           config,
-          `query LinkedUnder($filter: FindFilterType, $linked: ${filterType}) { ${find}(filter: $filter, ${filterArg}: $linked) { ${list} { id stash_ids { endpoint stash_id } } } }`,
+          `query LinkedUnder($filter: FindFilterType, $linked: ${filterType}) { ${find}(filter: $filter, ${filterArg}: $linked) { ${list} { id } } }`,
           {
             filter: {
               page: Math.floor(left.size / 100) + 1,
@@ -690,31 +696,57 @@ export abstract class StashOrganizerApi extends StashChecksApi {
         )) as unknown as {
           data?: Record<
             string,
-            | Record<string, Array<{ id?: unknown; stash_ids?: unknown }>>
-            | undefined
+            Record<string, Array<{ id?: unknown }>> | undefined
           >;
         };
-        const rows = (payload.data?.[find]?.[list] ?? []).flatMap((row) => {
+        const ids = (payload.data?.[find]?.[list] ?? []).flatMap((row) => {
           const id = this.idOf(row.id);
-          return id && !left.has(id) ? [{ id, stashIds: row.stash_ids }] : [];
+          return id && !left.has(id) ? [id] : [];
         });
-        if (rows.length === 0) {
+        if (ids.length === 0) {
+          finished = true;
           break;
         }
-        for (const row of rows) {
-          const links = relinked(row.stashIds, from, to);
+        for (const id of ids) {
+          // Its links as they are now, just before writing: Stash replaces
+          // the whole list, so an older copy would undo a match saved since.
+          const current = (await this.executeQuery(
+            config,
+            `query LinksOf($id: ID!) { ${findOne}(id: $id) { stash_ids { endpoint stash_id } } }`,
+            { id },
+            false,
+          )) as unknown as {
+            data?: Record<string, { stash_ids?: unknown } | null | undefined>;
+          };
+          const before = current.data?.[findOne]?.stash_ids;
+          const links = relinked(before, from, to);
           if (!links) {
-            left.add(row.id);
+            // Still under the old address beside another id: it stays in
+            // the search, so it's counted. Already moved: it's gone from it.
+            if (
+              Array.isArray(before) &&
+              before.some(
+                (entry: unknown) =>
+                  (entry as { endpoint?: unknown } | null)?.endpoint === from,
+              )
+            ) {
+              left.add(id);
+            }
             continue;
           }
           await this.executeQuery(
             config,
             `mutation MoveLinks($input: ${inputType}!) { ${update}(input: $input) { id } }`,
-            { input: { id: row.id, stash_ids: links } },
+            { input: { id, stash_ids: links } },
             false,
           );
           moved += 1;
         }
+      }
+      if (!finished) {
+        throw new Error(
+          `stopped before the end of the ${list} (${moved} moved so far)`,
+        );
       }
     }
     return moved;
