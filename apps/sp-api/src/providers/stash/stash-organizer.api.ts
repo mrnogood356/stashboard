@@ -626,7 +626,7 @@ export abstract class StashOrganizerApi extends StashChecksApi {
    * Moves every scene's, performer's and studio's links from one spelling of
    * a stash-box's address to Stash's own, keeping each id. One that already
    * has another id under Stash's spelling is left as it is. Returns how many
-   * were moved; throws when it couldn't get through them all.
+   * were moved; throws when Stash doesn't keep a move.
    */
   async moveStashBoxLinksEverywhere(
     config: StashAdapterBaseConfig,
@@ -674,10 +674,10 @@ export abstract class StashOrganizerApi extends StashChecksApi {
     ] of kinds) {
       // Moved ones drop out of the search. Ones left as they are stay, and
       // come first (by id), so each page starts past them. Every page moves
-      // or leaves at least one, so this ends.
+      // or leaves at least one it hadn't seen, so this ends.
       const left = new Set<string>();
-      let finished = false;
-      for (let round = 0; round < 100_000; round += 1) {
+      const done = new Set<string>();
+      for (;;) {
         const payload = (await this.executeQuery(
           config,
           `query LinkedUnder($filter: FindFilterType, $linked: ${filterType}) { ${find}(filter: $filter, ${filterArg}: $linked) { ${list} { id } } }`,
@@ -704,10 +704,15 @@ export abstract class StashOrganizerApi extends StashChecksApi {
           return id && !left.has(id) ? [id] : [];
         });
         if (ids.length === 0) {
-          finished = true;
           break;
         }
         for (const id of ids) {
+          if (done.has(id)) {
+            // Moved, yet still under the old address: Stash didn't keep it.
+            throw new Error(
+              `Stash kept ${list.slice(0, -1)} ${id} under ${from} after moving it`,
+            );
+          }
           // Its links as they are now, just before writing: Stash replaces
           // the whole list, so an older copy would undo a match saved since.
           const current = (await this.executeQuery(
@@ -740,13 +745,9 @@ export abstract class StashOrganizerApi extends StashChecksApi {
             { input: { id, stash_ids: links } },
             false,
           );
+          done.add(id);
           moved += 1;
         }
-      }
-      if (!finished) {
-        throw new Error(
-          `stopped before the end of the ${list} (${moved} moved so far)`,
-        );
       }
     }
     return moved;

@@ -3877,6 +3877,25 @@ describe('StashAdapter', () => {
       expect(fetchMock).toHaveBeenCalledTimes(10);
     });
 
+    it('stops the link move when Stash doesn’t keep it, rather than going round', async () => {
+      const from = 'https://api.theporndb.net/graphql';
+      const to = 'https://theporndb.net/graphql';
+      const still = ok({
+        findScene: { stash_ids: [{ endpoint: from, stash_id: 'a' }] },
+      });
+      fetchMock
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [{ id: '5' }] } }))
+        .mockResolvedValueOnce(still)
+        .mockResolvedValueOnce(ok({ sceneUpdate: { id: '5' } }))
+        // Stash still lists 5 under the old address.
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [{ id: '5' }] } }));
+
+      await expect(
+        adapter.moveStashBoxLinksEverywhere(config, from, to),
+      ).rejects.toThrow(/kept scene 5 under/);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    });
+
     it('won’t claim to send when the scene’s link is spelled unlike Stash’s', async () => {
       fetchMock.mockResolvedValueOnce(boxes);
 
