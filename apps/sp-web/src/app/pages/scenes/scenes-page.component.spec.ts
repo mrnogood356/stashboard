@@ -230,7 +230,15 @@ describe('ScenesPageComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
 
-    return { fixture, discoverService, navigateSpy, runtimeHealthService, router, notifications };
+    return {
+      fixture,
+      discoverService,
+      navigateSpy,
+      runtimeHealthService,
+      router,
+      notifications,
+      queryParamMap$,
+    };
   }
 
   it('requests the scenes picked with their boxes, and keeps the ones that failed picked', async () => {
@@ -764,6 +772,36 @@ describe('ScenesPageComponent', () => {
         queryParams: expect.objectContaining({ exclude: 'trans,transgender' }),
       }),
     );
+  });
+
+  it('drops Hide words still waiting when the address brings other ones', async () => {
+    const { fixture, discoverService, navigateSpy, queryParamMap$ } = await renderPage();
+    const input = await openExclude(fixture);
+    vi.useFakeTimers();
+    try {
+      input.value = 'foo';
+      input.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      // A saved filter put back before the typing applied.
+      queryParamMap$.next(convertToParamMap({ exclude: 'bar' }));
+      fixture.detectChanges();
+      vi.advanceTimersByTime(1000);
+      fixture.detectChanges();
+
+      const excluded = discoverService.getScenesFeed.mock.calls.map(
+        (call) => (call as unknown[])[8],
+      );
+      expect(excluded.at(-1)).toEqual(['bar']);
+      expect(excluded).not.toContainEqual(['foo']);
+      expect(navigateSpy).not.toHaveBeenCalledWith(
+        [],
+        expect.objectContaining({
+          queryParams: expect.objectContaining({ exclude: 'foo' }),
+        }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('says how many scenes the hidden list left out, and shows them on request', async () => {

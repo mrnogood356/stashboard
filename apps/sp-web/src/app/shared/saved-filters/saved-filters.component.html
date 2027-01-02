@@ -57,7 +57,7 @@
             type="submit"
             class="app-btn app-btn--primary saved-save"
             [attr.data-testid]="testId + '-save'"
-            [disabled]="busy() || !name().trim()"
+            [disabled]="busy() || !loaded() || !name().trim()"
           >
             Save
           </button>

@@ -34,6 +34,8 @@ export class SavedFiltersComponent implements OnInit, OnDestroy {
 
   protected readonly saved = signal<SavedFilter[]>([]);
   protected readonly loadError = signal(false);
+  /** The list has come back: until then a save could be undone by it. */
+  protected readonly loaded = signal(false);
   /** The filters set now, as the address has them. */
   protected readonly current = signal<Record<string, string>>({});
   protected readonly name = signal('');
@@ -63,7 +65,10 @@ export class SavedFiltersComponent implements OnInit, OnDestroy {
   protected load(): void {
     this.loadError.set(false);
     this.api.list(this.page).subscribe({
-      next: (filters) => this.saved.set(filters),
+      next: (filters) => {
+        this.saved.set(filters);
+        this.loaded.set(true);
+      },
       error: () => this.loadError.set(true),
     });
   }
@@ -84,7 +89,7 @@ export class SavedFiltersComponent implements OnInit, OnDestroy {
 
   protected save(): void {
     const name = this.name().trim();
-    if (!name || this.busy() || !this.hasFilters()) {
+    if (!name || this.busy() || !this.loaded() || !this.hasFilters()) {
       return;
     }
     this.busy.set(true);

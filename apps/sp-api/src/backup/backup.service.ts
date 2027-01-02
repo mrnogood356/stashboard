@@ -338,6 +338,7 @@ export class BackupService {
         dto: SavedFiltersBackupDto,
         fields: ['savedFilters'],
         read: async () => ({ ...(await savedFilters.exportForBackup()) }),
+        check: (values) => savedFilters.checkBackup(values),
         write: (values) => savedFilters.restoreFromBackup(values),
       }),
       defineSection({

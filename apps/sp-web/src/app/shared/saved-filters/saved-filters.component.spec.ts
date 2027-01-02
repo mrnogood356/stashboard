@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
-import { BehaviorSubject, of, throwError } from 'rxjs';
+import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SavedFilter, SavedFiltersApiService } from '../../core/api/saved-filters.service';
 import { SavedFiltersComponent } from './saved-filters.component';
@@ -97,6 +97,22 @@ describe('SavedFiltersComponent', () => {
 
     expect(save).toHaveBeenCalledWith('browse', 'Beach', { q: 'beach' });
     expect(root.querySelector('[data-testid="saved-filters"]')?.textContent).toContain('Beach');
+  });
+
+  it('keeps Save off until the saved filters have loaded, so the list can’t undo a save', async () => {
+    const list = new Subject<SavedFilter[]>();
+    const { fixture, root, open } = await render({ q: 'beach' }, { list: vi.fn(() => list) });
+    await open();
+    const name = root.querySelector<HTMLInputElement>('[data-testid="saved-filters-name"]')!;
+    name.value = 'Beach';
+    name.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    const save = () => root.querySelector<HTMLButtonElement>('[data-testid="saved-filters-save"]')!;
+    expect(save().disabled).toBe(true);
+
+    list.next([]);
+    fixture.detectChanges();
+    expect(save().disabled).toBe(false);
   });
 
   it('offers no Save when no filter is set', async () => {

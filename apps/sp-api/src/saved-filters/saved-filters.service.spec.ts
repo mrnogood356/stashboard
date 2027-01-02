@@ -1,5 +1,6 @@
 import { ValidationPipe } from '@nestjs/common';
 import type { PrismaService } from '../prisma/prisma.service';
+import { Prisma } from '@prisma/client';
 import { SaveFilterDto, SavedFiltersBackupDto } from './saved-filters.dto';
 import { SavedFiltersService } from './saved-filters.service';
 
@@ -74,8 +75,13 @@ function fakePrisma(initial: Row[] = []) {
   };
   const prisma = {
     savedFilter,
-    $transaction: jest.fn((steps: Array<Promise<unknown>>) =>
-      Promise.all(steps),
+    $transaction: jest.fn(
+      (
+        steps: Array<Promise<unknown>> | ((tx: unknown) => Promise<unknown>),
+      ): Promise<unknown> =>
+        typeof steps === 'function'
+          ? steps({ savedFilter })
+          : Promise.all(steps),
     ),
   };
   return { prisma, rows: () => rows };
@@ -145,6 +151,74 @@ describe('SavedFiltersService', () => {
     await expect(
       service.save('library', 'One more', {}),
     ).resolves.toBeDefined();
+  });
+
+  it('saves in one serializable step, and tries again when another save got there first', async () => {
+    const { prisma, rows } = fakePrisma();
+    const clash = new Prisma.PrismaClientKnownRequestError(
+      'Unique constraint failed',
+      {
+        code: 'P2002',
+        clientVersion: 'test',
+      },
+    );
+    const real = prisma.$transaction.getMockImplementation()!;
+    prisma.$transaction
+      .mockImplementationOnce(() => Promise.reject(clash))
+      .mockImplementation(real);
+    const service = new SavedFiltersService(prisma as unknown as PrismaService);
+
+    await expect(
+      service.save('browse', 'Beach', { q: 'beach' }),
+    ).resolves.toEqual(expect.objectContaining({ name: 'Beach' }));
+    expect(rows()).toHaveLength(1);
+    expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+      isolationLevel: 'Serializable',
+    });
+  });
+
+  it('gives up after a few clashes, and doesn’t retry other errors', async () => {
+    const { prisma } = fakePrisma();
+    const clash = new Prisma.PrismaClientKnownRequestError(
+      'could not serialize',
+      {
+        code: 'P2034',
+        clientVersion: 'test',
+      },
+    );
+    prisma.$transaction.mockImplementation(() => Promise.reject(clash));
+    const service = new SavedFiltersService(prisma as unknown as PrismaService);
+
+    await expect(service.save('browse', 'Beach', {})).rejects.toBe(clash);
+    expect(prisma.$transaction).toHaveBeenCalledTimes(4);
+
+    prisma.$transaction.mockClear();
+    prisma.$transaction.mockImplementation(() =>
+      Promise.reject(new Error('down')),
+    );
+    await expect(service.save('browse', 'Beach', {})).rejects.toThrow('down');
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a backup with more filters for a page than it keeps', () => {
+    const service = new SavedFiltersService(
+      fakePrisma().prisma as unknown as PrismaService,
+    );
+    const many = (page: 'browse' | 'library', count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        page,
+        name: `F${index}`,
+        query: {},
+      }));
+
+    expect(
+      service.checkBackup({
+        savedFilters: [...many('browse', 50), ...many('library', 50)],
+      }),
+    ).toBeNull();
+    expect(service.checkBackup({ savedFilters: many('browse', 51) })).toBe(
+      'It has 51 saved filters for Browse; a page keeps up to 50.',
+    );
   });
 
   it('says when a filter to delete is already gone', async () => {

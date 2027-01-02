@@ -122,6 +122,25 @@ describe('PageTabsComponent', () => {
     }
   });
 
+  it('typing still waiting doesn’t replace words put in the address from elsewhere', async () => {
+    vi.useFakeTimers();
+    try {
+      const { type, fixture } = await renderFixture();
+      const router = TestBed.inject(Router);
+      type('golden');
+      // A saved filter put back, say, before the typing was searched.
+      await router.navigateByUrl('/?q=beach');
+      fixture.detectChanges();
+      const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+      vi.advanceTimersByTime(1000);
+
+      expect(navigate).not.toHaveBeenCalled();
+      expect(router.url).toBe('/?q=beach');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('searches the same words again after a Clear', async () => {
     const { type } = await renderFixture();
     const router = TestBed.inject(Router);

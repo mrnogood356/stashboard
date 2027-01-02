@@ -38,6 +38,7 @@ import {
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, ParamMap, Router, RouterLink, Scroll } from '@angular/router';
 import {
+  EMPTY,
   Subject,
   Subscription,
   catchError,
@@ -49,6 +50,7 @@ import {
   of,
   switchMap,
   take,
+  timer,
 } from 'rxjs';
 import { Message } from 'primeng/message';
 import { InputText } from 'primeng/inputtext';
@@ -195,7 +197,8 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
   private readonly searchCache = inject(ScenesSearchCacheService);
-  private readonly excludeInputChanges = new Subject<string>();
+  /** Hide words as typed; null drops what's still waiting. */
+  private readonly excludeInputChanges = new Subject<string | null>();
   private readonly studioSearchTerms = new Subject<string>();
   private readonly tagSearchTerms = new Subject<string>();
   private studioSearchSubscription: Subscription | null = null;
@@ -1163,6 +1166,9 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
     }
 
     if (excludeChanged) {
+      // From the address (a saved filter put back, say): words typed just
+      // before mustn't then replace these.
+      this.excludeInputChanges.next(null);
       this.excludeTerms.set(state.excludeTerms);
       this.excludeInput.set(state.excludeTerms.join(', '));
     }
@@ -1269,7 +1275,13 @@ export class ScenesPageComponent implements OnInit, AfterViewInit, OnDestroy {
 
   private setupExcludeInput(): void {
     this.excludeInputSubscription = this.excludeInputChanges
-      .pipe(debounceTime(ScenesPageComponent.EXCLUDE_DEBOUNCE_MS))
+      .pipe(
+        switchMap((value) =>
+          value === null
+            ? EMPTY
+            : timer(ScenesPageComponent.EXCLUDE_DEBOUNCE_MS).pipe(map(() => value)),
+        ),
+      )
       .subscribe((value) => this.applyExcludeTerms(this.parseExcludeTerms(value)));
   }
 

@@ -271,6 +271,7 @@ function setup() {
         { page: 'browse', name: 'Unwatched 4K', query: { res: '2160p' } },
       ],
     }),
+    checkBackup: jest.fn().mockReturnValue(null),
     restoreFromBackup: jest.fn(),
   };
 
