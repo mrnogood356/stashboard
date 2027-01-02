@@ -1,5 +1,36 @@
 # Changelog
 
+## [1.7.15](https://github.com/mrnogood356/stashboard/compare/v1.7.14...v1.7.15) (2027-01-02)
+
+
+### Features
+
+* **filters:** save Browse and Library filters under a name ([5763b1e](https://github.com/mrnogood356/stashboard/commit/5763b1efa78923bae05b07a1d939cbf2aeb402a7))
+* **filters:** save Browse and Library filters under a name ([c9f1854](https://github.com/mrnogood356/stashboard/commit/c9f185496083c92e76ea892708eb1a7847d221ea))
+* **library:** edit performers and studios, and open them in Stash ([57e4683](https://github.com/mrnogood356/stashboard/commit/57e468370f214e93e05f2f0c32fbd93d84de78e1))
+* **library:** edit performers and studios, and open them in Stash ([1b20b43](https://github.com/mrnogood356/stashboard/commit/1b20b4383b939fcba548158a12eb10456ad34c69))
+* **organizer:** send fingerprints to the stash-box a scene matched ([09f1964](https://github.com/mrnogood356/stashboard/commit/09f1964d7b8098f3ab53f5c14bc769394d07237c))
+* **organizer:** send fingerprints to the stash-box a scene matched ([0f5f10b](https://github.com/mrnogood356/stashboard/commit/0f5f10bd56bbf0dff0ff3e5bd2f0b2ac223240ed))
+* **tags:** edit a tag's names, description and parents ([77b5ef1](https://github.com/mrnogood356/stashboard/commit/77b5ef1d42d3edf14e4634a3b9717133fee02603))
+* **tags:** edit a tag's names, description and parents ([6e1c5ee](https://github.com/mrnogood356/stashboard/commit/6e1c5eef18d8f8503ee64f6942b46a70f1f3714d))
+* **web:** a box on every catalog scene card to pick it, on Browse, performers, studios and search ([4e2ee27](https://github.com/mrnogood356/stashboard/commit/4e2ee27df45c0e7a2f93f98726cc36786c96dc14))
+* **web:** a box on every catalog scene card to pick it, on Browse, performers, studios and search ([f4cb79d](https://github.com/mrnogood356/stashboard/commit/f4cb79d528840efba9ccfc0b13f51cfc7ef62e20))
+
+
+### Bug Fixes
+
+* **deps:** update glob to 14.0.9 for two Dependabot alerts ([22e2d15](https://github.com/mrnogood356/stashboard/commit/22e2d1505023d25f24e24a8e1004fd67e266ecd1))
+* **deps:** update glob to 14.0.9 for two Dependabot alerts ([6c9cad0](https://github.com/mrnogood356/stashboard/commit/6c9cad03daed10526090b72c93d9bb3a2e627412))
+* **filters:** a saved filter drops typing still waiting, same words or not ([489ce0b](https://github.com/mrnogood356/stashboard/commit/489ce0bab3437b8826313ba630107989f3b8ab3f))
+* **filters:** two saves at once, over-full backups, and late input ([fe6c308](https://github.com/mrnogood356/stashboard/commit/fe6c30880df25a61941a487f3e092c8092fd1ee3))
+* **library:** old-Stash probes, studios before favorites, late answers ([d4c6473](https://github.com/mrnogood356/stashboard/commit/d4c6473d83e793221390ac23f21d3522df810d7f))
+* **library:** older Stash links, /graphql addresses and stale saves ([65fa99c](https://github.com/mrnogood356/stashboard/commit/65fa99c927329a2c665c133426c4bcbaa770d859))
+* **organizer:** only say fingerprints went when Stash could send them ([0f73326](https://github.com/mrnogood356/stashboard/commit/0f73326cd9f95d57117bc5e445f45df09908f912))
+* **tags:** guard merges after edits and handle older Stash ([ea6a599](https://github.com/mrnogood356/stashboard/commit/ea6a599d07f91ced27aa81d46a8ed73aed6536c6))
+* **tags:** keep merge picks by tag when a group changes ([4383a96](https://github.com/mrnogood356/stashboard/commit/4383a967299bb289df93638c1d30221f1920fd27))
+* **web:** pick only the search scenes on screen, and tidy two performer tests ([9ae7a59](https://github.com/mrnogood356/stashboard/commit/9ae7a5953cc7e5c72a0287ad3fd23b4312da24c4))
+* **web:** tell fingerprint sends apart by request ([52802bd](https://github.com/mrnogood356/stashboard/commit/52802bdf6024f0dbb14f515a598985b3a983cb8b))
+
 ## [1.7.14](https://github.com/mrnogood356/stashboard/compare/v1.7.13...v1.7.14) (2026-12-30)
 
 
