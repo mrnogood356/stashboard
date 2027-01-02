@@ -400,6 +400,11 @@ export class LocalCollectionPageComponent implements OnInit, OnDestroy {
   /** The Edit sheet saved: show what Stash has now. */
   protected onEdited(entity: LocalPerformer | LocalStudio): void {
     this.editing.set(false);
+    // Saved for a page you've since left: this page shows someone else.
+    const kind: LocalCollectionKind = 'gender' in entity ? 'performer' : 'studio';
+    if (entity.id !== this.id() || kind !== this.kind()) {
+      return;
+    }
     this.show(entity);
   }
 

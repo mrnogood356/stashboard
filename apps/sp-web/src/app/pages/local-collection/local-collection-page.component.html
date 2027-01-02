@@ -130,6 +130,7 @@
                 type="button"
                 class="action secondary"
                 data-testid="collection-edit"
+                [disabled]="favoriteBusy()"
                 (click)="editing.set(true)"
               >
                 <i class="pi pi-pencil" aria-hidden="true"></i>

@@ -180,9 +180,14 @@ function OptionalText(max: number) {
   );
 }
 
+/** Left out is left alone; null isn't a list, so it's refused. */
+function OptionalList() {
+  return ValidateIf((_, value) => value !== undefined);
+}
+
 function OptionalNames() {
   return applyDecorators(
-    IsOptional(),
+    OptionalList(),
     IsArray(),
     ArrayMaxSize(100),
     IsString({ each: true }),
@@ -192,7 +197,7 @@ function OptionalNames() {
 
 function OptionalLinks() {
   return applyDecorators(
-    IsOptional(),
+    OptionalList(),
     IsArray(),
     ArrayMaxSize(50),
     IsString({ each: true }),

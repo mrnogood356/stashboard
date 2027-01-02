@@ -226,8 +226,10 @@ export interface StashLocalPerformer {
   catalogLinks: StashCatalogLink[];
   /** Other names they go by. Older Stash: empty. */
   aliases: string[];
-  /** Their links (sites, socials). Older Stash: empty. */
+  /** Their links (sites, socials). */
   urls: string[];
+  /** An older Stash that keeps a single link. */
+  oneLinkOnly: boolean;
   /** Their page in Stash's own web app. */
   viewUrl: string;
 }
@@ -254,8 +256,10 @@ export interface StashLocalStudio {
   aliases: string[];
   /** About the studio. Older Stash: null. */
   details: string | null;
-  /** Its links. Older Stash: empty. */
+  /** Its links. */
   urls: string[];
+  /** An older Stash that keeps a single link. */
+  oneLinkOnly: boolean;
   /** Its page in Stash's own web app. */
   viewUrl: string;
 }

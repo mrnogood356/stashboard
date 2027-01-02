@@ -202,7 +202,11 @@ export class CollectionEditSheetComponent implements OnDestroy {
         }
       }
     }
-    const bad = lines(this.urls()).find((url) => !LINK.test(url));
+    const links = lines(this.urls());
+    if (this.original?.oneLinkOnly && links.length > 1) {
+      return 'This version of Stash keeps only one link. Keep one, or update Stash for more.';
+    }
+    const bad = links.find((url) => !LINK.test(url));
     if (bad) {
       return `“${bad}” isn’t a link: links start with http:// or https://.`;
     }

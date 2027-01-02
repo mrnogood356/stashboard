@@ -84,6 +84,8 @@ export interface LocalPerformerDto {
   aliases: string[];
   /** Their links. */
   urls: string[];
+  /** An older Stash that keeps a single link. */
+  oneLinkOnly: boolean;
   /** Their page in Stash. */
   viewUrl: string;
 }
@@ -231,6 +233,8 @@ export interface LocalStudioDto {
   details: string | null;
   /** Its links. */
   urls: string[];
+  /** An older Stash that keeps a single link. */
+  oneLinkOnly: boolean;
   /** Its page in Stash. */
   viewUrl: string;
 }

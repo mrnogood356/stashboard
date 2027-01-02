@@ -146,6 +146,20 @@ describe('CollectionEditSheetComponent', () => {
     expect(root().textContent).toContain('picture’s address starts with http');
   });
 
+  it('keeps to one link on an older Stash that has room for only one', async () => {
+    const updatePerformer = vi.fn();
+    const { root, type, save } = await render(performer({ oneLinkOnly: true }), {
+      updatePerformer,
+    });
+
+    type('collection-edit-urls', 'https://example.com/ana\nhttps://example.com/more');
+    expect(save().disabled).toBe(true);
+    expect(root().textContent).toContain('This version of Stash keeps only one link.');
+
+    type('collection-edit-urls', 'https://example.com/other');
+    expect(save().disabled).toBe(false);
+  });
+
   it('says what went wrong when Stash refuses, and stays open', async () => {
     const updatePerformer = vi
       .fn()

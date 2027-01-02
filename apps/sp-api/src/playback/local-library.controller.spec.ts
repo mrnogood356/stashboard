@@ -63,6 +63,18 @@ describe('LocalLibraryController performer and studio edits', () => {
     ).rejects.toThrow();
   });
 
+  it('refuses null for other names or links, and takes an empty list to clear them', async () => {
+    await expect(
+      validate(UpdateLocalPerformerDto, { aliases: null }),
+    ).rejects.toThrow();
+    await expect(
+      validate(UpdateLocalStudioDto, { urls: null }),
+    ).rejects.toThrow();
+    await expect(
+      validate(UpdateLocalPerformerDto, { aliases: [], urls: [] }),
+    ).resolves.toEqual({ aliases: [], urls: [] });
+  });
+
   it('passes a studio’s parent through, null included', async () => {
     const body = (await validate(UpdateLocalStudioDto, {
       parentId: null,

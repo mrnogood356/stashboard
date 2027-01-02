@@ -108,6 +108,8 @@ export interface LocalPerformer {
   aliases?: string[];
   /** Their links. Older APIs: missing. */
   urls?: string[];
+  /** An older Stash that keeps a single link. */
+  oneLinkOnly?: boolean;
   /** Their page in Stash. Older APIs: missing. */
   viewUrl?: string;
 }
@@ -152,6 +154,8 @@ export interface LocalStudio {
   details?: string | null;
   /** Its links. Older APIs: missing. */
   urls?: string[];
+  /** An older Stash that keeps a single link. */
+  oneLinkOnly?: boolean;
   /** Its page in Stash. Older APIs: missing. */
   viewUrl?: string;
 }

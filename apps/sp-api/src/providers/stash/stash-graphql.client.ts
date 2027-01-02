@@ -408,7 +408,10 @@ export abstract class StashGraphqlClient {
     id: string,
   ): string {
     const parsed = new URL(baseUrl);
-    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    // An address given as Stash's /graphql endpoint: its pages are beside it.
+    const cleanPath = parsed.pathname
+      .replace(/\/+$/, '')
+      .replace(/\/graphql$/i, '');
     parsed.pathname = `${cleanPath}/${kind}/${encodeURIComponent(id)}`;
     parsed.search = '';
     return parsed.toString();

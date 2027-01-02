@@ -239,6 +239,59 @@ describe('LocalCollectionPageComponent', () => {
     expect(document.querySelector('[data-testid="collection-edit-sheet"]')).toBeNull();
   });
 
+  it('can’t open Edit while a favorite is saving', async () => {
+    const pending = new Subject<object>();
+    const { fixture, root, library } = await render('performer');
+    library.setPerformerFavorite.mockReturnValue(pending as never);
+
+    root.querySelector<HTMLButtonElement>('.action.favorite')!.click();
+    fixture.detectChanges();
+    expect(root.querySelector<HTMLButtonElement>('[data-testid="collection-edit"]')!.disabled).toBe(
+      true,
+    );
+  });
+
+  it('doesn’t show a save that comes back after you moved to another performer', async () => {
+    const saving = new Subject<object>();
+    const { fixture, root, library } = await render('performer');
+    library.updatePerformer.mockReturnValue(saving as never);
+    root.querySelector<HTMLButtonElement>('[data-testid="collection-edit"]')!.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const sheet = document.querySelector('[data-testid="collection-edit-sheet"]') as HTMLElement;
+    const name = sheet.querySelector<HTMLInputElement>('[data-testid="collection-edit-name"]')!;
+    name.value = 'Ana R.';
+    name.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    sheet.querySelector<HTMLButtonElement>('[data-testid="collection-edit-save"]')!.click();
+
+    // On to another performer before Stash answers.
+    library.performer.mockReturnValue(
+      of({
+        id: 'p2',
+        name: 'Bea Lake',
+        disambiguation: null,
+        gender: 'FEMALE',
+        birthdate: null,
+        country: null,
+        details: null,
+        favorite: false,
+        imageUrl: null,
+        sceneCount: 4,
+      }),
+    );
+    (TestBed.inject(ActivatedRoute).paramMap as BehaviorSubject<unknown>).next(
+      convertToParamMap({ id: 'p2' }),
+    );
+    fixture.detectChanges();
+    expect(root.querySelector('h1')?.textContent).toContain('Bea Lake');
+
+    saving.next({ id: 'p1', name: 'Ana R.', gender: 'FEMALE', favorite: false, sceneCount: 30 });
+    fixture.detectChanges();
+
+    expect(root.querySelector('h1')?.textContent).toContain('Bea Lake');
+  });
+
   it('changes the sort', async () => {
     const { fixture, root, library } = await render('performer');
 
