@@ -594,7 +594,8 @@ export abstract class StashOrganizerApi extends StashChecksApi {
   /** Saves a StashDB match onto a local scene. */
   /**
    * Moves these scenes' links from one spelling of a stash-box's address to
-   * Stash's own, keeping each id (see relinked).
+   * Stash's own, keeping each id (see relinked). Throws, sending nothing,
+   * for a scene with another id already under Stash's spelling.
    */
   private async moveStashBoxLinks(
     config: StashAdapterBaseConfig,
@@ -602,6 +603,7 @@ export abstract class StashOrganizerApi extends StashChecksApi {
     from: string,
     to: string,
   ): Promise<void> {
+    const conflicts: string[] = [];
     for (const id of sceneIds) {
       const payload = (await this.executeQuery(
         config,
@@ -611,7 +613,8 @@ export abstract class StashOrganizerApi extends StashChecksApi {
       )) as unknown as {
         data?: { findScene?: { stash_ids?: unknown } | null };
       };
-      const links = relinked(payload.data?.findScene?.stash_ids, from, to);
+      const before = payload.data?.findScene?.stash_ids;
+      const links = relinked(before, from, to);
       if (links) {
         await this.executeQuery(
           config,
@@ -619,7 +622,21 @@ export abstract class StashOrganizerApi extends StashChecksApi {
           { input: { id, stash_ids: links } },
           false,
         );
+      } else if (
+        Array.isArray(before) &&
+        before.some(
+          (entry: unknown) =>
+            (entry as { endpoint?: unknown } | null)?.endpoint === from,
+        )
+      ) {
+        conflicts.push(id);
       }
+    }
+    if (conflicts.length > 0) {
+      // Sending under Stash's address would send for the other id.
+      throw new BadGatewayException(
+        `Stash scene ${conflicts.join(', ')} has one ThePornDB id under ${from} and another under ${to}. Remove the wrong one in Stash, then send the fingerprints again.`,
+      );
     }
   }
 
@@ -1449,8 +1466,9 @@ function relinked(
   const there = new Set(
     links.filter((link) => link.endpoint === to).map((link) => link.stash_id),
   );
-  const ids = new Set([...there, ...moving.map((link) => link.stash_id)]);
-  if (ids.size > 1) {
+  // Nothing under Stash's spelling yet: every id moves over. Already an id
+  // there that isn't one of these: which is right can't be told, so leave it.
+  if (there.size > 0 && moving.some((link) => !there.has(link.stash_id))) {
     return null;
   }
   const out = new Map<string, { endpoint: string; stash_id: string }>();

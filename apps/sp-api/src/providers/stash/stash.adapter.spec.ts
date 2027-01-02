@@ -3976,6 +3976,84 @@ describe('StashAdapter', () => {
       expect(fetchMock).toHaveBeenCalledTimes(4);
     });
 
+    it('won’t send for a scene with another ThePornDB id under Stash’s address', async () => {
+      fetchMock
+        .mockResolvedValueOnce(
+          ok({
+            configuration: {
+              general: {
+                stashBoxes: [
+                  {
+                    name: 'ThePornDB',
+                    endpoint: 'https://theporndb.net/graphql',
+                  },
+                ],
+              },
+            },
+          }),
+        )
+        .mockResolvedValueOnce(
+          ok({
+            findScene: {
+              stash_ids: [
+                {
+                  endpoint: 'https://api.theporndb.net/graphql',
+                  stash_id: 'A',
+                },
+                { endpoint: 'https://theporndb.net/graphql', stash_id: 'B' },
+              ],
+            },
+          }),
+        );
+
+      await expect(
+        adapter.submitFingerprints(
+          config,
+          ['5'],
+          'https://api.theporndb.net/graphql',
+        ),
+      ).rejects.toThrow(/one ThePornDB id under .* and another under/);
+      // Nothing was changed or sent.
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('moves two old-address ThePornDB ids when Stash’s address has none', async () => {
+      const from = 'https://api.theporndb.net/graphql';
+      const to = 'https://theporndb.net/graphql';
+      const two = ok({
+        findScene: {
+          stash_ids: [
+            { endpoint: from, stash_id: 'a' },
+            { endpoint: from, stash_id: 'b' },
+          ],
+        },
+      });
+      fetchMock
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [{ id: '5' }] } }))
+        .mockResolvedValueOnce(two)
+        .mockResolvedValueOnce(ok({ sceneUpdate: { id: '5' } }))
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [] } }))
+        .mockResolvedValueOnce(ok({ findScenes: { scenes: [] } }))
+        .mockResolvedValueOnce(ok({ findScenes: { count: 0 } }))
+        .mockResolvedValueOnce(ok({ findPerformers: { performers: [] } }))
+        .mockResolvedValueOnce(ok({ findPerformers: { count: 0 } }))
+        .mockResolvedValueOnce(ok({ findStudios: { studios: [] } }))
+        .mockResolvedValueOnce(ok({ findStudios: { count: 0 } }));
+
+      await expect(
+        adapter.moveStashBoxLinksEverywhere(config, from, to),
+      ).resolves.toBe(1);
+      expect(sentBody(2).variables).toEqual({
+        input: {
+          id: '5',
+          stash_ids: [
+            { endpoint: to, stash_id: 'a' },
+            { endpoint: to, stash_id: 'b' },
+          ],
+        },
+      });
+    });
+
     it('won’t claim to send when the scene’s link is spelled unlike Stash’s', async () => {
       fetchMock.mockResolvedValueOnce(boxes);
 
