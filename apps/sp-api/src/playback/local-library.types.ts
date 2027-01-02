@@ -80,6 +80,14 @@ export interface LocalPerformerDto {
   catalogIds: string[];
   /** Every catalog they're linked to in Stash, and which it is. */
   catalogLinks: CatalogLinkDto[];
+  /** Other names they go by. */
+  aliases: string[];
+  /** Their links. */
+  urls: string[];
+  /** An older Stash that keeps a single link. */
+  oneLinkOnly: boolean;
+  /** Their page in Stash. */
+  viewUrl: string;
 }
 
 /** One of a library performer's or studio's catalog links. */
@@ -220,6 +228,15 @@ export interface LocalStudioDto {
   catalogIds: string[];
   /** Every catalog it's linked to in Stash, and which it is. */
   catalogLinks: CatalogLinkDto[];
+  /** Other names it goes by. */
+  aliases: string[];
+  details: string | null;
+  /** Its links. */
+  urls: string[];
+  /** An older Stash that keeps a single link. */
+  oneLinkOnly: boolean;
+  /** Its page in Stash. */
+  viewUrl: string;
 }
 
 export interface LocalBulkResultDto {
