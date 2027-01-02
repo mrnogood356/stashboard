@@ -538,6 +538,13 @@ export abstract class StashOrganizerApi extends StashChecksApi {
         `Stash doesn't have ${hostLabel(endpoint)} set up. Add it in Stash under Settings → Metadata Providers, with its API key.`,
       );
     }
+    // Stash looks for scenes linked with its own spelling of the address,
+    // exactly, and quietly sends nothing for any other.
+    if (boxes[index].endpoint !== endpoint.trim()) {
+      throw new BadGatewayException(
+        `This scene's link to ${boxes[index].name} is saved as ${endpoint.trim()}, but Stash has it as ${boxes[index].endpoint}, so Stash wouldn't send anything. Make the two addresses the same (here under Settings → Integrations, or in Stash under Metadata Providers), then match the scene again.`,
+      );
+    }
     const send = async (input: Record<string, unknown>) => {
       const payload = (await this.executeQuery(
         config,

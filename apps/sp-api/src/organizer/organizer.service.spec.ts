@@ -1026,6 +1026,33 @@ describe('OrganizerService', () => {
     ]);
   });
 
+  it('says so, and sends nothing, for a scene whose file has no fingerprints yet', async () => {
+    const bare = localScene({
+      stashIds: [{ endpoint: 'https://stashdb.org/graphql', stashId: 'a' }],
+      files: [{ ...localScene().files[0], fingerprints: [] }],
+    });
+    stash.getOrganizerScene.mockResolvedValue(bare);
+
+    await expect(service.submitSceneFingerprints('7')).rejects.toThrow(
+      /has no fingerprints yet/,
+    );
+
+    settings.submitFingerprints = true;
+    stash.getOrganizerScene.mockResolvedValue(localScene());
+    await service.lookup(['7']);
+    // By the time it's saved, Stash has no fingerprints for the file.
+    stash.getOrganizerScene.mockResolvedValue(
+      localScene({ files: [{ ...localScene().files[0], fingerprints: [] }] }),
+    );
+    await expect(service.apply('7', 's0-remote-1')).resolves.toMatchObject({
+      fingerprintsSent: false,
+      fingerprintNote: expect.stringMatching(/has no fingerprints yet/),
+    });
+    // The match itself is kept.
+    expect(stash.applySceneMatch).toHaveBeenCalled();
+    expect(stash.submitFingerprints).not.toHaveBeenCalled();
+  });
+
   it('won’t send the fingerprints of a scene that isn’t matched', async () => {
     await expect(service.submitSceneFingerprints('7')).rejects.toThrow(
       'This scene isn’t linked to a stash-box yet. Match it first.',

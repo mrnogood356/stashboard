@@ -237,7 +237,7 @@ export class OrganizerService
     if (settings.submitFingerprints) {
       fingerprintNote = await this.sendFingerprints(
         context,
-        [sceneId],
+        [scene],
         cached.source,
       );
       fingerprintsSent = fingerprintNote === null;
@@ -305,13 +305,16 @@ export class OrganizerService
         'This scene isn’t linked to a stash-box yet. Match it first.',
       );
     }
+    if (!hasFingerprints(scene)) {
+      throw new ConflictException(NO_FINGERPRINTS);
+    }
     const sent: string[] = [];
     const failed: Array<{ name: string; reason: string }> = [];
     for (const endpoint of endpoints) {
       const name =
         context.sources.find((source) => source.endpoint === endpoint)?.name ??
         hostLabel(endpoint);
-      const note = await this.sendFingerprints(context, [sceneId], {
+      const note = await this.sendFingerprints(context, [scene], {
         name,
         endpoint,
       });
@@ -324,12 +327,21 @@ export class OrganizerService
     return { sent, failed };
   }
 
-  /** Sends fingerprints to one stash-box; null when sent, else why not. */
+  /**
+   * Sends fingerprints to one stash-box; null when every scene's were sent,
+   * else why not. Stash skips a file with no fingerprints (or no length)
+   * and still says it sent them, so those are left out and said so.
+   */
   private async sendFingerprints(
     context: Context,
-    sceneIds: string[],
+    scenes: StashOrganizerScene[],
     source: { name: string; endpoint: string },
   ): Promise<string | null> {
+    const sceneIds = scenes.filter(hasFingerprints).map((scene) => scene.id);
+    const skipped = scenes.length - sceneIds.length;
+    if (sceneIds.length === 0) {
+      return NO_FINGERPRINTS;
+    }
     try {
       await this.stash.submitFingerprints(
         context.config,
@@ -339,7 +351,9 @@ export class OrganizerService
       this.logger.log(
         `Sent the fingerprints of ${sceneIds.length} ${sceneIds.length === 1 ? 'scene' : 'scenes'} to ${source.name}.`,
       );
-      return null;
+      return skipped > 0
+        ? `${skipped} of them had no fingerprints yet. Generate them in Stash (Tasks → Generate → Phashes), then send them again from each scene.`
+        : null;
     } catch (error) {
       const reason = messageOf(error);
       this.logger.warn(
@@ -761,7 +775,10 @@ export class OrganizerService
       /** Scenes saved, by the stash-box they matched, for their fingerprints. */
       const bySource = new Map<
         string,
-        { source: { name: string; endpoint: string }; ids: string[] }
+        {
+          source: { name: string; endpoint: string };
+          scenes: StashOrganizerScene[];
+        }
       >();
       const store = await this.proposalStore();
       for (const id of sceneIds) {
@@ -789,8 +806,11 @@ export class OrganizerService
           await this.applyMatch(context, scene, chosen.scene, source);
           await this.forgetProposals([id]);
           this.runState.matched += 1;
-          const group = bySource.get(source.endpoint) ?? { source, ids: [] };
-          group.ids.push(id);
+          const group = bySource.get(source.endpoint) ?? {
+            source,
+            scenes: [],
+          };
+          group.scenes.push(scene);
           bySource.set(source.endpoint, group);
           saved.push({
             id,
@@ -805,8 +825,8 @@ export class OrganizerService
       }
       const fingerprintFailures: string[] = [];
       if (settings.submitFingerprints) {
-        for (const { source, ids } of bySource.values()) {
-          const note = await this.sendFingerprints(context, ids, source);
+        for (const { source, scenes } of bySource.values()) {
+          const note = await this.sendFingerprints(context, scenes, source);
           if (note !== null) {
             fingerprintFailures.push(`${source.name}: ${note}`);
           }
@@ -2849,4 +2869,14 @@ export function downloadedFile(
     return named.length === 1 ? named[0] : null;
   }
   return files.length === 1 ? files[0] : null;
+}
+
+const NO_FINGERPRINTS =
+  'This scene’s file has no fingerprints yet, so Stash has nothing to send. Generate them in Stash (Tasks → Generate → Phashes), then send them again.';
+
+/** Stash sends fingerprints only for a file it has them for, with a length. */
+function hasFingerprints(scene: StashOrganizerScene): boolean {
+  return scene.files.some(
+    (file) => (file.duration ?? 0) > 0 && file.fingerprints.length > 0,
+  );
 }

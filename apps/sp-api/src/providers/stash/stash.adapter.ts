@@ -520,6 +520,9 @@ export class StashAdapter extends StashLibraryToolsApi {
           details
           director
           urls
+          stash_ids {
+            endpoint
+          }
           date
           ${productionDate ? 'production_date' : ''}
           rating100
@@ -609,6 +612,9 @@ export class StashAdapter extends StashLibraryToolsApi {
           )
         : [],
       date: str(scene.date),
+      stashBoxLinks: Array.isArray(scene.stash_ids)
+        ? scene.stash_ids.length
+        : 0,
       productionDate: str(scene.production_date),
       rating100: num(scene.rating100),
       oCounter: num(scene.o_counter) ?? 0,

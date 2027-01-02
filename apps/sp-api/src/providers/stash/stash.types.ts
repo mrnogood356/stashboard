@@ -279,6 +279,8 @@ export interface StashLocalSceneUpdate {
 
 export interface StashLocalSceneDetails {
   id: string;
+  /** How many stash-boxes it's linked to (StashDB, FansDB…). */
+  stashBoxLinks?: number;
   title: string;
   code: string | null;
   details: string | null;

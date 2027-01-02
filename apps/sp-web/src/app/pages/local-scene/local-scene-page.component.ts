@@ -132,9 +132,14 @@ export class LocalScenePageComponent implements OnInit, OnDestroy {
     }
     this.fingerprintBusy.set(true);
     this.actionError.set(null);
+    // The page is reused for other scenes: an answer for one you left is
+    // still said (it went to Stash), but never shown as this scene's error.
+    const stillHere = () => this.sceneId === sceneId;
     this.organizer.submitFingerprints(sceneId).subscribe({
       next: ({ sent, failed }) => {
-        this.fingerprintBusy.set(false);
+        if (stillHere()) {
+          this.fingerprintBusy.set(false);
+        }
         if (sent.length > 0) {
           this.notifications.success('Fingerprints sent', `Sent to ${sent.join(' and ')}.`);
         }
@@ -143,6 +148,9 @@ export class LocalScenePageComponent implements OnInit, OnDestroy {
         }
       },
       error: (error: unknown) => {
+        if (!stillHere()) {
+          return;
+        }
         this.fingerprintBusy.set(false);
         const message =
           error instanceof HttpErrorResponse
@@ -358,6 +366,8 @@ export class LocalScenePageComponent implements OnInit, OnDestroy {
     this.editing.set(false);
     this.actionError.set(null);
     this.saving.set(false);
+    // A send for the scene left keeps going, but isn't this scene's.
+    this.fingerprintBusy.set(false);
     this.playback.getSceneDetails(sceneId).subscribe({
       next: (scene) => {
         // Tapping two related scenes quickly: only the last one counts.

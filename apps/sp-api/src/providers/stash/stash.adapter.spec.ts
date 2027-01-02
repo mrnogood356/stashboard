@@ -3083,6 +3083,27 @@ describe('StashAdapter', () => {
       ]);
     });
 
+    it('counts every stash-box a scene is linked to', async () => {
+      fetchMock.mockResolvedValueOnce(
+        ok({
+          findScene: {
+            id: '5',
+            title: 'Scene',
+            stash_ids: [
+              { endpoint: 'https://stashdb.org/graphql' },
+              { endpoint: 'https://fansdb.cc/graphql' },
+            ],
+            files: [],
+          },
+        }),
+      );
+
+      const scene = await adapter.getLocalSceneDetails(config, '5');
+
+      expect(scene?.stashBoxLinks).toBe(2);
+      expect(sentBody(0).query).toContain('stash_ids');
+    });
+
     it('creates a chapter with its primary tag', async () => {
       fetchMock.mockResolvedValue(ok({ sceneMarkerCreate: { id: 'm9' } }));
 
@@ -3329,7 +3350,7 @@ describe('StashAdapter', () => {
       await adapter.submitFingerprints(
         config,
         ['5', '6'],
-        'https://StashDB.org/graphql/',
+        'https://stashdb.org/graphql',
       );
 
       expect(sentBody(1).query).toContain('submitStashBoxFingerprints');
@@ -3339,6 +3360,22 @@ describe('StashAdapter', () => {
           stash_box_endpoint: 'https://stashdb.org/graphql',
         },
       });
+    });
+
+    it('won’t claim to send when the scene’s link is spelled unlike Stash’s', async () => {
+      fetchMock.mockResolvedValueOnce(boxes);
+
+      await expect(
+        adapter.submitFingerprints(
+          config,
+          ['5'],
+          'https://StashDB.org/graphql/',
+        ),
+      ).rejects.toThrow(
+        /saved as https:\/\/StashDB\.org\/graphql\/, but Stash has it as https:\/\/stashdb\.org\/graphql/,
+      );
+      // Nothing was sent: Stash would have quietly sent nothing.
+      expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
     it('names the stash-box by its place in the list on an older Stash', async () => {

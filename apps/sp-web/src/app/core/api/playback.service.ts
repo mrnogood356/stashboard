@@ -100,6 +100,8 @@ export interface LocalSceneDetails {
   markers?: SceneMarker[];
   files: LocalSceneFile[];
   catalogSceneId: string | null;
+  /** How many stash-boxes it's linked to. Older APIs: missing. */
+  stashBoxLinks?: number;
   viewUrl: string;
 }
 

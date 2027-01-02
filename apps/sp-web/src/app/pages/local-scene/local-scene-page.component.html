@@ -202,6 +202,8 @@
                 <i class="pi pi-info-circle" aria-hidden="true"></i>
                 <span>Catalog page</span>
               </a>
+            }
+            @if (scene.catalogSceneId || (scene.stashBoxLinks ?? 0) > 0) {
               <button
                 type="button"
                 class="action secondary"
